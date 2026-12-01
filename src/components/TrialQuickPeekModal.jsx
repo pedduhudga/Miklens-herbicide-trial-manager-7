@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   X, ExternalLink, Calendar, MapPin, User, CheckCircle2, 
   Activity, ArrowRight, Sparkles, Image as ImageIcon,
@@ -266,10 +267,10 @@ export default function TrialQuickPeekModal({
 
   const isCompleted = trial.IsCompleted || trial.ControlFinalized || trial.Status === 'Completed';
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-fade-in">
+  const modalContent = (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-xs animate-fade-in">
       <div 
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-scale-up"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden animate-scale-up"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -710,7 +711,7 @@ export default function TrialQuickPeekModal({
               {/* High-Resolution Photo Zoom Lightbox */}
               {selectedPhoto && (
                 <div 
-                  className="fixed inset-0 z-60 bg-black/90 backdrop-blur-md p-4 flex flex-col items-center justify-center animate-fade-in"
+                  className="fixed inset-0 z-[10000] bg-black/90 backdrop-blur-md p-4 flex flex-col items-center justify-center animate-fade-in"
                   onClick={() => setSelectedPhoto(null)}
                 >
                   <div className="relative max-w-4xl max-h-[85vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
@@ -798,4 +799,6 @@ export default function TrialQuickPeekModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

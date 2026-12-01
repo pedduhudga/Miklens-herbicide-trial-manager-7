@@ -9,6 +9,22 @@ export default function ConflictResolverModal({
   conflict,
   onResolve
 }) {
+  const [mode, setMode] = useState('fieldByField'); // 'quick' | 'fieldByField'
+
+  // Field-by-field selections: mapping each field to 'local' or 'cloud' or 'merge'
+  const [fieldPicks, setFieldPicks] = useState({
+    FormulationName: 'local',
+    Dosage: 'local',
+    Location: 'local',
+    Block: 'local',
+    TargetWeed: 'local',
+    Crop: 'local',
+    Date: 'local',
+    IsLive: 'local',
+    Notes: 'local',
+    observations: 'merge' // 'local' | 'cloud' | 'merge'
+  });
+
   if (!conflict) return null;
 
   const { localItem, cloudItem, type = 'trial' } = conflict;
@@ -28,22 +44,6 @@ export default function ConflictResolverModal({
     // Sort by DAA or date
     return merged.sort((a, b) => (Number(a.daa) || 0) - (Number(b.daa) || 0));
   };
-
-  const [mode, setMode] = useState('fieldByField'); // 'quick' | 'fieldByField'
-  
-  // Field-by-field selections: mapping each field to 'local' or 'cloud' or 'merge'
-  const [fieldPicks, setFieldPicks] = useState({
-    FormulationName: 'local',
-    Dosage: 'local',
-    Location: 'local',
-    Block: 'local',
-    TargetWeed: 'local',
-    Crop: 'local',
-    Date: 'local',
-    IsLive: 'local',
-    Notes: 'local',
-    observations: 'merge' // 'local' | 'cloud' | 'merge'
-  });
 
   // Fields to inspect
   const FIELDS_META = [

@@ -17,9 +17,10 @@ import {
   QrCode, BrainCircuit, TrendingDown, Download, RefreshCw, Leaf,
   Navigation, FolderOpen, Lock, Unlock,
   FileDown, Share2, MoreVertical, FileSpreadsheet,
-  FileCode, MonitorPlay, Archive, Pencil, ScanLine, Crop, Clock, Calculator, Loader2, ShieldCheck,
+  FileCode, MonitorPlay, Archive, Pencil, ScanLine, Crop, Clock, Calculator, Loader2, Shield, ShieldCheck,
   Table, Zap, Layers, Target, Check, Columns3, Ruler, Play, Pause
 } from 'lucide-react';
+import jStat from 'jstat';
 import { safeJsonParse } from '../utils/helpers.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale } from '../utils/categoryConfig.js';
@@ -31,6 +32,7 @@ import CameraCapture from '../components/CameraCapture.jsx';
 import CropperModal from '../components/CropperModal.jsx';
 import CategoryValidationAlert, { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
 import PhotoAnalyzerView from '../components/PhotoAnalyzerView.jsx';
+import GridWeedCoverTool from '../components/GridWeedCoverTool.jsx';
 import SprayWeatherRiskBadge from '../components/SprayWeatherRiskBadge.jsx';
 import { analyzePhoto, analyzePhotosBatch, identifyWeedFromPhoto as identifyWeedFromPhotoService, getAPIKeys, generateTextWithAI, parseHarvestTextLog } from '../services/multiProviderAI.js';
 import TrialCard from '../components/TrialCard.jsx';
@@ -697,16 +699,6 @@ export default function Trials({ onMenuClick }) {
   const [pendingBatchPhotos, setPendingBatchPhotos] = useState(null); // Array of { id, dataUrl, date, targetTrial, tag, potLabel }
   const [retakingBatchIndex, setRetakingBatchIndex] = useState(null); // Index of batch item currently being retaken
 
-  // Hide mobile BottomNav whenever photo review/setup modals are open so Save buttons are never overlapped
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const shouldHideNav = Boolean((pendingBatchPhotos && pendingBatchPhotos.length > 0) || pendingPhotoAnalysis || photoEditModal);
-    document.body.classList.toggle('hide-bottom-nav', shouldHideNav);
-    return () => {
-      document.body.classList.remove('hide-bottom-nav');
-    };
-  }, [pendingBatchPhotos, pendingPhotoAnalysis, photoEditModal]);
-
   // --- AI single generation ---
   const [aiGenRunning, setAiGenRunning] = useState(false);
 
@@ -772,6 +764,36 @@ export default function Trials({ onMenuClick }) {
 
   // --- Bulk QR Card Print ---
   const [isBulkQrModalOpen, setIsBulkQrModalOpen] = useState(false);
+
+  // Hide mobile BottomNav whenever full-screen modals or detail drawers are open so action/Save buttons are never covered
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const shouldHideNav = Boolean(
+      (pendingBatchPhotos && pendingBatchPhotos.length > 0) ||
+      pendingPhotoAnalysis ||
+      photoEditModal ||
+      isBulkEditOpen ||
+      duplicateModal ||
+      aiBatchModalOpen ||
+      isBulkQrModalOpen ||
+      isGridOpen ||
+      detailTrial
+    );
+    document.body.classList.toggle('hide-bottom-nav', shouldHideNav);
+    return () => {
+      document.body.classList.remove('hide-bottom-nav');
+    };
+  }, [
+    pendingBatchPhotos,
+    pendingPhotoAnalysis,
+    photoEditModal,
+    isBulkEditOpen,
+    duplicateModal,
+    aiBatchModalOpen,
+    isBulkQrModalOpen,
+    isGridOpen,
+    detailTrial
+  ]);
   const [qrCardSize, setQrCardSize] = useState(
     state.settings?.cardSize === 'A4' ? 'a4' : state.settings?.cardSize === 'A6' ? 'a6' : 'id-card'
   );
@@ -1571,7 +1593,11 @@ export default function Trials({ onMenuClick }) {
       };
 
       updatedList.push(updatedTrial);
-      patchPromises.push(trialsService.update(trial.ID, updatedTrial).catch(err => {
+      patchPromises.push(updateTrial({
+        ID: updatedTrial.ID,
+        Applications: updatedTrial.Applications,
+        UpdatedAt: updatedTrial.UpdatedAt
+      }, getAppState).catch(err => {
         console.warn('Failed to persist batch application for trial', trial.ID, err);
       }));
     }
@@ -3189,7 +3215,6 @@ export default function Trials({ onMenuClick }) {
 
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrial && activeTrial.ID === updated.ID) setActiveTrial(updated);
-    if (detailTrial && detailTrial.ID === updated.ID) setDetailTrial(updated);
 
     try {
       await updateTrial({
@@ -9678,9 +9703,9 @@ If none are present, write "None".`;
       )}
 
       {/* ── BULK EDIT MODAL ── */}
-      {isBulkEditOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
+      {isBulkEditOpen && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2"><Edit className="w-5 h-5 text-amber-500" />Bulk Edit <span className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full text-sm">{selectedForBulk.size} trials</span></h3>
               <button onClick={() => setIsBulkEditOpen(false)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
@@ -9779,13 +9804,14 @@ If none are present, write "None".`;
               }} className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">Apply to {selectedForBulk.size} Trials</button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── DUPLICATE MODAL ── */}
-      {duplicateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
+      {duplicateModal && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2">
                 <Copy className="w-5 h-5 text-emerald-500" /> Duplicate Trial
@@ -9810,6 +9836,13 @@ If none are present, write "None".`;
                 type="datetime-local"
                 value={duplicateDate}
                 onChange={e => setDuplicateDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Dosage</label>
+              <input
+                type="text"
                 value={duplicateDosage}
                 onChange={e => setDuplicateDosage(e.target.value)}
                 placeholder={`Leave blank to copy (${duplicateModal.Dosage || 'N/A'})`}
@@ -9856,8 +9889,9 @@ If none are present, write "None".`;
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── ADD/EDIT MODAL ── */}
       <TrialDesignGuideModal isOpen={isDesignGuideOpen} onClose={() => setIsDesignGuideOpen(false)} />
@@ -10277,8 +10311,8 @@ If none are present, write "None".`;
       />
 
       {/* ── DETAIL PANEL ── */}
-      {detailTrial && (
-        <div className="fixed inset-0 z-50 flex">
+      {detailTrial && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9998] flex">
           <div className="flex-1 bg-black/40" onClick={() => setActiveTrial(null)} />
           <div className="w-full max-w-2xl bg-white flex flex-col shadow-2xl overflow-hidden">
             {/* Header */}
@@ -12756,13 +12790,14 @@ If none are present, write "None".`;
               </ErrorBoundary>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── AI BATCH ANALYSIS MODAL ── */}
-      {aiBatchModalOpen && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
+      {aiBatchModalOpen && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 bg-black/50 z-[9999] flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center gap-3 mb-4">
               <div className="w-10 h-10 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center">
                 <Sparkles className="w-5 h-5 text-white" />
@@ -12806,8 +12841,9 @@ If none are present, write "None".`;
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── AI BATCH PROGRESS WIDGET ── */}
       {aiBatchRunning && (
@@ -14543,9 +14579,9 @@ If none are present, write "None".`;
       })()}
 
       {/* ── BULK QR CARD PRINT MODAL ── */}
-      {isBulkQrModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
+      {isBulkQrModalOpen && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2">
                 <Printer className="w-5 h-5 text-emerald-600" />
@@ -14668,8 +14704,9 @@ If none are present, write "None".`;
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── CAMERA ── */}
       {isCameraOpen && (() => {
@@ -14759,9 +14796,9 @@ If none are present, write "None".`;
         const photos = safeJsonParse(activeTrial?.PhotoURLs, []);
         const lastPhoto = photos.length ? photos[photos.length - 1] : null;
         const imgUrl = lastPhoto?.url || lastPhoto?.fileData || null;
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto flex flex-col">
+        const gridModal = (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 sm:p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto flex flex-col">
               <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
                 <h2 className="font-bold text-slate-800 flex items-center gap-2">
                   <Grid className="w-4 h-4 text-blue-600" /> Grid {activeCategory === 'herbicide' ? 'Weed Cover' : catConfig.primaryMetric.label} Tool
@@ -14795,6 +14832,7 @@ If none are present, write "None".`;
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(gridModal, document.body) : gridModal;
       })()}
 
       {/* Photo Analyzer – AI bounding box overlay */}

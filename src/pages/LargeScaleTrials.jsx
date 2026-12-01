@@ -498,6 +498,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
   const [duplicateFormulation, setDuplicateFormulation] = useState('');
   const [duplicateDate, setDuplicateDate] = useState('');
   const [duplicateDosage, setDuplicateDosage] = useState('');
+  const [weedIdLoading, setWeedIdLoading] = useState(false);
   const [weedIdResult, setWeedIdResult] = useState(null);
   const [projectAnalysis, setProjectAnalysis] = useState({
     treatmentSummary: [],

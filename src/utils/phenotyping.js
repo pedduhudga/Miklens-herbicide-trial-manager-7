@@ -317,6 +317,7 @@ export function generatePhenotypeHeatmap(imageSource, options = {}) {
 
     const exg = 2 * g - r - b;
     const ngrdi = (g - r) / (g + r + 0.001);
+    const exr = 1.4 * r - g;
     const isGreen = (exg > 15 && ngrdi > 0.05 && g > b);
     const isNecrotic = !isGreen && (
       (r > 70 && g > 50 && b < 100 && r >= g - 15 && (r + g) > 2 * b) ||

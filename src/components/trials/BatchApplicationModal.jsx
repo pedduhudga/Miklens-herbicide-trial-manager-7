@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X, Check, Sparkles, Leaf, Calendar, Clock, AlertCircle, Droplets,
   Layers, ChevronRight, User, CheckCircle2, ShieldCheck, Info
@@ -21,8 +22,6 @@ export default function BatchApplicationModal({
   activeCategory = 'nutrition',
   onSaveBatchApplication
 }) {
-  if (!isOpen) return null;
-
   // Selected plot IDs
   const [selectedPlotIds, setSelectedPlotIds] = useState(() => {
     return new Set(trialsList.map(t => t.ID));
@@ -57,6 +56,8 @@ export default function BatchApplicationModal({
   const presets = useMemo(() => {
     return CATEGORY_INPUT_PRESETS[activeCategory] || CATEGORY_INPUT_PRESETS.nutrition || [];
   }, [activeCategory]);
+
+  if (!isOpen) return null;
 
   // Apply Preset Handler
   const handleSelectPreset = (idxStr) => {
@@ -137,9 +138,9 @@ export default function BatchApplicationModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[65] flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-fade-in overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden my-6 flex flex-col max-h-[92vh]">
+  const modalUi = (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-slate-900/70 backdrop-blur-xs animate-fade-in overflow-y-auto">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden my-6 flex flex-col max-h-[92dvh]">
         
         {/* Header */}
         <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white flex items-center justify-between shrink-0">
@@ -464,4 +465,6 @@ export default function BatchApplicationModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalUi, document.body) : modalUi;
 }

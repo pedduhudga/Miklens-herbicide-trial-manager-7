@@ -8,7 +8,7 @@ import {
   TrendingUp, Cpu, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Bot, Zap,
   Activity, Stethoscope, CloudSun, CheckCircle2, ArrowRight, PanelLeftClose,
   PanelLeftOpen, ChevronRight, ChevronDown, Layers, Wrench, RefreshCw, BarChart2, ShieldCheck,
-  Compass, Info, Flame, Leaf, Award
+  Compass, Info, Flame, Leaf, Award, Eye
 } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';

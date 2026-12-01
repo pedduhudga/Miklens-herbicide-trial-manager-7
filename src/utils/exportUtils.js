@@ -755,7 +755,7 @@ export function exportCSV(data, filename, category = null) {
 }
 
 // ── Excel Export with Multiple Sheets ────────────────────────────────────────
-export function exportToExcel(dataByEntity, filename = 'Miklens_Export') {
+export function exportToExcel(dataByEntity, filename = 'Miklens_Export', category = 'herbicide') {
     // dataByEntity: { trials: [...], projects: [...], formulations: [...], ingredients: [...] }
     if (!dataByEntity || typeof dataByEntity !== 'object') {
         console.error('exportToExcel: Invalid data object');

@@ -10,6 +10,7 @@ import { calculateFormulationCost, getFormulationCostDetails } from '../utils/co
 import { parseVoiceObservation } from '../utils/voiceParser.js';
 import { safeJsonParse } from '../utils/helpers.js';
 import { identifyMoA, identifyHrac, analyzeFormulationSynergy } from '../utils/hracSynergy.js';
+import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { extractCleanDosage, generateTimelineFix, generateBaselineFix, generateSpikeFix, repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';

@@ -25,10 +25,10 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
   const microplotCount = stats.microplotCount;
   const fieldCount = stats.fieldCount;
   const totalTrials = stats.total;
-  const finalizedCount = stats.finalizedCount;
+  const winCount = stats.winCount || 0;
   const winRate = stats.winRate;
-  const avgEff = stats.avgEfficacy !== null ? `${stats.avgEfficacy}%` : 'N/A';
-  const maxEff = stats.peakEfficacy !== null ? `${stats.peakEfficacy}%` : 'N/A';
+  const avgEff = stats.avgEfficacy !== null ? `${stats.avgEfficacy}` : 'N/A';
+  const maxEff = stats.peakEfficacy !== null ? `${stats.peakEfficacy}` : 'N/A';
 
   const targetMap = stats.targetMap || {};
   const dosageMap = stats.dosageMap || {};
@@ -109,7 +109,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
     <div class="kpi-card">
       <div class="kpi-title">Trial Portfolio</div>
       <div class="kpi-val">${totalTrials}</div>
-      <div class="kpi-sub">${microplotTrials.length} Microplot • ${fieldTrials.length} Large Field</div>
+      <div class="kpi-sub">${microplotCount} Microplot • ${fieldCount} Large Field</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-title">Estimated Recipe Cost</div>

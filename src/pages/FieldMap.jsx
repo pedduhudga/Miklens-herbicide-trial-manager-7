@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import L from 'leaflet';
@@ -14,6 +15,7 @@ const RESULT_COLORS = {
 
 export default function FieldMap({ onMenuClick }) {
   const { state } = useAppState();
+  const navigate = useNavigate();
   const mapRef = useRef(null);
   const containerRef = useRef(null);
   const [colorMode, setColorMode] = useState('result');

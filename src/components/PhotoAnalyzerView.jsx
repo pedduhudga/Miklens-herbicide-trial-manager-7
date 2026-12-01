@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Sliders, Copy, Check, Leaf, Activity, Sparkles, SlidersHorizontal, Eye, Flame, RefreshCw, ArrowLeftRight, Clock, Image as ImageIcon, Split, AlertCircle } from 'lucide-react';
 import { analyzePlantPhenotype, comparePhenotypeProgression } from '../utils/phenotyping.js';
 import { resolvePhotoSrc, getCorsSafePhotoUrl } from '../utils/photoUtils.js';
@@ -586,9 +587,9 @@ export default function PhotoAnalyzerView({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-5xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[90vh]">
+  const analyzerUi = (
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 bg-slate-900/80 backdrop-blur-md animate-fade-in">
+      <div className="relative w-full max-w-5xl bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92dvh]">
 
         {/* Main image & canvas viewport */}
         <div className="flex-1 bg-slate-950 flex items-center justify-center relative min-h-[300px] md:min-h-0">
@@ -1283,4 +1284,6 @@ export default function PhotoAnalyzerView({
       )}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(analyzerUi, document.body) : analyzerUi;
 }

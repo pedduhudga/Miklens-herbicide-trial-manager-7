@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useCallback, useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLeft, ChevronRight, Edit, MoreVertical, Eye, Copy, FolderOpen, FileDown, ScanLine, MonitorPlay, Archive, FileCode, FileSpreadsheet, Share2, BrainCircuit, Trash2, Camera, CheckCircle, Clock, Pencil, CloudSun, Sparkles, Maximize2, Minimize2, X, ShieldCheck, FileText, AlertTriangle, ArrowLeftRight, RotateCcw } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
@@ -1313,9 +1314,9 @@ const TrialCard = memo(function TrialCard({
       )}
 
       {/* ══ FULLSCREEN PHOTO LIGHTBOX MODAL ═══════════════════════ */}
-      {lightboxPhoto && (
+      {lightboxPhoto && (typeof document !== 'undefined' ? createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-4 select-none animate-in fade-in duration-200"
+          className="fixed inset-0 z-[10000] bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-4 select-none animate-in fade-in duration-200"
           onClick={(e) => {
             e.stopPropagation();
             setLightboxPhoto(null);
@@ -1434,8 +1435,9 @@ const TrialCard = memo(function TrialCard({
           <div className="absolute bottom-4 left-4 right-4 flex items-center justify-center text-center text-xs text-white/70 pointer-events-none">
             <span>{lightboxPhoto.label || 'Trial observation photo'} — tap anywhere outside or press Close</span>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
     </div>
   );
 });
