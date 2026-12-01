@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { RotateCcw, RotateCw, X } from 'lucide-react';
 
 export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete }) {
@@ -213,9 +214,9 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
 
   if (!isOpen) return null;
 
-  return (
+  const cropModal = (
     <div className="fixed inset-0 bg-black/80 z-[10000] flex flex-col items-center justify-center p-3">
-      <div className="bg-white rounded-2xl p-4 w-full max-w-3xl flex flex-col gap-3">
+      <div className="bg-white rounded-2xl p-4 w-full max-w-3xl max-h-[94dvh] overflow-y-auto flex flex-col gap-3">
         <div className="flex justify-between items-center border-b pb-3">
           <h3 className="text-lg font-bold text-slate-800">Crop & Rotate</h3>
           <button onClick={onClose} aria-label="Close crop modal" className="p-1.5 hover:bg-slate-100 rounded-lg focus-visible:ring-2 focus-visible:ring-slate-400 outline-none"><X className="w-5 h-5" /></button>
@@ -237,7 +238,7 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
           />
         </div>
 
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-3">
+        <div className="flex flex-col sm:flex-row justify-between items-center gap-3 sticky bottom-0 bg-white pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
           <div className="flex gap-2">
             <button onClick={rotateCCW} aria-label="Rotate left" className="p-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition focus-visible:ring-2 focus-visible:ring-slate-400 outline-none" title="Rotate left">
               <RotateCcw className="w-5 h-5" />
@@ -258,4 +259,6 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(cropModal, document.body) : cropModal;
 }

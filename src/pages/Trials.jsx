@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -695,6 +696,16 @@ export default function Trials({ onMenuClick }) {
   // --- Batch Photo Review Modal (Multi-Pot continuous camera captures) ---
   const [pendingBatchPhotos, setPendingBatchPhotos] = useState(null); // Array of { id, dataUrl, date, targetTrial, tag, potLabel }
   const [retakingBatchIndex, setRetakingBatchIndex] = useState(null); // Index of batch item currently being retaken
+
+  // Hide mobile BottomNav whenever photo review/setup modals are open so Save buttons are never overlapped
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const shouldHideNav = Boolean((pendingBatchPhotos && pendingBatchPhotos.length > 0) || pendingPhotoAnalysis || photoEditModal);
+    document.body.classList.toggle('hide-bottom-nav', shouldHideNav);
+    return () => {
+      document.body.classList.remove('hide-bottom-nav');
+    };
+  }, [pendingBatchPhotos, pendingPhotoAnalysis, photoEditModal]);
 
   // --- AI single generation ---
   const [aiGenRunning, setAiGenRunning] = useState(false);
@@ -13882,9 +13893,9 @@ If none are present, write "None".`;
       )}
 
       {/* ── PHOTO EDIT MODAL ── */}
-      {photoEditModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
+      {photoEditModal && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-800 flex items-center gap-2"><Pencil className="w-4 h-4" /> Edit Photo</h3>
               <button onClick={() => setPhotoEditModal(null)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
@@ -13904,8 +13915,9 @@ If none are present, write "None".`;
               <button onClick={handleSavePhotoEdit} className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">Save</button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── PHOTO DATE PROMPT MODAL ── */}
       {pendingPhotoAnalysis && (() => {
@@ -13935,9 +13947,9 @@ If none are present, write "None".`;
           : 'Whole Canopy (Standard)';
         const currentTag = pendingPhotoAnalysis.tag || defaultTag;
 
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
+        const modalContent = (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-slate-800 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-violet-500" /> Photo details & setup
@@ -14041,7 +14053,7 @@ If none are present, write "None".`;
                 </div>
               ) : null}
 
-              <div className="flex justify-end gap-3 pt-2 border-t">
+              <div className="flex justify-end gap-3 pt-2 border-t sticky bottom-0 bg-white pb-1">
                 <button onClick={() => setPendingPhotoAnalysis(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
                 <button
                   onClick={() => {
@@ -14056,6 +14068,7 @@ If none are present, write "None".`;
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
       })()}
 
       {/* ── BATCH PHOTO REVIEW & SETUP MODAL (Multi-Pot Continuous Camera Captures) ── */}
@@ -14149,9 +14162,9 @@ If none are present, write "None".`;
           saveNext(0);
         };
 
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-4 animate-fade-in backdrop-blur-xs">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[96dvh] flex flex-col overflow-hidden border border-slate-200">
+        const batchModalContent = (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-2 sm:p-4 animate-fade-in backdrop-blur-xs">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[94dvh] flex flex-col overflow-hidden border border-slate-200">
               
               {/* Modal Header */}
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
@@ -14485,9 +14498,18 @@ If none are present, write "None".`;
                 })}
               </div>
 
-              {/* Modal Footer: Discard All, Add More Pots, and Save & Analyse All */}
-              <div className="px-5 py-4 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3 sticky bottom-0 z-10 shadow-[0_-2px_12px_rgba(0,0,0,0.07)] shrink-0">
-                <div className="flex items-center gap-2">
+              {/* Modal Footer: Save & Analyse All, Add More Pots, and Discard All */}
+              <div className="px-4 py-3 sm:px-5 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 sticky bottom-0 z-10 shadow-[0_-2px_12px_rgba(0,0,0,0.07)] shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSaveAll}
+                  className="order-1 sm:order-2 w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-violet-600 to-emerald-600 hover:from-violet-700 hover:to-emerald-700 text-white shadow-md flex items-center gap-2 active:scale-95 transition"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Save & Analyse All ({pendingBatchPhotos.length} {pendingBatchPhotos.length === 1 ? 'Photo' : 'Photos'})</span>
+                </button>
+
+                <div className="order-2 sm:order-1 flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => {
@@ -14512,20 +14534,12 @@ If none are present, write "None".`;
                     <span>Add More Pots</span>
                   </button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleSaveAll}
-                  className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-violet-600 to-emerald-600 hover:from-violet-700 hover:to-emerald-700 text-white shadow-md flex items-center gap-2 active:scale-95 transition"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Save & Analyse All ({pendingBatchPhotos.length} Photos)</span>
-                </button>
               </div>
 
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(batchModalContent, document.body) : batchModalContent;
       })()}
 
       {/* ── BULK QR CARD PRINT MODAL ── */}

@@ -1,4 +1,5 @@
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   Camera,
   Sprout,
@@ -356,6 +357,14 @@ export default function PlotScanner({ onMenuClick }) {
   const [pendingPhotoSetup, setPendingPhotoSetup] = useState(null); // { dataUrl, mimeType, trialId, mode, date, tag, label }
   const pendingGalleryTrialRef = useRef(null);
   const pendingGalleryModeRef = useRef("general");
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.classList.toggle("hide-bottom-nav", Boolean(pendingPhotoSetup));
+    return () => {
+      document.body.classList.remove("hide-bottom-nav");
+    };
+  }, [pendingPhotoSetup]);
 
   // Cropper modal state variables
   const [cropperOpen, setCropperOpen] = useState(false);
@@ -1629,9 +1638,9 @@ Rules:
           : 'Whole Canopy (Standard)';
         const currentTag = pendingPhotoSetup.tag || defaultTag;
 
-        return (
-          <div className="fixed inset-0 z-[10002] flex items-center justify-center bg-black/60 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4 animate-in fade-in zoom-in duration-200">
+        const setupModal = (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 sm:p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto animate-in fade-in zoom-in duration-200">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-slate-800 flex items-center gap-2">
                   Photo details & setup
@@ -1732,7 +1741,7 @@ Rules:
                 </div>
               ) : null}
 
-              <div className="flex justify-end gap-3 pt-2 border-t">
+              <div className="flex justify-end gap-3 pt-2 border-t sticky bottom-0 bg-white pb-1">
                 <button onClick={() => setPendingPhotoSetup(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
                 <button
                   onClick={() => {
@@ -1748,6 +1757,7 @@ Rules:
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(setupModal, document.body) : setupModal;
       })()}
     </div>
   );
