@@ -20,6 +20,11 @@ import { loadResearchMemory, updateResearchMemory } from '../services/ai/researc
 import { buildAIResponseCacheKey } from '../pages/AIAssistant.jsx';
 import { safeDecodeURIComponent } from '../utils/helpers.js';
 import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
+import {
+  buildFormulaStudioContext,
+  generateLocalScientificCandidates,
+  suggestReplacementIngredients
+} from '../services/ai/formulaOptimizer.js';
 
 vi.mock('../services/sprayAdvisor.js', () => ({
   analyzeSprayWindow: vi.fn(async () => ({
@@ -503,5 +508,41 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     expect(ctx.formulaImprovements.length).toBeGreaterThan(0);
     expect(ctx.newFormulaSuggestions.length).toBeGreaterThan(0);
     expect(JSON.stringify(ctx.newFormulaSuggestions)).toContain('BioPenetrant');
+  });
+
+  it('17. Formula Studio Optimizer scans all trials, generates Chemical/Organic/Hybrid & Improved Best candidates, and suggests ingredient replacements', () => {
+    const trials = [
+      { ID: 'T1', Category: 'herbicide', FormulationName: 'StarMix', WeedSpecies: 'Cynodon', Dosage: '25 ml/L', IsCompleted: true, FinalControlDuration: 32, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 92 }]) },
+      { ID: 'TCTRL', Category: 'herbicide', FormulationName: 'Untreated Control', WeedSpecies: 'Cynodon', Dosage: '0 ml/L', IsCompleted: true, FinalControlDuration: 40, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 85 }]) }
+    ];
+    const forms = [
+      { ID: 'F1', Name: 'StarMix', Category: 'herbicide', IngredientsJSON: JSON.stringify([{ name: 'Glyphosate 41% IPA', quantity: 200, unit: 'ml' }]) }
+    ];
+    const ings = [
+      { Name: 'Glyphosate 41% IPA', Category: 'herbicide', Cost: 400, Unit: 'L' },
+      { Name: 'Quizalofop Ethyl 5% EC', Category: 'herbicide', Cost: 900, Unit: 'L' },
+      { Name: 'Neem Oil Extract', Category: 'herbicide', Cost: 350, Unit: 'L' },
+      { Name: 'Organosilicone Surfactant', Category: 'herbicide', Cost: 1200, Unit: 'L' }
+    ];
+
+    const studio = buildFormulaStudioContext({ trials, formulations: forms, ingredients: ings, activeCategory: 'herbicide', targetProblem: 'Cynodon' });
+    expect(studio.totalTrials).toBe(1);
+    expect(studio.topFormulas[0].Name).toBe('StarMix');
+
+    const allClasses = generateLocalScientificCandidates({ studioContext: studio, formulationClass: 'all', libraryIngredients: ings, activeCategory: 'herbicide' });
+    expect(allClasses.map(c => c.Class)).toEqual(['Chemical', 'Organic', 'Hybrid']);
+
+    const improved = generateLocalScientificCandidates({ studioContext: studio, formulationClass: 'improve_best', libraryIngredients: ings, activeCategory: 'herbicide' });
+    expect(improved.length).toBe(1);
+    expect(improved[0].Name).toContain('StarMix');
+
+    const swaps = suggestReplacementIngredients({
+      currentIngredients: allClasses[0].Ingredients,
+      replaceIndex: 0,
+      libraryIngredients: ings,
+      studioContext: studio,
+      activeCategory: 'herbicide'
+    });
+    expect(swaps.length).toBeGreaterThan(0);
   });
 });

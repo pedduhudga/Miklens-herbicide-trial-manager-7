@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { X, Sparkles, FlaskConical, PlusCircle, Check, Loader2, DollarSign, Target, ShieldCheck, Zap, Layers, Leaf } from 'lucide-react';
+import { X, Sparkles, FlaskConical, PlusCircle, Check, Loader2, DollarSign, Target, ShieldCheck, Zap, Layers, Leaf, Trash2, RefreshCw, AlertTriangle, Plus } from 'lucide-react';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { _callGeminiApiWithRetries } from '../services/ai.js';
@@ -7,6 +7,20 @@ import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { useAppState } from '../hooks/useAppState.jsx';
 import { addFormulation, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
+import { analyzeFormulationSynergy } from '../utils/hracSynergy.js';
+import {
+  buildFormulaStudioContext,
+  generateLocalScientificCandidates,
+  suggestReplacementIngredients
+} from '../services/ai/formulaOptimizer.js';
+
+const FORMULATION_CLASSES = [
+  { id: 'all', label: 'All Classes (Chem + Org + Hybrid)', desc: 'Generate 3 distinct recipes: Chemical, Organic, and Hybrid' },
+  { id: 'chemical', label: 'Chemical (Synthetic)', desc: 'High-potency synthetic active ingredients & adjuvants' },
+  { id: 'organic', label: 'Organic / Bio-Rational', desc: 'Botanical, microbial, or natural low-residue actives' },
+  { id: 'hybrid', label: 'Hybrid (Chem + Bio)', desc: 'Reduced chemical load boosted with bio-penetrants' },
+  { id: 'improve_best', label: 'Improve Best Formula', desc: 'Upgrade your top historical trial winner with inventory ingredients' }
+];
 
 const STRATEGY_OPTIONS = [
   { id: 'max_efficacy', label: 'Maximum Efficacy & Knockdown', icon: Zap, desc: 'High-potency synergistic blend for resistant or heavy infestations' },
@@ -29,11 +43,24 @@ export default function AiFormulaGeneratorModal({
   const [targetProblem, setTargetProblem] = useState('');
   const [targetCrop, setTargetCrop] = useState('');
   const [selectedStrategy, setSelectedStrategy] = useState('max_efficacy');
+  const [formulationClass, setFormulationClass] = useState('all');
+  const [baseFormulaId, setBaseFormulaId] = useState('');
   const [costCeiling, setCostCeiling] = useState('');
   const [useInventoryOnly, setUseInventoryOnly] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedCandidates, setGeneratedCandidates] = useState([]);
   const [savedFormulas, setSavedFormulas] = useState({});
+  const [swapTarget, setSwapTarget] = useState(null); // { candIdx, ingIdx }
+
+  const effectiveTrials = allTrials && allTrials.length > 0 ? allTrials : (state.trials || []);
+
+  const studioContext = useMemo(() => buildFormulaStudioContext({
+    trials: effectiveTrials,
+    formulations: state.formulations || [],
+    ingredients: libraryIngredients,
+    activeCategory,
+    targetProblem
+  }), [effectiveTrials, state.formulations, libraryIngredients, activeCategory, targetProblem]);
 
   // Common target recommendations per category
   const commonTargets = useMemo(() => {
@@ -57,19 +84,29 @@ export default function AiFormulaGeneratorModal({
     if (isGenerating) return;
     setIsGenerating(true);
     setGeneratedCandidates([]);
+    setSwapTarget(null);
 
     try {
-      // Build inventory context string
-      const inventoryContext = libraryIngredients
-        .filter(i => (i.Category || 'herbicide') === activeCategory || !i.Category)
-        .slice(0, 25)
-        .map(i => `- ${i.Name} (${i.Unit || 'L'}, ₹${i.Cost || '0'}/unit)`)
+      const catIngs = libraryIngredients.filter(i => !i.Category || String(i.Category).toLowerCase() === activeCategory.toLowerCase());
+      const inventoryContext = catIngs
+        .slice(0, 60)
+        .map(i => `- ${i.Name} (${i.Unit || 'L'}, ₹${i.Cost || i.CostPerUnit || '0'}/unit)`)
         .join('\n');
 
       const strategyMeta = STRATEGY_OPTIONS.find(s => s.id === selectedStrategy);
+      const classMeta = FORMULATION_CLASSES.find(c => c.id === formulationClass) || FORMULATION_CLASSES[0];
+      const baseFormula = baseFormulaId
+        ? studioContext.topFormulas.find(f => String(f.ID) === String(baseFormulaId))
+        : studioContext.topFormulas.find(f => f.trials > 0) || studioContext.topFormulas[0];
+
+      const classInstruction = formulationClass === 'all'
+        ? 'Design 3 distinct candidate formulations: (1) one Chemical synthetic recipe, (2) one Organic / Bio-Rational recipe, and (3) one Hybrid (Chemical + Organic/Bio-Adjuvant) recipe.'
+        : formulationClass === 'improve_best' && baseFormula
+        ? `Improve and upgrade existing formulation "${baseFormula.Name}" (${baseFormula.avgEfficacy}% avg efficacy, ${baseFormula.maxControlDays}d control across ${baseFormula.trials} trials; current recipe: ${baseFormula.ingredients.map(i => `${i.name} ${i.quantity}${i.unit}`).join(' + ')}) using existing inventory ingredients to boost efficacy, persistence, or cost-efficiency. Also output 1 alternative improved variant.`
+        : `Design 2 distinct "${classMeta.label}" candidate formulations (${classMeta.desc}).`;
 
       const prompt = `You are a Principal Agrochemical Formulation Scientist specializing in ${config.name.toUpperCase()} chemistry.
-Design 2 high-potential, scientifically validated candidate formulations with exact recipes.
+${classInstruction}
 
 USER REQUIREMENTS:
 - Category: ${config.name}
@@ -77,25 +114,28 @@ USER REQUIREMENTS:
 - Target Crop: ${targetCrop || 'General Crop Field'}
 - Design Strategy: ${strategyMeta.label} (${strategyMeta.desc})
 ${costCeiling ? `- Cost Ceiling: Under ₹${costCeiling} per Liter` : ''}
-${useInventoryOnly ? `- Available Ingredients in Inventory to prioritize:\n${inventoryContext || 'Standard agrochemical actives'}` : ''}
+${useInventoryOnly ? `- Prioritize existing inventory ingredients:\n${inventoryContext || 'Standard agrochemical actives'}` : `- Inventory reference:\n${inventoryContext || 'Standard agrochemical actives'}`}
+
+${studioContext.scientificPromptContext}
 
 CRITICAL RULES:
-1. Provide realistic active ingredient and adjuvant concentrations (e.g. in ml or gm per 1 Liter/Kg formulation batch).
-2. For each formulation, output an exact JSON block wrapped in \`\`\`formula ... \`\`\` with this structure:
+1. Base every recommendation on the historical trial performance and winning ingredients above.
+2. Provide realistic active ingredient and adjuvant concentrations (ml or gm per 1 L/Kg batch).
+3. For each formulation, output an exact JSON block wrapped in \`\`\`formula ... \`\`\` with this structure:
 \`\`\`formula
 {
   "Name": "Scientific Formulation Name",
   "Code": "F-${activeCategory.substring(0, 3).toUpperCase()}-XXX",
+  "Class": "Chemical" | "Organic" | "Hybrid",
   "TargetSpecs": "Target spectrum summary",
-  "PredictedEfficacy": "85-92%",
-  "Rationale": "Scientific mechanism of action and reason for high synergy",
+  "PredictedEfficacy": "88-94%",
+  "Rationale": "Scientific mechanism of action, compatibility, and trial-data justification",
   "Ingredients": [
     {"name": "Exact Ingredient Name", "quantity": 150, "unit": "ml"},
     {"name": "Exact Ingredient Name 2", "quantity": 50, "unit": "gm"}
   ]
 }
-\`\`\`
-Provide a brief scientific commentary explaining the mode of action.`;
+\`\`\``;
 
       const geminiCall = async (genAI) => {
         const response = await genAI.models.generateContent({
@@ -107,9 +147,11 @@ Provide a brief scientific commentary explaining the mode of action.`;
           || '';
       };
 
-      const resultText = await _callGeminiApiWithRetries(geminiCall, getAppState);
+      const resultText = await Promise.race([
+        _callGeminiApiWithRetries(geminiCall, getAppState),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini timeout after 15s')), 15000))
+      ]);
 
-      // Parse formula candidates
       const blockRegex = /```(?:formula|json)?\s*(\{[\s\S]*?\})\s*```/gi;
       const candidates = [];
       let match;
@@ -128,6 +170,7 @@ Provide a brief scientific commentary explaining the mode of action.`;
             candidates.push({
               Name: parsed.Name || parsed.name,
               Code: parsed.Code || parsed.code || `F-${activeCategory.substring(0, 3).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
+              Class: parsed.Class || parsed.class || (formulationClass === 'organic' ? 'Organic' : formulationClass === 'hybrid' ? 'Hybrid' : 'Chemical'),
               TargetSpecs: parsed.TargetSpecs || parsed.targetSpecs || targetProblem || 'Broad Spectrum',
               PredictedEfficacy: parsed.PredictedEfficacy || parsed.predictedEfficacy || '85-92%',
               Rationale: parsed.Rationale || parsed.rationale || '',
@@ -141,17 +184,85 @@ Provide a brief scientific commentary explaining the mode of action.`;
       }
 
       if (candidates.length === 0) {
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { msg: 'AI generated recommendations, but could not format JSON. Try adjusting the prompt.', type: 'error' }
-        }));
+        const localFallback = generateLocalScientificCandidates({
+          studioContext,
+          formulationClass,
+          strategy: selectedStrategy,
+          targetProblem,
+          targetCrop,
+          baseFormulaId,
+          libraryIngredients,
+          activeCategory
+        });
+        setGeneratedCandidates(localFallback);
+      } else {
+        setGeneratedCandidates(candidates);
       }
-
-      setGeneratedCandidates(candidates);
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to generate formula: ' + err.message, type: 'error' } }));
+      console.warn('[FormulaStudio] Using local trial-grounded synthesis fallback:', err.message);
+      const localFallback = generateLocalScientificCandidates({
+        studioContext,
+        formulationClass,
+        strategy: selectedStrategy,
+        targetProblem,
+        targetCrop,
+        baseFormulaId,
+        libraryIngredients,
+        activeCategory
+      });
+      setGeneratedCandidates(localFallback);
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleDeleteIngredient = (candIdx, ingIdx) => {
+    setGeneratedCandidates(prev => prev.map((c, idx) => {
+      if (idx !== candIdx) return c;
+      const nextIngs = c.Ingredients.filter((_, j) => j !== ingIdx);
+      return { ...c, Ingredients: nextIngs, cost: calculateFormulationCost(nextIngs, libraryIngredients) };
+    }));
+    setSwapTarget(null);
+  };
+
+  const handleReplaceIngredient = (candIdx, ingIdx, replacement) => {
+    setGeneratedCandidates(prev => prev.map((c, idx) => {
+      if (idx !== candIdx) return c;
+      const nextIngs = c.Ingredients.map((ing, j) => {
+        if (j !== ingIdx) return ing;
+        return {
+          name: replacement.name,
+          quantity: ing.quantity || 50,
+          unit: replacement.unit && /^(ml|gm|g|kg)$/i.test(replacement.unit) ? replacement.unit : (ing.unit || 'ml')
+        };
+      });
+      return { ...c, Ingredients: nextIngs, cost: calculateFormulationCost(nextIngs, libraryIngredients) };
+    }));
+    setSwapTarget(null);
+  };
+
+  const handleUpdateIngredientQty = (candIdx, ingIdx, newQty) => {
+    const qty = Math.max(0, Number(newQty) || 0);
+    setGeneratedCandidates(prev => prev.map((c, idx) => {
+      if (idx !== candIdx) return c;
+      const nextIngs = c.Ingredients.map((ing, j) => (j === ingIdx ? { ...ing, quantity: qty } : ing));
+      return { ...c, Ingredients: nextIngs, cost: calculateFormulationCost(nextIngs, libraryIngredients) };
+    }));
+  };
+
+  const handleAddIngredientToCandidate = (candIdx, ingName) => {
+    if (!ingName) return;
+    const invItem = libraryIngredients.find(i => i.Name === ingName);
+    setGeneratedCandidates(prev => prev.map((c, idx) => {
+      if (idx !== candIdx) return c;
+      if (c.Ingredients.some(i => i.name.toLowerCase() === ingName.toLowerCase())) return c;
+      const nextIngs = [...c.Ingredients, {
+        name: ingName,
+        quantity: 25,
+        unit: invItem?.Unit && /^(ml|gm|g)$/i.test(invItem.Unit) ? invItem.Unit : 'ml'
+      }];
+      return { ...c, Ingredients: nextIngs, cost: calculateFormulationCost(nextIngs, libraryIngredients) };
+    }));
   };
 
   const handleSaveCandidate = async (candidate) => {
@@ -240,6 +351,23 @@ Provide a brief scientific commentary explaining the mode of action.`;
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar bg-slate-50/50">
           
+          {/* Full-Trial Grounding Banner */}
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-950">
+            <div>
+              <span className="font-bold">Trial-Data Grounded:</span>{' '}
+              <span>{studioContext.totalTrials} {config.name} trials • {studioContext.totalFormulations} formulas • {studioContext.totalIngredients} inventory ingredients</span>
+            </div>
+            {studioContext.topFormulas.filter(f => f.trials > 0).slice(0, 2).length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {studioContext.topFormulas.filter(f => f.trials > 0).slice(0, 2).map((tf, i) => (
+                  <span key={i} className="text-[10px] font-mono bg-white border border-emerald-200 px-2 py-0.5 rounded-md">
+                    #{i + 1} {tf.Name}: {tf.avgEfficacy}% ({tf.maxControlDays}d)
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Step 1: Target Problem & Crop */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -298,12 +426,60 @@ Provide a brief scientific commentary explaining the mode of action.`;
             </div>
           </div>
 
-          {/* Step 2: Formulation Strategy */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
-              <Zap className="w-4 h-4 text-amber-500" />
-              2. Chemical & Agronomic Strategy
-            </h3>
+          {/* Step 2: Formulation Class & Strategy */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
+                <Layers className="w-4 h-4 text-emerald-600" />
+                2. Formulation Class &amp; Optimization Mode
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {FORMULATION_CLASSES.map(fc => {
+                  const active = formulationClass === fc.id;
+                  return (
+                    <button
+                      key={fc.id}
+                      type="button"
+                      onClick={() => setFormulationClass(fc.id)}
+                      className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                        active
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-500'
+                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                      }`}
+                      title={fc.desc}
+                    >
+                      <span className="block text-[11px] font-bold leading-tight">{fc.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {formulationClass === 'improve_best' && studioContext.topFormulas.length > 0 && (
+                <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Select Existing Formula to Improve (Sorted by Trial Performance)
+                  </label>
+                  <select
+                    value={baseFormulaId}
+                    onChange={e => setBaseFormulaId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-none focus:border-emerald-500"
+                  >
+                    <option value="">Auto-Pick #1 Best Historical Formula ({studioContext.topFormulas[0]?.Name})</option>
+                    {studioContext.topFormulas.map(f => (
+                      <option key={f.ID} value={f.ID}>
+                        {f.Name} — {f.trials > 0 ? `${f.avgEfficacy}% avg, ${f.maxControlDays}d (${f.trials} trials)` : 'No trials yet'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5 flex items-center gap-1.5">
+                <Zap className="w-4 h-4 text-amber-500" />
+                3. Chemical &amp; Agronomic Strategy
+              </h3>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {STRATEGY_OPTIONS.map(strat => {
@@ -334,6 +510,8 @@ Provide a brief scientific commentary explaining the mode of action.`;
                   </button>
                 );
               })}
+            </div>
+
             </div>
 
             <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
@@ -384,6 +562,11 @@ Provide a brief scientific commentary explaining the mode of action.`;
                           <span className="font-mono text-xs font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md">
                             {cand.Code}
                           </span>
+                          {cand.Class && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 bg-blue-50 text-blue-800 rounded-md border border-blue-200">
+                              {cand.Class}
+                            </span>
+                          )}
                           <span className="text-xs font-bold px-2 py-0.5 bg-amber-100 text-amber-800 rounded-md border border-amber-200">
                             ⭐ Predicted: {cand.PredictedEfficacy}
                           </span>
@@ -419,23 +602,130 @@ Provide a brief scientific commentary explaining the mode of action.`;
                       </button>
                     </div>
 
-                    {/* Ingredients Recipe Table */}
+                    {/* Interactive Ingredients Recipe Workbench (Edit Qty, Replace, Delete, Add) */}
                     <div className="bg-slate-50/80 rounded-xl border border-slate-200/80 overflow-hidden mb-3">
-                      <div className="px-3 py-1.5 bg-slate-100/80 text-[11px] font-bold text-slate-600 flex justify-between">
-                        <span>Recipe Components</span>
+                      <div className="px-3 py-1.5 bg-slate-100/80 text-[11px] font-bold text-slate-600 flex justify-between items-center">
+                        <span>Interactive Recipe Components (Delete / Replace / Tune)</span>
                         <span>{cand.Ingredients.length} Ingredients</span>
                       </div>
                       <div className="divide-y divide-slate-100 text-xs">
-                        {cand.Ingredients.map((ing, iIdx) => (
-                          <div key={iIdx} className="px-3 py-2 flex justify-between items-center bg-white">
-                            <span className="font-semibold text-slate-800">{ing.name}</span>
-                            <span className="font-mono font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
-                              {ing.quantity} {ing.unit}
-                            </span>
-                          </div>
-                        ))}
+                        {cand.Ingredients.map((ing, iIdx) => {
+                          const isSwapping = swapTarget?.candIdx === idx && swapTarget?.ingIdx === iIdx;
+                          const replacements = isSwapping ? suggestReplacementIngredients({
+                            currentIngredients: cand.Ingredients,
+                            replaceIndex: iIdx,
+                            libraryIngredients,
+                            studioContext,
+                            activeCategory
+                          }) : [];
+
+                          return (
+                            <div key={iIdx} className="bg-white">
+                              <div className="px-3 py-2 flex flex-wrap justify-between items-center gap-2">
+                                <span className="font-semibold text-slate-800 flex-1 min-w-[140px]">{ing.name}</span>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={ing.quantity}
+                                    onChange={(e) => handleUpdateIngredientQty(idx, iIdx, e.target.value)}
+                                    className="w-16 px-2 py-1 text-right font-mono font-bold text-emerald-800 bg-emerald-50 rounded border border-emerald-200 outline-none focus:border-emerald-500"
+                                  />
+                                  <span className="text-[11px] font-mono text-slate-500 w-7">{ing.unit}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSwapTarget(isSwapping ? null : { candIdx: idx, ingIdx: iIdx })}
+                                    title="Replace with different ingredient from inventory"
+                                    className={`px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 border transition cursor-pointer ${
+                                      isSwapping
+                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                        : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border-slate-200'
+                                    }`}
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    <span>Replace</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteIngredient(idx, iIdx)}
+                                    disabled={cand.Ingredients.length <= 1}
+                                    title="Delete ingredient from recipe"
+                                    className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 transition cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Smart Replacement Picker */}
+                              {isSwapping && (
+                                <div className="px-3 py-2.5 bg-indigo-50/70 border-t border-indigo-100 space-y-1.5">
+                                  <div className="flex items-center justify-between text-[11px] font-bold text-indigo-950">
+                                    <span>Select Replacement Ingredient for "{ing.name}":</span>
+                                    <button type="button" onClick={() => setSwapTarget(null)} className="text-indigo-600 hover:underline cursor-pointer">Close</button>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+                                    {replacements.map((rep, rIdx) => (
+                                      <button
+                                        key={rIdx}
+                                        type="button"
+                                        onClick={() => handleReplaceIngredient(idx, iIdx, rep)}
+                                        className="p-2 bg-white hover:bg-emerald-50 border border-indigo-200/80 hover:border-emerald-400 rounded-lg text-left transition flex items-center justify-between gap-2 cursor-pointer"
+                                      >
+                                        <div className="min-w-0">
+                                          <span className="block font-semibold text-[11px] text-slate-900 truncate">{rep.name}</span>
+                                          <span className="block text-[10px] text-slate-500">
+                                            {rep.role.toUpperCase()} {rep.wins > 0 ? `• ${rep.wins} wins` : ''} {rep.hasAntagonism ? '• ⚠️ Antagonism' : ''}
+                                          </span>
+                                        </div>
+                                        <span className="text-[10px] font-mono text-emerald-700 shrink-0">
+                                          {rep.cost > 0 ? `₹${rep.cost}` : 'Swap →'}
+                                        </span>
+                                      </button>
+                                    ))}
+                                    {replacements.length === 0 && (
+                                      <span className="text-[11px] text-slate-500">No alternative ingredients available in {config.name} inventory.</span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Add Extra Ingredient from Inventory */}
+                      <div className="px-3 py-2 bg-slate-50 border-t border-slate-200/70 flex items-center gap-2">
+                        <Plus className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <select
+                          value=""
+                          onChange={(e) => handleAddIngredientToCandidate(idx, e.target.value)}
+                          className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-700 outline-none focus:border-emerald-500"
+                        >
+                          <option value="">+ Add another ingredient from inventory...</option>
+                          {libraryIngredients
+                            .filter(i => (!i.Category || String(i.Category).toLowerCase() === activeCategory.toLowerCase()) && !cand.Ingredients.some(ci => ci.name.toLowerCase() === i.Name?.toLowerCase()))
+                            .map((i, k) => (
+                              <option key={k} value={i.Name}>{i.Name}</option>
+                            ))}
+                        </select>
                       </div>
                     </div>
+
+                    {/* Live Synergy / Compatibility Check */}
+                    {(() => {
+                      const syn = cand.Ingredients.length >= 2 ? analyzeFormulationSynergy(cand.Ingredients, activeCategory) : null;
+                      if (!syn?.hasAntagonism) return null;
+                      return (
+                        <div className="mb-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <strong>Compatibility Warning:</strong> {syn.antagonismAlerts?.map(a => a.title || a).join('; ')}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {cand.Rationale && (
                       <div className="text-xs text-slate-600 bg-emerald-50/50 p-3 rounded-xl border border-emerald-100 leading-relaxed">
