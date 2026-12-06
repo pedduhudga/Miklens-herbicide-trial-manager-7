@@ -23,7 +23,9 @@ import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimul
 import {
   buildFormulaStudioContext,
   generateLocalScientificCandidates,
-  suggestReplacementIngredients
+  suggestReplacementIngredients,
+  computeCandidateMetrics,
+  autoOptimizeCandidate
 } from '../services/ai/formulaOptimizer.js';
 
 vi.mock('../services/sprayAdvisor.js', () => ({
@@ -544,5 +546,26 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
       activeCategory: 'herbicide'
     });
     expect(swaps.length).toBeGreaterThan(0);
+
+    const metrics = computeCandidateMetrics({
+      candidate: allClasses[0],
+      studioContext: studio,
+      libraryIngredients: ings,
+      trials,
+      activeCategory: 'herbicide',
+      costCeiling: '500'
+    });
+    expect(metrics.moaCount).toBeGreaterThanOrEqual(2);
+    expect(metrics.resistanceRisk).toBe('Low (Multi-MoA)');
+    expect(metrics.predictedControlDays).toBeGreaterThan(0);
+
+    const boosted = autoOptimizeCandidate({
+      candidate: { Name: 'SingleMix', Ingredients: [{ name: 'Glyphosate 41% IPA', quantity: 200, unit: 'ml' }] },
+      mode: 'synergy',
+      studioContext: studio,
+      libraryIngredients: ings,
+      activeCategory: 'herbicide'
+    });
+    expect(boosted.Ingredients.length).toBe(2);
   });
 });

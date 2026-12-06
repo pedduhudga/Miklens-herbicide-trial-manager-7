@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { X, Sparkles, FlaskConical, PlusCircle, Check, Loader2, DollarSign, Target, ShieldCheck, Zap, Layers, Leaf, Trash2, RefreshCw, AlertTriangle, Plus } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { X, Sparkles, FlaskConical, PlusCircle, Check, Loader2, DollarSign, Target, ShieldCheck, Zap, Layers, Leaf, Trash2, RefreshCw, AlertTriangle, Plus, Rocket } from 'lucide-react';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { _callGeminiApiWithRetries } from '../services/ai.js';
@@ -11,7 +12,9 @@ import { analyzeFormulationSynergy } from '../utils/hracSynergy.js';
 import {
   buildFormulaStudioContext,
   generateLocalScientificCandidates,
-  suggestReplacementIngredients
+  suggestReplacementIngredients,
+  computeCandidateMetrics,
+  autoOptimizeCandidate
 } from '../services/ai/formulaOptimizer.js';
 
 const FORMULATION_CLASSES = [
@@ -37,6 +40,7 @@ export default function AiFormulaGeneratorModal({
   allTrials = []
 }) {
   const { state, updateState, getAppState } = useAppState();
+  const navigate = useNavigate();
   const config = getCategoryConfig(activeCategory);
   const isViewer = state.auth?.user?.role === 'viewer';
 
@@ -263,6 +267,29 @@ CRITICAL RULES:
       }];
       return { ...c, Ingredients: nextIngs, cost: calculateFormulationCost(nextIngs, libraryIngredients) };
     }));
+  };
+
+  const handleAutoOptimize = (candIdx, mode) => {
+    setGeneratedCandidates(prev => prev.map((c, idx) => {
+      if (idx !== candIdx) return c;
+      return autoOptimizeCandidate({
+        candidate: c,
+        mode,
+        studioContext,
+        libraryIngredients,
+        activeCategory
+      });
+    }));
+  };
+
+  const handleLaunchTrialProtocol = (cand) => {
+    const ingStr = cand.Ingredients.map(i => `${i.name} (${i.quantity}${i.unit})`).join(' + ');
+    onClose?.();
+    navigate('/ai-assistant', {
+      state: {
+        prefilledPrompt: `Design an RCBD trial for "${cand.Name}" (${ingStr}) on ${cand.TargetSpecs || targetProblem || config.name} in ${targetCrop || 'Standard Crop'} at 25 ml/L in 400 L/ha with 3 replications.`
+      }
+    });
   };
 
   const handleSaveCandidate = async (candidate) => {
@@ -552,13 +579,76 @@ CRITICAL RULES:
                 Synthesized Candidate Formulations ({generatedCandidates.length})
               </h3>
 
+              {/* Side-by-Side Comparison Matrix when >= 2 candidates exist */}
+              {generatedCandidates.length >= 2 && (
+                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+                  <div className="px-3.5 py-2 bg-slate-100/80 border-b border-slate-200 text-[11px] font-bold text-slate-700">
+                    Side-by-Side R&amp;D Comparison Matrix
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[11px] border-collapse">
+                      <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="py-1.5 px-3 font-semibold">Candidate</th>
+                          <th className="py-1.5 px-3 font-semibold">Class</th>
+                          <th className="py-1.5 px-3 font-semibold">Predicted</th>
+                          <th className="py-1.5 px-3 font-semibold">Est. Control</th>
+                          <th className="py-1.5 px-3 font-semibold">Resistance Guard</th>
+                          <th className="py-1.5 px-3 font-semibold">Cost / L</th>
+                          <th className="py-1.5 px-3 font-semibold">₹ / Day</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {generatedCandidates.map((c, cIdx) => {
+                          const m = computeCandidateMetrics({
+                            candidate: c,
+                            studioContext,
+                            libraryIngredients,
+                            trials: effectiveTrials,
+                            activeCategory,
+                            costCeiling
+                          });
+                          return (
+                            <tr key={cIdx} className="hover:bg-slate-50/70">
+                              <td className="py-1.5 px-3 font-bold text-slate-900">{c.Name}</td>
+                              <td className="py-1.5 px-3 text-blue-700 font-semibold">{c.Class || 'Chemical'}</td>
+                              <td className="py-1.5 px-3 font-mono font-bold text-emerald-700">{c.PredictedEfficacy}</td>
+                              <td className="py-1.5 px-3 font-mono text-slate-700">{m.predictedControlDays}d</td>
+                              <td className="py-1.5 px-3">
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${m.moaCount >= 2 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                                  {m.resistanceRisk}
+                                </span>
+                              </td>
+                              <td className={`py-1.5 px-3 font-mono font-bold ${m.withinBudget ? 'text-slate-800' : 'text-red-600'}`}>
+                                ₹{m.costPerL.toFixed(2)}
+                              </td>
+                              <td className="py-1.5 px-3 font-mono text-slate-600">
+                                {m.costPerControlDay > 0 ? `₹${m.costPerControlDay.toFixed(2)}` : '—'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {generatedCandidates.map((cand, idx) => {
                 const isSaved = !!savedFormulas[cand.Code];
+                const metrics = computeCandidateMetrics({
+                  candidate: cand,
+                  studioContext,
+                  libraryIngredients,
+                  trials: effectiveTrials,
+                  activeCategory,
+                  costCeiling
+                });
                 return (
                   <div key={idx} className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs">
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
                       <div>
-                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                        <div className="flex flex-wrap items-center gap-1.5 mb-1">
                           <span className="font-mono text-xs font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-md">
                             {cand.Code}
                           </span>
@@ -568,38 +658,80 @@ CRITICAL RULES:
                             </span>
                           )}
                           <span className="text-xs font-bold px-2 py-0.5 bg-amber-100 text-amber-800 rounded-md border border-amber-200">
-                            ⭐ Predicted: {cand.PredictedEfficacy}
+                            ⭐ Predicted: {cand.PredictedEfficacy} • ~{metrics.predictedControlDays}d
                           </span>
-                          <span className="text-xs font-bold px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md">
-                            ₹{cand.cost.toFixed(2)}/L
+                          <span className={`text-xs font-bold px-2 py-0.5 rounded-md border ${metrics.withinBudget ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
+                            ₹{cand.cost.toFixed(2)}/L {metrics.costPerControlDay > 0 ? `(₹${metrics.costPerControlDay.toFixed(1)}/d)` : ''}
+                            {metrics.hasCeiling && !metrics.withinBudget ? ' • Over Budget' : ''}
+                          </span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${metrics.moaCount >= 2 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                            {metrics.resistanceRisk}
                           </span>
                         </div>
                         <h4 className="text-base font-bold text-slate-900">{cand.Name}</h4>
                         <p className="text-xs text-slate-600 mt-0.5">
                           <span className="font-semibold">Target Spectrum:</span> {cand.TargetSpecs}
+                          {' • '}
+                          <span className="text-[11px] text-slate-500">
+                            Mix: {metrics.compositionPct.chemical}% Chem / {metrics.compositionPct.organic}% Org / {metrics.compositionPct.adjuvant}% Adj
+                          </span>
                         </p>
                       </div>
 
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleLaunchTrialProtocol(cand)}
+                          className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                          title="Design & launch an RCBD field protocol for this candidate in AI Assistant"
+                        >
+                          <Rocket className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Launch RCBD</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveCandidate(cand)}
+                          disabled={isSaved || isViewer}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer ${
+                            isSaved
+                              ? 'bg-emerald-700 text-white cursor-default'
+                              : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
+                          }`}
+                        >
+                          {isSaved ? (
+                            <>
+                              <Check className="w-4 h-4 text-emerald-200" /> Saved
+                            </>
+                          ) : (
+                            <>
+                              <PlusCircle className="w-4 h-4" /> Save Formula
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 1-Click Auto-Optimization Toolbar */}
+                    <div className="flex flex-wrap items-center gap-2 mb-3">
                       <button
                         type="button"
-                        onClick={() => handleSaveCandidate(cand)}
-                        disabled={isSaved || isViewer}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm shrink-0 ${
-                          isSaved
-                            ? 'bg-emerald-700 text-white cursor-default'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
-                        }`}
+                        onClick={() => handleAutoOptimize(idx, 'synergy')}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1 cursor-pointer transition"
                       >
-                        {isSaved ? (
-                          <>
-                            <Check className="w-4 h-4 text-emerald-200" /> Saved to Database
-                          </>
-                        ) : (
-                          <>
-                            <PlusCircle className="w-4 h-4" /> Save to Formulations
-                          </>
-                        )}
+                        <Sparkles className="w-3 h-3" /> 1-Click Boost Synergy
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAutoOptimize(idx, 'cost')}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <DollarSign className="w-3 h-3" /> 1-Click Optimize Cost
+                      </button>
+                      {metrics.moaList.length > 0 && (
+                        <span className="text-[10px] font-mono text-slate-500">
+                          MoAs: {metrics.moaList.join(' + ')}
+                        </span>
+                      )}
                     </div>
 
                     {/* Interactive Ingredients Recipe Workbench (Edit Qty, Replace, Delete, Add) */}

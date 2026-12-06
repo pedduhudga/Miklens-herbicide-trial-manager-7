@@ -7,7 +7,8 @@ import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
 import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
 import { calculateFormulationCost } from '../../utils/costUtils.js';
-import { analyzeFormulationSynergy } from '../../utils/hracSynergy.js';
+import { analyzeFormulationSynergy, identifyMoA, identifyHrac } from '../../utils/hracSynergy.js';
+import { predictFormulaFeasibility } from '../../utils/feasibilityEngine.js';
 
 function mean(arr) {
   return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
@@ -304,4 +305,165 @@ export function suggestReplacementIngredients({
     })
     .sort((a, b) => b.score - a.score || a.cost - b.cost)
     .slice(0, 12);
+}
+
+/**
+ * Computes live scientific & commercial telemetry for any candidate recipe:
+ * MoA diversity, HRAC/FRAC/IRAC resistance risk, predicted control days, ₹/control-day,
+ * budget ceiling status, role composition breakdown, and feasibility spectrum.
+ */
+export function computeCandidateMetrics({
+  candidate,
+  studioContext = null,
+  libraryIngredients = [],
+  trials = [],
+  activeCategory = 'herbicide',
+  costCeiling = ''
+}) {
+  const ings = Array.isArray(candidate?.Ingredients) ? candidate.Ingredients : [];
+  const cat = (activeCategory || 'herbicide').toLowerCase();
+  const costPerL = calculateFormulationCost(ings, libraryIngredients);
+
+  const ceilingNum = Number(costCeiling);
+  const hasCeiling = costCeiling !== '' && Number.isFinite(ceilingNum) && ceilingNum > 0;
+  const withinBudget = !hasCeiling || costPerL <= ceilingNum;
+
+  // MoA / Resistance diversification
+  const moaSet = new Set();
+  const roleTotals = { chemical: 0, organic: 0, adjuvant: 0 };
+  let totalQty = 0;
+
+  ings.forEach(ing => {
+    const qty = Math.max(0, Number(ing.quantity) || 0);
+    totalQty += qty;
+    const role = classifyIngredientRole(ing);
+    roleTotals[role] += qty;
+    const moa = identifyMoA(ing.name, cat) || identifyHrac(ing.name);
+    if (moa && moa.code && moa.code !== 'UNKNOWN') {
+      moaSet.add(`${moa.code} (${moa.name || moa.group || moa.code})`);
+    }
+  });
+
+  const moaList = Array.from(moaSet);
+  const resistanceRisk = moaList.length >= 2
+    ? 'Low (Multi-MoA)'
+    : moaList.length === 1
+    ? 'Moderate (Single-MoA)'
+    : 'Unclassified MoA';
+
+  const syn = ings.length >= 2 ? analyzeFormulationSynergy(ings, cat) : null;
+  const feasibility = predictFormulaFeasibility(ings, trials, candidate?.TargetSpecs || '', cat);
+
+  // Estimate predicted control days from studioContext winning formulas sharing ingredients
+  const matchingTop = (studioContext?.topFormulas || []).filter(f =>
+    f.maxControlDays > 0 && f.ingredients.some(fi => ings.some(ci => ci.name.toLowerCase() === fi.name.toLowerCase()))
+  );
+  const baseDays = matchingTop.length
+    ? Math.round(mean(matchingTop.map(m => m.maxControlDays)))
+    : (studioContext?.topFormulas?.[0]?.maxControlDays || 21);
+  const predictedControlDays = Math.max(7, Math.min(60, baseDays + (moaList.length >= 2 ? 4 : 0) + (roleTotals.adjuvant > 0 ? 3 : 0)));
+  const costPerControlDay = costPerL > 0 && predictedControlDays > 0 ? costPerL / predictedControlDays : 0;
+
+  const pct = (val) => (totalQty > 0 ? Math.round((val / totalQty) * 100) : 0);
+
+  return {
+    costPerL,
+    hasCeiling,
+    withinBudget,
+    moaList,
+    moaCount: moaList.length,
+    resistanceRisk,
+    hasAntagonism: Boolean(syn?.hasAntagonism),
+    antagonismAlerts: syn?.antagonismAlerts || [],
+    predictedControlDays,
+    costPerControlDay,
+    compositionPct: {
+      chemical: pct(roleTotals.chemical),
+      organic: pct(roleTotals.organic),
+      adjuvant: pct(roleTotals.adjuvant)
+    },
+    susceptibleCount: (feasibility?.susceptibleTargets || feasibility?.susceptibleWeeds || []).length,
+    riskFactors: feasibility?.riskFactors || []
+  };
+}
+
+/**
+ * 1-Click Auto-Optimizer for a candidate recipe:
+ * - mode 'cost': replaces highest-cost non-unique ingredient with cheaper same-role inventory alternative
+ * - mode 'synergy': adds a complementary winning adjuvant or second MoA active from inventory
+ */
+export function autoOptimizeCandidate({
+  candidate,
+  mode = 'synergy', // 'cost' | 'synergy'
+  studioContext = null,
+  libraryIngredients = [],
+  activeCategory = 'herbicide'
+}) {
+  const ings = Array.isArray(candidate?.Ingredients) ? candidate.Ingredients.map(i => ({ ...i })) : [];
+  if (ings.length === 0) return candidate;
+  const cat = (activeCategory || 'herbicide').toLowerCase();
+
+  if (mode === 'cost') {
+    let bestIngs = ings;
+    let bestCost = calculateFormulationCost(ings, libraryIngredients);
+
+    ings.forEach((_, idx) => {
+      const alts = suggestReplacementIngredients({
+        currentIngredients: ings,
+        replaceIndex: idx,
+        libraryIngredients,
+        studioContext,
+        activeCategory: cat
+      }).filter(a => !a.hasAntagonism && a.cost > 0);
+
+      if (alts.length > 0) {
+        const cheapest = [...alts].sort((a, b) => a.cost - b.cost)[0];
+        const trialIngs = ings.map((item, j) => (j === idx ? { ...item, name: cheapest.name } : item));
+        const trialCost = calculateFormulationCost(trialIngs, libraryIngredients);
+        if (trialCost > 0 && trialCost < bestCost) {
+          bestCost = trialCost;
+          bestIngs = trialIngs;
+        }
+      }
+    });
+
+    return {
+      ...candidate,
+      Ingredients: bestIngs,
+      cost: bestCost,
+      Rationale: `${candidate.Rationale ? candidate.Rationale + ' ' : ''}[Cost-Optimized using inventory pricing: ₹${bestCost.toFixed(2)}/L]`
+    };
+  }
+
+  // mode === 'synergy': add missing winning ingredient or adjuvant with no antagonism
+  const existingNames = new Set(ings.map(i => i.name.toLowerCase()));
+  const catIngs = libraryIngredients.filter(i => !i.Category || String(i.Category).toLowerCase() === cat);
+  const winPool = (studioContext?.winningIngredients || []).map(w => w.name);
+  const adjPool = catIngs.filter(i => classifyIngredientRole(i) === 'adjuvant').map(i => i.Name);
+  const pool = [...new Set([...winPool, ...adjPool])];
+
+  const addition = pool.find(name => {
+    if (!name || existingNames.has(name.toLowerCase())) return false;
+    const syn = analyzeFormulationSynergy([...ings, { name }], cat);
+    return !syn?.hasAntagonism;
+  });
+
+  if (!addition) return candidate;
+
+  const invItem = catIngs.find(i => i.Name?.toLowerCase() === addition.toLowerCase());
+  const nextIngs = [
+    ...ings,
+    {
+      name: addition,
+      quantity: 15,
+      unit: invItem?.Unit && /^(ml|gm|g)$/i.test(invItem.Unit) ? invItem.Unit : 'ml'
+    }
+  ];
+  const nextCost = calculateFormulationCost(nextIngs, libraryIngredients);
+  return {
+    ...candidate,
+    Ingredients: nextIngs,
+    cost: nextCost,
+    Rationale: `${candidate.Rationale ? candidate.Rationale + ' ' : ''}[Synergy-Boosted with ${addition} for multi-target penetration & persistence]`
+  };
 }
