@@ -285,4 +285,56 @@ describe('Mass Plant Height & Observation Entry System', () => {
     expect(sortedByWalk[2].PlotNumber).toBe('201'); // Col 2, Row 1
     expect(sortedByWalk[3].PlotNumber).toBe('202'); // Col 2, Row 2
   });
+
+  it('persists flowerCount, flowerWeight, fruitCount, and fruitWeight in observation & batch payload', () => {
+    const trial = { ID: 't1', FormulationName: 'NPK Gold', PotLabel: 'R2C1' };
+    const merged = mergePlotObservationForDate({
+      trial,
+      efficacyData: [],
+      date: '2026-12-06',
+      daa: 23,
+      heightVal: null,
+      numVal: null,
+      flowerCount: 18,
+      flowerWeight: 42.5,
+      fruitCount: 9,
+      fruitWeight: 315.4,
+      rating: 'Good',
+      entryNotes: 'Strong flowering',
+      generalNotes: '',
+      bbchStage: 'BBCH 65',
+      primaryField: 'visualVigor',
+      trialCat: 'nutrition',
+    });
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0].flowerCount).toBe(18);
+    expect(merged[0].flowerWeight).toBe(42.5);
+    expect(merged[0].fruitCount).toBe(9);
+    expect(merged[0].fruitWeight).toBe(315.4);
+    expect(merged[0].totalFruitWeight).toBe(315.4);
+
+    const payload = buildMassObservationPayload({
+      project: { ID: 'P-1', Name: 'Mari Gold', Category: 'nutrition' },
+      trialsList: [trial],
+      date: '2026-12-06',
+      daa: 23,
+      generalNotes: '',
+      bbchStage: 'BBCH 65',
+      plotEntries: {
+        t1: { plantHeight: '', metricValue: '', flowerCount: '18', flowerWeight: '42.5', fruitCount: '9', fruitWeight: '315.4', rating: 'Good', notes: '' }
+      },
+      primaryField: 'visualVigor',
+      mode: 'yieldCounts',
+      activeCategory: 'nutrition',
+    });
+
+    expect(payload.PlotCount).toBe(1);
+    expect(payload.Entries.t1.flowerCount).toBe(18);
+    expect(payload.Entries.t1.flowerWeight).toBe(42.5);
+    expect(payload.Entries.t1.fruitCount).toBe(9);
+    expect(payload.Entries.t1.fruitWeight).toBe(315.4);
+    expect(payload.SummaryStats.avgFlowerCount).toBe(18);
+    expect(payload.SummaryStats.avgFruitWeight).toBe(315.4);
+  });
 });

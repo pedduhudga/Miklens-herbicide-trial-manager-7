@@ -195,9 +195,20 @@ export default function ProjectBatchObservationModal({
       const isCtrl = t.IsControl === true || t.IsControl === 'true';
       const existingRating = existingObs?.rating || fbPlotEntry?.rating || '';
 
+      const readYieldVal = (key, altKey) => {
+        if (existingObs && existingObs[key] != null && existingObs[key] !== '') return String(existingObs[key]);
+        if (altKey && existingObs && existingObs[altKey] != null && existingObs[altKey] !== '') return String(existingObs[altKey]);
+        if (fbPlotEntry && fbPlotEntry[key] != null && fbPlotEntry[key] !== '') return String(fbPlotEntry[key]);
+        return '';
+      };
+
       initial[t.ID] = {
         plantHeight: hVal,
         metricValue: mVal,
+        flowerCount: readYieldVal('flowerCount'),
+        flowerWeight: readYieldVal('flowerWeight'),
+        fruitCount: readYieldVal('fruitCount'),
+        fruitWeight: readYieldVal('fruitWeight', 'totalFruitWeight'),
         rating: existingRating || (isCtrl ? 'Control' : ''),
         notes: plotNotes,
       };
@@ -226,6 +237,10 @@ export default function ProjectBatchObservationModal({
       cleared[t.ID] = {
         plantHeight: '',
         metricValue: '',
+        flowerCount: '',
+        flowerWeight: '',
+        fruitCount: '',
+        fruitWeight: '',
         rating: isCtrl ? 'Control' : '',
         notes: '',
       };
@@ -437,6 +452,18 @@ export default function ProjectBatchObservationModal({
               }`}
             >
               <span>Both (Height + Metric)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEntryMode('yieldCounts')}
+              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 ${
+                entryMode === 'yieldCounts'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+              }`}
+            >
+              <span>🌸 Flower &amp; Fruit Yield</span>
             </button>
           </div>
 
@@ -789,6 +816,24 @@ export default function ProjectBatchObservationModal({
                   </th>
                 )}
 
+                {/* Flower & Fruit Yield Columns */}
+                {entryMode === 'yieldCounts' && (
+                  <>
+                    <th className="py-2.5 px-2.5 w-28 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200">
+                      🌸 Flower Count
+                    </th>
+                    <th className="py-2.5 px-2.5 w-28 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200">
+                      ⚖️ Flower Wt (g)
+                    </th>
+                    <th className="py-2.5 px-2.5 w-28 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200">
+                      🍅 Fruit Count
+                    </th>
+                    <th className="py-2.5 px-2.5 w-32 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200">
+                      📦 Total Fruit Wt (g)
+                    </th>
+                  </>
+                )}
+
                 <th className="py-2.5 px-3 w-36 text-center">Rating</th>
                 <th className="py-2.5 px-3 w-40">Plot Observation Note</th>
               </tr>
@@ -897,6 +942,68 @@ export default function ProjectBatchObservationModal({
                           className="w-24 px-2.5 py-1 text-xs border border-slate-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
                       </td>
+                    )}
+
+                    {/* Flower & Fruit Count/Weight Inputs */}
+                    {entryMode === 'yieldCounts' && (
+                      <>
+                        <td className="py-2 px-2.5 bg-amber-50/20">
+                          <input
+                            id={`plot-flowerCount-${idx}`}
+                            type="number"
+                            step="1"
+                            min="0"
+                            placeholder="0"
+                            value={entry.flowerCount || ''}
+                            onChange={e => handleUpdatePlotField(trial.ID, 'flowerCount', e.target.value)}
+                            onKeyDown={e => handleKeyDown(e, idx, 'flowerCount')}
+                            onFocus={e => e.target.select()}
+                            className="w-20 px-2 py-1 text-xs border border-amber-300 rounded-lg font-bold bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5 bg-amber-50/20">
+                          <input
+                            id={`plot-flowerWeight-${idx}`}
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            placeholder="0.0"
+                            value={entry.flowerWeight || ''}
+                            onChange={e => handleUpdatePlotField(trial.ID, 'flowerWeight', e.target.value)}
+                            onKeyDown={e => handleKeyDown(e, idx, 'flowerWeight')}
+                            onFocus={e => e.target.select()}
+                            className="w-20 px-2 py-1 text-xs border border-amber-300 rounded-lg font-bold bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5 bg-rose-50/20">
+                          <input
+                            id={`plot-fruitCount-${idx}`}
+                            type="number"
+                            step="1"
+                            min="0"
+                            placeholder="0"
+                            value={entry.fruitCount || ''}
+                            onChange={e => handleUpdatePlotField(trial.ID, 'fruitCount', e.target.value)}
+                            onKeyDown={e => handleKeyDown(e, idx, 'fruitCount')}
+                            onFocus={e => e.target.select()}
+                            className="w-20 px-2 py-1 text-xs border border-rose-300 rounded-lg font-bold bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </td>
+                        <td className="py-2 px-2.5 bg-rose-50/20">
+                          <input
+                            id={`plot-fruitWeight-${idx}`}
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            placeholder="0.0"
+                            value={entry.fruitWeight || ''}
+                            onChange={e => handleUpdatePlotField(trial.ID, 'fruitWeight', e.target.value)}
+                            onKeyDown={e => handleKeyDown(e, idx, 'fruitWeight')}
+                            onFocus={e => e.target.select()}
+                            className="w-24 px-2 py-1 text-xs border border-rose-300 rounded-lg font-bold bg-white dark:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </td>
+                      </>
                     )}
 
                     {/* Quick Rating Buttons */}

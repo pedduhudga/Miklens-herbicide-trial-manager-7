@@ -1428,16 +1428,21 @@ export default function Trials({ onMenuClick }) {
 
       const hasPlantHeight = entry.plantHeight !== '' && entry.plantHeight != null && !isNaN(parseFloat(entry.plantHeight));
       const hasValue = entry.metricValue !== '' && entry.metricValue != null && !isNaN(parseFloat(entry.metricValue));
+      const hasFlowerCount = entry.flowerCount !== '' && entry.flowerCount != null && !isNaN(parseFloat(entry.flowerCount));
+      const hasFlowerWeight = entry.flowerWeight !== '' && entry.flowerWeight != null && !isNaN(parseFloat(entry.flowerWeight));
+      const hasFruitCount = entry.fruitCount !== '' && entry.fruitCount != null && !isNaN(parseFloat(entry.fruitCount));
+      const hasFruitWeight = entry.fruitWeight !== '' && entry.fruitWeight != null && !isNaN(parseFloat(entry.fruitWeight));
+      const hasAnyYield = hasFlowerCount || hasFlowerWeight || hasFruitCount || hasFruitWeight;
       const hasRating = !!entry.rating;
       const hasNotes = !!(entry.notes && entry.notes.trim());
       const isCtrl = trial.IsControl === true || trial.IsControl === 'true';
-      // Skip untouched controls where only default 'Control' rating is set with no height/metric/notes
-      if (!hasPlantHeight && !hasValue && !hasNotes && (!hasRating || (isCtrl && entry.rating === 'Control' && trial.Result === 'Control'))) return;
+      // Skip untouched controls where only default 'Control' rating is set with no height/metric/yield/notes
+      if (!hasPlantHeight && !hasValue && !hasAnyYield && !hasNotes && (!hasRating || (isCtrl && entry.rating === 'Control' && trial.Result === 'Control'))) return;
 
       const trialCat = trial.Category || activeCategory || 'herbicide';
       const existingEff = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trialCat, true);
 
-      const efficacyData = (hasPlantHeight || hasValue || hasNotes || bbchStage)
+      const efficacyData = (hasPlantHeight || hasValue || hasAnyYield || hasNotes || bbchStage)
         ? mergePlotObservationForDate({
             trial,
             efficacyData: existingEff,
@@ -1445,6 +1450,10 @@ export default function Trials({ onMenuClick }) {
             daa: resolvedDaa,
             heightVal: hasPlantHeight ? parseFloat(entry.plantHeight) : null,
             numVal: hasValue ? parseFloat(entry.metricValue) : null,
+            flowerCount: hasFlowerCount ? parseFloat(entry.flowerCount) : null,
+            flowerWeight: hasFlowerWeight ? parseFloat(entry.flowerWeight) : null,
+            fruitCount: hasFruitCount ? parseFloat(entry.fruitCount) : null,
+            fruitWeight: hasFruitWeight ? parseFloat(entry.fruitWeight) : null,
             rating: entry.rating || '',
             entryNotes: entry.notes || '',
             generalNotes: generalNotes || '',

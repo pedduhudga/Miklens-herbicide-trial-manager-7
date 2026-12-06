@@ -252,6 +252,10 @@ export function mergePlotObservationForDate({
   daa,
   heightVal,
   numVal,
+  flowerCount = null,
+  flowerWeight = null,
+  fruitCount = null,
+  fruitWeight = null,
   rating,
   entryNotes,
   generalNotes,
@@ -263,6 +267,10 @@ export function mergePlotObservationForDate({
   const resolvedDaa = Number(daa) || 0;
   const hasPlantHeight = heightVal !== null && heightVal !== undefined && !isNaN(heightVal);
   const hasValue = numVal !== null && numVal !== undefined && !isNaN(numVal);
+  const hasFlowerCount = flowerCount !== null && flowerCount !== undefined && !isNaN(flowerCount);
+  const hasFlowerWeight = flowerWeight !== null && flowerWeight !== undefined && !isNaN(flowerWeight);
+  const hasFruitCount = fruitCount !== null && fruitCount !== undefined && !isNaN(fruitCount);
+  const hasFruitWeight = fruitWeight !== null && fruitWeight !== undefined && !isNaN(fruitWeight);
 
   const cleanEntryNote = (entryNotes || '').trim();
   const cleanGeneralNote = (generalNotes || '').trim();
@@ -283,6 +291,13 @@ export function mergePlotObservationForDate({
       obs.plantHeight = heightVal;
       obs.plant_height = heightVal;
       obs.potHeights = [heightVal];
+    }
+    if (hasFlowerCount) obs.flowerCount = flowerCount;
+    if (hasFlowerWeight) obs.flowerWeight = flowerWeight;
+    if (hasFruitCount) obs.fruitCount = fruitCount;
+    if (hasFruitWeight) {
+      obs.fruitWeight = fruitWeight;
+      obs.totalFruitWeight = fruitWeight;
     }
     if (trialCat === 'herbicide' && hasValue) {
       obs.weedCover = numVal;
@@ -324,6 +339,10 @@ export function mergePlotObservationForDate({
         plant_height: heightVal,
         potHeights: [heightVal],
       } : {}),
+      ...(hasFlowerCount ? { flowerCount } : {}),
+      ...(hasFlowerWeight ? { flowerWeight } : {}),
+      ...(hasFruitCount ? { fruitCount } : {}),
+      ...(hasFruitWeight ? { fruitWeight, totalFruitWeight: fruitWeight } : {}),
       ...(hasValue ? { [primaryField]: numVal } : {}),
       ...(trialCat === 'herbicide' && hasValue ? {
         weedCover: numVal,
@@ -362,21 +381,33 @@ export function buildMassObservationPayload({
   const entries = {};
   const heights = [];
   const metrics = [];
+  const flowerCounts = [];
+  const flowerWeights = [];
+  const fruitCounts = [];
+  const fruitWeights = [];
+
+  const parseOptNum = (v) => (v !== '' && v != null && !isNaN(parseFloat(v)) ? parseFloat(v) : null);
 
   Object.entries(plotEntries || {}).forEach(([trialId, entry]) => {
     if (!entry) return;
-    const hasHeight = entry.plantHeight !== '' && entry.plantHeight != null && !isNaN(parseFloat(entry.plantHeight));
-    const hasMetric = entry.metricValue !== '' && entry.metricValue != null && !isNaN(parseFloat(entry.metricValue));
+    const hVal = parseOptNum(entry.plantHeight);
+    const mVal = parseOptNum(entry.metricValue);
+    const flCnt = parseOptNum(entry.flowerCount);
+    const flWt = parseOptNum(entry.flowerWeight);
+    const frCnt = parseOptNum(entry.fruitCount);
+    const frWt = parseOptNum(entry.fruitWeight);
     const hasRating = !!entry.rating;
     const hasNotes = !!(entry.notes && entry.notes.trim());
 
-    if (!hasHeight && !hasMetric && !hasRating && !hasNotes) return;
+    if (hVal === null && mVal === null && flCnt === null && flWt === null && frCnt === null && frWt === null && !hasRating && !hasNotes) return;
 
     const trial = trialsList.find(t => String(t.ID) === String(trialId));
-    const hVal = hasHeight ? parseFloat(entry.plantHeight) : null;
-    const mVal = hasMetric ? parseFloat(entry.metricValue) : null;
     if (hVal !== null) heights.push(hVal);
     if (mVal !== null) metrics.push(mVal);
+    if (flCnt !== null) flowerCounts.push(flCnt);
+    if (flWt !== null) flowerWeights.push(flWt);
+    if (frCnt !== null) fruitCounts.push(frCnt);
+    if (frWt !== null) fruitWeights.push(frWt);
 
     entries[trialId] = {
       trialId,
@@ -385,10 +416,16 @@ export function buildMassObservationPayload({
       isControl: trial?.IsControl === true || trial?.IsControl === 'true',
       plantHeight: hVal,
       metricValue: mVal,
+      flowerCount: flCnt,
+      flowerWeight: flWt,
+      fruitCount: frCnt,
+      fruitWeight: frWt,
       rating: entry.rating || '',
       notes: (entry.notes || '').trim(),
     };
   });
+
+  const avgOf = (arr) => (arr.length ? parseFloat((arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(2)) : null);
 
   const projectId = String(project?.ID || trialsList[0]?.ProjectID || '');
   return {
@@ -404,13 +441,17 @@ export function buildMassObservationPayload({
     PlotCount: Object.keys(entries).length,
     SummaryStats: {
       heightCount: heights.length,
-      avgHeight: heights.length ? parseFloat((heights.reduce((s, v) => s + v, 0) / heights.length).toFixed(2)) : null,
+      avgHeight: avgOf(heights),
       minHeight: heights.length ? Math.min(...heights) : null,
       maxHeight: heights.length ? Math.max(...heights) : null,
       metricCount: metrics.length,
-      avgMetric: metrics.length ? parseFloat((metrics.reduce((s, v) => s + v, 0) / metrics.length).toFixed(2)) : null,
+      avgMetric: avgOf(metrics),
       minMetric: metrics.length ? Math.min(...metrics) : null,
       maxMetric: metrics.length ? Math.max(...metrics) : null,
+      avgFlowerCount: avgOf(flowerCounts),
+      avgFlowerWeight: avgOf(flowerWeights),
+      avgFruitCount: avgOf(fruitCounts),
+      avgFruitWeight: avgOf(fruitWeights),
     },
     Entries: entries,
     SharedWith: Array.isArray(project?.SharedWith) ? project.SharedWith : [],
