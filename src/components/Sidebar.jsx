@@ -188,6 +188,7 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const bottomItems = [
     { to: "/data", icon: <Database className="w-5 h-5" />, label: "Data Management" },
+    { to: "/security", icon: <Shield className="w-5 h-5" />, label: "Account Security" },
     { to: "/settings", icon: <Settings className="w-5 h-5" />, label: "Settings" },
   ];
 

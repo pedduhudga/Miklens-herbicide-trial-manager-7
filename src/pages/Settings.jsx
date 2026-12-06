@@ -34,9 +34,7 @@ import {
   FileSearch,
   Zap,
   FolderSync,
-  Shield,
 } from "lucide-react";
-const SecuritySettings = React.lazy(() => import("../components/SecuritySettings.jsx"));
 const LegacyDataMigrationModal = React.lazy(() => import("../components/LegacyDataMigrationModal.jsx"));
 const DriveMigrationModal = React.lazy(() => import("../components/DriveMigrationModal.jsx"));
 import { quickMigrationAnalysis } from "../utils/legacyDataMigration.js";
@@ -1675,19 +1673,6 @@ export default function Settings({ onMenuClick }) {
               <LogOut className="w-4 h-4" /> Log Out
             </button>
           </div>
-        </div>
-
-        {/* ── Account Security (2FA, Email OTP & Trusted Devices) ── */}
-        <div className="bg-white p-6 rounded-lg shadow space-y-4">
-          <h2 className="text-xl font-semibold text-gray-700 flex items-center gap-2">
-            <Shield className="w-5 h-5 text-emerald-600" /> Account Security (2FA &amp; Trusted Devices)
-          </h2>
-          <p className="text-sm text-gray-600">
-            Protect your account with Authenticator App 2FA (TOTP), backup recovery codes, Email OTP on new devices, and device trust management.
-          </p>
-          <React.Suspense fallback={<div className="text-xs text-slate-400 py-4">Loading security controls...</div>}>
-            <SecuritySettings />
-          </React.Suspense>
         </div>
 
         {/* ── Troubleshooting ── */}

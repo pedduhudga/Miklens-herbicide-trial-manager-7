@@ -60,6 +60,7 @@ const Dashboard = safeLazy(() => import('./pages/Dashboard.jsx'));
 const PlotScanner = safeLazy(() => import('./pages/PlotScanner.jsx'));
 const DataManagement = safeLazy(() => import('./pages/DataManagement.jsx'));
 const Settings = safeLazy(() => import('./pages/Settings.jsx'));
+const Security = safeLazy(() => import('./pages/Security.jsx'));
 const UserManagement = safeLazy(() => import('./pages/UserManagement.jsx'));
 const AIAssistant = safeLazy(() => import('./pages/AIAssistant.jsx'));
 const SmartSearch = safeLazy(() => import('./pages/SmartSearch.jsx'));
@@ -672,6 +673,15 @@ function AppLayout() {
                 <Settings onMenuClick={toggleSidebar} />
               </Suspense>
             </PermissionGuard>
+          } />
+          <Route path="/security" element={
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Account Security" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <Security onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/users" element={
             <PermissionGuard tabName="User Management" onMenuClick={toggleSidebar}>

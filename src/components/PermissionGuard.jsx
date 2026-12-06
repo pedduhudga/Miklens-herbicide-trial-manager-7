@@ -24,7 +24,7 @@ export default function PermissionGuard({ tabName, onMenuClick, children }) {
   }
 
   // 3. Check Category permission (if page is category-specific)
-  const nonCategorySpecificTabs = ["All Categories", "Settings", "User Management", "Firebase Migration"];
+  const nonCategorySpecificTabs = ["All Categories", "Settings", "Account Security", "User Management", "Firebase Migration"];
   const isCategorySpecific = !nonCategorySpecificTabs.includes(tabName);
   const categoryToCheck = tabName === "Ingredient Costs" ? 'herbicide' : activeCategory;
   const hasCatAccess = isCategorySpecific ? hasAccess(user, categoryToCheck, 'read') : true;
