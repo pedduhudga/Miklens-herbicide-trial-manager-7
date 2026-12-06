@@ -496,6 +496,61 @@ describe('Next-Generation Agronomic RAG Engine', () => {
       expect(toolCall?.result?.data?.formulationRankings?.[0]?.formulation).toBe('BestOldWinner');
       expect(toolCall?.result?.data?.topRows?.[0]?.duration).toBe(45);
     });
+
+    it('never ranks low-efficacy failed plots (25%/56d or 0%/18d) above >=70% sustained winners', async () => {
+      const trialsWithFailures = [
+        {
+          ID: 'fail_long_25pct',
+          FormulationName: 'FailedLong25',
+          Category: 'herbicide',
+          Dosage: '25ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 56,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 56, controlPct: 25 }])
+        },
+        {
+          ID: 'fail_zero_18d',
+          FormulationName: 'FailedZero18',
+          Category: 'herbicide',
+          Dosage: '25ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 18,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 18, controlPct: 0 }])
+        },
+        {
+          ID: 'true_winner_93pct',
+          FormulationName: 'TrueWinner93',
+          Category: 'herbicide',
+          Dosage: '25ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 17,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 17, controlPct: 93 }])
+        }
+      ];
+
+      const toolCall = await detectAndExecuteAgronomicTool(
+        'SHOW ME BEST FORMULA WORKED AT 25ML/L AND MORE CONTROL DAYS',
+        { trials: trialsWithFailures, formulations: [], activeCategory: 'herbicide' }
+      );
+      expect(toolCall?.result?.data?.formulationRankings?.[0]?.formulation).toBe('TrueWinner93');
+      expect(toolCall?.result?.data?.topRows?.[0]?.treatment).toBe('TrueWinner93');
+
+      const ragResult = await retrieveRAGContext({
+        query: 'SHOW ME BEST FORMULA WORKED AT 25ML/L AND MORE CONTROL DAYS',
+        trials: trialsWithFailures,
+        formulations: [],
+        ingredients: [],
+        activeCategory: 'herbicide',
+        topK: 14
+      });
+      const winnerIdx = ragResult.contextText.indexOf('TrueWinner93');
+      const failIdx = ragResult.contextText.indexOf('FailedLong25');
+      expect(winnerIdx).toBeGreaterThan(-1);
+      expect(winnerIdx).toBeLessThan(failIdx);
+    });
   });
 });
 

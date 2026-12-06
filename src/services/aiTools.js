@@ -861,14 +861,23 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
   const targetFilter = (params.target || '').toLowerCase();
   const cropFilter = (params.crop || '').toLowerCase();
   const dosageFilter = (params.dosage || '').toLowerCase().replace(/\s+/g, '');
+  const formulationFilter = (params.formulation || '').toLowerCase();
   const investigatorFilter = (params.investigator || '').toLowerCase();
   const sortBy = params.sortBy || 'composite'; // 'duration' | 'efficacy' | 'composite'
+
+  const isGrowthCat = cat === 'nutrition' || cat === 'biostimulant';
+  const effThreshold = isGrowthCat ? 15 : 70;
+  const partialThreshold = isGrowthCat ? 5 : 50;
 
   // Extract numeric dosage value if dosageFilter is e.g. "25ml/l" or "25ml"
   const dosageNumMatch = dosageFilter.match(/^(\d+(?:\.\d+)?)/);
   const dosageNum = dosageNumMatch ? dosageNumMatch[1] : null;
 
   const matchingTrials = catTrials.filter(t => {
+    if (formulationFilter) {
+      const fname = (t.FormulationName || '').toLowerCase();
+      if (!fname.includes(formulationFilter)) return false;
+    }
     if (targetFilter) {
       const tgt = (t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || '').toLowerCase();
       if (!tgt.includes(targetFilter)) return false;
@@ -907,7 +916,11 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
     const effVal = getTrialCalculatedEfficacy(t, cat);
     const efficacy = effVal !== null && !isNaN(effVal) ? Math.round(effVal) : 0;
     const duration = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
-    const tier = duration >= 7 ? 2 : (duration > 0 ? 1 : 0);
+    // Efficacy-gated tiers: a 0% or 25% failed plot must NEVER outrank >=70% effective sustained winners
+    const tier = (efficacy >= effThreshold && duration >= 7) ? 3
+      : (efficacy >= effThreshold && duration > 0) ? 2
+      : (efficacy >= partialThreshold && duration > 0) ? 1
+      : 0;
     const composite = efficacy * 0.65 + Math.min(duration, 60) * 0.6;
     return {
       trial: t,
@@ -939,12 +952,29 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
   scored.forEach(item => {
     const key = item.treatment;
     if (!formAggMap.has(key)) {
-      formAggMap.set(key, { formulation: key, plots: 0, effs: [], durations: [], bestTrialId: item.trialId, bestDosage: item.dosage });
+      formAggMap.set(key, {
+        formulation: key,
+        plots: 0,
+        effs: [],
+        durations: [],
+        bestEffectiveDays: 0,
+        bestTrialId: item.trialId,
+        bestDosage: item.dosage,
+        bestTier: item.tier
+      });
     }
     const agg = formAggMap.get(key);
     agg.plots++;
     if (item.efficacy > 0) agg.effs.push(item.efficacy);
     if (item.duration > 0) agg.durations.push(item.duration);
+    if (item.efficacy >= effThreshold && item.duration > agg.bestEffectiveDays) {
+      agg.bestEffectiveDays = item.duration;
+    }
+    if (item.tier > agg.bestTier) {
+      agg.bestTier = item.tier;
+      agg.bestTrialId = item.trialId;
+      agg.bestDosage = item.dosage;
+    }
   });
 
   const formulationRankings = Array.from(formAggMap.values())
@@ -953,21 +983,26 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
       const maxEff = a.effs.length ? Math.max(...a.effs) : 0;
       const maxDays = a.durations.length ? Math.max(...a.durations) : 0;
       const avgDays = a.durations.length ? Math.round(a.durations.reduce((x, y) => x + y, 0) / a.durations.length) : 0;
-      const tier = maxDays >= 7 ? 2 : (maxDays > 0 ? 1 : 0);
+      const tier = (maxEff >= effThreshold && a.bestEffectiveDays >= 7) ? 3
+        : (maxEff >= effThreshold && a.bestEffectiveDays > 0) ? 2
+        : (maxEff >= partialThreshold && maxDays > 0) ? 1
+        : 0;
+      const effectiveDays = a.bestEffectiveDays || (maxEff >= partialThreshold ? maxDays : 0);
       return {
         formulation: a.formulation,
         plots: a.plots,
         avgEfficacy: avgEff,
         maxEfficacy: maxEff,
         maxControlDays: maxDays,
+        effectiveControlDays: effectiveDays,
         avgControlDays: avgDays,
         bestTrialId: a.bestTrialId,
         bestDosage: a.bestDosage,
         tier,
-        score: (sortBy === 'duration' ? (maxDays * 1.5 + avgEff * 0.5) : (avgEff * 0.65 + Math.min(maxDays, 60) * 0.6))
+        score: (sortBy === 'duration' ? (effectiveDays * 1.5 + avgEff * 0.5) : (avgEff * 0.65 + Math.min(effectiveDays, 60) * 0.6))
       };
     })
-    .sort((a, b) => (b.tier - a.tier) || (b.score - a.score) || (b.maxControlDays - a.maxControlDays))
+    .sort((a, b) => (b.tier - a.tier) || (b.score - a.score) || (b.effectiveControlDays - a.effectiveControlDays))
     .slice(0, 12);
 
   const rows = scored.slice(0, 15).map(({ trialId, treatment, target, dosage, efficacy, duration }) => ({
@@ -1082,11 +1117,40 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   }
 
   // 3. Full-Database Filtering, Ranking & Aggregation request
-  // Triggers on: "show trials", "best formula", "longest control days", "more control days", "at 25ml/l", "rank all formulas", etc.
+  // Triggers on: "show trials", "best formula", "longest control days", "more control days", "at 25ml/l", "rank all formulas", target/formulation/investigator queries
   const doseMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
+  const targetsList = [
+    'cynodon', 'cyperus', 'parthenium', 'echinochloa', 'nutsedge', 'bermuda', 'broadleaf', 'grass', 'sedge',
+    'mildew', 'blight', 'rust', 'anthracnose', 'fusarium', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite', 'borer',
+    'sugarcane', 'cotton', 'paddy', 'rice', 'maize', 'soybean', 'tomato', 'chilli', 'grape'
+  ];
+  let matchedTarget = '';
+  for (const t of targetsList) {
+    if (q.includes(t)) {
+      matchedTarget = t;
+      break;
+    }
+  }
+
+  let matchedFormulation = '';
+  const catTrialsForDetect = (context.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory);
+  const uniqueFormNames = Array.from(new Set(catTrialsForDetect.map(t => t.FormulationName).filter(Boolean)))
+    .sort((a, b) => b.length - a.length);
+  for (const fn of uniqueFormNames) {
+    if (fn.length >= 3 && q.includes(fn.toLowerCase())) {
+      matchedFormulation = fn;
+      break;
+    }
+  }
+
+  const invMatch = q.match(/\b(?:by|investigator|researcher|shared by)\s+([a-z0-9._@-]{3,})\b/i);
+  const matchedInvestigator = invMatch ? invMatch[1] : '';
+
   const isRankingOrFilterQuery =
-    /\b(show trials|list trials|all trials with|find trials|trials above|highest efficacy|trials on|best formula|top \d* ?formula|rank .*formula|longest control|more control days|most control days|longest residual|longest duration|worked at)\b/i.test(q) ||
-    Boolean(doseMatch && /\b(best|top|rank|show|which|control|efficacy|formula|trial)\b/i.test(q));
+    /\b(show trials|list trials|all trials|find trials|trials above|highest efficacy|trials on|trials by|best formula|top \d* ?formula|rank .*formula|longest control|more control days|most control days|longest residual|longest duration|worked at|which formula|what worked|perform)\b/i.test(q) ||
+    Boolean(doseMatch && /\b(best|top|rank|show|which|control|efficacy|formula|trial|worked)\b/i.test(q)) ||
+    Boolean(matchedTarget && /\b(best|top|rank|which|what|worked|control|efficacy)\b/i.test(q)) ||
+    Boolean(matchedFormulation && /\b(trials|perform|worked|efficacy|target|weed|disease|pest|all)\b/i.test(q));
 
   if (isRankingOrFilterQuery) {
     const minMatch = q.match(/(?:above|greater than|>|>=)\s*(\d{2})%?/);
@@ -1100,18 +1164,15 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
       ? 'efficacy'
       : 'composite';
 
-    let target = '';
-    const targets = [
-      'cynodon', 'cyperus', 'parthenium', 'echinochloa', 'nutsedge', 'bermuda', 'broadleaf', 'grass', 'sedge',
-      'mildew', 'blight', 'rust', 'anthracnose', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite', 'borer'
-    ];
-    for (const t of targets) {
-      if (q.includes(t)) {
-        target = t;
-        break;
-      }
-    }
-    const result = await toolQueryDatabaseAggregator({ minEfficacy, minDays, dosage, target, sortBy }, context);
+    const result = await toolQueryDatabaseAggregator({
+      minEfficacy,
+      minDays,
+      dosage,
+      target: matchedTarget,
+      formulation: matchedFormulation,
+      investigator: matchedInvestigator,
+      sortBy
+    }, context);
     return { toolName: 'query_database_aggregator', result };
   }
 

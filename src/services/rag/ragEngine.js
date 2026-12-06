@@ -166,18 +166,43 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
   const dosageNum = doseMatch ? doseMatch[1] : null;
 
   const isDurationPriority = /\b(control days|more days|most days|longest|residual|duration|sustained|longevity)\b/i.test(q);
-  const isRankingOrBroad = /\b(best|top|rank|compare|which formula|all formulas|worked at|at \d+)\b/i.test(q) || Boolean(dosageFilter);
-  if (!isRankingOrBroad && !isDurationPriority) return '';
+  const isRankingOrBroad = /\b(best|top|rank|compare|which formula|all formulas|worked at|at \d+|what worked|show trials|list trials|trials by)\b/i.test(q) || Boolean(dosageFilter);
 
-  const filtered = dosageFilter
-    ? catTrials.filter(t => {
-        const rawDose = `${extractCleanDosage(t)} ${t.Dosage || ''} ${t.FormulationName || ''} ${t.Title || ''}`.toLowerCase().replace(/\s+/g, '');
-        return rawDose.includes(dosageFilter) || (dosageNum && (rawDose.includes(`${dosageNum}ml`) || rawDose.includes(`${dosageNum}g`) || rawDose.includes(`${dosageNum}l`)));
-      })
-    : catTrials;
+  const isGrowthCat = cat === 'nutrition' || cat === 'biostimulant';
+  const effThreshold = isGrowthCat ? 15 : 70;
+  const partialThreshold = isGrowthCat ? 5 : 50;
+
+  // Detect optional target or formulation filter in query
+  const knownTargets = [
+    'cynodon', 'cyperus', 'parthenium', 'echinochloa', 'nutsedge', 'bermuda', 'broadleaf', 'grass', 'sedge',
+    'mildew', 'blight', 'rust', 'anthracnose', 'fusarium', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite', 'borer'
+  ];
+  const targetFilter = knownTargets.find(t => q.includes(t)) || '';
+
+  const uniqueFormNames = Array.from(new Set(catTrials.map(t => t.FormulationName).filter(Boolean)))
+    .sort((a, b) => b.length - a.length);
+  const formulationFilter = uniqueFormNames.find(fn => fn.length >= 3 && q.includes(fn.toLowerCase())) || '';
+
+  if (!isRankingOrBroad && !isDurationPriority && !targetFilter && !formulationFilter) return '';
+
+  const filtered = catTrials.filter(t => {
+    if (dosageFilter) {
+      const rawDose = `${extractCleanDosage(t)} ${t.Dosage || ''} ${t.FormulationName || ''} ${t.Title || ''}`.toLowerCase().replace(/\s+/g, '');
+      const matchDose = rawDose.includes(dosageFilter) || (dosageNum && (rawDose.includes(`${dosageNum}ml`) || rawDose.includes(`${dosageNum}g`) || rawDose.includes(`${dosageNum}l`)));
+      if (!matchDose) return false;
+    }
+    if (targetFilter) {
+      const tgt = `${t.WeedSpecies || ''} ${t.WeedTarget || ''} ${t.DiseaseTarget || ''} ${t.PestTarget || ''} ${t.NutrientType || ''} ${t.BiostimulantType || ''} ${t.Target || ''}`.toLowerCase();
+      if (!tgt.includes(targetFilter)) return false;
+    }
+    if (formulationFilter) {
+      if (!(t.FormulationName || '').toLowerCase().includes(formulationFilter.toLowerCase())) return false;
+    }
+    return true;
+  });
 
   if (filtered.length === 0) {
-    return `\n=== FULL-DATABASE SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials found matching dosage "${dosageFilter}".\n=== END FULL-DATABASE SCAN ===`;
+    return `\n=== FULL-DATABASE SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials found matching filters (${[dosageFilter, targetFilter, formulationFilter].filter(Boolean).join(', ')}).\n=== END FULL-DATABASE SCAN ===`;
   }
 
   const scored = filtered
@@ -185,7 +210,10 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
       const eff = getTrialCalculatedEfficacy(t, cat);
       const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
       const effNum = eff !== null && !isNaN(eff) ? Math.round(eff) : 0;
-      const tier = days >= 7 ? 2 : (days > 0 ? 1 : 0);
+      const tier = (effNum >= effThreshold && days >= 7) ? 3
+        : (effNum >= effThreshold && days > 0) ? 2
+        : (effNum >= partialThreshold && days > 0) ? 1
+        : 0;
       const score = isDurationPriority
         ? (days * 1.5 + effNum * 0.5)
         : (effNum * 0.65 + Math.min(days, 60) * 0.6);
@@ -196,33 +224,42 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
 
   // Aggregate by formulation across ALL matching trials
   const formAgg = new Map();
-  scored.forEach(({ t, effNum, days }) => {
+  scored.forEach(({ t, effNum, days, tier }) => {
     const fname = t.FormulationName || 'Unknown';
-    if (!formAgg.has(fname)) formAgg.set(fname, { fname, plots: 0, effs: [], daysList: [], bestTrial: t, bestDays: days, bestEff: effNum });
+    if (!formAgg.has(fname)) formAgg.set(fname, { fname, plots: 0, effs: [], daysList: [], bestEffectiveDays: 0, bestTrial: t, bestDays: days, bestEff: effNum, bestTier: tier });
     const entry = formAgg.get(fname);
     entry.plots++;
     if (effNum > 0) entry.effs.push(effNum);
     if (days > 0) entry.daysList.push(days);
-    if (days > entry.bestDays || (days === entry.bestDays && effNum > entry.bestEff)) {
+    if (effNum >= effThreshold && days > entry.bestEffectiveDays) {
+      entry.bestEffectiveDays = days;
+    }
+    if (tier > entry.bestTier || (tier === entry.bestTier && (days > entry.bestDays || (days === entry.bestDays && effNum > entry.bestEff)))) {
       entry.bestTrial = t;
       entry.bestDays = days;
       entry.bestEff = effNum;
+      entry.bestTier = tier;
     }
   });
 
   const topFormLines = Array.from(formAgg.values())
     .map(a => {
       const avgEff = a.effs.length ? Math.round(a.effs.reduce((x, y) => x + y, 0) / a.effs.length) : 0;
+      const maxEff = a.effs.length ? Math.max(...a.effs) : 0;
       const maxDays = a.daysList.length ? Math.max(...a.daysList) : 0;
       const avgDays = a.daysList.length ? Math.round(a.daysList.reduce((x, y) => x + y, 0) / a.daysList.length) : 0;
-      const tier = maxDays >= 7 ? 2 : (maxDays > 0 ? 1 : 0);
-      const sortScore = isDurationPriority ? (maxDays * 1.5 + avgEff * 0.5) : (avgEff * 0.65 + Math.min(maxDays, 60) * 0.6);
+      const tier = (maxEff >= effThreshold && a.bestEffectiveDays >= 7) ? 3
+        : (maxEff >= effThreshold && a.bestEffectiveDays > 0) ? 2
+        : (maxEff >= partialThreshold && maxDays > 0) ? 1
+        : 0;
+      const effectiveDays = a.bestEffectiveDays || (maxEff >= partialThreshold ? maxDays : 0);
+      const sortScore = isDurationPriority ? (effectiveDays * 1.5 + avgEff * 0.5) : (avgEff * 0.65 + Math.min(effectiveDays, 60) * 0.6);
       const bestId = String(a.bestTrial.ID || a.bestTrial.id);
       const bestDose = extractCleanDosage(a.bestTrial);
       return {
         tier,
         sortScore,
-        line: `• [🧪 Formula: ${a.fname}](#/formulations?focus=${encodeURIComponent(a.fname)}): ${a.plots} plot(s), Mean ${avgEff}% (Peak ${a.bestEff}%), Max Control: ${maxDays > 0 ? `${maxDays}d (Avg ${avgDays}d)` : '0d (single-day only)'} | Best Plot: [🔬 Trial: ${a.fname} @ ${bestDose} (${bestId})](#/trials?focus=${bestId})`
+        line: `• [🧪 Formula: ${a.fname}](#/formulations?focus=${encodeURIComponent(a.fname)}): ${a.plots} plot(s), Mean ${avgEff}% (Peak ${a.bestEff}%), Effective Control: ${effectiveDays > 0 ? `${effectiveDays}d (Avg ${avgDays}d)` : '0d / below threshold'} | Best Plot: [🔬 Trial: ${a.fname} @ ${bestDose} (${bestId})](#/trials?focus=${bestId})`
       };
     })
     .sort((a, b) => (b.tier - a.tier) || (b.sortScore - a.sortScore))

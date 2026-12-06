@@ -1288,7 +1288,7 @@ export default function AIAssistant({ onMenuClick }) {
           projects: state.projects || [],
           ingredients: state.ingredients || [],
           activeCategory,
-          topK: 20
+          topK: 14
         });
         if (ragResult && ragResult.contextText) {
           ragContextText = ragResult.contextText;
@@ -1363,11 +1363,7 @@ Directly leverage these verified numbers and trial metrics whenever answering. W
         ? `\n\nREAL-TIME VERIFIED AGRONOMIC TOOL EXECUTION RESULT:
 Tool Name: ${executedTool.toolName}
 Calculated Ground Truth: ${JSON.stringify(executedTool.result.data)}
-MANDATORY INTERACTIVE ARTIFACT: You MUST embed this exact artifact block in your response:
-\`\`\`artifact
-${JSON.stringify(executedTool.result.artifact)}
-\`\`\`
-Directly cite and synthesize these verified calculations in your scientific explanation.`
+NOTE: Do NOT echo or output raw \`\`\`artifact JSON blocks — the interactive data table/chart widget is attached automatically by the system. Directly cite and synthesize these verified calculations in a crisp, genuine scientific explanation.`
         : '';
 
       const systemCtx = `You are the Chief Scientific Officer & Senior Principal ${config.name} Agronomist at Miklens Bio, serving as the organization's definitive expert AI research and trial intelligence engine with direct access to this organization's complete verified ${config.name} database.
@@ -1399,6 +1395,7 @@ CRITICAL RULES:
    [🔬 Trial: {Formulation} @ {Dosage} ({ID})](#/trials?focus={ID})
    - NEVER invent slugified trial URLs like \`#/trials?focus=formula-name\`. For \`[🔬 Trial: ...](#/trials?focus={ID})\`, ONLY use an exact Trial ID from the retrieved records (e.g. \`1783319817942\` or \`046b2bf0-...\`). If summarizing a formulation without a single trial ID, use \`[🧪 Formula: {Name}](#/formulations?focus={Name})\` instead.
    - NEVER rank a \`0d\` (0-day) control trial as the overall "Best" formulation when sustained multi-day trials (\`>= 7d\`) exist. Always rank overall winners by BOTH high efficacy AND sustained control duration (days), and explicitly flag any \`0d\` record as single-day / baseline-only with unverified residual longevity.
+   - GENUINE EFFICACY HONESTY: A formula ONLY "worked" if it achieved effective control (${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>= 15% positive response' : '>= 70% efficacy'}). NEVER present a 0% or <50% failed plot as "best" or "top performing" just because it has a high day count. If no candidate reached the threshold, honestly state that fact.
    CRITICAL: NEVER output "@ N/A" in a trial link. If dosage is unspecified or missing, write "@ Standard Dose" or extract it from trial notes/details.
 4. FOR EVERY FORMULATION YOU MENTION: You MUST wrap its name in a clickable markdown link using this EXACT format:
    [🧪 Formula: {Name}](#/formulations?focus={FORM_ID_OR_NAME})
