@@ -300,7 +300,7 @@ export default function Login() {
                   value={username}
                   onChange={e => setUsername(e.target.value)}
                   className="w-full h-14 pl-12 pr-5 rounded-2xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all"
-                  placeholder="pavanbdvt13@gmail.com"
+                  placeholder="Enter your email address"
                 />
               </div>
             </div>
