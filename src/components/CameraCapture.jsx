@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
-  X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw, Camera 
+  X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw 
 } from 'lucide-react';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 
@@ -62,7 +62,6 @@ export default function CameraCapture({
   const isRestartingRef = useRef(false);
   const imageCaptureRef = useRef(null);
   const photoCapabilitiesRef = useRef(null);
-  const nativeCameraInputRef = useRef(null);
 
   // Auto-hide mobile bottom nav & QR code scan button while camera is active
   useEffect(() => {
@@ -112,8 +111,8 @@ export default function CameraCapture({
     const DEFAULT_CONSTRAINTS = {
       video: {
         facingMode: { ideal: 'environment' },
-        width: { ideal: 1920, min: 1280 },
-        height: { ideal: 1080, min: 720 },
+        width: { ideal: 2560, min: 1280 },
+        height: { ideal: 1440, min: 720 },
         frameRate: { ideal: 30, max: 30 }
       }
     };
@@ -173,7 +172,7 @@ export default function CameraCapture({
           if (capabilities.exposureCompensation) setExposureSupported(true);
           if (capabilities.focusMode) setFocusSupported(true);
 
-          // Enable continuous hardware metering (white balance, exposure, autofocus) for realistic color & exposure
+          // Enable continuous hardware metering + gentle ISP clarity/color boost when supported by device
           try {
             const autoAdvanced = {};
             if (Array.isArray(capabilities.whiteBalanceMode) && capabilities.whiteBalanceMode.includes('continuous')) {
@@ -184,6 +183,18 @@ export default function CameraCapture({
             }
             if (Array.isArray(capabilities.focusMode) && capabilities.focusMode.includes('continuous')) {
               autoAdvanced.focusMode = 'continuous';
+            }
+            if (capabilities.saturation?.max && capabilities.saturation?.min !== undefined) {
+              const midSat = (capabilities.saturation.min + capabilities.saturation.max) / 2;
+              autoAdvanced.saturation = Math.min(capabilities.saturation.max, midSat * 1.12);
+            }
+            if (capabilities.contrast?.max && capabilities.contrast?.min !== undefined) {
+              const midCon = (capabilities.contrast.min + capabilities.contrast.max) / 2;
+              autoAdvanced.contrast = Math.min(capabilities.contrast.max, midCon * 1.06);
+            }
+            if (capabilities.sharpness?.max && capabilities.sharpness?.min !== undefined) {
+              const midSharp = (capabilities.sharpness.min + capabilities.sharpness.max) / 2;
+              autoAdvanced.sharpness = Math.min(capabilities.sharpness.max, midSharp * 1.15);
             }
             if (Object.keys(autoAdvanced).length > 0) {
               track.applyConstraints({ advanced: [autoAdvanced] }).catch(() => {});
@@ -231,8 +242,17 @@ export default function CameraCapture({
         }
       } catch (err) {
         if (isCancelled) return;
-        console.warn('[CameraCapture] Camera 1080p fallback down to 720p/generic:', err);
-        if (constraints?.video?.width?.ideal === 1920) {
+        console.warn('[CameraCapture] Camera 2K/1080p fallback down to 1080p/720p/generic:', err);
+        if (constraints?.video?.width?.ideal === 2560) {
+          await startCamera({
+            video: {
+              facingMode: { ideal: 'environment' },
+              width: { ideal: 1920, min: 1280 },
+              height: { ideal: 1080, min: 720 },
+              frameRate: { ideal: 30, max: 30 }
+            }
+          });
+        } else if (constraints?.video?.width?.ideal === 1920) {
           await startCamera({
             video: {
               facingMode: { ideal: 'environment' },
@@ -578,7 +598,7 @@ export default function CameraCapture({
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       if (colorEnhance === 'vivid' && 'filter' in ctx) {
-        ctx.filter = 'contrast(1.06) saturate(1.15) brightness(1.01)';
+        ctx.filter = 'contrast(1.07) saturate(1.18) brightness(1.01)';
       } else if ('filter' in ctx) {
         ctx.filter = 'none';
       }
@@ -672,86 +692,6 @@ export default function CameraCapture({
     canvas.width = 0;
     canvas.height = 0;
     return dataUrl;
-  };
-
-  // ── Native Phone Camera (capture="environment") Handler ────────────────────
-  // Opens the phone's built-in Camera app for full hardware HDR & native color grading.
-  const handleNativeCameraFile = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setIsCapturing(true);
-    try {
-      const objUrl = URL.createObjectURL(file);
-      let dataUrl;
-      try {
-        const img = await new Promise((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = reject;
-          el.src = objUrl;
-        });
-        const maxEdge = 2560;
-        let w = img.naturalWidth || img.width;
-        let h = img.naturalHeight || img.height;
-        if (w > maxEdge || h > maxEdge) {
-          const scale = maxEdge / Math.max(w, h);
-          w = Math.round(w * scale);
-          h = Math.round(h * scale);
-        }
-        const canvas = canvasRef.current || document.createElement('canvas');
-        const ctx = canvas.getContext('2d', { alpha: false });
-        canvas.width = w;
-        canvas.height = h;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        // Preserve 100% of the phone camera's native HDR & color grading
-        ctx.drawImage(img, 0, 0, w, h);
-        dataUrl = canvas.toDataURL('image/jpeg', 0.94);
-        canvas.width = 0;
-        canvas.height = 0;
-      } finally {
-        URL.revokeObjectURL(objUrl);
-      }
-
-      if (!dataUrl) return;
-      triggerHaptic('medium');
-
-      const currentTargetTrial = activeTrial;
-      const newCount = sessionCaptures.length + 1;
-      const captureMeta = {
-        id: `${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-        dataUrl,
-        targetTrial: currentTargetTrial,
-        trialId: currentTargetTrial?.ID,
-        potLabel: currentTargetTrial?.PotLabel || currentTargetTrial?.PlotNumber || `Pot #${newCount}`,
-        plotNumber: currentTargetTrial?.PlotNumber,
-        treatmentName: currentTargetTrial?.FormulationName || 'Untreated Control',
-        count: newCount,
-        timestamp: new Date().toISOString()
-      };
-
-      if (captureMode === 'multi') {
-        setSessionCaptures(prev => [...prev, captureMeta]);
-        if (onCapture) onCapture(dataUrl, captureMeta);
-        if (autoAdvancePot && trials && trials.length > 1) {
-          setTimeout(() => {
-            setCurrentTrialIdx(prev => (prev + 1 < trials.length ? prev + 1 : 0));
-          }, 150);
-        }
-      } else {
-        if (onCapture) onCapture(dataUrl, captureMeta);
-        onClose();
-      }
-    } catch (err) {
-      console.error('[CameraCapture] Native camera import failed:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Failed to load photo from phone camera.', type: 'error' }
-      }));
-    } finally {
-      setIsCapturing(false);
-    }
   };
 
   // ── Shutter Action ────────────────────────────────────────────────────────
@@ -1191,16 +1131,8 @@ export default function CameraCapture({
         {/* ── BOTTOM SHUTTER BAR (Ergonomic & Touch-Optimized) ───────────── */}
         <div className="w-full flex justify-around items-center px-4 pt-1.5 z-[10001] min-h-[76px]">
           
-          {/* Left Slot: Thumbnail Preview or Native Phone Camera (HDR) Launcher */}
-          <div className="w-14 h-12 flex items-center justify-center">
-            <input
-              ref={nativeCameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handleNativeCameraFile}
-              className="hidden"
-            />
+          {/* Left Slot: Thumbnail Preview of Recent Shot */}
+          <div className="w-12 h-12 flex items-center justify-center">
             {sessionCaptures.length > 0 ? (
               <button 
                 type="button"
@@ -1218,17 +1150,9 @@ export default function CameraCapture({
                 </div>
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => { triggerHaptic('light'); nativeCameraInputRef.current?.click(); }}
-                className="flex flex-col items-center justify-center px-2 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white active:scale-95 transition"
-                title="Open your Phone's Native Camera App (Full HDR & Color Grading)"
-              >
-                <Camera className="w-4 h-4 text-emerald-400" />
-                <span className="text-[8px] font-extrabold uppercase tracking-tight mt-0.5 whitespace-nowrap">
-                  Phone Cam
-                </span>
-              </button>
+              <span className="text-[9px] text-slate-500 font-extrabold uppercase tracking-wider text-center">
+                Tap to Focus
+              </span>
             )}
           </div>
 
