@@ -173,6 +173,15 @@ function resolveSecurityRecipient_(request, payload) {
     return candidate;
 }
 
+function escapeEmailHtml_(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function handleSecurityRequestLoginOtp_(request, payload) {
     const toEmail = resolveSecurityRecipient_(request, payload);
     const deviceId = String(payload.deviceId || 'unknown').slice(0, 64);
@@ -190,9 +199,43 @@ function handleSecurityRequestLoginOtp_(request, payload) {
     cache.put(otpKey, JSON.stringify({ hash: sha256Hex_(code), attempts: 0 }), 600);
     cache.put(rateKey, '1', 45);
 
+    const safeReason = escapeEmailHtml_(reason);
+    const safeDevice = escapeEmailHtml_(deviceLabel);
+    const safeCode = escapeEmailHtml_(code);
+    const year = new Date().getFullYear();
+
+    const htmlBody = [
+        '<div style="background-color:#f1f5f9;padding:28px 14px;font-family:\'Segoe UI\',Roboto,Arial,sans-serif;">',
+        '  <div style="max-width:540px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 10px 30px rgba(15,23,42,0.08);">',
+        '    <div style="background:linear-gradient(135deg,#0f172a 0%,#065f46 100%);padding:28px 24px;text-align:center;">',
+        '      <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(16,185,129,0.2);border:1px solid rgba(52,211,153,0.4);color:#6ee7b7;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:10px;">Miklens Bio • Trial Manager</div>',
+        '      <h1 style="margin:0;color:#ffffff;font-size:22px;font-weight:800;letter-spacing:-0.3px;">Security Verification Code</h1>',
+        '      <p style="margin:6px 0 0;color:#cbd5e1;font-size:13px;">Use the one-time code below to verify your sign-in</p>',
+        '    </div>',
+        '    <div style="padding:28px 24px;">',
+        '      <div style="background:#f0fdf4;border:2px dashed #10b981;border-radius:14px;padding:20px;text-align:center;margin-bottom:22px;">',
+        '        <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;letter-spacing:1.4px;margin-bottom:8px;">Your 6-Digit OTP</div>',
+        '        <div style="font-family:\'Courier New\',monospace;font-size:34px;font-weight:900;letter-spacing:10px;color:#064e3b;padding-left:10px;">' + safeCode + '</div>',
+        '        <div style="font-size:11px;color:#64748b;margin-top:8px;">Valid for <strong>10 minutes</strong> • Single use only</div>',
+        '      </div>',
+        '      <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">',
+        '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;width:110px;">Reason</td><td style="padding:10px 14px;color:#0f172a;font-weight:600;border-bottom:1px solid #e2e8f0;">' + safeReason + '</td></tr>',
+        '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;">Device</td><td style="padding:10px 14px;color:#0f172a;">' + safeDevice + '</td></tr>',
+        '      </table>',
+        '      <div style="margin-top:20px;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;font-size:12px;color:#92400e;line-height:1.5;">',
+        '        <strong>Didn\'t request this?</strong> Someone may have your password. Do not share this code and change your password immediately.',
+        '      </div>',
+        '    </div>',
+        '    <div style="padding:16px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;text-align:center;font-size:11px;color:#94a3b8;">',
+        '      © ' + year + ' Miklens Bio Pvt. Ltd. • Zero-Trust Trial Security',
+        '    </div>',
+        '  </div>',
+        '</div>'
+    ].join('\n');
+
     MailApp.sendEmail({
         to: toEmail,
-        subject: '[Miklens Trial Manager] Your Verification Code: ' + code,
+        subject: '[Miklens Trial Manager] Verification Code: ' + code,
         body: [
             'Miklens Agronomic Trial Manager — Security Verification',
             '',
@@ -201,7 +244,8 @@ function handleSecurityRequestLoginOtp_(request, payload) {
             'Verification Code: ' + code,
             '',
             'This code expires in 10 minutes. If you did not attempt to sign in, change your password immediately.'
-        ].join('\n')
+        ].join('\n'),
+        htmlBody: htmlBody
     });
 
     const masked = toEmail.replace(/(^.).*(@.*$)/, '$1***$2');
@@ -243,6 +287,39 @@ function handleSecuritySendAlert_(request, payload) {
     const title = String(payload.title || 'Security Alert').slice(0, 120);
     const deviceLabel = String(payload.deviceLabel || 'Unknown Device').slice(0, 120);
     const method = String(payload.method || 'Verified').slice(0, 120);
+    const timestamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+
+    const safeTitle = escapeEmailHtml_(title);
+    const safeDevice = escapeEmailHtml_(deviceLabel);
+    const safeMethod = escapeEmailHtml_(method);
+    const safeTime = escapeEmailHtml_(timestamp);
+    const year = new Date().getFullYear();
+
+    const htmlBody = [
+        '<div style="background-color:#f1f5f9;padding:28px 14px;font-family:\'Segoe UI\',Roboto,Arial,sans-serif;">',
+        '  <div style="max-width:540px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 10px 30px rgba(15,23,42,0.08);">',
+        '    <div style="background:linear-gradient(135deg,#7f1d1d 0%,#dc2626 100%);padding:26px 24px;text-align:center;">',
+        '      <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(255,255,255,0.18);color:#fecaca;font-size:11px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:10px;">Miklens Bio • Security Alert</div>',
+        '      <h1 style="margin:0;color:#ffffff;font-size:21px;font-weight:800;">' + safeTitle + '</h1>',
+        '    </div>',
+        '    <div style="padding:26px 24px;">',
+        '      <p style="margin:0 0 18px;font-size:13.5px;color:#334155;line-height:1.6;">A security event was recorded on your <strong>Miklens Trial Manager</strong> account:</p>',
+        '      <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">',
+        '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;width:110px;">Event</td><td style="padding:10px 14px;color:#0f172a;font-weight:600;border-bottom:1px solid #e2e8f0;">' + safeTitle + '</td></tr>',
+        '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Device</td><td style="padding:10px 14px;color:#0f172a;border-bottom:1px solid #e2e8f0;">' + safeDevice + '</td></tr>',
+        '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;">Method</td><td style="padding:10px 14px;color:#0f172a;border-bottom:1px solid #e2e8f0;">' + safeMethod + '</td></tr>',
+        '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;">Time (IST)</td><td style="padding:10px 14px;color:#0f172a;">' + safeTime + '</td></tr>',
+        '      </table>',
+        '      <div style="margin-top:20px;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;font-size:12px;color:#991b1b;line-height:1.5;">',
+        '        <strong>Was this not you?</strong> Open <strong>Account Security</strong>, click <strong>Revoke All</strong> under Trusted Devices, and reset your password immediately.',
+        '      </div>',
+        '    </div>',
+        '    <div style="padding:16px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;text-align:center;font-size:11px;color:#94a3b8;">',
+        '      © ' + year + ' Miklens Bio Pvt. Ltd. • Automated Security Monitor',
+        '    </div>',
+        '  </div>',
+        '</div>'
+    ].join('\n');
 
     MailApp.sendEmail({
         to: toEmail,
@@ -253,10 +330,11 @@ function handleSecuritySendAlert_(request, payload) {
             'Event: ' + title,
             'Device: ' + deviceLabel,
             'Method: ' + method,
-            'Time: ' + new Date().toISOString(),
+            'Time: ' + timestamp,
             '',
             'If this was not you, revoke all trusted devices in Account Security and reset your password.'
-        ].join('\n')
+        ].join('\n'),
+        htmlBody: htmlBody
     });
 
     return { alerted: true };
