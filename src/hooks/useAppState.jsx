@@ -160,7 +160,8 @@ function appReducer(state, action) {
       };
     }
     case 'SET_AUTH': {
-      const authState = { ...state.auth, ...action.payload };
+      const todayKey = new Date().toLocaleDateString('en-CA');
+      const authState = { ...state.auth, ...action.payload, authDate: todayKey };
       delete authState.password;
       delete authState.Password;
       if (authState.user && typeof authState.user === 'object') {
@@ -168,10 +169,7 @@ function appReducer(state, action) {
         delete authState.user.password;
         delete authState.user.Password;
       }
-      try {
-        sessionStorage.setItem('appAuth', JSON.stringify(authState));
-        localStorage.removeItem('appAuth');
-      } catch (e) {}
+      safeLocalStorageSet('appAuth', authState);
       return { ...state, auth: authState };
     }
     case 'LOGOUT':
@@ -523,12 +521,20 @@ export function AppStateProvider({ children }) {
         }
       }).catch(err => console.error('Failed to load sync queue from IndexedDB:', err));
 
-      // Session-scoped auth: closing the PWA/browser requires Password or Fingerprint/Face on next launch
-      try { localStorage.removeItem('appAuth'); } catch {}
-      const savedAuth = sessionStorage.getItem('appAuth');
+      // Daily auth lock: stays unlocked for the current calendar day, requires Password or Fingerprint/Face on a new day
+      const todayKey = new Date().toLocaleDateString('en-CA');
+      const savedAuth = localStorage.getItem('appAuth');
       if (savedAuth) {
-        const parsedAuth = JSON.parse(savedAuth);
-        dispatch({ type: 'SET_STATE', payload: { auth: parsedAuth } });
+        try {
+          const parsedAuth = JSON.parse(savedAuth);
+          if (parsedAuth && parsedAuth.authDate === todayKey) {
+            dispatch({ type: 'SET_STATE', payload: { auth: parsedAuth } });
+          } else {
+            localStorage.removeItem('appAuth');
+          }
+        } catch {
+          localStorage.removeItem('appAuth');
+        }
       }
 
       const savedCategory = localStorage.getItem('activeCategory');
