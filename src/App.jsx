@@ -446,6 +446,25 @@ function AppLayout() {
     }
   }, [activeCategory]);
 
+  const handleRefreshData = React.useCallback(async () => {
+    try {
+      const result = await getAllData({}, getAppState);
+      if (result && !result._errType) {
+        updateState({
+          trials: Array.isArray(result?.trials) ? result.trials : [],
+          projects: Array.isArray(result?.projects) ? result.projects : [],
+          formulations: Array.isArray(result?.formulations) ? result.formulations : [],
+          ingredients: Array.isArray(result?.ingredients) ? result.ingredients : [],
+          organisations: Array.isArray(result?.organisations) ? result.organisations : [],
+          blocks: Array.isArray(result?.blocks) ? result.blocks : [],
+        });
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Data synced with server', type: 'success' } }));
+      }
+    } catch (err) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sync failed: ' + (err?.message || 'Offline'), type: 'error' } }));
+    }
+  }, [getAppState, updateState]);
+
   if (!isConfigured) {
     return (
       <Suspense fallback={<PageLoader />}>
@@ -472,25 +491,6 @@ function AppLayout() {
       />
     );
   }
-
-  const handleRefreshData = React.useCallback(async () => {
-    try {
-      const result = await getAllData({}, getAppState);
-      if (result && !result._errType) {
-        updateState({
-          trials: Array.isArray(result?.trials) ? result.trials : [],
-          projects: Array.isArray(result?.projects) ? result.projects : [],
-          formulations: Array.isArray(result?.formulations) ? result.formulations : [],
-          ingredients: Array.isArray(result?.ingredients) ? result.ingredients : [],
-          organisations: Array.isArray(result?.organisations) ? result.organisations : [],
-          blocks: Array.isArray(result?.blocks) ? result.blocks : [],
-        });
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Data synced with server', type: 'success' } }));
-      }
-    } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sync failed: ' + (err?.message || 'Offline'), type: 'error' } }));
-    }
-  }, [getAppState, updateState]);
 
   return (
     <div className="flex h-[100dvh] h-screen overflow-hidden bg-slate-100 font-sans">
