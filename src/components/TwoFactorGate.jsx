@@ -118,8 +118,9 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
 
         const trusted = isDeviceTrusted(cfg, device.deviceId);
         const newDev = !trusted;
-        const reqEmail = Boolean(cfg.emailOtpEnabled && scriptUrl && (newDev || cfg.requireOtpEveryLogin));
-        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret);
+        const trustActive = trusted && !cfg.requireOtpEveryLogin;
+        const reqEmail = Boolean(cfg.emailOtpEnabled && scriptUrl && (!trustActive || cfg.requireOtpEveryLogin));
+        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && !trustActive);
 
         setMfaConfig(cfg);
         setIsNewDevice(newDev);
@@ -127,10 +128,10 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         setNeedTotp(reqTotp);
         setTrustDevice(!cfg.requireOtpEveryLogin);
 
-        if (!reqEmail && !reqTotp) {
+        if (trustActive || (!reqEmail && !reqTotp)) {
           if (newDev) {
             const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
-            await trustDeviceInMfa(cfg, device, 30, uid);
+            await trustDeviceInMfa(cfg, device, 15, uid);
             await fsRecordSecurityEvent(cfg, {
               type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
               deviceId: device.deviceId,
@@ -199,7 +200,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
   const finishVerification = async (methodsUsed) => {
     let latestCfg = mfaConfig;
     if (isNewDevice && trustDevice && !mfaConfig?.requireOtpEveryLogin) {
-      const trustedDevices = await trustDeviceInMfa(mfaConfig, device, 30, uid);
+      const trustedDevices = await trustDeviceInMfa(mfaConfig, device, 15, uid);
       latestCfg = { ...mfaConfig, trustedDevices };
     } else if (!isNewDevice) {
       const trustedDevices = await touchTrustedDevice(mfaConfig, device, uid);
@@ -524,7 +525,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
                   onChange={(e) => setTrustDevice(e.target.checked)}
                   className="rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
                 />
-                <span>Trust this device for 30 days</span>
+                <span>Trust this device for 15 days</span>
               </label>
             )}
 

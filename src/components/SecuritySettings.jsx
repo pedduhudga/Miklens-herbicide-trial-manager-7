@@ -178,7 +178,7 @@ export default function SecuritySettings() {
         deviceId: device.deviceId,
         deviceLabel: device.label,
       });
-      const updatedDevices = await trustDeviceInMfa(mfa, device, 30, uid);
+      const updatedDevices = await trustDeviceInMfa(mfa, device, 15, uid);
       await fsSaveMfaConfig({
         emailOtpEnabled: true,
         securityAlertEmail: alertEmail.trim() || userEmail,
@@ -514,7 +514,7 @@ export default function SecuritySettings() {
               onChange={handleToggleRequireEveryLogin}
               className="rounded border-slate-300 text-emerald-600"
             />
-            <span>Require Email OTP on every sign-in (disable 30-day device trust)</span>
+            <span>Require Email OTP / 2FA on every sign-in (disable 15-day device trust)</span>
           </label>
         )}
       </div>

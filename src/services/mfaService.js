@@ -14,7 +14,7 @@ import {
   verifyWebAuthnAssertionLocal,
 } from '../utils/webauthn.js';
 
-const TRUST_TTL_DAYS = 30;
+const TRUST_TTL_DAYS = 15;
 const SS_MFA_PASS_KEY = 'miklens_trial_mfa_tab_verified';
 
 export function clearMfaTabSession() {
