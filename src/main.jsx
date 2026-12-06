@@ -16,7 +16,7 @@ const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_I
 const AUTO_RELOAD_GUARD_KEY = 'miklens_pwa_last_reload';
 let activeSwReg = null;
 
-function triggerSafeAutoReload(registration = activeSwReg) {
+async function triggerSafeAutoReload(registration = activeSwReg) {
   try {
     const last = Number(sessionStorage.getItem(AUTO_RELOAD_GUARD_KEY) || 0);
     if (Date.now() - last < 15000) {
@@ -28,6 +28,13 @@ function triggerSafeAutoReload(registration = activeSwReg) {
   } catch {
     // sessionStorage unavailable; proceed with reload
   }
+  // Purge cached index.html / old asset caches so reload ALWAYS loads the new deployment
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch { /* ignore */ }
   window.location.reload();
 }
 
@@ -107,7 +114,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
     if (document.visibilityState === 'visible') {
       checkForNewDeployment(activeSwReg);
     }
-  }, 3 * 60 * 1000);
+  }, 60 * 1000);
 }
 
 // Auto-heal stale PWA chunk mismatches

@@ -188,43 +188,26 @@ function isImmutableHashedAsset(url) {
   return url.pathname.includes('/assets/') && /\-[A-Za-z0-9_\-]{6,}\.(js|css|woff2|png|svg)$/.test(url.pathname);
 }
 
-// Handler for Navigation requests using Navigation Preload & Instant Cache Fallback
+// Handler for Navigation requests: Network-First so new deployments appear in real time,
+// falling back to cached App Shell (./index.html) immediately when offline.
 async function handleNavigationRequest(event, request) {
-  // 1. Instant 0ms load: Check if cached index.html is available
-  const cachedIndex = await caches.match('./index.html') || await caches.match('./') || await caches.match('/index.html');
-
-  // Background revalidation promise
-  const revalidatePromise = (async () => {
-    try {
-      const preloadResponse = event.preloadResponse ? await event.preloadResponse : null;
-      const networkResponse = preloadResponse || await fetch(request);
-      if (networkResponse && networkResponse.ok) {
-        const dynamicCache = await caches.open(DYNAMIC_CACHE);
-        await dynamicCache.put(request, networkResponse.clone());
-        const staticCache = await caches.open(STATIC_CACHE);
-        await staticCache.put('./index.html', networkResponse.clone());
-      }
-    } catch (e) {
-      // Offline / network failure - cached version was already served
-    }
-  })();
-
-  if (cachedIndex) {
-    if (event.waitUntil) event.waitUntil(revalidatePromise);
-    return cachedIndex; // Instant 0ms startup!
-  }
-
-  // 2. First visit (cache empty): Await network or navigation preload
   try {
     const preloadResponse = event.preloadResponse ? await event.preloadResponse : null;
-    const networkResponse = preloadResponse || await fetch(request);
+    const networkResponse = preloadResponse || await fetch(request, { cache: 'no-store' });
     if (networkResponse && networkResponse.ok) {
-      const cache = await caches.open(STATIC_CACHE);
-      cache.put('./index.html', networkResponse.clone()).catch(() => {});
+      const dynamicCache = await caches.open(DYNAMIC_CACHE);
+      dynamicCache.put(request, networkResponse.clone()).catch(() => {});
+      const staticCache = await caches.open(STATIC_CACHE);
+      staticCache.put('./index.html', networkResponse.clone()).catch(() => {});
       return networkResponse;
     }
   } catch (err) {
-    console.log('[SW] Network navigation failed, falling back to offline screen:', request.url);
+    // Offline or transient network error — fall back to cached shell below
+  }
+
+  const cachedIndex = await caches.match('./index.html') || await caches.match('./') || await caches.match('/index.html');
+  if (cachedIndex) {
+    return cachedIndex;
   }
 
   return new Response('Miklens Trial Manager is offline. Please connect to the internet to load new data.', {
