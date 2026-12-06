@@ -3226,15 +3226,16 @@ export default function Trials({ onMenuClick }) {
 
     const isControl = trialToReconcile.IsControl === true || trialToReconcile.IsControl === 'true';
     const resultRating = calculateResultRating(reconciled, isControl, category, trialToReconcile);
-    const observedWeeds = getObservedWeedsList(reconciled);
-    const targetField = catConfig.targetField || 'WeedSpecies';
+    const observedTargets = getObservedWeedsList(reconciled);
+    const tCatConf = getCategoryConfig(category);
+    const targetField = tCatConf.targetField || 'WeedSpecies';
 
     const updated = {
       ...trialToReconcile,
       EfficacyDataJSON: JSON.stringify(reconciled),
       Result: resultRating,
-      WeedSpecies: observedWeeds,
-      [targetField]: observedWeeds
+      ...(category === 'herbicide' ? { WeedSpecies: observedTargets } : {}),
+      [targetField]: observedTargets
     };
 
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
@@ -3245,7 +3246,7 @@ export default function Trials({ onMenuClick }) {
         ID: updated.ID,
         EfficacyDataJSON: updated.EfficacyDataJSON,
         Result: updated.Result,
-        WeedSpecies: updated.WeedSpecies,
+        ...(category === 'herbicide' ? { WeedSpecies: updated.WeedSpecies } : {}),
         [targetField]: updated[targetField]
       }, getAppState);
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI Reconciled: observation timeline & ratings automatically synchronized with field evidence!', type: 'success' } }));
@@ -3452,9 +3453,11 @@ export default function Trials({ onMenuClick }) {
     const sorted = [...efficacy].sort((a, b) => (a.daa ?? 0) - (b.daa ?? 0));
     const baseline = sorted[0];
     const primaryObsField = getPrimaryObservationField(activeCategory);
-    const baseVal = parseFloat(baseline?.[primaryObsField] ?? 100) || 100;
+    const rawBaseVal = getObservationPrimaryValue(activeCategory, baseline);
+    const baseVal = (rawBaseVal !== null && rawBaseVal !== undefined && !isNaN(Number(rawBaseVal))) ? Number(rawBaseVal) : 100;
     const wceRows = sorted.map(obs => {
-      const val = parseFloat(obs[primaryObsField] ?? 0) || 0;
+      const rawVal = getObservationPrimaryValue(activeCategory, obs);
+      const val = (rawVal !== null && rawVal !== undefined && !isNaN(Number(rawVal))) ? Number(rawVal) : 0;
       const wce = Number(obs.daa) === Number(baseline?.daa) ? null : calculateEfficacy(activeCategory, val, baseVal);
       let rating = 'Baseline';
       if (wce !== null) {
@@ -3475,7 +3478,8 @@ export default function Trials({ onMenuClick }) {
     const values = [];
 
     efficacy.forEach(obs => {
-      const val = parseFloat(obs[primaryObsField]);
+      const rawObsVal = getObservationPrimaryValue(activeCategory, obs);
+      const val = rawObsVal !== null && rawObsVal !== undefined ? parseFloat(rawObsVal) : NaN;
       const trt = parseInt(obs.treatmentNumber || obs.treatment || 1);
       const rep = parseInt(obs.replication || obs.rep || 1);
       if (!isNaN(val)) {
@@ -9952,7 +9956,7 @@ If none are present, write "None".`;
               );
             })()}
 
-            <p className="text-xs text-slate-400 bg-slate-50 rounded-lg p-2 border">Location, weed species and other settings will be copied. Photos, observations and results will be cleared.</p>
+            <p className="text-xs text-slate-400 bg-slate-50 rounded-lg p-2 border">Location, {activeCategory === 'herbicide' ? 'weed species' : (catConfig.targetLabel || 'target details').toLowerCase()} and other settings will be copied. Photos, observations and results will be cleared.</p>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setDuplicateModal(null)} className="px-4 py-2 text-sm rounded-lg border text-slate-600 hover:bg-slate-50">Cancel</button>
               <button
@@ -10199,7 +10203,7 @@ If none are present, write "None".`;
                   </select>
                 </div>
                 {catConfig.specificFields.map(field => {
-                  if (field.key === 'WeedSpecies' || field.key === 'DiseaseTarget' || field.key === 'PestTarget' || field.key === 'TargetFungus' || field.key === 'YieldValue' || field.key === 'CropYield') {
+                  if (field.key === 'WeedSpecies' || field.key === 'TargetFungus' || field.key === 'YieldValue' || field.key === 'CropYield') {
                     return null;
                   }
                   if (field.key === 'CropStageAtApplication' || field.key === 'WeedGrowthStage') {
