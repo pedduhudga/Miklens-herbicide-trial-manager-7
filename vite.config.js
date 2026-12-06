@@ -29,6 +29,33 @@ function pwaAutoUpdatePlugin() {
           fs.writeFileSync(swPath, `// build:${BUILD_ID}\n${swContent}`, 'utf8')
         }
       }
+
+      // 3. Auto-stamp dist/manifest.json & dist/index.html icon URLs with BUILD_ID
+      // so Chrome/Android WebAPK & Desktop PWAs automatically detect icon changes
+      const manifestPath = path.join(distDir, 'manifest.json')
+      if (fs.existsSync(manifestPath)) {
+        try {
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+          const stampIconUrl = (u) => (typeof u === 'string' ? u.replace(/(\?v=[^"'&\s]+)?$/, `?v=${BUILD_ID}`) : u)
+          if (Array.isArray(manifest.icons)) {
+            manifest.icons = manifest.icons.map((ic) => ({ ...ic, src: stampIconUrl(ic.src) }))
+          }
+          if (Array.isArray(manifest.shortcuts)) {
+            manifest.shortcuts = manifest.shortcuts.map((sc) => ({
+              ...sc,
+              icons: Array.isArray(sc.icons) ? sc.icons.map((ic) => ({ ...ic, src: stampIconUrl(ic.src) })) : sc.icons,
+            }))
+          }
+          fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8')
+        } catch { /* ignore malformed manifest */ }
+      }
+
+      const indexPath = path.join(distDir, 'index.html')
+      if (fs.existsSync(indexPath)) {
+        let html = fs.readFileSync(indexPath, 'utf8')
+        html = html.replace(/(\.\/manifest\.json|\.\/icons\/[^"'\s?]+)(\?v=[^"'\s]+)?/g, `$1?v=${BUILD_ID}`)
+        fs.writeFileSync(indexPath, html, 'utf8')
+      }
     },
   }
 }
