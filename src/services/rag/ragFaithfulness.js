@@ -1,24 +1,14 @@
 // src/services/rag/ragFaithfulness.js
-// Client-Side Zero-Cost Ground-Truth Verification & Hallucination Auditor (Self-RAG 2.0)
+// Client-Side Zero-Cost Ground-Truth Verification & Hallucination Auditor (Self-RAG 2.1)
 // Audits AI-generated agronomic responses against verified retrieved RAG database records.
-// Guarantees zero hallucinations on efficacy %, dosages, durations, trial IDs, costs, and weather.
+// Strict entity-scoped verification: never falls back to unrelated records when an entity is named.
 
-/**
- * Extracts factual numerical and agronomic entity claims from AI generated text:
- * - Efficacy percentages (e.g. "100%", "95% control")
- * - Trial IDs (e.g. "1783319817942", "TR-2024-001")
- * - Control duration days (e.g. "38d", "26 days", "14 DAA")
- * - Formulations & Candidates (e.g. "Glycyl", "Goweed Ultra", "BPD")
- * - Application dosages (e.g. "35 ml/L", "2.5 L/ha", "20 ml")
- * - Cost figures (e.g. "₹420", "₹680/L")
- * - Weather & Microclimate (e.g. "34°C", "85% humidity", "15 mm")
- */
 export function extractFactualClaims(responseText = '') {
   if (!responseText || typeof responseText !== 'string') return [];
 
   const claims = [];
 
-  // 1. Efficacy percentage claims: e.g. "100% control", "95% efficacy", "88% kill"
+  // 1. Efficacy percentage claims
   const effRegex = /\b(\d{1,3})%\s*(?:control|kill|efficacy|desiccation|suppression|reduction)?/gi;
   let match;
   while ((match = effRegex.exec(responseText)) !== null) {
@@ -34,8 +24,8 @@ export function extractFactualClaims(responseText = '') {
     }
   }
 
-  // 2. Trial ID citations: e.g. "(1783319817942)", "TR-2024-001"
-  const idRegex = /\b(17\d{8,14}|\d{7,15}|[A-Z]{2,4}-\d{3,6})\b/g;
+  // 2. Trial ID citations
+  const idRegex = /\b(17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/g;
   while ((match = idRegex.exec(responseText)) !== null) {
     claims.push({
       type: 'trial_id',
@@ -46,7 +36,7 @@ export function extractFactualClaims(responseText = '') {
     });
   }
 
-  // 3. Control duration days: e.g. "38d", "26 days", "14 DAA"
+  // 3. Control duration days / DAA
   const daysRegex = /\b(\d{1,3})\s*(?:d\b|days\b|days\s+control|daa\b)/gi;
   while ((match = daysRegex.exec(responseText)) !== null) {
     claims.push({
@@ -58,7 +48,7 @@ export function extractFactualClaims(responseText = '') {
     });
   }
 
-  // 4. Cost figures: e.g. "₹420", "₹680.50"
+  // 4. Cost figures
   const costRegex = /₹\s*(\d+(?:\.\d{1,2})?)/g;
   while ((match = costRegex.exec(responseText)) !== null) {
     claims.push({
@@ -70,8 +60,8 @@ export function extractFactualClaims(responseText = '') {
     });
   }
 
-  // 5. Dosage specifications: e.g. "35 ml/L", "25ml/l", "2.5 L/ha"
-  const doseRegex = /\b(\d+(?:\.\d+)?)\s*(ml\/L|ml|L\/ha|g\/ha|kg\/ha)\b/gi;
+  // 5. Dosage specifications
+  const doseRegex = /\b(\d+(?:\.\d+)?)\s*(ml\/L|ml|L\/ha|g\/L|g\/ha|kg\/ha)\b/gi;
   while ((match = doseRegex.exec(responseText)) !== null) {
     claims.push({
       type: 'dosage',
@@ -82,7 +72,7 @@ export function extractFactualClaims(responseText = '') {
     });
   }
 
-  // 6. Microclimate parameters: e.g. "32°C", "85% RH", "10 mm"
+  // 6. Microclimate temperature
   const wxRegex = /\b(\d{1,2})\s*°C\b/gi;
   while ((match = wxRegex.exec(responseText)) !== null) {
     claims.push({
@@ -98,12 +88,59 @@ export function extractFactualClaims(responseText = '') {
 }
 
 /**
- * Audits extracted claims against the set of retrieved ground-truth chunks
- * Returns an audit report with faithfulness score, verified citations, and any detected discrepancies.
- *
- * @param {string} responseText - AI response text
- * @param {Array<Object>} retrievedChunks - Chunks retrieved by RAG engine
- * @returns {Object} Audit report
+ * Verifies a single claim against a chunk's structured metadata first, then text.
+ */
+function verifyClaimAgainstChunk(claim, chunk) {
+  const m = chunk.metadata || {};
+  const cText = `${chunk.title || ''} ${chunk.text || ''}`.toLowerCase();
+  const cCompact = cText.replace(/\s+/g, '');
+
+  if (claim.type === 'trial_id') {
+    const tid = String(m.trialId || chunk.entityId || '').toLowerCase();
+    return tid === String(claim.value).toLowerCase() || cText.includes(String(claim.value).toLowerCase());
+  }
+
+  if (claim.type === 'efficacy') {
+    if (m.efficacy != null && Math.abs(Math.round(Number(m.efficacy)) - claim.value) <= 1) return true;
+    if (m.meanEfficacy != null && Math.abs(Math.round(Number(m.meanEfficacy)) - claim.value) <= 1) return true;
+    if (m.avgEfficacy != null && parseInt(String(m.avgEfficacy), 10) === claim.value) return true;
+    return cText.includes(`${claim.value}%`) || cText.includes(`${claim.value - 1}%`) || cText.includes(`${claim.value + 1}%`);
+  }
+
+  if (claim.type === 'duration_or_daa') {
+    if (m.controlDays != null && !isNaN(Number(m.controlDays)) && Number(m.controlDays) === claim.value) return true;
+    if (m.avgDuration != null && !isNaN(Number(m.avgDuration)) && Number(m.avgDuration) === claim.value) return true;
+    return (
+      cText.includes(`${claim.value} days`) ||
+      cText.includes(`${claim.value}d`) ||
+      cText.includes(`daa ${claim.value}`) ||
+      cText.includes(`${claim.value} daa`)
+    );
+  }
+
+  if (claim.type === 'cost') {
+    if (m.costPerL != null && Math.abs(Number(m.costPerL) - claim.value) < 0.05) return true;
+    if (m.cost != null && Math.abs(Number(m.cost) - claim.value) < 0.05) return true;
+    return cText.includes(`${claim.value}`);
+  }
+
+  if (claim.type === 'dosage') {
+    const norm = claim.value.toLowerCase();
+    const compact = norm.replace(/\s+/g, '');
+    if (m.dosage && String(m.dosage).toLowerCase().replace(/\s+/g, '') === compact) return true;
+    return cText.includes(norm) || cCompact.includes(compact);
+  }
+
+  if (claim.type === 'temperature') {
+    return cText.includes(`${claim.value}°c`) || cText.includes(`${claim.value} °c`);
+  }
+
+  return false;
+}
+
+/**
+ * Audits extracted claims against retrieved ground-truth chunks.
+ * Strictly prohibits falling back to unrelated chunks when an entity is named in the sentence.
  */
 export function auditResponseFaithfulness(responseText = '', retrievedChunks = []) {
   if (!responseText) {
@@ -112,6 +149,7 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
       isFaithful: true,
       verifiedClaimsCount: 0,
       unverifiedClaimsCount: 0,
+      unsupportedClaimsCount: 0,
       claims: [],
       auditBadge: 'No Claims To Verify'
     };
@@ -123,6 +161,7 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
       isFaithful: false,
       verifiedClaimsCount: 0,
       unverifiedClaimsCount: 0,
+      unsupportedClaimsCount: 0,
       claims: [],
       auditBadge: 'Unverified (0 Ground-Truth Records)'
     };
@@ -135,25 +174,20 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
       isFaithful: true,
       verifiedClaimsCount: 0,
       unverifiedClaimsCount: 0,
+      unsupportedClaimsCount: 0,
       claims: [],
       auditBadge: '100% Concept Grounded'
     };
   }
 
-  // Combine all ground-truth text into normalized corpus
-  const groundTruthText = retrievedChunks.map(c => `${c.title || ''} ${c.text || ''}`).join(' ').toLowerCase();
-  const groundTruthCompact = groundTruthText.replace(/\s+/g, '');
-
   let verifiedCount = 0;
   let unverifiedCount = 0;
+  let unsupportedCount = 0;
 
   const auditedClaims = claims.map(claim => {
-    let verified = false;
-    let groundTruthSource = null;
-    let groundTruthSourceId = null;
-
-    // Extract local sentence/line context around the claim for entity-scoped verification
-    const startBound = Math.max(0, responseText.lastIndexOf('\n', claim.index) + 1, responseText.lastIndexOf('. ', claim.index) + 2);
+    const prevNl = responseText.lastIndexOf('\n', claim.index);
+    const prevDot = responseText.lastIndexOf('. ', claim.index);
+    const startBound = Math.max(0, prevNl !== -1 ? prevNl + 1 : 0, prevDot !== -1 ? prevDot + 2 : 0);
     const nextNl = responseText.indexOf('\n', claim.index);
     const nextDot = responseText.indexOf('. ', claim.index);
     const endBound = Math.min(
@@ -161,52 +195,71 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
       nextNl !== -1 ? nextNl : responseText.length,
       nextDot !== -1 ? nextDot : responseText.length
     );
-    const localSentence = responseText.slice(startBound, endBound).toLowerCase();
+    const localSentence = responseText.slice(startBound, endBound);
+    const localLower = localSentence.toLowerCase();
 
-    // Scope candidate chunks to the specific trial/formulation mentioned in the same sentence
+    // Detect if the sentence explicitly names a Trial ID or Formulation/Title entity
+    const explicitIdsInSentence = localSentence.match(/\b(17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/g) || [];
+    const explicitFormulaPhrases = [];
+    const formulaLinkMatch = localSentence.match(/Formula:\s*([^\]\n)]+)/gi) || [];
+    formulaLinkMatch.forEach(m => explicitFormulaPhrases.push(m.replace(/Formula:\s*/i, '').trim().toLowerCase()));
+    const namedEntityMatch = localSentence.match(/\b([A-Z][a-zA-Z0-9-]{2,})\b/g) || [];
+    const nonEntityWords = new Set(['trial', 'trials', 'formula', 'formulation', 'control', 'efficacy', 'daa', 'days', 'dosage', 'table', 'mean', 'peak', 'average', 'achieved', 'demonstrated', 'showed', 'observed', 'the', 'and', 'for']);
+    namedEntityMatch.forEach(w => {
+      const wl = w.toLowerCase();
+      if (!nonEntityWords.has(wl)) explicitFormulaPhrases.push(wl);
+    });
+
+    const hasExplicitEntity = explicitIdsInSentence.length > 0 || explicitFormulaPhrases.length > 0;
+
+    // Match chunks to explicitly named entities in the sentence
     const scopedChunks = retrievedChunks.filter(c => {
       const m = c.metadata || {};
       const tid = String(m.trialId || c.entityId || '').toLowerCase();
       const fname = String(m.formulation || m.formulationName || '').toLowerCase();
-      return (tid.length >= 3 && localSentence.includes(tid)) || (fname.length >= 3 && localSentence.includes(fname));
+      const cHeader = `${c.id || ''} ${c.title || ''}`.toLowerCase();
+      if (explicitIdsInSentence.some(id => {
+        const idL = id.toLowerCase();
+        return idL === tid || (tid && localLower.includes(tid)) || cHeader.includes(idL);
+      })) {
+        return true;
+      }
+      if (fname.length >= 2 && localLower.includes(fname)) {
+        return true;
+      }
+      return false;
     });
-    const targetChunks = scopedChunks.length > 0 ? scopedChunks : retrievedChunks;
-    const scopedText = targetChunks.map(c => `${c.title || ''} ${c.text || ''}`).join(' ').toLowerCase();
-    const scopedCompact = scopedText.replace(/\s+/g, '');
 
-    if (claim.type === 'trial_id') {
-      verified = scopedText.includes(String(claim.value).toLowerCase());
-    } else if (claim.type === 'efficacy') {
-      const pctStr = `${claim.value}%`;
-      const prevPct = `${claim.value - 1}%`;
-      const nextPct = `${claim.value + 1}%`;
-      verified = scopedText.includes(pctStr) || scopedText.includes(prevPct) || scopedText.includes(nextPct);
-    } else if (claim.type === 'duration_or_daa') {
-      const d1 = `${claim.value} days`;
-      const d2 = `${claim.value}d`;
-      const d3 = `daa ${claim.value}`;
-      const d4 = `${claim.value} daa`;
-      verified = scopedText.includes(d1) || scopedText.includes(d2) || scopedText.includes(d3) || scopedText.includes(d4);
-    } else if (claim.type === 'cost') {
-      const cStr = `${claim.value}`;
-      verified = scopedText.includes(cStr);
-    } else if (claim.type === 'dosage') {
-      const normDose = claim.value.toLowerCase();
-      verified = scopedText.includes(normDose) || scopedCompact.includes(normDose.replace(/\s+/g, ''));
-    } else if (claim.type === 'temperature') {
-      verified = scopedText.includes(`${claim.value}°c`) || scopedText.includes(`${claim.value} °c`);
-    }
+    let verified = false;
+    let status = 'unverified';
+    let groundTruthSource = null;
+    let groundTruthSourceId = null;
 
-    if (verified) {
-      verifiedCount++;
+    if (hasExplicitEntity && scopedChunks.length === 0) {
+      // STRICT RULE: Explicitly named entity has NO matching chunk -> NEVER fall back to unrelated chunks!
+      verified = false;
+      status = 'unsupported';
+    } else {
+      const targetChunks = scopedChunks.length > 0 ? scopedChunks : retrievedChunks;
       for (const chunk of targetChunks) {
-        const cText = `${chunk.title || ''} ${chunk.text || ''}`.toLowerCase();
-        if (cText.includes(String(claim.value).toLowerCase())) {
+        if (verifyClaimAgainstChunk(claim, chunk)) {
+          verified = true;
+          status = 'verified';
           groundTruthSource = chunk.title;
           groundTruthSourceId = chunk.id;
           break;
         }
       }
+      if (!verified && scopedChunks.length > 0) {
+        status = 'unsupported';
+      }
+    }
+
+    if (verified) {
+      verifiedCount++;
+    } else if (status === 'unsupported') {
+      unsupportedCount++;
+      unverifiedCount++;
     } else {
       unverifiedCount++;
     }
@@ -214,18 +267,19 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
     return {
       ...claim,
       verified,
-      groundTruthSource: groundTruthSource || (verified ? 'Retrieved Context' : null),
+      status,
+      groundTruthSource,
       groundTruthSourceId
     };
   });
 
   const total = verifiedCount + unverifiedCount;
-  const faithfulnessScore = total > 0 ? Math.round((verifiedCount / total) * 100) : 100;
-  const isFaithful = faithfulnessScore >= 75;
+  const faithfulnessScore = total > 0 ? Math.round((verifiedCount / total) * 100) : 0;
+  const isFaithful = faithfulnessScore >= 75 && unsupportedCount === 0;
 
   let auditBadge = '100% Ground-Truth Verified';
-  if (faithfulnessScore < 70) {
-    auditBadge = `Caution: ${faithfulnessScore}% Claim Verification`;
+  if (faithfulnessScore < 70 || unsupportedCount > 0) {
+    auditBadge = `Caution: ${faithfulnessScore}% Verified (${unsupportedCount} Unsupported)`;
   } else if (faithfulnessScore < 95) {
     auditBadge = `${faithfulnessScore}% Grounded (${verifiedCount}/${total} Claims)`;
   }
@@ -235,6 +289,7 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
     isFaithful,
     verifiedClaimsCount: verifiedCount,
     unverifiedClaimsCount: unverifiedCount,
+    unsupportedClaimsCount: unsupportedCount,
     totalClaims: total,
     claims: auditedClaims,
     auditBadge,

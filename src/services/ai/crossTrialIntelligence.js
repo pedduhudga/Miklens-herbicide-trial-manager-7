@@ -1,12 +1,13 @@
 // src/services/ai/crossTrialIntelligence.js
 // Stratified Multi-Dataset Cross-Trial Intelligence Engine
-// Groups trials into comparable (Formulation + Target + Dosage) cohorts, pairs efficacy with
-// duration on the SAME trial, computes 95% confidence intervals, and flags confounding limitations.
+// Groups trials into comparable (Formulation + Target + Dosage + Crop) cohorts, pairs efficacy with
+// duration on the SAME trial, computes Student's t 95% CIs, and flags confounding limitations.
 
 import { safeJsonParse } from '../../utils/helpers.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
 import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
+import { getStudentTCritical } from '../../utils/statsUtils.js';
 
 function mean(arr) {
   return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
@@ -19,14 +20,25 @@ function stdDev(arr) {
   return Math.sqrt(variance);
 }
 
-function compute95CI(arr) {
+/**
+ * Computes a Student's t 95% confidence interval for the cohort mean (df = n - 1).
+ * Explicitly defines sample size n and population scope.
+ */
+function computeStudentT95CI(arr, populationLabel = 'evaluated plots in cohort') {
   if (arr.length < 2) return null;
+  const n = arr.length;
+  const df = n - 1;
   const m = mean(arr);
-  const se = stdDev(arr) / Math.sqrt(arr.length);
-  const margin = 1.96 * se;
+  const se = stdDev(arr) / Math.sqrt(n);
+  const tCrit = getStudentTCritical(0.05, df);
+  const margin = tCrit * se;
   return {
+    n,
+    df,
+    tCritical: Math.round(tCrit * 1000) / 1000,
     lower: Math.max(0, Math.round((m - margin) * 10) / 10),
-    upper: Math.min(100, Math.round((m + margin) * 10) / 10)
+    upper: Math.min(100, Math.round((m + margin) * 10) / 10),
+    population: populationLabel
   };
 }
 
@@ -46,10 +58,9 @@ export function analyzeCrossTrialPatterns({
 
   const targetStats = new Map();
   const cohortStats = new Map(); // Stratified by formulation + target + dosage
-  const dosageStats = new Map();
-  const locationStats = new Map();
+  const locationCohortStats = new Map(); // Stratified by location + formulation + target + dosage + crop
   const incompleteTrials = [];
-  const pairedPoorPersistenceTrials = []; // Paired SAME-TRIAL peak >=80% & duration <10d
+  const pairedPoorPersistenceTrials = [];
 
   catTrials.forEach(t => {
     const tid = String(t.ID || t.id);
@@ -119,18 +130,20 @@ export function analyzeCrossTrialPatterns({
       if (days > 0) cs.pairedPairs.push({ eff, days, trialId: tid });
     }
 
-    if (dose && dose !== 'Standard Rate') {
-      if (!dosageStats.has(normDose)) dosageStats.set(normDose, { dosage: dose, count: 0, effs: [] });
-      const ds = dosageStats.get(normDose);
-      ds.count++;
-      if (eff !== null) ds.effs.push(eff);
-    }
-
+    // Stratified location cohort: location + formulation + target + dosage + crop
     if (loc && loc !== 'Unspecified Station') {
-      if (!locationStats.has(loc)) locationStats.set(loc, { location: loc, count: 0, effs: [] });
-      const ls = locationStats.get(loc);
-      ls.count++;
-      if (eff !== null) ls.effs.push(eff);
+      const locKey = `${loc.toLowerCase()}||${fname.toLowerCase()}||${(target || 'unspecified').toLowerCase()}||${normDose}||${crop.toLowerCase()}`;
+      if (!locationCohortStats.has(locKey)) {
+        locationCohortStats.set(locKey, {
+          location: loc,
+          formulation: fname,
+          target: target || 'Unspecified',
+          dosage: dose,
+          crop,
+          effs: []
+        });
+      }
+      if (eff !== null) locationCohortStats.get(locKey).effs.push(eff);
     }
   });
 
@@ -142,7 +155,7 @@ export function analyzeCrossTrialPatterns({
       trials: t.effs.length,
       poorTrials: t.poorCount,
       meanEfficacy: Math.round(mean(t.effs)),
-      ci95: compute95CI(t.effs)
+      ci95: computeStudentT95CI(t.effs, `${t.target} evaluated trials (descriptive across formulations/dosages)`)
     }))
     .sort((a, b) => (b.poorTrials / b.trials) - (a.poorTrials / a.trials) || a.meanEfficacy - b.meanEfficacy)
     .slice(0, 8);
@@ -159,9 +172,10 @@ export function analyzeCrossTrialPatterns({
       minEfficacy: Math.round(Math.min(...c.effs)),
       maxEfficacy: Math.round(Math.max(...c.effs)),
       stdDev: Math.round(stdDev(c.effs) * 10) / 10,
-      ci95: compute95CI(c.effs),
+      ci95: computeStudentT95CI(c.effs, `${c.formulation} on ${c.target} @ ${c.dosage}`),
       confounders: [
         c.locations.size > 1 ? `${c.locations.size} locations` : null,
+        c.crops.size > 1 ? `${c.crops.size} crops` : null,
         c.stages.size > 1 ? `${c.stages.size} growth stages` : null
       ].filter(Boolean)
     }))
@@ -169,19 +183,27 @@ export function analyzeCrossTrialPatterns({
     .sort((a, b) => b.stdDev - a.stdDev)
     .slice(0, 8);
 
-  // 3. Dosage ranges with sufficient evidence (>= 3 evaluated trials)
-  const dosageEvidence = Array.from(dosageStats.values())
-    .filter(d => d.effs.length >= 3)
-    .map(d => ({
-      dosage: d.dosage,
-      trials: d.effs.length,
-      meanEfficacy: Math.round(mean(d.effs)),
-      ci95: compute95CI(d.effs)
+  // 3. Stratified dosage evidence: strictly grouped by (formulation + target + dosage), n >= 3
+  const dosageEvidence = Array.from(cohortStats.values())
+    .filter(c => c.dosage && c.dosage !== 'Standard Rate' && c.effs.length >= 3)
+    .map(c => ({
+      formulation: c.formulation,
+      target: c.target,
+      dosage: c.dosage,
+      trials: c.effs.length,
+      meanEfficacy: Math.round(mean(c.effs)),
+      ci95: computeStudentT95CI(c.effs, `${c.formulation} on ${c.target} @ ${c.dosage}`),
+      confounders: [
+        c.locations.size > 1 ? `${c.locations.size} locations` : null,
+        c.crops.size > 1 ? `${c.crops.size} crops` : null,
+        c.stages.size > 1 ? `${c.stages.size} growth stages` : null
+      ].filter(Boolean),
+      comparisonType: 'Descriptive cohort summary (non-randomized across locations/crops)'
     }))
     .sort((a, b) => b.trials - a.trials)
     .slice(0, 10);
 
-  // 4. Ingredients occurring in stratified successful cohorts (mean >= threshold)
+  // 4. Ingredients co-occurring in successful stratified cohorts (descriptive association only, NOT causal proof)
   const ingSuccessMap = new Map();
   const successfulFormNames = new Set(
     Array.from(cohortStats.values())
@@ -213,20 +235,25 @@ export function analyzeCrossTrialPatterns({
     .map(i => ({
       ingredient: i.ingredient,
       successfulFormulations: i.successfulFormulations,
-      avgEfficacy: Math.round(mean(i.efficacies))
+      avgEfficacy: Math.round(mean(i.efficacies)),
+      note: 'Co-occurrence association only — not isolated causal proof'
     }))
     .sort((a, b) => b.successfulFormulations - a.successfulFormulations || b.avgEfficacy - a.avgEfficacy)
     .slice(0, 10);
 
-  // 5. Locations showing different treatment responses
-  const locationVariance = Array.from(locationStats.values())
+  // 5. Controlled Location Variance: grouped by location + formulation + target + dosage + crop (n >= 2)
+  const locationVariance = Array.from(locationCohortStats.values())
     .filter(l => l.effs.length >= 2)
     .map(l => ({
       location: l.location,
+      formulation: l.formulation,
+      target: l.target,
+      dosage: l.dosage,
+      crop: l.crop,
       trials: l.effs.length,
       meanEfficacy: Math.round(mean(l.effs)),
       stdDev: Math.round(stdDev(l.effs) * 10) / 10,
-      ci95: compute95CI(l.effs)
+      ci95: computeStudentT95CI(l.effs, `${l.formulation} on ${l.target} (${l.crop}) @ ${l.location}`)
     }))
     .sort((a, b) => b.trials - a.trials)
     .slice(0, 8);
@@ -256,8 +283,9 @@ export function analyzeCrossTrialPatterns({
     .slice(0, 8);
 
   const limitations = [
-    'Observational portfolio aggregation: unless trials share the same RCBD/CRD study, differences across locations, crops, and growth stages act as potential confounders.',
-    'Ingredient association reflects co-occurrence in successful formulations, not isolated single-ingredient causal proof.'
+    'Descriptive stratified portfolio aggregation: comparisons across non-randomized trials are subject to confounding by location, crop, growth stage, and assessment timing.',
+    '95% confidence intervals use Student\'s t-distribution (df = n - 1); small sample sizes (n < 5) yield wide intervals and limited inferential precision.',
+    'Ingredient associations reflect co-occurrence in formulations with >=70% (or >=15% growth) cohort means, not isolated single-ingredient causal proof.'
   ];
   if (incompleteTrials.length > 0) {
     limitations.push(`${incompleteTrials.length} trial(s) had <2 observations or missing final efficacy and were excluded from efficacy means.`);

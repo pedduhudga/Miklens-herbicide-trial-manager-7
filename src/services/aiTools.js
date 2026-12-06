@@ -42,8 +42,27 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
   }
 
   try {
-    // Check for a common post-treatment DAA across filtered trials so ANOVA compares like-for-like timepoints
-    const daaSets = filteredTrials.map(t => {
+    const excludedTrials = [];
+    const eligibleTrials = [];
+
+    filteredTrials.forEach(t => {
+      const eff = getTrialCalculatedEfficacy(t, activeCategory);
+      if (eff === null || isNaN(eff)) {
+        excludedTrials.push({ trialId: t.ID || t.id, formulation: t.FormulationName || 'Unknown', reason: 'Missing valid efficacy observation' });
+        return;
+      }
+      eligibleTrials.push(t);
+    });
+
+    if (eligibleTrials.length < 3) {
+      return {
+        success: false,
+        error: `Insufficient eligible trials (${eligibleTrials.length}) for ANOVA after excluding ${excludedTrials.length} trial(s) with missing observations.`
+      };
+    }
+
+    // Check for a common post-treatment DAA across eligible trials
+    const daaSets = eligibleTrials.map(t => {
       const obs = safeJsonParse(t.EfficacyDataJSON, []);
       return new Set((Array.isArray(obs) ? obs : []).map(o => Number(o.daa ?? o.day ?? o.DAA)).filter(d => !isNaN(d) && d > 0));
     });
@@ -53,7 +72,13 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
       if (shared.length > 0) commonDaa = shared[0];
     }
 
-    const anovaResult = performANOVA(filteredTrials, {
+    // Check target, dosage, crop, and design homogeneity
+    const distinctTargets = new Set(eligibleTrials.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').trim().toLowerCase()).filter(Boolean));
+    const distinctDosages = new Set(eligibleTrials.map(t => extractCleanDosage(t).toLowerCase()).filter(Boolean));
+    const distinctCrops = new Set(eligibleTrials.map(t => (t.Crop || '').trim().toLowerCase()).filter(Boolean));
+    const distinctDesigns = new Set(eligibleTrials.map(t => (t.Design || 'Individual').trim().toLowerCase()));
+
+    const anovaResult = performANOVA(eligibleTrials, {
       metric,
       daa: commonDaa,
       design,
@@ -71,11 +96,13 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
     })).sort((a, b) => b.mean - a.mean);
 
     const replicatedCount = treatments.filter(t => t.reps >= 2).length;
-    const missingObsCount = filteredTrials.filter(t => getTrialCalculatedEfficacy(t, activeCategory) === null).length;
+    const missingObsCount = excludedTrials.length;
     const totalReps = treatments.reduce((acc, t) => acc + t.reps, 0);
     const dfTreatmentsVal = anovaResult.dfBetween ?? anovaResult.dfTreatments ?? Math.max(0, treatments.length - 1);
     const dfErrorVal = anovaResult.dfWithin ?? anovaResult.dfError ?? Math.max(0, totalReps - treatments.length);
     const hasValidReplication = replicatedCount >= 2 && dfErrorVal > 0;
+    const hasCommonDaa = commonDaa !== null;
+    const isInferentiallyValid = hasValidReplication && hasCommonDaa;
 
     const ssBetween = anovaResult.ssBetween ?? anovaResult.ssTreatments ?? null;
     const ssTotal = anovaResult.ssTotal ?? null;
@@ -83,31 +110,39 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
       ? Math.round((ssBetween / ssTotal) * 1000) / 1000
       : (anovaResult.etaSquared ?? null);
 
-    const fStat = (hasValidReplication && anovaResult.fStatistic !== null) ? Number(anovaResult.fStatistic).toFixed(2) : 'N/A';
-    const pVal = (hasValidReplication && anovaResult.pValue !== null) ? Number(anovaResult.pValue).toFixed(4) : 'N/A';
-    const isSignificant = hasValidReplication && anovaResult.pValue !== null && anovaResult.pValue < 0.05;
+    const fStat = (isInferentiallyValid && anovaResult.fStatistic !== null) ? Number(anovaResult.fStatistic).toFixed(2) : 'N/A';
+    const pVal = (isInferentiallyValid && anovaResult.pValue !== null) ? Number(anovaResult.pValue).toFixed(4) : 'N/A';
+    const isSignificant = isInferentiallyValid && anovaResult.pValue !== null && anovaResult.pValue < 0.05;
 
     const limitations = [];
+    if (!hasCommonDaa) limitations.push('No common post-treatment DAA exists across trials; inferential F-test and p-value withheld (numerical means only).');
     if (!hasValidReplication) limitations.push('Insufficient within-treatment replication (need >=2 replicates per treatment and dfError > 0 for valid F-test).');
-    if (commonDaa === null) limitations.push('Trials lack a single common post-treatment DAA; latest available observations were compared across differing assessment days.');
-    if (missingObsCount > 0) limitations.push(`${missingObsCount} trial(s) lacked valid final efficacy observations and were excluded/imputed.`);
+    if (distinctTargets.size > 1) limitations.push(`Mixed target species (${distinctTargets.size} distinct targets) may confound treatment means.`);
+    if (distinctDosages.size > 1) limitations.push(`Mixed dosages (${distinctDosages.size} distinct rates) included across treatments.`);
+    if (distinctCrops.size > 1) limitations.push(`Mixed crops (${distinctCrops.size} distinct crops) included.`);
+    if (distinctDesigns.size > 1) limitations.push(`Mixed experimental designs (${Array.from(distinctDesigns).join(', ')}).`);
+    if (missingObsCount > 0) limitations.push(`${missingObsCount} trial(s) excluded due to missing efficacy observations.`);
     if (treatments.length < 2) limitations.push('Fewer than 2 distinct treatments available.');
 
-    const significanceText = !hasValidReplication
+    const significanceText = !hasCommonDaa
+      ? 'Numerical comparison only — no common post-treatment DAA across trials'
+      : !hasValidReplication
       ? 'Numerical comparison only — insufficient replication for statistical significance testing'
       : isSignificant
-      ? `Statistically Significant (p = ${pVal} < 0.05)`
-      : `Not Statistically Significant (p = ${pVal} >= 0.05); differences are numerical only`;
+      ? `Statistically Significant at DAA ${commonDaa} (p = ${pVal} < 0.05)`
+      : `Not Statistically Significant at DAA ${commonDaa} (p = ${pVal} >= 0.05); differences are numerical only`;
 
     return {
       success: true,
       data: {
         design,
+        commonDaa,
         fStatistic: fStat,
         pValue: pVal,
         etaSquared,
         isSignificant,
         hasValidReplication,
+        hasCommonDaa,
         significanceText,
         treatments,
         grandMean: Math.round((anovaResult.grandMean || 0) * 10) / 10,
@@ -115,14 +150,16 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
         dfError: dfErrorVal,
         sampleSize: totalReps,
         missingObservations: missingObsCount,
+        excludedTrials,
         limitations,
-        trialCount: filteredTrials.length,
+        trialCount: eligibleTrials.length,
         target: target || 'All Targets',
         metric
       },
       artifact: {
         artifactType: 'anova',
         design,
+        commonDaa,
         target: target || 'All Targets',
         metric,
         fStatistic: fStat,
@@ -130,13 +167,15 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
         etaSquared,
         isSignificant,
         hasValidReplication,
+        hasCommonDaa,
         significanceText,
         treatments,
         grandMean: Math.round((anovaResult.grandMean || 0) * 10) / 10,
         dfTreatments: dfTreatmentsVal,
         dfError: dfErrorVal,
+        excludedTrials,
         limitations,
-        trialCount: filteredTrials.length
+        trialCount: eligibleTrials.length
       }
     };
   } catch (err) {
@@ -793,15 +832,18 @@ export function toolParseVoiceScout({ transcript, trialId = null }, context) {
     );
   }
 
+  // Never invent DAA, efficacy, phytotoxicity, cropInjury, or plot values when absent from voice note
   const observationData = {
-    plot: parsed.plot || 'Plot 1',
-    daa: parsed.daa !== null ? parsed.daa : 7,
-    efficacy: parsed.efficacy !== null ? parsed.efficacy : 80,
-    phytotoxicityPct: parsed.phytotoxicityPct || 0,
-    cropInjury: parsed.cropInjury || 'None',
-    notes: parsed.notes || transcript,
-    formulation: parsed.formulation || (matchedTrial ? matchedTrial.FormulationName : 'Candidate Formula'),
-    matchedTrialId: matchedTrial ? matchedTrial.ID : null
+    plot: parsed.plot ? parsed.plot : null,
+    daa: parsed.daa !== undefined && parsed.daa !== null ? parsed.daa : null,
+    efficacy: parsed.efficacy !== undefined && parsed.efficacy !== null ? parsed.efficacy : null,
+    phytotoxicityPct: parsed.phytotoxicityPct !== undefined && parsed.phytotoxicityPct !== null ? parsed.phytotoxicityPct : null,
+    cropInjury: parsed.cropInjury ? parsed.cropInjury : null,
+    notes: parsed.notes || null,
+    originalTranscript: transcript || '',
+    formulation: parsed.formulation || (matchedTrial ? matchedTrial.FormulationName : null),
+    matchedTrialId: matchedTrial ? matchedTrial.ID : null,
+    requiresConfirmation: true
   };
 
   return {
@@ -907,34 +949,51 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
     const runnerUp = winner === statA.name ? statB.name : statA.name;
     const margin = Math.abs(statA.meanEfficacy - statB.meanEfficacy);
 
-    // Run real ANOVA significance check only when both formulations have >= 2 replicates AND share comparable targets/dosages
+    // Run real ANOVA significance check ONLY when both formulations have >= 2 replicates AND share target, dosage, and common DAA
     const trialsA = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameA.toLowerCase()));
     const trialsB = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameB.toLowerCase()));
-    const targetsA = new Set(trialsA.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').toLowerCase()).filter(Boolean));
-    const targetsB = new Set(trialsB.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').toLowerCase()).filter(Boolean));
+    const targetsA = new Set(trialsA.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').trim().toLowerCase()).filter(Boolean));
+    const targetsB = new Set(trialsB.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').trim().toLowerCase()).filter(Boolean));
     const sharedTargets = Array.from(targetsA).filter(x => targetsB.has(x));
-    const isComparable = (targetsA.size === 0 && targetsB.size === 0) || sharedTargets.length > 0;
+    const targetCompatible = (targetsA.size === 0 && targetsB.size === 0) || sharedTargets.length > 0;
+
+    const dosesA = new Set(trialsA.map(t => extractCleanDosage(t).toLowerCase().replace(/\s+/g, '')).filter(Boolean));
+    const dosesB = new Set(trialsB.map(t => extractCleanDosage(t).toLowerCase().replace(/\s+/g, '')).filter(Boolean));
+    const sharedDoses = Array.from(dosesA).filter(x => dosesB.has(x));
+    const dosageCompatible = (dosesA.size === 0 && dosesB.size === 0) || sharedDoses.length > 0;
+
+    const pairTrials = [...trialsA, ...trialsB];
+    const pairDaaSets = pairTrials.map(t => {
+      const obs = safeJsonParse(t.EfficacyDataJSON, []);
+      return new Set((Array.isArray(obs) ? obs : []).map(o => Number(o.daa ?? o.day ?? o.DAA)).filter(d => !isNaN(d) && d > 0));
+    });
+    const commonPairDaa = (pairDaaSets.length > 0 && pairDaaSets[0].size > 0)
+      ? (Array.from(pairDaaSets[0]).filter(d => pairDaaSets.every(s => s.has(d))).sort((a, b) => b - a)[0] ?? null)
+      : null;
+
+    const isComparable = targetCompatible && dosageCompatible && commonPairDaa !== null;
 
     if (statA.evaluatedCount >= 2 && statB.evaluatedCount >= 2 && isComparable) {
       try {
-        const pairTrials = [...trialsA, ...trialsB];
-        const anova = performANOVA(pairTrials, { metric: 'controlPct', activeCategory: cat });
+        const anova = performANOVA(pairTrials, { metric: 'controlPct', daa: commonPairDaa, activeCategory: cat });
         if (anova && anova.pValue != null && !anova.error) {
           isStatisticallyTested = true;
           const pStr = Number(anova.pValue).toFixed(4);
           verdict = anova.pValue < 0.05
-            ? `${winner} is numerically higher (+${margin}%) and statistically significant (p = ${pStr} < 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) over ${runnerUp}.`
-            : `${winner} is numerically higher (+${margin}%) than ${runnerUp}, but the difference is NOT statistically significant (p = ${pStr} >= 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}).`;
+            ? `${winner} is numerically higher (+${margin}%) and statistically significant at DAA ${commonPairDaa} (p = ${pStr} < 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) over ${runnerUp}.`
+            : `${winner} is numerically higher (+${margin}%) than ${runnerUp} at DAA ${commonPairDaa}, but the difference is NOT statistically significant (p = ${pStr} >= 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}).`;
         }
       } catch {}
     }
 
     if (!isStatisticallyTested) {
-      const reason = !isComparable
-        ? 'trials tested different target species/conditions (not directly comparable for inferential significance)'
-        : `sample size (nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) is insufficient for statistical significance testing`;
+      const reasons = [];
+      if (!targetCompatible) reasons.push('different target species');
+      if (!dosageCompatible) reasons.push('different dosages');
+      if (commonPairDaa === null) reasons.push('no common post-treatment DAA');
+      if (statA.evaluatedCount < 2 || statB.evaluatedCount < 2) reasons.push(`insufficient replicates (nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount})`);
       verdict = margin > 0
-        ? `${winner} is numerically higher (+${margin}%) than ${runnerUp}, but ${reason}.`
+        ? `Numerical comparison only: ${winner} is +${margin}% higher than ${runnerUp}, but inferential significance is withheld (${reasons.join('; ')}).`
         : `${statA.name} and ${statB.name} have identical mean efficacy (${statA.meanEfficacy}%) across available trials.`;
     }
   }

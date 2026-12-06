@@ -14,7 +14,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
 import { _callGeminiApiWithRetries, callGeminiApiStream, resetGeminiState } from '../services/ai.js';
 import { generateTextWithAI } from '../services/multiProviderAI.js';
-import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
+import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, addProject, addTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { 
@@ -35,6 +35,7 @@ import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
+import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
 import { 
   detectAndExecuteAgronomicTool, 
   toolAuditTrialDoctor, 
@@ -59,10 +60,22 @@ const THINKING_PHASES = [
   { icon: '✨', label: 'Finalizing context-aware agronomic synthesis...' }
 ];
 
-// Zero-quota in-memory AI response cache (15 min TTL, invalidated automatically when corpusHash changes)
+// Zero-quota in-memory AI response cache (15 min TTL, isolated by user, category, project, model, prompt, and corpus)
 const AI_RESPONSE_CACHE = new Map();
 const AI_RESPONSE_CACHE_TTL_MS = 15 * 60 * 1000;
 const AI_RESPONSE_CACHE_MAX = 30;
+
+export function buildAIResponseCacheKey({
+  promptVersion = 'v4',
+  modelName = 'default',
+  category = 'herbicide',
+  projectId = 'default',
+  userId = 'local',
+  corpusSig = '',
+  query = ''
+} = {}) {
+  return `${promptVersion}::${modelName}::${String(userId || 'local')}::${String(category || 'herbicide').toLowerCase()}::${String(projectId || 'default')}::${corpusSig}::${String(query || '').toLowerCase().trim()}`;
+}
 
 /**
  * Extracts structured follow-up suggestions from model output
@@ -1085,13 +1098,22 @@ export default function AIAssistant({ onMenuClick }) {
         return;
       }
 
+      if (obsData.daa === null || obsData.daa === undefined || isNaN(Number(obsData.daa)) || obsData.efficacy === null || obsData.efficacy === undefined || isNaN(Number(obsData.efficacy))) {
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'DAA and Efficacy (%) must be verified before saving.', type: 'error' } }));
+        return;
+      }
+
       const existingEff = safeJsonParse(targetTrial.EfficacyDataJSON, []);
       const newObs = {
-        plot: obsData.plot || 'Plot 1',
-        daa: Number(obsData.daa ?? 7),
-        controlPct: Number(obsData.efficacy ?? 80),
-        cropInjury: obsData.cropInjury || 'None',
-        notes: obsData.notes || 'Recorded via Field Walk Scout',
+        ...(obsData.plot ? { plot: obsData.plot } : {}),
+        daa: Number(obsData.daa),
+        controlPct: Number(obsData.efficacy),
+        ...(obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && !isNaN(Number(obsData.phytotoxicityPct))
+          ? { phytotoxicityPct: Number(obsData.phytotoxicityPct) }
+          : {}),
+        ...(obsData.cropInjury ? { cropInjury: obsData.cropInjury } : {}),
+        notes: obsData.notes || obsData.originalTranscript || 'Recorded via Field Walk Scout',
+        originalTranscript: obsData.originalTranscript || obsData.notes || '',
         timestamp: new Date().toISOString()
       };
 
@@ -1245,10 +1267,11 @@ export default function AIAssistant({ onMenuClick }) {
       };
       newSessions = [newSession, ...newSessions];
     } else {
-      // Persist project/category research memory for intelligent multi-session continuity
+      // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
         projectId: activeProjectId,
+        userId: activeUserId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -1283,7 +1306,8 @@ export default function AIAssistant({ onMenuClick }) {
 
       const routedQuery = routeAgronomicQuery(userMsg, toolContext);
       const activeProjectId = state.currentProjectId || state.selectedProjectId || 'default';
-      const researchMemContext = formatResearchMemoryContext(activeCategory, activeProjectId);
+      const activeUserId = state.auth?.user?.uid || state.auth?.user?.email || 'local';
+      const researchMemContext = formatResearchMemoryContext(activeCategory, activeProjectId, activeUserId);
 
       let executedTool = null;
       try {
@@ -1324,15 +1348,24 @@ export default function AIAssistant({ onMenuClick }) {
         ingredients: state.ingredients || [],
         cat: activeCatLower
       });
-      const respCacheKey = `${PROMPT_VERSION}_${instantLocalMode ? 'local' : cacheModelName}_${activeCatLower}_${corpusSig}_${userMsg.toLowerCase().trim()}`;
+      const respCacheKey = buildAIResponseCacheKey({
+        promptVersion: PROMPT_VERSION,
+        modelName: instantLocalMode ? 'local' : cacheModelName,
+        category: activeCatLower,
+        projectId: activeProjectId,
+        userId: activeUserId,
+        corpusSig,
+        query: userMsg
+      });
       if (!img && !isFollowUp && AI_RESPONSE_CACHE.has(respCacheKey)) {
         const cachedEntry = AI_RESPONSE_CACHE.get(respCacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < AI_RESPONSE_CACHE_TTL_MS) {
           console.log(`[AI Quota Saver] Zero-token cache hit for "${userMsg.slice(0, 40)}"`);
-          // Persist project/category research memory for intelligent multi-session continuity
+          // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
         projectId: activeProjectId,
+        userId: activeUserId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -1761,10 +1794,11 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
         AI_RESPONSE_CACHE.set(respCacheKey, { ts: Date.now(), message: assistantMessageObj });
       }
 
-      // Persist project/category research memory for intelligent multi-session continuity
+      // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
         projectId: activeProjectId,
+        userId: activeUserId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -1784,10 +1818,11 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       }
     } catch (err) {
       const duration = ((Date.now() - startTime) / 1000).toFixed(1) + 's';
-      // Persist project/category research memory for intelligent multi-session continuity
+      // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
         projectId: activeProjectId,
+        userId: activeUserId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -2232,6 +2267,37 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     const url = `https://wa.me/?text=${encodeURIComponent(brief)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   }, [buildPlainBrief]);
+
+  const handleApproveProtocol = useCallback(async (protocol) => {
+    if (isViewer) {
+      throw new Error('Viewer role cannot create or launch projects.');
+    }
+    const activeProjectId = state.currentProjectId || state.selectedProjectId || null;
+    const activeUserId = state.auth?.user?.uid || state.auth?.user?.email || 'local';
+    const result = await createProjectFromApprovedProtocol(protocol, {
+      addProjectFn: addProject,
+      addTrialFn: addTrial,
+      getAppState,
+      activeCategory,
+      originatingProjectId: activeProjectId
+    });
+    if (result?.success && result.project) {
+      updateState({
+        projects: [result.project, ...(state.projects || [])],
+        trials: [...(result.createdTrials || []), ...(state.trials || [])]
+      });
+      updateResearchMemory({
+        category: activeCategory,
+        projectId: result.projectId,
+        userId: activeUserId,
+        approvedDecision: `Launched Project ${result.projectId}: ${protocol.protocolTitle} (${result.createdPlotsCount} plots)`
+      });
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { msg: `Project "${protocol.protocolTitle}" created (${result.createdPlotsCount} plots)!`, type: 'success' }
+      }));
+    }
+    return result;
+  }, [isViewer, state.currentProjectId, state.selectedProjectId, state.auth?.user, state.projects, state.trials, getAppState, activeCategory, updateState]);
 
   const handleExportMessagePDF = useCallback((msgContent, userQuestion = '') => {
     const printWin = window.open('', '_blank', 'width=900,height=700');
@@ -3020,6 +3086,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                         onPromptClick={(p) => sendMessage(p)}
                                         onSaveObservation={handleSaveVoiceObservation}
                                         onApplyDataFix={handleApplyDataFix}
+                                        onApproveProtocol={handleApproveProtocol}
                                       />
                                     );
                                   }

@@ -1059,11 +1059,27 @@ function InChatDatabaseReconciliationWidget({ data, onPromptClick }) {
  */
 function InChatVoiceScoutWidget({ data, onSaveObservation }) {
   const [saved, setSaved] = useState(false);
+  const [plot, setPlot] = useState(data.plot ?? '');
+  const [daa, setDaa] = useState(data.daa !== null && data.daa !== undefined ? String(data.daa) : '');
+  const [efficacy, setEfficacy] = useState(data.efficacy !== null && data.efficacy !== undefined ? String(data.efficacy) : '');
+  const [phytotoxicityPct, setPhytotoxicityPct] = useState(
+    data.phytotoxicityPct !== null && data.phytotoxicityPct !== undefined ? String(data.phytotoxicityPct) : ''
+  );
+
+  const canSave = !saved && daa.trim() !== '' && efficacy.trim() !== '' && !isNaN(Number(daa)) && !isNaN(Number(efficacy));
 
   const handleSave = () => {
+    if (!canSave) return;
     setSaved(true);
     if (onSaveObservation) {
-      onSaveObservation(data);
+      onSaveObservation({
+        ...data,
+        plot: plot.trim() || null,
+        daa: Number(daa),
+        efficacy: Number(efficacy),
+        phytotoxicityPct: phytotoxicityPct.trim() !== '' ? Number(phytotoxicityPct) : null,
+        originalTranscript: data.originalTranscript || data.notes || ''
+      });
     }
   };
 
@@ -1076,47 +1092,84 @@ function InChatVoiceScoutWidget({ data, onSaveObservation }) {
           </div>
           <div>
             <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
-              Field Walk Voice Scout
+              Field Walk Voice Scout • Review Before Saving
             </span>
             <h4 className="font-extrabold text-sm text-slate-900">
-              Observation Logged for {data.plot || 'Plot'}
+              {plot ? `Observation for ${plot}` : 'Plot / Unit Unspecified'}
             </h4>
           </div>
         </div>
-        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-          DAA {data.daa ?? 7}
+        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${daa !== '' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+          {daa !== '' ? `DAA ${daa}` : 'DAA Required'}
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 mb-2.5">
-        <div className="p-2 bg-white rounded-lg border border-emerald-100">
-          <span className="text-[10px] font-bold text-slate-400 block">Formulation</span>
-          <span className="font-bold text-slate-800">{data.formulation || 'Candidate Formula'}</span>
-        </div>
-        <div className="p-2 bg-white rounded-lg border border-emerald-100">
-          <span className="text-[10px] font-bold text-slate-400 block">Efficacy / Control</span>
-          <span className="font-black text-emerald-700 font-mono text-sm">{data.efficacy}%</span>
-        </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2.5">
+        <label className="p-2 bg-white rounded-lg border border-emerald-100 block">
+          <span className="text-[10px] font-bold text-slate-400 block mb-0.5">Plot</span>
+          <input
+            type="text"
+            value={plot}
+            disabled={saved}
+            onChange={(e) => setPlot(e.target.value)}
+            placeholder="Not reported"
+            className="w-full text-xs font-bold text-slate-800 bg-transparent outline-none border-b border-slate-200 focus:border-emerald-500"
+          />
+        </label>
+        <label className="p-2 bg-white rounded-lg border border-emerald-100 block">
+          <span className="text-[10px] font-bold text-slate-400 block mb-0.5">DAA *</span>
+          <input
+            type="number"
+            value={daa}
+            disabled={saved}
+            onChange={(e) => setDaa(e.target.value)}
+            placeholder="Required"
+            className="w-full text-xs font-bold text-slate-800 bg-transparent outline-none border-b border-slate-200 focus:border-emerald-500 font-mono"
+          />
+        </label>
+        <label className="p-2 bg-white rounded-lg border border-emerald-100 block">
+          <span className="text-[10px] font-bold text-slate-400 block mb-0.5">Efficacy (%) *</span>
+          <input
+            type="number"
+            value={efficacy}
+            disabled={saved}
+            onChange={(e) => setEfficacy(e.target.value)}
+            placeholder="Required"
+            className="w-full text-xs font-black text-emerald-700 bg-transparent outline-none border-b border-slate-200 focus:border-emerald-500 font-mono"
+          />
+        </label>
+        <label className="p-2 bg-white rounded-lg border border-emerald-100 block">
+          <span className="text-[10px] font-bold text-slate-400 block mb-0.5">Phytotoxicity (%)</span>
+          <input
+            type="number"
+            value={phytotoxicityPct}
+            disabled={saved}
+            onChange={(e) => setPhytotoxicityPct(e.target.value)}
+            placeholder="Not reported"
+            className="w-full text-xs font-bold text-slate-800 bg-transparent outline-none border-b border-slate-200 focus:border-emerald-500 font-mono"
+          />
+        </label>
       </div>
 
-      {data.notes && (
-        <div className="p-2.5 bg-white/80 rounded-lg border border-emerald-100 text-slate-700 mb-3 text-[11px] italic">
-          "{data.notes}"
-        </div>
-      )}
+      <div className="p-2 bg-white/80 rounded-lg border border-emerald-100 text-slate-700 mb-3 text-[11px]">
+        <span className="font-bold text-slate-500">Original Transcript: </span>
+        <span className="italic">"{data.originalTranscript || data.notes || '—'}"</span>
+      </div>
 
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] text-slate-500 italic">
-          Audible confirmation delivered via Web Speech.
+          {canSave || saved ? 'Verify extracted values before saving.' : 'Enter missing DAA and Efficacy (%) to enable saving.'}
         </span>
         <button
           type="button"
           onClick={handleSave}
-          disabled={saved}
+          disabled={!canSave}
           className={`px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 transition shadow-sm ${
             saved
               ? 'bg-emerald-700 text-white cursor-default'
-              : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
+              : canSave
+              ? 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95 cursor-pointer'
+              : 'bg-slate-300 text-slate-500 cursor-not-allowed'
           }`}
         >
           {saved ? (
@@ -1336,35 +1389,65 @@ function InChatDataTableWidget({ data }) {
 /**
  * Main Artifact Dispatcher: Parses and renders specialized interactive in-chat widgets
  */
-function InChatExperimentProtocolWidget({ data, onPromptClick }) {
+function InChatExperimentProtocolWidget({ data, onPromptClick, onApproveProtocol }) {
   const navigate = useNavigate();
   const [reviewState, setReviewState] = useState(data.status || 'PENDING_RESEARCHER_APPROVAL');
-  const hasMissing = Array.isArray(data.missingInputs) && data.missingInputs.length > 0;
+  const [isSaving, setIsSaving] = useState(false);
+  const [launchedProjectId, setLaunchedProjectId] = useState(data.linkedProjectId || null);
+  const [errorMsg, setErrorMsg] = useState('');
+  const hasMissing = data.isEligibleForApproval === false || (Array.isArray(data.missingInputs) && data.missingInputs.length > 0);
+
+  const handleApproveAndLaunch = async () => {
+    if (hasMissing || isSaving || reviewState === 'LAUNCHED') return;
+    setErrorMsg('');
+    setIsSaving(true);
+    setReviewState('APPROVED_SAVING');
+    try {
+      if (typeof onApproveProtocol !== 'function') {
+        throw new Error('Protocol persistence handler is not connected.');
+      }
+      const res = await onApproveProtocol(data);
+      if (!res?.success || !res?.projectId) {
+        throw new Error(res?.error || 'Project creation did not return a persistent ID.');
+      }
+      setLaunchedProjectId(res.projectId);
+      setReviewState('LAUNCHED');
+    } catch (err) {
+      setReviewState('PENDING_RESEARCHER_APPROVAL');
+      setErrorMsg(err.message || 'Failed to create project in database.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   return (
     <div className="my-4 p-4 rounded-2xl bg-slate-900 text-slate-100 border border-indigo-500/40 shadow-lg space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div>
           <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-            reviewState === 'APPROVED'
+            reviewState === 'LAUNCHED'
               ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+              : reviewState === 'APPROVED_SAVING'
+              ? 'bg-sky-500/20 text-sky-300 border-sky-400/30'
               : reviewState === 'REJECTED'
               ? 'bg-rose-500/20 text-rose-300 border-rose-400/30'
               : hasMissing
               ? 'bg-amber-500/20 text-amber-300 border-amber-400/30'
               : 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30'
           }`}>
-            {reviewState === 'APPROVED'
-              ? 'Protocol Approved'
+            {reviewState === 'LAUNCHED'
+              ? `Launched • Project ${launchedProjectId}`
+              : reviewState === 'APPROVED_SAVING'
+              ? 'Approved • Saving to Database...'
               : reviewState === 'REJECTED'
               ? 'Protocol Rejected — Needs Revision'
               : hasMissing
-              ? 'Missing Experimental Inputs'
-              : 'Experiment Protocol • Pending Approval'}
+              ? 'Incomplete — Missing Required Inputs'
+              : 'Experiment Protocol • Pending Researcher Approval'}
           </span>
           <h4 className="font-bold text-sm text-white mt-1.5">{data.protocolTitle}</h4>
         </div>
-        <span className="text-xs font-mono text-emerald-400 shrink-0">{data.totalPlots || 0} Plots</span>
+        <span className="text-xs font-mono text-emerald-400 shrink-0">{data.totalPlots != null ? `${data.totalPlots} Plots` : 'Plots TBD'}</span>
       </div>
 
       {hasMissing && (
@@ -1379,7 +1462,7 @@ function InChatExperimentProtocolWidget({ data, onPromptClick }) {
         <div><span className="text-slate-400">Design:</span> <strong className="text-white">{data.design}</strong></div>
         <div><span className="text-slate-400">Replications:</span> <strong className="text-white">{data.replications}</strong></div>
         <div><span className="text-slate-400">Spray Volume:</span> <strong className="text-white">{data.sprayVolume}</strong></div>
-        <div><span className="text-slate-400">Target:</span> <strong className="text-emerald-300">{data.target}</strong></div>
+        <div><span className="text-slate-400">Target / Stage:</span> <strong className="text-emerald-300">{data.target} ({data.growthStage || 'Stage TBD'})</strong></div>
       </div>
       {Array.isArray(data.treatments) && data.treatments.length > 0 && (
         <div className="space-y-1">
@@ -1397,30 +1480,40 @@ function InChatExperimentProtocolWidget({ data, onPromptClick }) {
           <strong className="text-indigo-300">Stats Plan:</strong> {data.statisticalPlan}
         </p>
       )}
+      {errorMsg && (
+        <div className="text-xs text-rose-300 bg-rose-950/40 border border-rose-500/40 rounded-lg p-2">
+          {errorMsg}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+        {reviewState === 'LAUNCHED' && launchedProjectId ? (
+          <button
+            type="button"
+            onClick={() => navigate(`/projects?focus=${encodeURIComponent(launchedProjectId)}`, { state: { focusProject: launchedProjectId, from: 'ai-assistant' } })}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer"
+          >
+            Open Launched Project ({launchedProjectId}) ↗
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={hasMissing || isSaving}
+            onClick={handleApproveAndLaunch}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition cursor-pointer"
+          >
+            {isSaving ? 'Creating Project & Plots...' : 'Approve, Save & Launch Project'}
+          </button>
+        )}
         <button
           type="button"
-          disabled={hasMissing || reviewState === 'APPROVED'}
-          onClick={() => {
-            setReviewState('APPROVED');
-            try {
-              sessionStorage.setItem('approved_experiment_protocol', JSON.stringify(data));
-            } catch {}
-            navigate('/projects', { state: { approvedProtocol: data, from: 'ai-assistant' } });
-          }}
-          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition cursor-pointer"
-        >
-          {reviewState === 'APPROVED' ? 'Approved & Ready' : 'Approve & Launch Project'}
-        </button>
-        <button
-          type="button"
+          disabled={isSaving || reviewState === 'LAUNCHED'}
           onClick={() => {
             setReviewState('REJECTED');
             if (onPromptClick) {
               onPromptClick(`Revise the experiment protocol "${data.protocolTitle}": adjust treatments, dosage, or replications.`);
             }
           }}
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-slate-200 transition cursor-pointer"
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-900/60 disabled:opacity-40 border border-slate-700 text-slate-200 transition cursor-pointer"
         >
           Reject / Revise
         </button>
@@ -1519,7 +1612,7 @@ function InChatCrossTrialWidget({ data }) {
   );
 }
 
-export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix }) {
+export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix, onApproveProtocol }) {
   if (!artifactType || !data) return null;
 
   switch (artifactType.toLowerCase()) {
@@ -1556,7 +1649,7 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
     case 'database_query':
       return <InChatDataTableWidget data={data} />;
     case 'experiment_protocol':
-      return <InChatExperimentProtocolWidget data={data} onPromptClick={onPromptClick} />;
+      return <InChatExperimentProtocolWidget data={data} onPromptClick={onPromptClick} onApproveProtocol={onApproveProtocol} />;
     case 'root_cause_diagnosis':
       return <InChatRootCauseWidget data={data} />;
     case 'cross_trial_intelligence':

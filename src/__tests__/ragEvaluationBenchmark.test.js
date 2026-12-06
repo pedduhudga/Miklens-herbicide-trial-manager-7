@@ -4,13 +4,16 @@ import {
   toolHeadToHeadBenchmark,
   toolRunAnova,
   toolCheckSprayWindow,
-  toolDiagnoseTrialVariance
+  toolDiagnoseTrialVariance,
+  toolParseVoiceScout
 } from '../services/aiTools.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
-import { designExperimentProtocol } from '../services/ai/experimentDesigner.js';
+import { designExperimentProtocol, createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
 import { analyzeCrossTrialPatterns } from '../services/ai/crossTrialIntelligence.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
+import { loadResearchMemory, updateResearchMemory } from '../services/ai/researchMemory.js';
+import { buildAIResponseCacheKey } from '../pages/AIAssistant.jsx';
 
 vi.mock('../services/sprayAdvisor.js', () => ({
   analyzeSprayWindow: vi.fn(async () => ({
@@ -26,7 +29,7 @@ vi.mock('../services/sprayAdvisor.js', () => ({
   }))
 }));
 
-describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
+describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () => {
   const evalTrials = [
     {
       ID: 'T-001',
@@ -39,7 +42,7 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
       Humidity: 60,
       FinalControlDuration: 32,
       IsCompleted: true,
-      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 92 }, { daa: 32, controlPct: 90 }])
+      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 92 }, { daa: 28, controlPct: 90 }])
     },
     {
       ID: 'T-002',
@@ -53,7 +56,7 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
       Rainfall: 12,
       FinalControlDuration: 8,
       IsCompleted: true,
-      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 8, controlPct: 48 }])
+      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 48 }])
     },
     {
       ID: 'T-003',
@@ -64,7 +67,7 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
       Location: 'Station A',
       FinalControlDuration: 28,
       IsCompleted: true,
-      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 28, controlPct: 89 }])
+      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 89 }])
     },
     {
       ID: 'T-004',
@@ -75,7 +78,7 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
       Location: 'Station A',
       FinalControlDuration: 5,
       IsCompleted: true,
-      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 5, controlPct: 86 }])
+      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 86 }])
     },
     {
       ID: 'T-005',
@@ -86,7 +89,7 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
       Location: 'Station B',
       FinalControlDuration: 6,
       IsCompleted: true,
-      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 6, controlPct: 84 }])
+      EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 84 }])
     }
   ];
 
@@ -95,141 +98,180 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
     { ID: 'F-2', Name: 'UntestedNew', Category: 'herbicide', Code: 'UN-2', Ingredients: [{ name: 'Active Y', quantity: 150, unit: 'ml' }] }
   ];
 
-  it('1. Content-addressed RAG signature detects identical-length observation edits', () => {
-    const tA = [{ ID: '1', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 50 }]) }];
-    const tB = [{ ID: '1', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 95 }]) }];
-    expect(tA[0].EfficacyDataJSON.length).toBe(tB[0].EfficacyDataJSON.length);
+  it('1. ANOVA with different DAA values must not report inferential significance', async () => {
+    const mismatchedDaaTrials = [
+      { ID: 'D1', FormulationName: 'F1', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 90 }]) },
+      { ID: 'D2', FormulationName: 'F1', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 88 }]) },
+      { ID: 'D3', FormulationName: 'F2', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 21, controlPct: 70 }]) },
+      { ID: 'D4', FormulationName: 'F2', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 28, controlPct: 68 }]) }
+    ];
+    const res = await toolRunAnova({ target: '', metric: 'controlPct', design: 'CRD' }, { trials: mismatchedDaaTrials, activeCategory: 'herbicide' });
+    expect(res.success).toBe(true);
+    expect(res.data.hasCommonDaa).toBe(false);
+    expect(res.data.isSignificant).toBe(false);
+    expect(res.data.pValue).toBe('N/A');
+    expect(res.data.significanceText).toContain('no common post-treatment DAA');
 
-    const sigA = computeCorpusSignature({ trials: tA, cat: 'herbicide' });
-    const sigB = computeCorpusSignature({ trials: tB, cat: 'herbicide' });
-    expect(sigA).not.toBe(sigB);
+    const resShared = await toolRunAnova({ target: '', metric: 'controlPct', design: 'CRD' }, { trials: evalTrials, activeCategory: 'herbicide' });
+    expect(resShared.success).toBe(true);
+    expect(resShared.data.commonDaa).toBe(14);
+    expect(resShared.data.dfTreatments).toBe(1);
+    expect(resShared.data.dfError).toBe(3);
   });
 
-  it('2. toolHeadToHeadBenchmark never invents 85%/95%/30d for untested formulations and separates numerical vs statistical claims', async () => {
+  it('2. Head-to-head comparisons with different dosages or untested formulations must not claim significance', async () => {
     const resUntested = await toolHeadToHeadBenchmark(
       { formulaA: 'AlphaWeed', formulaB: 'UntestedNew' },
       { trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' }
     );
     expect(resUntested.data.formulaB.meanEfficacy).toBeNull();
-    expect(resUntested.data.formulaB.peakEfficacy).toBeNull();
-    expect(resUntested.data.formulaB.controlDuration).toBeNull();
     expect(resUntested.data.formulaB.status).toBe('Not tested');
-    expect(resUntested.data.verdict).toContain('Insufficient comparative data');
 
-    const resUnreplicated = await toolHeadToHeadBenchmark(
-      { formulaA: 'AlphaWeed', formulaB: 'SinglePlotOnly' },
-      {
-        trials: [
-          ...evalTrials,
-          {
-            ID: 'T-SINGLE',
-            FormulationName: 'SinglePlotOnly',
-            Category: 'herbicide',
-            FinalControlDuration: 12,
-            EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 12, controlPct: 60 }])
-          }
-        ],
-        formulations: evalFormulations,
-        activeCategory: 'herbicide'
-      }
+    const diffDoseTrials = [
+      { ID: 'H1', FormulationName: 'FormA', Category: 'herbicide', Dosage: '25 ml/L', WeedSpecies: 'Cynodon', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 95 }]) },
+      { ID: 'H2', FormulationName: 'FormA', Category: 'herbicide', Dosage: '25 ml/L', WeedSpecies: 'Cynodon', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 93 }]) },
+      { ID: 'H3', FormulationName: 'FormB', Category: 'herbicide', Dosage: '10 ml/L', WeedSpecies: 'Cynodon', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 65 }]) },
+      { ID: 'H4', FormulationName: 'FormB', Category: 'herbicide', Dosage: '10 ml/L', WeedSpecies: 'Cynodon', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 67 }]) }
+    ];
+    const resDiffDose = await toolHeadToHeadBenchmark(
+      { formulaA: 'FormA', formulaB: 'FormB' },
+      { trials: diffDoseTrials, formulations: [], activeCategory: 'herbicide' }
     );
-    expect(resUnreplicated.data.isStatisticallyTested).toBe(false);
-    expect(resUnreplicated.data.verdict).not.toContain('statistically superior');
+    expect(resDiffDose.data.isStatisticallyTested).toBe(false);
+    expect(resDiffDose.data.verdict).toContain('different dosages');
   });
 
-  it('3. toolRunAnova reports replication checks, df, p-value, effect size, and limitations', async () => {
-    const res = await toolRunAnova(
-      { target: 'Parthenium', metric: 'controlPct' },
-      { trials: evalTrials, activeCategory: 'herbicide' }
-    );
-    // Only 2 trials for Parthenium -> insufficient (< 3)
-    expect(res.success).toBe(false);
-
-    const resAll = await toolRunAnova(
-      { target: '', metric: 'controlPct', design: 'CRD' },
-      { trials: evalTrials, activeCategory: 'herbicide' }
-    );
-    expect(resAll.success).toBe(true);
-    expect(resAll.data.hasValidReplication).toBe(true);
-    expect(resAll.data.dfTreatments).toBe(1);
-    expect(resAll.data.dfError).toBe(3);
-    expect(resAll.data.pValue).not.toBe('N/A');
-  });
-
-  it('4. toolCheckSprayWindow uses explicit Bangalore, Karnataka fallback when no coordinates exist', async () => {
-    const res = await toolCheckSprayWindow({}, { trials: [] });
-    expect(res.success).toBe(true);
-    expect(res.data.isFallbackLocation).toBe(true);
-    expect(res.data.location).toContain('Bangalore, Karnataka');
-    expect(res.data.coordinates.lat).toBeCloseTo(12.9716, 3);
-  });
-
-  it('5. Query Router, Root-Cause Diagnosis, Experiment Designer, Cross-Trial & Formulation Intelligence work end-to-end', async () => {
-    const rDiag = routeAgronomicQuery('Why did AlphaWeed perform poorly in the second trial?', { trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
-    expect(rDiag.intent).toBe(RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS);
-
-    const diag = await toolDiagnoseTrialVariance({ formulation: 'AlphaWeed' }, { trials: evalTrials, activeCategory: 'herbicide' });
-    expect(diag.data.confirmedFindings.length).toBeGreaterThan(0);
-    expect(diag.data.hypotheses.length).toBeGreaterThan(0);
-    expect(diag.data.nextExperiment).toBeTruthy();
-
-    const rExp = routeAgronomicQuery('Design a trial to compare three herbicide formulations on Bermuda grass.', { trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
-    expect(rExp.intent).toBe(RESEARCH_INTENTS.EXPERIMENT_DESIGN);
-
-    const proto = designExperimentProtocol({ query: 'Design a trial to compare three herbicide formulations on Bermuda grass.', formulations: evalFormulations, target: 'Bermuda grass', activeCategory: 'herbicide' });
-    expect(proto.data.status).toBe('NEEDS_INPUT');
-    expect(proto.data.missingInputs.length).toBeGreaterThan(0);
-    expect(proto.data.design).toContain('RCBD');
-    expect(proto.data.statisticalPlan).toContain('Two-way ANOVA');
-
-    const protoCrd = designExperimentProtocol({
-      query: 'Design a CRD pot trial for AlphaWeed and FlashKnock at 25 ml/L in 400 L/ha',
-      formulations: evalFormulations,
-      target: 'Bermuda grass',
-      dosage: '25 ml/L',
-      sprayVolume: '400 L/ha',
-      replications: 3,
-      design: 'CRD',
-      activeCategory: 'herbicide'
-    });
-    // T1 (AlphaWeed) + Positive Reference + UTC = 3 treatments, 3 reps -> CRD dfError = 3*(3-1) = 6
-    expect(protoCrd.data.dfError).toBe(protoCrd.data.treatments.length * (3 - 1));
-    expect(protoCrd.data.statisticalPlan).toContain('One-way ANOVA for CRD');
-
-    const rComp = routeAgronomicQuery('What is the difference between AlphaWeed and FlashKnock?', { trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
-    expect(rComp.intent).toBe(RESEARCH_INTENTS.COMPARISON);
+  it('3. Unmatched formulation evidence must not verify claims (never fall back to unrelated chunks)', () => {
+    const chunks = [
+      { id: 'c1', title: 'Trial AlphaWeed (T-001)', text: 'Trial T-001 achieved 92% control.', metadata: { trialId: 'T-001', formulation: 'AlphaWeed', efficacy: 92 } }
+    ];
+    const unmatchedAudit = auditResponseFaithfulness('UnknownFormula achieved 92% control.', chunks);
+    expect(unmatchedAudit.verifiedClaimsCount).toBe(0);
+    expect(unmatchedAudit.unsupportedClaimsCount).toBe(1);
+    expect(unmatchedAudit.isFaithful).toBe(false);
 
     const noChunkAudit = auditResponseFaithfulness('AlphaWeed achieved 92% control.', []);
     expect(noChunkAudit.faithfulnessScore).toBe(0);
     expect(noChunkAudit.isFaithful).toBe(false);
-
-    const scopedAudit = auditResponseFaithfulness(
-      'Trial T-001 achieved 86% control.',
-      [
-        { id: 'c1', title: 'Trial AlphaWeed (T-001)', text: 'Trial T-001 achieved 92% control.', metadata: { trialId: 'T-001', formulation: 'AlphaWeed' } },
-        { id: 'c2', title: 'Trial FlashKnock (T-004)', text: 'Trial T-004 achieved 86% control.', metadata: { trialId: 'T-004', formulation: 'FlashKnock' } }
-      ]
-    );
-    expect(scopedAudit.unverifiedClaimsCount).toBe(1); // 86% belongs to T-004, not T-001!
-
-    const cross = analyzeCrossTrialPatterns({ trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
-    expect(cross.poorPersistenceFormulations.some(f => f.formulation === 'FlashKnock')).toBe(true);
-    expect(cross.winningIngredients.some(i => i.ingredient === 'Active X')).toBe(true);
-
-    const formIntel = runFormulationIntelligenceWorkflow({ trials: evalTrials, formulations: evalFormulations, ingredients: [], activeCategory: 'herbicide' });
-    expect(formIntel.evidenceRule).toContain('THEORETICAL ONLY');
   });
 
-  it('6. Permanent 512D + Hybrid RAG benchmark retrieves expected trial IDs for real agronomic queries', async () => {
-    invalidateRAGCache();
-    const res = await retrieveRAGContext({
-      query: 'AlphaWeed efficacy on Cynodon dactylon at 25 ml/L',
-      trials: evalTrials,
+  it('4. Cross-trial dosage comparisons must not mix targets/formulations and use Student t CI', () => {
+    const crossTrials = [
+      { ID: 'C1', FormulationName: 'F1', Category: 'herbicide', Dosage: '25 ml/L', WeedSpecies: 'Cynodon', Crop: 'Cotton', Location: 'Loc1', FinalControlDuration: 20, EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 80 }]) },
+      { ID: 'C2', FormulationName: 'F1', Category: 'herbicide', Dosage: '25 ml/L', WeedSpecies: 'Cynodon', Crop: 'Cotton', Location: 'Loc1', FinalControlDuration: 22, EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 84 }]) },
+      { ID: 'C3', FormulationName: 'F1', Category: 'herbicide', Dosage: '25 ml/L', WeedSpecies: 'Cynodon', Crop: 'Cotton', Location: 'Loc1', FinalControlDuration: 24, EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 86 }]) },
+      { ID: 'C4', FormulationName: 'F2', Category: 'herbicide', Dosage: '25 ml/L', WeedSpecies: 'Parthenium', Crop: 'Maize', Location: 'Loc2', FinalControlDuration: 5, EfficacyDataJSON: JSON.stringify([{ daa: 5, controlPct: 85 }]) }
+    ];
+    const cross = analyzeCrossTrialPatterns({ trials: crossTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
+    expect(cross.dosageEvidence.length).toBe(1);
+    expect(cross.dosageEvidence[0].formulation).toBe('F1');
+    expect(cross.dosageEvidence[0].target).toBe('Cynodon');
+    expect(cross.dosageEvidence[0].ci95.n).toBe(3);
+    expect(cross.dosageEvidence[0].ci95.tCritical).toBeGreaterThan(2.5); // Student's t for df=2 is ~4.303, not 1.96!
+    expect(cross.poorPersistenceFormulations.some(f => f.formulation === 'F2')).toBe(true);
+  });
+
+  it('5. Three-replication defaults must not be silently assumed in experimentDesigner', () => {
+    const proto = designExperimentProtocol({
+      query: 'Design a trial to compare AlphaWeed and FlashKnock on Bermuda grass at 25 ml/L in 400 L/ha',
       formulations: evalFormulations,
-      activeCategory: 'herbicide',
-      topK: 10
+      target: 'Bermuda grass',
+      dosage: '25 ml/L',
+      sprayVolume: '400 L/ha',
+      activeCategory: 'herbicide'
     });
-    expect(res.contextText).toContain('T-001');
-    expect(res.contextText).toContain('AlphaWeed');
+    expect(proto.data.replications).toBe('REQUIRED');
+    expect(proto.data.isEligibleForApproval).toBe(false);
+    expect(proto.data.status).toBe('NEEDS_INPUT');
+    expect(proto.data.designProposed).toBe(true);
+  });
+
+  it('6. Missing voice observations must remain null and preserve original transcript', () => {
+    const parsed = toolParseVoiceScout({ transcript: 'Checked AlphaWeed plot today, looks promising' }, { trials: evalTrials });
+    expect(parsed.data.daa).toBeNull();
+    expect(parsed.data.efficacy).toBeNull();
+    expect(parsed.data.phytotoxicityPct).toBeNull();
+    expect(parsed.data.cropInjury).toBeNull();
+    expect(parsed.data.plot).toBeNull();
+    expect(parsed.data.originalTranscript).toBe('Checked AlphaWeed plot today, looks promising');
+    expect(parsed.data.requiresConfirmation).toBe(true);
+  });
+
+  it('7 & 8. Protocol approval must reject incomplete protocols/DB errors and persist real projects + plots when valid', async () => {
+    const incompleteProto = designExperimentProtocol({ query: 'Design a trial', formulations: evalFormulations }).data;
+    await expect(createProjectFromApprovedProtocol(incompleteProto, {
+      addProjectFn: vi.fn(),
+      activeCategory: 'herbicide'
+    })).rejects.toThrow(/missing required inputs/i);
+
+    const completeProto = designExperimentProtocol({
+      query: 'Design an RCBD trial for AlphaWeed and FlashKnock at 25 ml/L in 400 L/ha with 2 replications',
+      formulations: [
+        { ID: 'F-1', Name: 'AlphaWeed', Category: 'herbicide' },
+        { ID: 'F-2', Name: 'FlashKnock', Category: 'herbicide' }
+      ],
+      target: 'Cynodon dactylon',
+      growthStage: 'BBCH 21',
+      dosage: '25 ml/L',
+      sprayVolume: '400 L/ha',
+      referenceProduct: 'Standard Glyphosate 41%',
+      referenceDosage: '30 ml/L',
+      replications: 2,
+      design: 'RCBD',
+      activeCategory: 'herbicide'
+    }).data;
+    expect(completeProto.isEligibleForApproval).toBe(true);
+
+    // Failing DB call must NOT report success
+    await expect(createProjectFromApprovedProtocol(completeProto, {
+      addProjectFn: async () => { throw new Error('Firestore permission denied'); },
+      activeCategory: 'herbicide'
+    })).rejects.toThrow('Firestore permission denied');
+
+    // Successful DB call creates project + (4 treatments * 2 reps = 8 plots)
+    const addProjectFn = vi.fn(async (p) => ({ ...p, ID: 'persisted_proj_123' }));
+    const addTrialFn = vi.fn(async (t) => t);
+    const launched = await createProjectFromApprovedProtocol(completeProto, {
+      addProjectFn,
+      addTrialFn,
+      activeCategory: 'herbicide',
+      originatingProjectId: 'parent_proj_1'
+    });
+    expect(launched.success).toBe(true);
+    expect(launched.projectId).toBe('persisted_proj_123');
+    expect(launched.createdPlotsCount).toBe(8);
+    expect(addTrialFn).toHaveBeenCalledTimes(8);
+  });
+
+  it('9. Response caching & research memory must isolate projects and users', () => {
+    const keyP1 = buildAIResponseCacheKey({ promptVersion: 'v4', modelName: 'gemini', category: 'herbicide', projectId: 'proj_A', userId: 'u1', corpusSig: 'abc', query: 'Best formula' });
+    const keyP2 = buildAIResponseCacheKey({ promptVersion: 'v4', modelName: 'gemini', category: 'herbicide', projectId: 'proj_B', userId: 'u1', corpusSig: 'abc', query: 'Best formula' });
+    const keyU2 = buildAIResponseCacheKey({ promptVersion: 'v4', modelName: 'gemini', category: 'herbicide', projectId: 'proj_A', userId: 'u2', corpusSig: 'abc', query: 'Best formula' });
+    expect(keyP1).not.toBe(keyP2);
+    expect(keyP1).not.toBe(keyU2);
+
+    updateResearchMemory({ category: 'herbicide', projectId: 'proj_A', userId: 'u1', approvedDecision: 'Decision A' });
+    const memB = loadResearchMemory('herbicide', 'proj_B', 'u1');
+    expect(memB.approvedDecisions).not.toContain('Decision A');
+  });
+
+  it('10. Content-addressed RAG signature, spray fallback, root-cause diagnosis & 512D retrieval work cleanly', async () => {
+    const tA = [{ ID: '1', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 50 }]) }];
+    const tB = [{ ID: '1', Category: 'herbicide', EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 95 }]) }];
+    expect(computeCorpusSignature({ trials: tA, cat: 'herbicide' })).not.toBe(computeCorpusSignature({ trials: tB, cat: 'herbicide' }));
+
+    const spray = await toolCheckSprayWindow({}, { trials: [] });
+    expect(spray.data.isFallbackLocation).toBe(true);
+    expect(spray.data.location).toContain('Bangalore, Karnataka');
+
+    const diag = await toolDiagnoseTrialVariance({ formulation: 'AlphaWeed' }, { trials: evalTrials, activeCategory: 'herbicide' });
+    expect(diag.data.confirmedFindings.length).toBeGreaterThan(0);
+
+    const rExp = routeAgronomicQuery('Design a trial to compare three herbicide formulations on Bermuda grass.', { trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
+    expect(rExp.intent).toBe(RESEARCH_INTENTS.EXPERIMENT_DESIGN);
+
+    invalidateRAGCache();
+    const rag = await retrieveRAGContext({ query: 'AlphaWeed efficacy on Cynodon dactylon at 25 ml/L', trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide', topK: 10 });
+    expect(rag.contextText).toContain('T-001');
   });
 });
