@@ -369,7 +369,8 @@ export async function fetchSoilData(lat, lon, date = null) {
                         if (layer.name === 'phh2o') soilPH = parseFloat((meanVal / 10).toFixed(1));
                         if (layer.name === 'clay') soilClay = parseFloat((meanVal / 10).toFixed(1));
                         if (layer.name === 'sand') soilSand = parseFloat((meanVal / 10).toFixed(1));
-                        if (layer.name === 'soc') soilOC = parseFloat((meanVal / 10).toFixed(1));
+                        // ISRIC SoilGrids 'soc' is in dg/kg (100 dg/kg = 10 g/kg = 1.0% organic carbon)
+                        if (layer.name === 'soc') soilOC = parseFloat((meanVal / 100).toFixed(2));
                     }
                 });
             }
