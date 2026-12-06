@@ -7192,7 +7192,17 @@ export default function Trials({ onMenuClick }) {
       const obsLines = sorted.map(o => {
         const val = getObservationPrimaryValue(trialCat, o) ?? '?';
         const speciesLine = (o.weedDetails || []).map(w => `${w.species}: ${w.cover}%`).join(', ');
-        return `  DAA ${getDaaVal(o)}: total ${cConf.observationFields?.[0]?.label || 'level'} ${val}${primaryMetricUnit}${speciesLine ? ` (${speciesLine})` : ''}${o.notes ? ` — ${o.notes}` : ''}`;
+        const wxParts = [];
+        if (o.cumulativeRainSinceApp != null) wxParts.push(`Cumul Rain: ${o.cumulativeRainSinceApp}mm`);
+        if (o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE') wxParts.push(`Post-Spray Washoff: ${o.rainfastnessRisk}`);
+        if (o.regrowthDriver === 'RAIN_FLUSH') wxParts.push('Regrowth Signal: Rain-Driven Flush');
+        else if (o.regrowthDriver === 'DRY_INTERVAL') wxParts.push('Moisture: Dry Interval');
+        if (Array.isArray(o.dailyRainTimeline)) {
+          const rainy = o.dailyRainTimeline.filter(d => d.rainMm >= 0.5).map(d => `DAA ${d.daa}=${d.rainMm}mm`).join(', ');
+          if (rainy) wxParts.push(`Daily Rain: ${rainy}`);
+        }
+        const wxStr = wxParts.length ? ` [${wxParts.join(' | ')}]` : '';
+        return `  DAA ${getDaaVal(o)}: total ${cConf.observationFields?.[0]?.label || 'level'} ${val}${primaryMetricUnit}${speciesLine ? ` (${speciesLine})` : ''}${wxStr}${o.notes ? ` — ${o.notes}` : ''}`;
       }).join('\n');
 
       // Compute key metrics to feed the AI

@@ -141,6 +141,15 @@ export function checkRescueRecommended(trial, projectTrials = []) {
   
   if (regrowth.detected && regrowth.increase > 20) {
     let reason = 'Significant weed regrowth detected';
+    if (category === 'herbicide') {
+      if (latestEfficacy?.regrowthDriver === 'RAIN_FLUSH') {
+        reason = `Weed regrowth / germination flush detected after rainfall (${latestEfficacy.recentRainMm ?? latestEfficacy.cumulativeRainSinceApp ?? '?'}mm rain)`;
+      } else if (latestEfficacy?.rainfastnessRisk === 'HIGH') {
+        reason = 'Weed persistence/regrowth detected — post-spray rainfastness washoff occurred within spray window';
+      } else if (latestEfficacy?.regrowthDriver === 'DRY_INTERVAL') {
+        reason = 'Significant weed regrowth detected under dry conditions (check product efficacy / resistance)';
+      }
+    }
     if (category === 'fungicide') reason = 'Significant disease progression detected';
     else if (category === 'pesticide') reason = 'Significant pest population resurgence detected';
     else if (category === 'nutrition' || category === 'biostimulant') reason = 'Significant decline in growth metrics';

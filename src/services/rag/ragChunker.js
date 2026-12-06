@@ -132,11 +132,19 @@ Field Notes / Observations: ${t.Notes || t.Description || 'Normal application be
         const cumulRain = (o.cumulativeRainSinceApp != null && o.cumulativeRainSinceApp !== '') ? `Cumul Rain: ${o.cumulativeRainSinceApp}mm` : null;
         const gdd = (o.gddSinceApp != null && o.gddSinceApp !== '') ? `${o.gddSinceApp} GDD` : null;
         const soil = (o.soilMoisture != null && o.soilMoisture !== '') ? `Soil Moisture: ${o.soilMoisture}%` : null;
-        const wxSummary = [wxTemp, wxHum, cumulRain, gdd, soil].filter(Boolean).join(' | ');
+        const washoff = (o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE')
+          ? `Rainfastness Risk: ${o.rainfastnessRisk}${o.rainInFirst24hMm != null ? ` (${o.rainInFirst24hMm}mm/24h)` : ''}`
+          : null;
+        const rainyDays = Array.isArray(o.dailyRainTimeline)
+          ? o.dailyRainTimeline.filter(d => d.rainMm >= 0.5).map(d => `DAA ${d.daa}=${d.rainMm}mm`).join(', ')
+          : '';
+        const dailyRainTag = rainyDays ? `Daily Rain: [${rainyDays}]` : null;
+        const wxSummary = [wxTemp, wxHum, cumulRain, gdd, soil, washoff, dailyRainTag].filter(Boolean).join(' | ');
         const wxLine = wxSummary ? `[Microclimate: ${wxSummary}]` : null;
         const impact = o.agronomicWeatherImpact ? `Agronomic Condition: ${o.agronomicWeatherImpact}` : null;
+        const regrowthSignal = o.regrowthPatternNote ? `Regrowth Attribution: ${o.regrowthPatternNote}` : null;
         const notes = o.notes ? `Notes: "${o.notes}"` : null;
-        return `• DAA ${daa}: Control: ${ctrl}%, ${[wxLine, impact, injury, notes].filter(Boolean).join(', ')}`;
+        return `• DAA ${daa}: Control: ${ctrl}%, ${[wxLine, impact, regrowthSignal, injury, notes].filter(Boolean).join(', ')}`;
       }).join('\n');
 
       const obsText = `TRIAL OBSERVATION TIMELINE FOR ${trialLink}
