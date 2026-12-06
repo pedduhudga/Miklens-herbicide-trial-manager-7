@@ -16,6 +16,26 @@ const queryCache = new Map();
 const MAX_QUERY_CACHE_SIZE = 60;
 
 /**
+ * Computes a fast, content-sensitive signature hash for a category's corpus
+ * Detects edits (observations, finalization, formulation/ingredient updates), not just array lengths.
+ */
+function computeCorpusSignature({ trials = [], formulations = [], projects = [], ingredients = [], cat = 'herbicide' }) {
+  const tSig = trials
+    .filter(t => (t.Category || 'herbicide').toLowerCase() === cat)
+    .map(t => `${t.ID || t.id}:${t.FormulationName || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${(t.EfficacyDataJSON || '').length}:${t.FinalControlDuration || ''}:${t.UpdatedAt || t.Date || ''}`)
+    .join('|');
+  const fSig = formulations
+    .filter(f => (f.Category || 'herbicide').toLowerCase() === cat)
+    .map(f => `${f.ID || f.id}:${f.Name || f.FormulationName || ''}:${(f.IngredientsJSON || '').length}:${Array.isArray(f.Ingredients) ? f.Ingredients.length : 0}`)
+    .join('|');
+  const iSig = ingredients
+    .filter(i => (i.Category || 'herbicide').toLowerCase() === cat || !i.Category)
+    .map(i => `${i.ID || i.id || i.Name}:${i.CostPerUnit || ''}`)
+    .join('|');
+  return simpleHash(`v3_${VECTOR_DIM}_${cat}_${projects.length}_${tSig}_${fSig}_${iSig}`);
+}
+
+/**
  * Initializes or incrementally updates the RAG index for a category
  * Runs non-blockingly without affecting UI responsiveness.
  */
@@ -29,9 +49,8 @@ export async function initRAGIndex({
 }) {
   const cat = (activeCategory || 'herbicide').toLowerCase();
 
-  // Compute corpus signature hash (includes v2 schema token)
-  const signature = `v2_${VECTOR_DIM}_${trials.length}_${formulations.length}_${projects.length}_${ingredients.length}_${cat}`;
-  const corpusHash = simpleHash(signature);
+  // Compute content-sensitive corpus signature hash (v3)
+  const corpusHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
 
   // Check in-memory cache first
   const existing = activeIndexCache.get(cat);
@@ -40,7 +59,7 @@ export async function initRAGIndex({
   }
 
   // Check persistent IndexedDB cache
-  const storedHash = await getRAGMeta(`hash_v2_${cat}`);
+  const storedHash = await getRAGMeta(`hash_v3_${cat}`);
   let chunks = [];
 
   if (!forceReindex && storedHash === corpusHash) {
@@ -63,7 +82,7 @@ export async function initRAGIndex({
 
     // Save chunks to IndexedDB in background
     putStoredChunks(chunks).catch(() => {});
-    setRAGMeta(`hash_v2_${cat}`, corpusHash).catch(() => {});
+    setRAGMeta(`hash_v3_${cat}`, corpusHash).catch(() => {});
   }
 
   // Build BM25 Inverted Index
@@ -141,7 +160,8 @@ export async function retrieveRAGContext({
 }) {
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
-  const cacheKey = `${cat}_${query.toLowerCase().trim()}_${conversationHistory.length}`;
+  const currentHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
+  const cacheKey = `${cat}_${currentHash}_${query.toLowerCase().trim()}_${conversationHistory.length}`;
 
   // Check query cache
   if (queryCache.has(cacheKey)) {
@@ -149,9 +169,12 @@ export async function retrieveRAGContext({
     return cached;
   }
 
-  // Ensure index is ready
+  // Ensure index is ready and matches current corpus signature
   let indexData = activeIndexCache.get(cat);
-  if (!indexData) {
+  if (!indexData || (trials.length + formulations.length + ingredients.length > 0 && indexData.corpusHash !== currentHash)) {
+    if (indexData && indexData.corpusHash !== currentHash) {
+      queryCache.clear();
+    }
     indexData = await initRAGIndex({
       trials,
       formulations,

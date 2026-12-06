@@ -103,12 +103,17 @@ export function generateLocalSemanticVector(text = '') {
 
   const lower = text.toLowerCase();
   const words = lower.replace(/[^\w\s\-\.\/%]/g, ' ').split(/\s+/).filter(w => w.length > 1);
+  const wordSet = new Set(words);
 
   // 1. Agronomic Concept Cluster Activation (Dimensions 0 to 191: 24 clusters * 8 dims)
   AGRONOMIC_CLUSTERS.forEach((cluster, clusterIdx) => {
     let matchCount = 0;
     cluster.forEach(keyword => {
-      if (lower.includes(keyword)) matchCount++;
+      if (keyword.includes(' ')) {
+        if (lower.includes(keyword)) matchCount++;
+      } else if (wordSet.has(keyword)) {
+        matchCount++;
+      }
     });
 
     if (matchCount > 0) {

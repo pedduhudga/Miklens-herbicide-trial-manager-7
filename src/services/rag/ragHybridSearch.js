@@ -38,7 +38,22 @@ export const AGRONOMIC_SYNONYMS = {
   // Synergies & Concepts
   synergy: ['colby formula', 'synergism', 'tank mix compatibility', 'adjuvant spreading'],
   colby: ['colby model', 'expected vs observed', 'synergy factor', 'antagonism'],
-  rainfast: ['rainfastness', 'washoff resistance', 'adjuvant retention', 'rain hours']
+  rainfast: ['rainfastness', 'washoff resistance', 'adjuvant retention', 'rain hours'],
+  // Fungicide / Pathology
+  mildew: ['powdery mildew', 'downy mildew', 'oidium', 'plasmopara', 'frac', 'fungicide'],
+  blight: ['early blight', 'late blight', 'alternaria', 'phytophthora', 'leaf spot'],
+  rust: ['leaf rust', 'stem rust', 'puccinia', 'triazole', 'strobilurin'],
+  // Pesticide / Entomology
+  aphid: ['aphids', 'sucking pest', 'honeydew', 'irac', 'neonicotinoid', 'vector'],
+  thrips: ['thrips', 'scirtothrips', 'rasping sucking', 'spinosad', 'leaf curl'],
+  whitefly: ['bemisia tabaci', 'whitefly', 'virus vector', 'sucking pest'],
+  bollworm: ['helicoverpa', 'spodoptera', 'caterpillar', 'larvae', 'lepidoptera', 'borer'],
+  mite: ['red spider mite', 'tetranychus', 'acaricide', 'miticide'],
+  // Nutrition & Biostimulants
+  yield: ['crop yield', 'brix', 'grain weight', 'pod fill', 'tuber weight', 'harvest'],
+  vigor: ['plant vigor', 'chlorophyll', 'spad', 'canopy', 'rooting', 'biostimulant'],
+  humic: ['humic acid', 'fulvic acid', 'root elongation', 'cation exchange'],
+  seaweed: ['ascophyllum nodosum', 'kelp extract', 'cytokinin', 'abiotic stress']
 };
 
 /**
@@ -47,6 +62,9 @@ export const AGRONOMIC_SYNONYMS = {
 export function classifyQueryIntent(query = '') {
   const q = query.toLowerCase();
 
+  if (/\b(investigator|conducted by|researcher|agronomist|shared by|author|who ran|trials by)\b/i.test(q)) {
+    return 'INVESTIGATOR_QUERY';
+  }
   if (/\b(recipe|ingredient|ingredients|composition|make|formulate|cost per l|batch|dilution|how much|formula|concentration)\b/i.test(q)) {
     return 'FORMULATION_RECIPE';
   }
@@ -62,7 +80,7 @@ export function classifyQueryIntent(query = '') {
   if (/\b(weather|rain|rainfast|washoff|temperature|heat|hot|wind|drift|delta-t|humidity|microclimate)\b/i.test(q)) {
     return 'WEATHER_RESILIENCE';
   }
-  if (/\b(kill|control|against|target|cynodon|cyperus|parthenium|nutsedge|dactylon|hariali|broadleaf|grass|sedge|weed)\b/i.test(q)) {
+  if (/\b(kill|control|against|target|cynodon|cyperus|parthenium|nutsedge|dactylon|hariali|broadleaf|grass|sedge|weed|disease|fungus|mildew|blight|rust|pest|insect|aphid|thrips|mite|borer|bollworm|whitefly|deficiency|yield|vigor|pathogen)\b/i.test(q)) {
     return 'TARGET_WEED_MATRIX';
   }
   if (/\b(best|winner|compare|top|highest|leaderboard|ranking|most effective|longevity|longest|sustained|duration|meta-analysis)\b/i.test(q)) {
@@ -78,7 +96,7 @@ export function classifyQueryIntent(query = '') {
 /**
  * Resolves conversational pronouns, injects botanical synonyms, and enriches query with HyDE context
  */
-export function expandConversationalQuery(currentQuery = '', conversationHistory = []) {
+export function expandConversationalQuery(currentQuery = '', conversationHistory = [], chunks = []) {
   const q = String(currentQuery || '').trim();
   if (!q) return '';
 
@@ -93,30 +111,51 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
     }
   });
 
-  // 2. Multi-Turn Coreference Resolution
+  // 2. Multi-Turn Coreference Resolution (dynamic across all categories + known corpus entities)
   const recentEntities = [];
   const recentTurns = conversationHistory.slice(-4);
 
+  // Build dynamic entity vocabulary from current category chunks if available
+  const corpusEntities = new Set();
+  if (Array.isArray(chunks)) {
+    chunks.forEach(c => {
+      const m = c.metadata || {};
+      if (m.formulation) corpusEntities.add(String(m.formulation).toLowerCase());
+      if (m.formulationName) corpusEntities.add(String(m.formulationName).toLowerCase());
+      if (m.target) corpusEntities.add(String(m.target).toLowerCase());
+      if (m.ingredientName) corpusEntities.add(String(m.ingredientName).toLowerCase());
+    });
+  }
+
   recentTurns.forEach(turn => {
     const text = String(turn.content || '');
+    const textLower = text.toLowerCase();
     // Match trial IDs
-    const trialIds = text.match(/\b(17\d{8,14}|\d{7,15})\b/g) || [];
+    const trialIds = text.match(/\b(17\d{8,14}|\d{7,15}|[A-Z]{2,4}-\d{2,6})\b/g) || [];
     trialIds.forEach(id => recentEntities.push(id));
 
-    // Match formulas and weed targets
+    // Match dynamic corpus entities mentioned in recent turns
+    corpusEntities.forEach(ent => {
+      if (ent.length >= 2 && textLower.includes(ent)) {
+        recentEntities.push(ent);
+      }
+    });
+
+    // Fallback agronomic & product code tokens
     const keywords = [
       'glycyl', 'bpd', 'cl-5', 'goweed', 'g-5', 'microweed', 'pelargonic', 'glyphosate',
       'cynodon', 'bermuda', 'cyperus', 'nutsedge', 'parthenium', 'echinochloa', 'broadleaf',
-      'atrazine', 'pendimethalin', 'clethodim', 'haloxyfop', '2,4-d', 'paraquat', 'glufosinate'
+      'atrazine', 'pendimethalin', 'clethodim', 'haloxyfop', '2,4-d', 'paraquat', 'glufosinate',
+      'mildew', 'blight', 'rust', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite'
     ];
     keywords.forEach(kw => {
-      if (text.toLowerCase().includes(kw)) {
+      if (textLower.includes(kw)) {
         recentEntities.push(kw);
       }
     });
   });
 
-  const uniqueEntities = Array.from(new Set(recentEntities)).slice(0, 4);
+  const uniqueEntities = Array.from(new Set(recentEntities)).slice(0, 5);
 
   const parts = [q];
   if (expandedSynonyms.size > 0) {
@@ -148,7 +187,7 @@ export function executeHybridRAGSearch({
   const intent = classifyQueryIntent(query);
 
   // 2. Expand query with multi-turn conversation memory and botanical synonyms
-  const expandedQuery = expandConversationalQuery(query, conversationHistory);
+  const expandedQuery = expandConversationalQuery(query, conversationHistory, chunks);
 
   // Dynamic weights based on query specificity
   const hasSpecificIdOrCode = /\d{4,}/.test(expandedQuery) || /^[a-z]{1,4}-\d+/i.test(expandedQuery);
@@ -203,7 +242,10 @@ export function executeHybridRAGSearch({
       const titleLower = (chunk.title || '').toLowerCase();
 
       // Intent-based type boosting
-      if (intent === 'TARGET_WEED_MATRIX') {
+      if (intent === 'INVESTIGATOR_QUERY') {
+        if (type === 'investigator_summary') scoreMultiplier *= 2.5;
+        else if (type === 'trial_summary') scoreMultiplier *= 1.4;
+      } else if (intent === 'TARGET_WEED_MATRIX') {
         if (type === 'weed_efficacy_matrix') scoreMultiplier *= 2.2;
         else if (type === 'trial_summary') scoreMultiplier *= 1.4;
         else if (type === 'benchmark_leaderboard') scoreMultiplier *= 1.3;
@@ -279,6 +321,7 @@ export function applyMaximalMarginalRelevance(candidates = [], vectorMap = new M
 
   const selected = [];
   const remaining = [...candidates];
+  const maxCandScore = Math.max(...candidates.map(c => c.score || 0), 1e-9);
 
   const cosine = (vA, vB) => {
     if (!vA || !vB || vA.length !== vB.length) return 0;
@@ -294,6 +337,7 @@ export function applyMaximalMarginalRelevance(candidates = [], vectorMap = new M
     for (let i = 0; i < remaining.length; i++) {
       const cand = remaining[i];
       const candVec = vectorMap.get(cand.id);
+      const normRelevance = (cand.score || 0) / maxCandScore;
 
       // Max similarity to already selected chunks
       let maxSimToSelected = 0;
@@ -312,8 +356,8 @@ export function applyMaximalMarginalRelevance(candidates = [], vectorMap = new M
       const sameEntityCount = selected.filter(s => s.chunk?.entityId === entityId).length;
       const entityPenalty = sameEntityCount * 0.15;
 
-      // MMR formula: lambda * relevance - (1 - lambda) * max_similarity_to_selected
-      const mmr = lambda * cand.score - (1 - lambda) * maxSimToSelected - entityPenalty;
+      // MMR formula on normalized [0,1] relevance score
+      const mmr = lambda * normRelevance - (1 - lambda) * maxSimToSelected - entityPenalty;
 
       if (mmr > bestScore) {
         bestScore = mmr;

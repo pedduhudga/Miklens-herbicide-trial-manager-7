@@ -142,6 +142,7 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
 
   // Combine all ground-truth text into normalized corpus
   const groundTruthText = retrievedChunks.map(c => `${c.title || ''} ${c.text || ''}`).join(' ').toLowerCase();
+  const groundTruthCompact = groundTruthText.replace(/\s+/g, '');
 
   let verifiedCount = 0;
   let unverifiedCount = 0;
@@ -164,12 +165,14 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
       const d1 = `${claim.value} days`;
       const d2 = `${claim.value}d`;
       const d3 = `daa ${claim.value}`;
-      verified = groundTruthText.includes(d1) || groundTruthText.includes(d2) || groundTruthText.includes(d3);
+      const d4 = `${claim.value} daa`;
+      verified = groundTruthText.includes(d1) || groundTruthText.includes(d2) || groundTruthText.includes(d3) || groundTruthText.includes(d4);
     } else if (claim.type === 'cost') {
       const cStr = `${claim.value}`;
       verified = groundTruthText.includes(cStr);
     } else if (claim.type === 'dosage') {
-      verified = groundTruthText.includes(claim.value.toLowerCase());
+      const normDose = claim.value.toLowerCase();
+      verified = groundTruthText.includes(normDose) || groundTruthCompact.includes(normDose.replace(/\s+/g, ''));
     } else if (claim.type === 'temperature') {
       verified = groundTruthText.includes(`${claim.value}°c`) || groundTruthText.includes(`${claim.value} °c`);
     }

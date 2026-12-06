@@ -301,6 +301,83 @@ describe('Next-Generation Agronomic RAG Engine', () => {
       expect(entityIds).toContain('ing_B');
     });
   });
+
+  describe('Multi-Category Isolation, Cache Invalidation & Investigator Summary', () => {
+    it('does not leak hardcoded herbicide formulas into non-herbicide benchmark chunks', () => {
+      const fungTrials = [
+        ...mockTrials.slice(0, 2),
+        {
+          ...mockTrials[2],
+          EfficacyDataJSON: JSON.stringify([{ daa: 7, diseaseControl: 92, controlPct: 92 }])
+        }
+      ];
+      const chunks = generateCategoryChunks({
+        trials: fungTrials,
+        formulations: [],
+        ingredients: [],
+        activeCategory: 'fungicide'
+      });
+
+      const benchmark = chunks.find(c => c.id === 'benchmark_leaderboard_fungicide');
+      expect(benchmark).toBeDefined();
+      expect(benchmark.text).not.toContain('Glycyl');
+      expect(benchmark.text).not.toContain('Goweed Ultra');
+      expect(benchmark.text).toContain('BioFung-X');
+    });
+
+    it('generates investigator summary chunks and dynamically resolves non-herbicide entities in follow-ups', () => {
+      const chunks = generateCategoryChunks({
+        trials: mockTrials,
+        formulations: mockFormulations,
+        ingredients: mockIngredients,
+        activeCategory: 'herbicide'
+      });
+
+      const invChunk = chunks.find(c => c.id === 'investigator_summary_herbicide');
+      expect(invChunk).toBeDefined();
+      expect(invChunk.text).toContain('Dr. Ramesh Patil');
+
+      const fungChunks = generateCategoryChunks({
+        trials: mockTrials,
+        formulations: [],
+        ingredients: [],
+        activeCategory: 'fungicide'
+      });
+      const expanded = expandConversationalQuery(
+        'What dosage was used?',
+        [{ role: 'user', content: 'Show me BioFung-X performance on powdery mildew' }],
+        fungChunks
+      );
+      expect(expanded.toLowerCase()).toContain('biofung-x');
+    });
+
+    it('automatically invalidates RAG cache when a trial is edited without changing trial count', async () => {
+      const initialTrials = [
+        { ...mockTrials[0], FinalControlDuration: 38 }
+      ];
+      await initRAGIndex({
+        trials: initialTrials,
+        formulations: mockFormulations,
+        ingredients: mockIngredients,
+        activeCategory: 'herbicide',
+        forceReindex: true
+      });
+
+      const updatedTrials = [
+        { ...mockTrials[0], FinalControlDuration: 52 }
+      ];
+      const ragResult = await retrieveRAGContext({
+        query: 'How many days did Glycyl control?',
+        trials: updatedTrials,
+        formulations: mockFormulations,
+        ingredients: mockIngredients,
+        activeCategory: 'herbicide',
+        topK: 5
+      });
+
+      expect(ragResult.contextText).toContain('52 Days');
+    });
+  });
 });
 
 

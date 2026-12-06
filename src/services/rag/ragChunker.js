@@ -57,13 +57,14 @@ export function generateCategoryChunks({
     const trialId = String(t.ID || t.id);
     const formName = t.FormulationName || 'Unknown Treatment';
     const dosage = extractCleanDosage(t);
-    const target = t.WeedSpecies || t.WeedTarget || t.Target || t.DiseaseTarget || t.PestTarget || 'Mixed Field Targets';
+    const target = t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Mixed Field Targets';
     const crop = t.Crop || 'Non-Crop / Bare Soil';
     const location = t.Location || 'Field Experimental Station';
-    const investigator = t.InvestigatorName || 'Miklens Agronomist';
+    const investigator = t.InvestigatorName || t.InvestigatorEmail || t.SharedBy || t.CreatedBy || 'Miklens Agronomist';
     const date = t.Date ? new Date(t.Date).toLocaleDateString() : 'Recorded Date';
     const projectName = projectMap.get(String(t.ProjectID || t.ProjectId)) || 'Independent Trial';
     const status = (t.IsCompleted || t.ControlFinalized) ? 'Finalized / Completed' : 'Active Field Trial';
+    const controlTag = (t.IsControl || t.ControlType) ? ` | Control Plot: ${t.ControlType || 'Untreated Check (UTC)'}` : '';
 
     // Calculate verified ground truth efficacy & control duration
     const robustEff = getTrialCalculatedEfficacy(t, cat);
@@ -92,7 +93,7 @@ Target Organism / Weed: ${target}
 Crop Cultivar: ${crop}
 Location: ${location} | Associated Project: ${projectName}
 Lead Investigator: ${investigator} | Application Date: ${date}
-Trial Status: ${status}
+Trial Status: ${status}${controlTag}
 Measured Efficacy: ${effPct} (Peak Control: ${effPct})
 Demonstrated Control Duration: ${controlDays} Days
 Spray Conditions: ${weather}
@@ -213,7 +214,7 @@ ${obsLines}`;
     const trialCount = linkedTrials.length;
     const effValues = linkedTrials.map(t => getTrialCalculatedEfficacy(t, cat)).filter(v => v !== null);
     const avgEff = effValues.length > 0 ? `${Math.round(effValues.reduce((a, b) => a + b, 0) / effValues.length)}%` : 'No Trials Yet';
-    const targetsTested = Array.from(new Set(linkedTrials.map(t => t.WeedSpecies || t.WeedTarget || t.Target).filter(Boolean))).join(', ') || 'General Field Spectrum';
+    const targetsTested = Array.from(new Set(linkedTrials.map(t => t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target).filter(Boolean))).join(', ') || 'General Field Spectrum';
 
     // Biochemical synergy & resistance analysis (category-aware)
     const synergyAnalysis = (Array.isArray(parsedIngredients) && parsedIngredients.length > 0)
@@ -338,8 +339,11 @@ ${ingLines}`;
 
       // Find formulations using this ingredient
       const usingForms = catFormulations.filter(f => {
-        if (!Array.isArray(f.Ingredients)) return false;
-        return f.Ingredients.some(i => (i.name || i.IngredientName || '').toLowerCase().includes(name.toLowerCase()));
+        const parsedIngs = Array.isArray(f.Ingredients) && f.Ingredients.length > 0
+          ? f.Ingredients
+          : safeJsonParse(f.IngredientsJSON, []);
+        if (!Array.isArray(parsedIngs)) return false;
+        return parsedIngs.some(i => (i.name || i.IngredientName || '').toLowerCase().includes(name.toLowerCase()));
       }).map(f => f.Name || f.FormulationName).filter(Boolean);
 
       const usageText = usingForms.length > 0
@@ -393,10 +397,8 @@ Technical Properties / Role: ${ing.Description || ing.Notes || 'Certified techni
     const benchmarkText = `HISTORICAL PERFORMANCE BENCHMARKS & LEADERBOARD (${cat.toUpperCase()}):
 Total Verified Plot Trials: ${catTrials.length}
 Total Registered Formulations: ${catFormulations.length}
-Top Performing Field Treatments Ranked by Kill Rate & Duration:
-${topTrials || 'No trials evaluated yet.'}
-Top Systemic Grass Standard: Glycyl (translocates into Cynodon dactylon rhizomes).
-Top Broadleaf Standard: Goweed Ultra + Microweed Synergy Blend.`;
+Top Performing Field Treatments Ranked by Efficacy & Duration:
+${topTrials || 'No trials evaluated yet.'}`;
 
     chunks.push({
       id: `benchmark_leaderboard_${cat}`,
@@ -415,11 +417,11 @@ Top Broadleaf Standard: Goweed Ultra + Microweed Synergy Blend.`;
     });
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 5. WEED TARGET EFFICACY MATRIX CHUNKS (Comparative Head-to-Head by Species)
+    // 5. TARGET EFFICACY MATRIX CHUNKS (Comparative Head-to-Head by Target)
     // ─────────────────────────────────────────────────────────────────────────
     const targetMap = new Map();
     catTrials.forEach(t => {
-      const target = (t.WeedSpecies || t.WeedTarget || t.Target || t.DiseaseTarget || t.PestTarget || '').trim();
+      const target = (t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || '').trim();
       if (!target) return;
       if (!targetMap.has(target)) targetMap.set(target, []);
       targetMap.get(target).push(t);
@@ -506,7 +508,7 @@ Agronomic Recommendation: Top candidate for ${targetName} is ${topForm?.name || 
         const minEff = effs.length > 0 ? Math.round(Math.min(...effs)) : 0;
         const maxEff = effs.length > 0 ? Math.round(Math.max(...effs)) : 0;
         const avgDur = durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 'N/A';
-        const targets = Array.from(new Set(linked.map(t => t.WeedSpecies || t.WeedTarget || t.Target).filter(Boolean))).join(', ');
+        const targets = Array.from(new Set(linked.map(t => t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target).filter(Boolean))).join(', ');
         const locations = Array.from(new Set(linked.map(t => t.Location).filter(Boolean))).join(', ');
 
         const metaText = `FORMULATION MULTI-TRIAL META-ANALYSIS: [🧪 Formula: ${formName}](#/formulations?focus=${encodeURIComponent(formId)})
@@ -586,7 +588,7 @@ Selectivity Assessment: Evaluated under real field plot conditions for crop safe
 
       const wxText = `PSYCHROMETRIC MICROCLIMATE & WEATHER RESILIENCE MATRIX (${cat.toUpperCase()}):
 Total Environmental Microclimate Trials Documented: ${wxTrials.length}
-• High-Temperature Performance (>32°C): ${hotTrials.length} trials evaluated (Key candidate: ${hotTrials[0]?.FormulationName || 'Glycyl / BPD'})
+• High-Temperature Performance (>32°C): ${hotTrials.length} trials evaluated${hotTrials[0]?.FormulationName ? ` (Key candidate: ${hotTrials[0].FormulationName})` : ''}
 • Rainfastness & Wash-off Conditions: ${rainTrials.length} trials with precipitation recorded
 Agronomic Application Window Rule: Optimal Delta-T range 2-8°C with wind velocity below 15 km/h for drift minimization and carrier droplet retention.`;
 
@@ -602,6 +604,50 @@ Agronomic Application Window Rule: Optimal Delta-T range 2-8°C with wind veloci
           category: cat,
           wxTrialCount: wxTrials.length,
           chunkType: 'weather_resilience_matrix'
+        }
+      });
+    }
+    // ─────────────────────────────────────────────────────────────────────────
+    // 9. INVESTIGATOR PERFORMANCE SUMMARY CHUNK
+    // ─────────────────────────────────────────────────────────────────────────
+    const invMap = new Map();
+    catTrials.forEach(t => {
+      const inv = (t.InvestigatorName || t.InvestigatorEmail || t.SharedBy || t.CreatedBy || '').trim();
+      if (!inv) return;
+      if (!invMap.has(inv)) invMap.set(inv, { count: 0, effs: [], forms: new Set(), completed: 0 });
+      const entry = invMap.get(inv);
+      entry.count++;
+      if (t.IsCompleted || t.ControlFinalized) entry.completed++;
+      if (t.FormulationName) entry.forms.add(t.FormulationName);
+      const eff = getTrialCalculatedEfficacy(t, cat);
+      if (eff !== null) entry.effs.push(eff);
+    });
+
+    if (invMap.size > 0) {
+      const invLines = Array.from(invMap.entries())
+        .sort((a, b) => b[1].count - a[1].count)
+        .map(([inv, d]) => {
+          const avg = d.effs.length > 0 ? `${Math.round(d.effs.reduce((a, b) => a + b, 0) / d.effs.length)}%` : 'Pending';
+          const topForms = Array.from(d.forms).slice(0, 5).join(', ') || 'N/A';
+          return `• ${inv}: ${d.count} trial(s) (${d.completed} finalized), Mean Efficacy: ${avg}, Formulations: ${topForms}`;
+        }).join('\n');
+
+      const invText = `INVESTIGATOR & FIELD TEAM SUMMARY (${cat.toUpperCase()}):
+Total Investigators Active: ${invMap.size} | Total Trials: ${catTrials.length}
+${invLines}`;
+
+      chunks.push({
+        id: `investigator_summary_${cat}`,
+        entityId: `investigators_${cat}`,
+        entityType: 'benchmark',
+        category: cat,
+        title: `Investigator Summary (${cat.toUpperCase()})`,
+        text: invText,
+        hash: simpleHash(invText),
+        metadata: {
+          category: cat,
+          investigatorCount: invMap.size,
+          chunkType: 'investigator_summary'
         }
       });
     }
