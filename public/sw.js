@@ -118,8 +118,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strictly Network-Only for deployment version check & service worker script
-  if (url.pathname.endsWith('/version.json') || url.pathname.endsWith('/sw.js')) {
+  // Strictly Network-Only for deployment version check, service worker & PWA manifest
+  if (url.pathname.endsWith('/version.json') || url.pathname.endsWith('/sw.js') || url.pathname.endsWith('/manifest.json')) {
     return;
   }
 

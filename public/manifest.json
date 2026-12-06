@@ -2,7 +2,7 @@
   "name": "Miklens Agronomic Trial Manager",
   "short_name": "Miklens",
   "description": "Professional agronomic research platform for tracking, evaluating, and reporting on bio-efficacy trials",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "id": "com.miklens.trialmanager",
   "start_url": "./index.html#/",
   "scope": "./",
@@ -31,61 +31,61 @@
   "handle_links": "preferred",
   "icons": [
     {
-      "src": "./icons/icon-72x72.png",
+      "src": "./icons/icon-72x72.png?v=20261206",
       "sizes": "72x72",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-96x96.png",
+      "src": "./icons/icon-96x96.png?v=20261206",
       "sizes": "96x96",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-128x128.png",
+      "src": "./icons/icon-128x128.png?v=20261206",
       "sizes": "128x128",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-144x144.png",
+      "src": "./icons/icon-144x144.png?v=20261206",
       "sizes": "144x144",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-152x152.png",
+      "src": "./icons/icon-152x152.png?v=20261206",
       "sizes": "152x152",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-192x192.png",
+      "src": "./icons/icon-192x192.png?v=20261206",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-192x192-maskable.png",
+      "src": "./icons/icon-192x192-maskable.png?v=20261206",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "./icons/icon-384x384.png",
+      "src": "./icons/icon-384x384.png?v=20261206",
       "sizes": "384x384",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-512x512.png",
+      "src": "./icons/icon-512x512.png?v=20261206",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-512x512-maskable.png",
+      "src": "./icons/icon-512x512-maskable.png?v=20261206",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
