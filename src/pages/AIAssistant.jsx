@@ -1747,49 +1747,65 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           getAppState
         });
       } catch (streamErr) {
-        console.warn('[AI Assistant] Streaming call failed, falling back to non-streaming:', streamErr.message);
-        
-        // Fallback: Non-streaming call with full error rotation
-        const geminiFallbackCall = async (genAI) => {
-          const response = await genAI.models.generateContent({
-            model: activeModelName,
-            contents: sanitizedTurns,
-            config: {
-              systemInstruction: systemCtx
-            }
-          });
-          return response?.candidates?.[0]?.content?.parts?.[0]?.text
-            || (typeof response?.text === 'function' ? response.text() : response?.text)
-            || '';
+        console.warn('[AI Assistant] Streaming call failed:', streamErr.message);
+        const isQuotaOrRateLimit = /\b(429|quota|rate.?limit|resource_exhausted|exhausted|api key|no gemini)\b/i.test(streamErr.message || '');
+
+        const buildLocalFallbackReply = (errMsg) => {
+          if (executedTool && executedTool.result?.success) {
+            const art = executedTool.result.artifact;
+            const title = art.artifactType === 'anova' ? '📊 One-Way ANOVA Statistical Analysis'
+              : art.artifactType === 'spray_window' ? '🌦️ Spray Weather Window Advisor'
+              : art.artifactType === 'trial_doctor' ? '🩺 Trial Doctor Diagnostic Audit'
+              : art.artifactType === 'comparison' ? '⚔️ Head-to-Head Benchmark Battle'
+              : art.artifactType === 'data_table' || art.artifactType === 'database_query' ? '🔍 Full-Database Agronomic Query Results'
+              : art.artifactType === 'dose_response' ? '📈 4-Parameter Dose-Response Simulation'
+              : art.artifactType === 'efficacy_decay_curve' ? '📉 Regrowth & Rainfastness Survival Curves'
+              : art.artifactType === 'photo_visual_diff' ? '📸 Side-by-Side Visual Plot Comparison'
+              : art.artifactType === 'multi_tool_bundle' ? '⚡ Multi-Step Local Research Plan'
+              : '🧪 Agronomic Tool Analysis';
+            return `### ${title}\n\n${executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Fallback).'}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
+          }
+          if (ragResult && (ragResult.retrievedChunks?.length > 0 || ragResult.contextText)) {
+            const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>
+              `${idx + 1}. **${s.title}** — ${s.preview}`
+            ).join('\n');
+            return `### ⚡ Local Zero-Quota Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${isQuotaOrRateLimit ? 'API quota limit reached' : 'Live AI response timed out'}; here are the verified matching records directly from your local Hybrid RAG 2.0 database:\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
+          }
+          throw new Error(`AI analysis error: ${errMsg}`, { cause: streamErr });
         };
 
-        try {
-          reply = await _callGeminiApiWithRetries(geminiFallbackCall, getAppState);
-        } catch (geminiErr) {
-          console.warn('[AI Assistant] Primary Gemini call failed, attempting multi-provider fallback:', geminiErr.message);
+        if (isQuotaOrRateLimit) {
+          // Quota/rate-limit hit: skip slow multi-retry cascades and serve verified local output in 0ms
+          reply = buildLocalFallbackReply(streamErr.message);
+        } else {
+          // Bounded 12s fallback for transient stream hiccups (never hang 30-60s)
+          const withTimeout = (promise, ms) => Promise.race([
+            promise,
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Fallback AI request timed out after 12s')), ms))
+          ]);
+
+          const geminiFallbackCall = async (genAI) => {
+            const response = await genAI.models.generateContent({
+              model: activeModelName,
+              contents: sanitizedTurns,
+              config: {
+                systemInstruction: systemCtx
+              }
+            });
+            return response?.candidates?.[0]?.content?.parts?.[0]?.text
+              || (typeof response?.text === 'function' ? response.text() : response?.text)
+              || '';
+          };
+
           try {
-            const fallbackPrompt = `${systemCtx}\n\nUser: ${userMsg}`;
-            reply = await generateTextWithAI(fallbackPrompt, systemCtx);
-          } catch (fallbackErr) {
-            // If an agentic tool was executed, deliver its verified output even if LLM fails!
-            if (executedTool && executedTool.result?.success) {
-              const art = executedTool.result.artifact;
-              const title = art.artifactType === 'anova' ? '📊 One-Way ANOVA Statistical Analysis'
-                : art.artifactType === 'spray_window' ? '🌦️ Spray Weather Window Advisor'
-                : art.artifactType === 'trial_doctor' ? '🩺 Trial Doctor Diagnostic Audit'
-                : art.artifactType === 'comparison' ? '⚔️ Head-to-Head Benchmark Battle'
-                : art.artifactType === 'data_table' || art.artifactType === 'database_query' ? '🔍 Full-Database Agronomic Query Results'
-                : art.artifactType === 'dose_response' ? '📈 4-Parameter Dose-Response Simulation'
-                : '🧪 Colby Synergy & Recipe Feasibility';
-              reply = `### ${title}\n\n${executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Mode).'}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
-            } else if (ragResult && (ragResult.retrievedChunks?.length > 0 || ragResult.contextText)) {
-              // Zero-Quota Local RAG Fallback: synthesize structured answer directly from retrieved records
-              const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>
-                `${idx + 1}. **${s.title}** — ${s.preview}`
-              ).join('\n');
-              reply = `### ⚡ Local Zero-Quota Ground-Truth Summary (${activeCategory.toUpperCase()})\n\nAPI quota limit reached; here are the verified matching records directly from your local Hybrid RAG 2.0 database:\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
-            } else {
-              throw new Error(`AI analysis error: ${geminiErr.message}. (Fallback error: ${fallbackErr.message})`, { cause: geminiErr });
+            reply = await withTimeout(_callGeminiApiWithRetries(geminiFallbackCall, getAppState), 12000);
+          } catch (geminiErr) {
+            console.warn('[AI Assistant] Non-streaming Gemini fallback failed:', geminiErr.message);
+            try {
+              const fallbackPrompt = `${systemCtx}\n\nUser: ${userMsg}`;
+              reply = await withTimeout(generateTextWithAI(fallbackPrompt, systemCtx), 10000);
+            } catch (fallbackErr) {
+              reply = buildLocalFallbackReply(`${geminiErr.message} / ${fallbackErr.message}`);
             }
           }
         }
@@ -3315,7 +3331,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       <div className="flex items-center justify-between gap-4 text-[10px] text-slate-400 font-mono">
                         <span className="flex items-center gap-1 text-emerald-600 font-medium">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                          0-Quota Local RAG
+                          {instantLocalMode ? 'Instant Local RAG (0 API)' : 'Gemini + Hybrid RAG 2.0'}
                         </span>
                         <span>{elapsedSeconds}s elapsed</span>
                       </div>
