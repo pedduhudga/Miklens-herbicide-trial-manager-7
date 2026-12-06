@@ -13,22 +13,30 @@ setupGlobalQuotaListeners();
 
 // ─── Real-Time PWA & Webapp Auto-Update Engine ───────────────────────────────
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev';
-const AUTO_RELOAD_GUARD_KEY = 'miklens_pwa_last_reload';
+const AUTO_RELOAD_BUILD_KEY = 'miklens_pwa_reloaded_build';
 let activeSwReg = null;
+const APP_BOOT_TIME = Date.now();
 
-async function triggerSafeAutoReload(registration = activeSwReg) {
+async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId = '') {
+  // Never interrupt the user if camera is open or they have been actively working (> 8s since boot)
+  const isCameraOpen = typeof document !== 'undefined' && document.body.classList.contains('camera-active');
+  const isActivelyUsing = Date.now() - APP_BOOT_TIME > 8000;
+
+  if (isCameraOpen || isActivelyUsing) {
+    window.dispatchEvent(new CustomEvent('sw-update-available', { detail: registration }));
+    return;
+  }
+
+  // Guard: never reload more than once for the same buildId in this tab session
   try {
-    const last = Number(sessionStorage.getItem(AUTO_RELOAD_GUARD_KEY) || 0);
-    if (Date.now() - last < 15000) {
-      // Prevent any reload loop; fall back to manual Update banner in PWAStatus
+    const key = targetBuildId || 'sw-update';
+    if (sessionStorage.getItem(AUTO_RELOAD_BUILD_KEY) === key) {
       window.dispatchEvent(new CustomEvent('sw-update-available', { detail: registration }));
       return;
     }
-    sessionStorage.setItem(AUTO_RELOAD_GUARD_KEY, String(Date.now()));
-  } catch {
-    // sessionStorage unavailable; proceed with reload
-  }
-  // Purge cached index.html / old asset caches so reload ALWAYS loads the new deployment
+    sessionStorage.setItem(AUTO_RELOAD_BUILD_KEY, key);
+  } catch { /* ignore */ }
+
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
@@ -39,7 +47,7 @@ async function triggerSafeAutoReload(registration = activeSwReg) {
 }
 
 async function checkForNewDeployment(swReg) {
-  if (!navigator.onLine) return;
+  if (!navigator.onLine || CURRENT_BUILD_ID === 'dev') return;
   try {
     if (swReg) {
       await swReg.update().catch(() => {});
@@ -52,11 +60,11 @@ async function checkForNewDeployment(swReg) {
     });
     if (!res.ok) return;
     const data = await res.json();
-    if (data?.buildId && data.buildId !== CURRENT_BUILD_ID && CURRENT_BUILD_ID !== 'dev') {
+    if (data?.buildId && data.buildId !== CURRENT_BUILD_ID) {
       if (swReg?.waiting) {
         swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
-      triggerSafeAutoReload(swReg);
+      applyDeploymentUpdate(swReg, data.buildId);
     }
   } catch {
     // Ignore transient network errors while offline/reconnecting
@@ -65,11 +73,14 @@ async function checkForNewDeployment(swReg) {
 
 if (typeof window !== 'undefined' && import.meta.env.PROD) {
   if ('serviceWorker' in navigator) {
+    const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
     let refreshing = false;
+
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
+      // Ignore the initial clients.claim() when no previous SW controller existed
+      if (!hadControllerAtBoot || refreshing) return;
       refreshing = true;
-      triggerSafeAutoReload();
+      applyDeploymentUpdate(activeSwReg, 'controllerchange');
     });
 
     window.addEventListener('load', () => {
@@ -80,7 +91,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
 
           if (registration.waiting) {
             registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-            triggerSafeAutoReload(registration);
+            applyDeploymentUpdate(registration, 'waiting-sw');
           }
 
           registration.addEventListener('updatefound', () => {
@@ -89,7 +100,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
               newWorker.addEventListener('statechange', () => {
                 if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
                   newWorker.postMessage({ type: 'SKIP_WAITING' });
-                  triggerSafeAutoReload(registration);
+                  applyDeploymentUpdate(registration, 'new-sw');
                 }
               });
             }
@@ -103,7 +114,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
     window.addEventListener('load', () => checkForNewDeployment(null));
   }
 
-  // Re-check whenever user brings the installed PWA / tab back to foreground or regains network
+  // Re-check when returning to the app/tab or reconnecting (shows update banner if user is active)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       checkForNewDeployment(activeSwReg);
@@ -114,7 +125,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
     if (document.visibilityState === 'visible') {
       checkForNewDeployment(activeSwReg);
     }
-  }, 60 * 1000);
+  }, 3 * 60 * 1000);
 }
 
 // Auto-heal stale PWA chunk mismatches

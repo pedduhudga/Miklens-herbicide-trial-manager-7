@@ -598,13 +598,39 @@ export default function CameraCapture({
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       if (colorEnhance === 'vivid' && 'filter' in ctx) {
-        ctx.filter = 'contrast(1.07) saturate(1.18) brightness(1.01)';
+        ctx.filter = 'contrast(1.08) saturate(1.20) brightness(1.01)';
       } else if ('filter' in ctx) {
         ctx.filter = 'none';
       }
       ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
       if ('filter' in ctx) {
         ctx.filter = 'none';
+      }
+
+      // Pro ISP Clarity Pass (Unsharp Mask + Sunlight Highlight Recovery) when Vivid mode is active
+      if (colorEnhance === 'vivid' && dw > 100 && dh > 100) {
+        try {
+          const imgData = ctx.getImageData(0, 0, dw, dh);
+          const data = imgData.data;
+          const copy = new Uint8ClampedArray(data);
+          const row = dw * 4;
+          const amount = 0.28; // crisp foliage/weed edges without halos
+          for (let y = 1; y < dh - 1; y++) {
+            const yOff = y * row;
+            for (let x = 1; x < dw - 1; x++) {
+              const i = yOff + x * 4;
+              for (let c = 0; c < 3; c++) {
+                const center = copy[i + c];
+                const avg = (copy[i - 4 + c] + copy[i + 4 + c] + copy[i - row + c] + copy[i + row + c]) * 0.25;
+                let val = center + (center - avg) * amount;
+                // Gentle highlight roll-off so sunlit leaves don't wash out
+                if (val > 230) val = 230 + (val - 230) * 0.55;
+                data[i + c] = val < 0 ? 0 : val > 255 ? 255 : val;
+              }
+            }
+          }
+          ctx.putImageData(imgData, 0, 0);
+        } catch (_) { /* skip on memory-constrained devices */ }
       }
       return { dw, dh };
     };
@@ -629,9 +655,15 @@ export default function CameraCapture({
           }
         }
 
-        const blob = await imageCaptureRef.current.takePhoto(
-          Object.keys(photoSettings).length > 0 ? photoSettings : undefined
-        );
+        let blob = null;
+        try {
+          blob = await imageCaptureRef.current.takePhoto(
+            Object.keys(photoSettings).length > 0 ? photoSettings : undefined
+          );
+        } catch {
+          // Retry takePhoto() with default device settings if custom dimensions were rejected
+          blob = await imageCaptureRef.current.takePhoto();
+        }
         if (blob && blob.size > 0) {
           if (typeof createImageBitmap === 'function') {
             const bitmap = await createImageBitmap(blob);
