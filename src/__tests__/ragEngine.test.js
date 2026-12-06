@@ -568,6 +568,52 @@ describe('Next-Generation Agronomic RAG Engine', () => {
       expect(ragNoScan.contextText).not.toContain('FULL-DATABASE EXACT FILTER SCAN');
       expect(ragNoScan.contextText.length).toBeLessThanOrEqual(3200);
     });
+
+    it('resolves misspelled botanical targets (CYNADON DECTLYLON) and surfaces <70% Best Available Bets', async () => {
+      const subThresholdTrials = [
+        {
+          ID: 'ss_1_trial',
+          FormulationName: 'SS 1',
+          Category: 'herbicide',
+          Dosage: '25ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 14,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 67 }])
+        },
+        {
+          ID: 'ss_2_trial',
+          FormulationName: 'SS 2',
+          Category: 'herbicide',
+          Dosage: '25ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 10,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 10, controlPct: 52 }])
+        }
+      ];
+
+      const toolCall = await detectAndExecuteAgronomicTool(
+        'SELECET THEBEST FORMULA WORKED ON CYNADON DECTLYLON',
+        { trials: subThresholdTrials, formulations: [], activeCategory: 'herbicide' }
+      );
+
+      expect(toolCall?.toolName).toBe('query_database_aggregator');
+      expect(toolCall?.result?.data?.hasEffectiveWinner).toBe(false);
+      expect(toolCall?.result?.data?.querySummary).toContain('Best Available Bets');
+      expect(toolCall?.result?.data?.formulationRankings?.[0]?.formulation).toBe('SS 1');
+
+      const ragResult = await retrieveRAGContext({
+        query: 'SELECET THEBEST FORMULA WORKED ON CYNADON DECTLYLON',
+        trials: subThresholdTrials,
+        formulations: [],
+        ingredients: [],
+        activeCategory: 'herbicide',
+        topK: 10
+      });
+      expect(ragResult.contextText).toContain('BEST AVAILABLE BETS');
+      expect(ragResult.contextText).toContain('SS 1');
+    });
   });
 });
 

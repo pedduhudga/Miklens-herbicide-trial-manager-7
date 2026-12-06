@@ -5,7 +5,7 @@
 import { generateCategoryChunks, simpleHash } from './ragChunker.js';
 import { BM25Index } from './ragBM25.js';
 import { generateLocalSemanticVector, VECTOR_DIM } from './ragVector.js';
-import { executeHybridRAGSearch } from './ragHybridSearch.js';
+import { executeHybridRAGSearch, findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './ragHybridSearch.js';
 import { getStoredChunks, putStoredChunks, getRAGMeta, setRAGMeta } from './ragStore.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
@@ -172,20 +172,16 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
   const effThreshold = isGrowthCat ? 15 : 70;
   const partialThreshold = isGrowthCat ? 5 : 50;
 
-  // Detect optional target or formulation filter in query
-  const knownTargets = [
-    'cynodon', 'cyperus', 'parthenium', 'echinochloa', 'nutsedge', 'bermuda', 'broadleaf', 'grass', 'sedge',
-    'mildew', 'blight', 'rust', 'anthracnose', 'fusarium', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite', 'borer'
-  ];
-  const targetFilter = knownTargets.find(t => q.includes(t)) || '';
+  // Detect optional target or formulation filter in query (typo-tolerant)
+  const targetFilter = findFuzzyEntityInQuery(q, KNOWN_AGRONOMIC_TARGETS) || '';
 
   const uniqueFormNames = Array.from(new Set(catTrials.map(t => t.FormulationName).filter(Boolean)))
     .sort((a, b) => b.length - a.length);
-  const formulationFilter = uniqueFormNames.find(fn => fn.length >= 3 && q.includes(fn.toLowerCase())) || '';
+  const formulationFilter = findFuzzyEntityInQuery(q, uniqueFormNames) || '';
 
   if (!isRankingOrBroad && !isDurationPriority && !targetFilter && !formulationFilter) return '';
 
-  const filtered = catTrials.filter(t => {
+  let filtered = catTrials.filter(t => {
     if (dosageFilter) {
       const rawDose = `${extractCleanDosage(t)} ${t.Dosage || ''} ${t.FormulationName || ''} ${t.Title || ''}`.toLowerCase().replace(/\s+/g, '');
       const matchDose = rawDose.includes(dosageFilter) || (dosageNum && (rawDose.includes(`${dosageNum}ml`) || rawDose.includes(`${dosageNum}g`) || rawDose.includes(`${dosageNum}l`)));
@@ -201,8 +197,18 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
     return true;
   });
 
+  let fallbackNote = '';
+  if (filtered.length === 0 && (dosageFilter || targetFilter)) {
+    // Broaden to Best Available Bets (drop dosage first, then target)
+    filtered = targetFilter
+      ? catTrials.filter(t => `${t.WeedSpecies || ''} ${t.WeedTarget || ''} ${t.DiseaseTarget || ''} ${t.PestTarget || ''} ${t.NutrientType || ''} ${t.BiostimulantType || ''} ${t.Target || ''}`.toLowerCase().includes(targetFilter))
+      : catTrials;
+    if (filtered.length === 0) filtered = catTrials;
+    fallbackNote = `\nNOTE: Exact filter (${[dosageFilter, targetFilter, formulationFilter].filter(Boolean).join(', ')}) had 0 exact plots — showing BEST AVAILABLE BETS from broader ${cat.toUpperCase()} trials.`;
+  }
+
   if (filtered.length === 0) {
-    return `\n=== FULL-DATABASE SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials found matching filters (${[dosageFilter, targetFilter, formulationFilter].filter(Boolean).join(', ')}).\n=== END FULL-DATABASE SCAN ===`;
+    return `\n=== FULL-DATABASE SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials recorded in ${cat.toUpperCase()}.\n=== END FULL-DATABASE SCAN ===`;
   }
 
   const scored = filtered
@@ -276,7 +282,12 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
     return `${i + 1}. [🔬 Trial: ${fname} @ ${dose} (${tid})](#/trials?focus=${tid}) | Target: ${tgt} | Efficacy: ${effNum}% | Control: ${days > 0 ? `${days}d` : '0d (single-day only)'} | ${status}`;
   }).join('\n');
 
-  return `\n=== FULL-DATABASE EXACT FILTER SCAN (${filtered.length}/${catTrials.length} ${cat.toUpperCase()} TRIALS${dosageFilter ? ` MATCHING ${dosageFilter.toUpperCase()}` : ''}) ===
+  const hasEffectiveWinner = scored.some(s => s.tier >= 2);
+  const thresholdNote = !hasEffectiveWinner
+    ? `\nNOTE: No candidate reached >=${effThreshold}% in this subset — showing BEST AVAILABLE BETS ranked by highest achieved efficacy & duration.`
+    : '';
+
+  return `\n=== FULL-DATABASE EXACT FILTER SCAN (${filtered.length}/${catTrials.length} ${cat.toUpperCase()} TRIALS${dosageFilter ? ` MATCHING ${dosageFilter.toUpperCase()}` : ''}) ===${fallbackNote}${thresholdNote}
 TOP FORMULATIONS ACROSS ALL MATCHING TRIALS (Sorted by ${isDurationPriority ? 'Longest Sustained Control Days' : 'Sustained Control + Efficacy'}):
 ${topFormLines || 'None'}
 

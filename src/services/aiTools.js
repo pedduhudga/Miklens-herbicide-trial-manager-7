@@ -13,6 +13,7 @@ import { identifyMoA, identifyHrac, analyzeFormulationSynergy } from '../utils/h
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
+import { findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './rag/ragHybridSearch.js';
 import { getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { extractCleanDosage, generateTimelineFix, generateBaselineFix, generateSpikeFix, repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';
 
@@ -1015,17 +1016,22 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
   }));
 
   const avgEff = rows.length > 0 ? Math.round(rows.reduce((a, b) => a + b.efficacy, 0) / rows.length) : 0;
+  const hasEffectiveWinner = scored.some(s => s.tier >= 2);
+  const thresholdPrefix = (!hasEffectiveWinner && scored.length > 0)
+    ? `No trial reached >=${effThreshold}% for these exact filters — showing Top ${rows.length} Best Available Bets. `
+    : '';
 
   return {
     success: true,
     data: {
       totalScanned: catTrials.length,
       totalMatching: matchingTrials.length,
+      hasEffectiveWinner,
       filtersApplied: { dosage: dosageFilter || null, target: targetFilter || null, minEfficacy: minEff, minDays, sortBy },
       averageEfficacy: avgEff,
       formulationRankings,
       topRows: rows,
-      querySummary: `Scanned all ${catTrials.length} ${cat.toUpperCase()} trials; found ${matchingTrials.length} matching trials${dosageFilter ? ` at ${dosageFilter}` : ''}. Top sustained winners sorted by ${sortBy}.`
+      querySummary: `${thresholdPrefix}Scanned all ${catTrials.length} ${cat.toUpperCase()} trials; found ${matchingTrials.length} matching trials${dosageFilter ? ` at ${dosageFilter}` : ''}${targetFilter ? ` on ${targetFilter}` : ''}.`
     },
     artifact: {
       artifactType: 'data_table',
@@ -1116,32 +1122,14 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
     return { toolName: 'dose_response_simulator', result };
   }
 
-  // 3. Full-Database Filtering, Ranking & Aggregation request
-  // Triggers on: "show trials", "best formula", "longest control days", "more control days", "at 25ml/l", "rank all formulas", target/formulation/investigator queries
+  // 3. Full-Database Filtering, Ranking & Aggregation request (typo-tolerant across all categories)
   const doseMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
-  const targetsList = [
-    'cynodon', 'cyperus', 'parthenium', 'echinochloa', 'nutsedge', 'bermuda', 'broadleaf', 'grass', 'sedge',
-    'mildew', 'blight', 'rust', 'anthracnose', 'fusarium', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite', 'borer',
-    'sugarcane', 'cotton', 'paddy', 'rice', 'maize', 'soybean', 'tomato', 'chilli', 'grape'
-  ];
-  let matchedTarget = '';
-  for (const t of targetsList) {
-    if (q.includes(t)) {
-      matchedTarget = t;
-      break;
-    }
-  }
+  const matchedTarget = findFuzzyEntityInQuery(q, KNOWN_AGRONOMIC_TARGETS) || '';
 
-  let matchedFormulation = '';
   const catTrialsForDetect = (context.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory);
   const uniqueFormNames = Array.from(new Set(catTrialsForDetect.map(t => t.FormulationName).filter(Boolean)))
     .sort((a, b) => b.length - a.length);
-  for (const fn of uniqueFormNames) {
-    if (fn.length >= 3 && q.includes(fn.toLowerCase())) {
-      matchedFormulation = fn;
-      break;
-    }
-  }
+  const matchedFormulation = findFuzzyEntityInQuery(q, uniqueFormNames) || '';
 
   const invMatch = q.match(/\b(?:by|investigator|researcher|shared by)\s+([a-z0-9._@-]{3,})\b/i);
   const matchedInvestigator = invMatch ? invMatch[1] : '';

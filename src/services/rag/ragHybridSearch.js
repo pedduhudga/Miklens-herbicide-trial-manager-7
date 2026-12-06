@@ -103,11 +103,14 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
   const lowerQ = q.toLowerCase();
   const tokens = lowerQ.replace(/[^\w\s]/g, ' ').split(/\s+/).filter(Boolean);
 
-  // 1. Botanical & Agronomic Synonym Expansion
+  // 1. Botanical & Agronomic Synonym Expansion (including fuzzy typo resolution)
   const expandedSynonyms = new Set();
+  const fuzzyResolved = new Set();
   tokens.forEach(tok => {
-    if (AGRONOMIC_SYNONYMS[tok]) {
-      AGRONOMIC_SYNONYMS[tok].slice(0, 3).forEach(syn => expandedSynonyms.add(syn));
+    const resolved = AGRONOMIC_SYNONYMS[tok] ? tok : resolveFuzzyAgronomicTerm(tok, Object.keys(AGRONOMIC_SYNONYMS));
+    if (resolved && AGRONOMIC_SYNONYMS[resolved]) {
+      if (resolved !== tok) fuzzyResolved.add(resolved);
+      AGRONOMIC_SYNONYMS[resolved].slice(0, 3).forEach(syn => expandedSynonyms.add(syn));
     }
   });
 
@@ -158,6 +161,9 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
   const uniqueEntities = Array.from(new Set(recentEntities)).slice(0, 5);
 
   const parts = [q];
+  if (fuzzyResolved.size > 0) {
+    parts.push(Array.from(fuzzyResolved).join(' '));
+  }
   if (expandedSynonyms.size > 0) {
     parts.push(Array.from(expandedSynonyms).join(' '));
   }
@@ -373,4 +379,84 @@ export function applyMaximalMarginalRelevance(candidates = [], vectorMap = new M
   }
 
   return selected.map(s => s.chunk);
+}
+
+/**
+ * Bounded Levenshtein distance for typo-tolerant agronomic matching
+ */
+export function levenshteinDistance(a = '', b = '') {
+  const s1 = String(a).toLowerCase();
+  const s2 = String(b).toLowerCase();
+  if (s1 === s2) return 0;
+  if (!s1.length) return s2.length;
+  if (!s2.length) return s1.length;
+  if (Math.abs(s1.length - s2.length) > 3) return 99;
+
+  const dp = Array.from({ length: s1.length + 1 }, () => new Array(s2.length + 1).fill(0));
+  for (let i = 0; i <= s1.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= s2.length; j++) dp[0][j] = j;
+
+  for (let i = 1; i <= s1.length; i++) {
+    for (let j = 1; j <= s2.length; j++) {
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return dp[s1.length][s2.length];
+}
+
+export const KNOWN_AGRONOMIC_TARGETS = [
+  'cynodon', 'dactylon', 'bermuda', 'cyperus', 'rotundus', 'nutsedge', 'parthenium', 'echinochloa',
+  'digitaria', 'eleusine', 'amaranthus', 'trianthema', 'convolvulus', 'commelina', 'broadleaf', 'grass', 'sedge',
+  'mildew', 'powdery', 'downy', 'blight', 'rust', 'anthracnose', 'fusarium', 'alternaria', 'phytophthora',
+  'aphid', 'thrips', 'whitefly', 'bollworm', 'helicoverpa', 'spodoptera', 'mite', 'borer', 'jassid',
+  'sugarcane', 'cotton', 'paddy', 'rice', 'maize', 'soybean', 'tomato', 'chilli', 'grape', 'wheat'
+];
+
+/**
+ * Resolves a misspelled query token (e.g. "cynadon" -> "cynodon") against a vocabulary
+ */
+export function resolveFuzzyAgronomicTerm(token = '', vocab = KNOWN_AGRONOMIC_TARGETS) {
+  const clean = String(token || '').toLowerCase().trim();
+  if (clean.length < 4 || !Array.isArray(vocab) || vocab.length === 0) return null;
+  if (vocab.includes(clean)) return clean;
+
+  const maxDist = clean.length >= 7 ? 2 : 1;
+  let best = null;
+  let bestDist = Infinity;
+  for (const cand of vocab) {
+    const c = String(cand).toLowerCase();
+    if (c.length < 4) continue;
+    const d = levenshteinDistance(clean, c);
+    if (d <= maxDist && d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/**
+ * Matches any target/formulation in a query even with minor spelling typos (e.g. "cynadon dectlylon")
+ */
+export function findFuzzyEntityInQuery(query = '', candidates = KNOWN_AGRONOMIC_TARGETS) {
+  const qLower = String(query || '').toLowerCase();
+  // 1. Exact substring match first (longest match wins)
+  const sorted = [...candidates].filter(Boolean).sort((a, b) => b.length - a.length);
+  for (const cand of sorted) {
+    const c = String(cand).toLowerCase();
+    if (c.length >= 3 && qLower.includes(c)) return cand;
+  }
+
+  // 2. Token-level fuzzy match
+  const tokens = qLower.replace(/[^\w\s-]/g, ' ').split(/\s+/).filter(t => t.length >= 4);
+  for (const tok of tokens) {
+    const resolved = resolveFuzzyAgronomicTerm(tok, sorted);
+    if (resolved) return resolved;
+  }
+  return '';
 }
