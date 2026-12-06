@@ -30,7 +30,8 @@ import { initRAGIndex, retrieveRAGContext, invalidateRAGCache } from '../service
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
-import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
+import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
+import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { 
   detectAndExecuteAgronomicTool, 
   toolAuditTrialDoctor, 
@@ -1333,17 +1334,21 @@ export default function AIAssistant({ onMenuClick }) {
       const formStats = {};
       for (const t of liveCatTrials) {
         const name = t.Formulation || t.formulation || t.FormulationName || 'Unknown';
-        if (!formStats[name]) formStats[name] = { count: 0, maxEff: 0 };
+        if (!formStats[name]) formStats[name] = { count: 0, sustainedCount: 0, maxEff: 0, maxDays: 0, bestComposite: 0 };
         formStats[name].count++;
         const effVal = getTrialCalculatedEfficacy(t, activeCategory);
-        if (effVal !== null && !isNaN(effVal) && effVal > formStats[name].maxEff) {
-          formStats[name].maxEff = Math.round(effVal);
-        }
+        const effNum = (effVal !== null && !isNaN(effVal)) ? Math.round(effVal) : 0;
+        const daysNum = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+        if (daysNum > 0) formStats[name].sustainedCount++;
+        if (effNum > formStats[name].maxEff) formStats[name].maxEff = effNum;
+        if (daysNum > formStats[name].maxDays) formStats[name].maxDays = daysNum;
+        const composite = (daysNum >= 7 ? 200 : daysNum > 0 ? 100 : 0) + effNum * 0.65 + Math.min(daysNum, 60) * 0.6;
+        if (composite > formStats[name].bestComposite) formStats[name].bestComposite = composite;
       }
       const topRankedForms = Object.entries(formStats)
-        .sort((a, b) => b[1].maxEff - a[1].maxEff || b[1].count - a[1].count)
+        .sort((a, b) => b[1].bestComposite - a[1].bestComposite || b[1].maxDays - a[1].maxDays || b[1].maxEff - a[1].maxEff)
         .slice(0, 6)
-        .map(([name, s]) => `${name} (${s.count} plots, peak ${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${s.maxEff}%)`);
+        .map(([name, s]) => `${name} (${s.count} plots, peak ${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${s.maxEff}%, max ${s.maxDays > 0 ? `${s.maxDays}d sustained` : '0d single-day only'})`);
 
       const liveDbTelemetry = `
 CURRENT LIVE DATABASE TELEMETRY FOR ${activeCategory.toUpperCase()}:
@@ -1392,6 +1397,8 @@ CRITICAL RULES:
 2. If something is truly not found in the database, explicitly state: "No matching trial or formulation data found in the ${activeCategory} database."
 3. FOR EVERY TRIAL YOU MENTION: You MUST wrap it in a clickable markdown link using this EXACT format:
    [🔬 Trial: {Formulation} @ {Dosage} ({ID})](#/trials?focus={ID})
+   - NEVER invent slugified trial URLs like \`#/trials?focus=formula-name\`. For \`[🔬 Trial: ...](#/trials?focus={ID})\`, ONLY use an exact Trial ID from the retrieved records (e.g. \`1783319817942\` or \`046b2bf0-...\`). If summarizing a formulation without a single trial ID, use \`[🧪 Formula: {Name}](#/formulations?focus={Name})\` instead.
+   - NEVER rank a \`0d\` (0-day) control trial as the overall "Best" formulation when sustained multi-day trials (\`>= 7d\`) exist. Always rank overall winners by BOTH high efficacy AND sustained control duration (days), and explicitly flag any \`0d\` record as single-day / baseline-only with unverified residual longevity.
    CRITICAL: NEVER output "@ N/A" in a trial link. If dosage is unspecified or missing, write "@ Standard Dose" or extract it from trial notes/details.
 4. FOR EVERY FORMULATION YOU MENTION: You MUST wrap its name in a clickable markdown link using this EXACT format:
    [🧪 Formula: {Name}](#/formulations?focus={FORM_ID_OR_NAME})
@@ -1431,7 +1438,6 @@ NOVEL CANDIDATE FORMULATION RECOMMENDATION DIRECTIVES:
 When the user asks to suggest novel candidate formulations based on historical trial results and inventory synergy:
 1. FULL HISTORICAL BENCHMARK GROUNDING:
    - Cite ONLY verified top-performing ${activeCategory} formulas actually present in the database above (${topRankedForms.slice(0, 3).join('; ') || 'as retrieved from context'}). Never invent or cite formulas from another category.
-     * [🧪 Formula: BPD](#/formulations?focus=BPD) for rapid contact desiccation.
    - Highlight where gaps remain (e.g. resistant Cyperus rotundus sedges, perennial rootstocks, or broad-spectrum single-pass needs).
 2. HRAC MOA COMPLEMENTARITY & BIOCHEMICAL SYNERGY:
    - Formulate candidate recipes by pairing complementary HRAC Modes of Action from our verified INGREDIENT INVENTORY & FIELD SYNERGY MATRIX (e.g. combining an ultra-systemic broad-spectrum translocator [HRAC 9 EPSP or HRAC 1 ACCase / HRAC 2 ALS] with a rapid cell-membrane disruptor [HRAC 14 PPO or Bio-desiccants like Pelargonic acid], plus an organosilicone or bio-penetrant surfactant like Microweed to drive stomatal infiltration and cuticular wax dissolution).
@@ -2394,16 +2400,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     const rawId = dataTrialId || href.match(/focus=([^&#\s]+)/i)?.[1] || '';
                     const cleanId = decodeURIComponent(rawId).trim();
                     if (cleanId) {
-                      const cleanBase = cleanId.replace(/\.+$/, '').trim().toLowerCase();
-                      const foundTrial = (state.trials || []).find(t => {
-                        const tid = String(t.ID || t.id || '').trim().toLowerCase();
-                        const tCode = String(t.TrialID || '').trim().toLowerCase();
-                        const tForm = String(t.FormulationName || '').trim().toLowerCase();
-                        if (tid === cleanBase || tCode === cleanBase) return true;
-                        if (cleanBase.length >= 6 && (tid.startsWith(cleanBase) || tid.includes(cleanBase))) return true;
-                        if (cleanBase.length >= 4 && tForm === cleanBase) return true;
-                        return false;
-                      });
+                      const foundTrial = findTrialByFocusParam(state.trials || [], cleanId, activeCategory);
 
                       if (foundTrial) {
                         // Instant 0ms Preview without unloading chat session
@@ -2434,16 +2431,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     const matched = href.match(/focus=([^&#\s]+)/i)?.[1];
                     if (matched) {
                       const clean = decodeURIComponent(matched).trim();
-                      const cleanBase = clean.replace(/\.+$/, '').trim().toLowerCase();
-                      const foundTrial = (state.trials || []).find(t => {
-                        const tid = String(t.ID || t.id || '').trim().toLowerCase();
-                        const tCode = String(t.TrialID || '').trim().toLowerCase();
-                        const tForm = String(t.FormulationName || '').trim().toLowerCase();
-                        if (tid === cleanBase || tCode === cleanBase) return true;
-                        if (cleanBase.length >= 6 && (tid.startsWith(cleanBase) || tid.includes(cleanBase))) return true;
-                        if (cleanBase.length >= 4 && tForm === cleanBase) return true;
-                        return false;
-                      });
+                      const foundTrial = findTrialByFocusParam(state.trials || [], clean, activeCategory);
                       if (foundTrial) {
                         setQuickPeekTrial(foundTrial);
                         return;
@@ -2609,7 +2597,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             )}
                             className="w-full text-left text-[11px] font-semibold text-blue-800 hover:text-blue-950 p-2 rounded-lg bg-blue-50/70 hover:bg-blue-100/70 transition flex items-center justify-between"
                           >
-                            <span>🔍 Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '&gt;15%' : '&gt;85%'})</span>
+                            <span>🔍 Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'})</span>
                             <ArrowRight className="w-3 h-3 shrink-0" />
                           </button>
                         </div>
@@ -2972,7 +2960,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                         <span className="text-base block mb-0.5">🔍</span>
                         <span className="font-bold text-xs text-slate-800 group-hover:text-blue-900 block">Query Trials</span>
                         <span className="text-[10px] text-slate-500 block truncate">
-                          Filter trials {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '&gt;15%' : '&gt;85%'}
+                          Filter trials {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'}
                         </span>
                       </button>
 
@@ -3147,7 +3135,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       title="Filter and aggregate trials matching specific efficacy thresholds"
                     >
                       <span>🔍</span>
-                      <span>Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '&gt;15%' : '&gt;85%'})</span>
+                      <span>Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'})</span>
                     </button>
                     <button
                       type="button"

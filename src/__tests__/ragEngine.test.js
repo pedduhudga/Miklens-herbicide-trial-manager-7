@@ -4,6 +4,7 @@ import { BM25Index, tokenizeAgronomicText } from '../services/rag/ragBM25.js';
 import { generateLocalSemanticVector, cosineSimilarity } from '../services/rag/ragVector.js';
 import { expandConversationalQuery, executeHybridRAGSearch } from '../services/rag/ragHybridSearch.js';
 import { initRAGIndex, retrieveRAGContext, invalidateRAGCache } from '../services/rag/ragEngine.js';
+import { findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 
 describe('Next-Generation Agronomic RAG Engine', () => {
   const mockTrials = [
@@ -376,6 +377,76 @@ describe('Next-Generation Agronomic RAG Engine', () => {
       });
 
       expect(ragResult.contextText).toContain('52 Days');
+    });
+
+    it('ranks sustained multi-day trials above 0-day trials in benchmark leaderboard', () => {
+      const mixedDurationTrials = [
+        {
+          ID: 'zero_day_peak',
+          FormulationName: 'FlashZero',
+          Category: 'herbicide',
+          Dosage: '35 ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 0,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 98 }])
+        },
+        {
+          ID: 'sustained_winner',
+          FormulationName: 'SustainedPro',
+          Category: 'herbicide',
+          Dosage: '25 ml/L',
+          WeedSpecies: 'Cynodon dactylon',
+          IsCompleted: true,
+          FinalControlDuration: 28,
+          EfficacyDataJSON: JSON.stringify([
+            { daa: 0, controlPct: 0 },
+            { daa: 7, controlPct: 92 },
+            { daa: 28, controlPct: 92 }
+          ])
+        }
+      ];
+
+      const chunks = generateCategoryChunks({
+        trials: mixedDurationTrials,
+        formulations: [],
+        ingredients: [],
+        activeCategory: 'herbicide'
+      });
+
+      const benchmark = chunks.find(c => c.id === 'benchmark_leaderboard_herbicide');
+      expect(benchmark).toBeDefined();
+      const sustainedPos = benchmark.text.indexOf('SustainedPro');
+      const zeroDayPos = benchmark.text.indexOf('FlashZero');
+      expect(sustainedPos).toBeGreaterThan(-1);
+      expect(zeroDayPos).toBeGreaterThan(-1);
+      expect(sustainedPos).toBeLessThan(zeroDayPos);
+      expect(benchmark.text).toContain('0d (single-day/baseline only)');
+    });
+
+    it('resolves slugified formulation focus params and trial IDs via findTrialByFocusParam', () => {
+      const slugTrials = [
+        {
+          ID: 't-zero',
+          FormulationName: 'Microweed alone',
+          Category: 'herbicide',
+          FinalControlDuration: 0,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 90 }])
+        },
+        {
+          ID: 't-sustained',
+          FormulationName: 'Microweed alone',
+          Category: 'herbicide',
+          FinalControlDuration: 26,
+          EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 26, controlPct: 95 }])
+        }
+      ];
+
+      const bySlug = findTrialByFocusParam(slugTrials, 'microweed-alone', 'herbicide');
+      expect(bySlug?.ID).toBe('t-sustained');
+
+      const byId = findTrialByFocusParam(slugTrials, 't-zero', 'herbicide');
+      expect(byId?.ID).toBe('t-zero');
     });
   });
 });

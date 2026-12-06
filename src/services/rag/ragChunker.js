@@ -69,7 +69,14 @@ export function generateCategoryChunks({
     // Calculate verified ground truth efficacy & control duration
     const robustEff = getTrialCalculatedEfficacy(t, cat);
     const effPct = robustEff !== null ? `${Math.round(robustEff)}%` : 'Observation in Progress';
-    const controlDays = t.FinalControlDuration || calculateEffectiveControlDays(t) || 'Ongoing';
+    const rawControlDays = Number(t.FinalControlDuration ?? calculateEffectiveControlDays(t) ?? 0);
+    const isFinalized = Boolean(t.IsCompleted || t.ControlFinalized);
+    const controlDays = rawControlDays > 0
+      ? rawControlDays
+      : (isFinalized ? 0 : 'Ongoing');
+    const controlDaysLabel = controlDays === 0
+      ? '0 Days (Single-day / baseline only — unverified residual)'
+      : `${controlDays} Days`;
 
     // Deep link format
     const trialLink = `[🔬 Trial: ${formName} @ ${dosage} (${trialId})](#/trials?focus=${trialId})`;
@@ -95,7 +102,7 @@ Location: ${location} | Associated Project: ${projectName}
 Lead Investigator: ${investigator} | Application Date: ${date}
 Trial Status: ${status}${controlTag}
 Measured Efficacy: ${effPct} (Peak Control: ${effPct})
-Demonstrated Control Duration: ${controlDays} Days
+Demonstrated Control Duration: ${controlDaysLabel}
 Spray Conditions: ${weather}
 Field Notes / Observations: ${t.Notes || t.Description || 'Normal application behavior observed with standard carrier water volume.'}`;
 
@@ -384,14 +391,20 @@ Technical Properties / Role: ${ing.Description || ing.Notes || 'Certified techni
   // ───────────────────────────────────────────────────────────────────────────
   if (catTrials.length > 0) {
     const trialsWithEfficacy = catTrials
-      .map(t => ({ trial: t, eff: getTrialCalculatedEfficacy(t, cat) }))
+      .map(t => {
+        const eff = getTrialCalculatedEfficacy(t, cat);
+        const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+        const tier = days >= 7 ? 2 : (days > 0 ? 1 : 0);
+        const composite = (eff ?? 0) * 0.65 + Math.min(days, 60) * 0.6;
+        return { trial: t, eff, days, tier, composite };
+      })
       .filter(item => item.eff !== null)
-      .sort((a, b) => b.eff - a.eff);
+      .sort((a, b) => (b.tier - a.tier) || (b.composite - a.composite) || (b.eff - a.eff));
 
-    const topTrials = trialsWithEfficacy.slice(0, 5).map(({ trial, eff }, idx) => {
+    const topTrials = trialsWithEfficacy.slice(0, 8).map(({ trial, eff, days }, idx) => {
       const tId = String(trial.ID || trial.id);
-      const days = trial.FinalControlDuration || calculateEffectiveControlDays(trial) || 'Ongoing';
-      return `${idx + 1}. [🔬 Trial: ${trial.FormulationName} @ ${extractCleanDosage(trial)} (${tId})](#/trials?focus=${tId}): ${Math.round(eff)}% Control, Target: ${trial.WeedSpecies || trial.Target || 'All'}, Control Duration: ${days}d`;
+      const dayLabel = days > 0 ? `${days}d` : '0d (single-day/baseline only)';
+      return `${idx + 1}. [🔬 Trial: ${trial.FormulationName} @ ${extractCleanDosage(trial)} (${tId})](#/trials?focus=${tId}): ${Math.round(eff)}% Control, Target: ${trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.Target || 'All'}, Control Duration: ${dayLabel}`;
     }).join('\n');
 
     const benchmarkText = `HISTORICAL PERFORMANCE BENCHMARKS & LEADERBOARD (${cat.toUpperCase()}):
@@ -449,16 +462,21 @@ ${topTrials || 'No trials evaluated yet.'}`;
       const rankedForms = Array.from(formEfficacyMap.entries())
         .map(([fname, d]) => {
           const avgEff = d.effs.length > 0 ? Math.round(d.effs.reduce((a, b) => a + b, 0) / d.effs.length) : null;
-          const avgDur = d.durations.length > 0 ? Math.round(d.durations.reduce((a, b) => a + b, 0) / d.durations.length) : null;
+          const avgDurNum = d.durations.length > 0 ? Math.round(d.durations.reduce((a, b) => a + b, 0) / d.durations.length) : 0;
+          const tier = avgDurNum >= 7 ? 2 : (avgDurNum > 0 ? 1 : 0);
+          const composite = (avgEff ?? 0) * 0.65 + Math.min(avgDurNum, 60) * 0.6;
           return {
             name: fname,
             avgEff: avgEff !== null ? avgEff : 0,
-            avgDur: avgDur || 'N/A',
+            avgDur: avgDurNum > 0 ? avgDurNum : '0 (single-day only)',
+            avgDurNum,
+            tier,
+            composite,
             dosages: Array.from(d.dosages).join(', ') || 'Standard',
             trialCount: d.trialIds.length
           };
         })
-        .sort((a, b) => b.avgEff - a.avgEff);
+        .sort((a, b) => (b.tier - a.tier) || (b.composite - a.composite) || (b.avgEff - a.avgEff));
 
       const rankingLines = rankedForms.map((rf, rIdx) => 
         `• Rank ${rIdx + 1}: ${rf.name} @ ${rf.dosages} -> Demonstrated Mean Control: ${rf.avgEff}%, Average Control Duration: ${rf.avgDur}d (${rf.trialCount} trial[s])`

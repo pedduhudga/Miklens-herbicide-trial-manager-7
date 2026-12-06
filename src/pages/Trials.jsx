@@ -38,7 +38,7 @@ import { analyzePhoto, analyzePhotosBatch, identifyWeedFromPhoto as identifyWeed
 import TrialCard from '../components/TrialCard.jsx';
 import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.jsx';
 import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
-import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
+import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
@@ -523,22 +523,14 @@ export default function Trials({ onMenuClick }) {
 
       // Reset filters to ensure targeted trial card is visible
       setActiveTab('all');
+      setViewMode('grid');
+      setCollapsedSections({});
       setSearch('');
       setFilterFormulation('');
       setFilterResult('');
       setFilterProject('');
 
-      const cleanTarget = decodeURIComponent(String(targetId)).trim();
-      const cleanBase = cleanTarget.replace(/\.+$/, '').trim().toLowerCase();
-      const foundTrial = (state.trials || []).find(t => {
-        const tid = String(t.ID || t.id || '').trim().toLowerCase();
-        const tCode = String(t.TrialID || '').trim().toLowerCase();
-        const tForm = String(t.FormulationName || '').trim().toLowerCase();
-        if (tid === cleanBase || tCode === cleanBase) return true;
-        if (cleanBase.length >= 6 && (tid.startsWith(cleanBase) || tid.includes(cleanBase))) return true;
-        if (cleanBase.length >= 4 && tForm === cleanBase) return true;
-        return false;
-      });
+      const foundTrial = findTrialByFocusParam(state.trials, targetId, activeCategory);
 
       if (foundTrial) {
         setActiveTrial(foundTrial);
@@ -546,6 +538,9 @@ export default function Trials({ onMenuClick }) {
         updateState({ highlightTrialId: foundTrial.ID || foundTrial.id });
         const fIdx = (state.trials || []).findIndex(t => t.ID === (foundTrial.ID || foundTrial.id));
         if (fIdx >= 36) setDisplayLimit(fIdx + 20);
+      } else if (targetId) {
+        const cleanFallback = decodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
+        if (cleanFallback) setSearch(cleanFallback);
       }
 
       // Retry scrolling to handle async rendering
@@ -585,20 +580,12 @@ export default function Trials({ onMenuClick }) {
       }
     }
     if (targetId && state.trials?.length) {
-      const cleanTarget = decodeURIComponent(String(targetId)).trim();
-      const cleanBase = cleanTarget.replace(/\.+$/, '').trim().toLowerCase();
-      const foundTrial = state.trials.find(t => {
-        const tid = String(t.ID || t.id || '').trim().toLowerCase();
-        const tCode = String(t.TrialID || '').trim().toLowerCase();
-        const tForm = String(t.FormulationName || '').trim().toLowerCase();
-        if (tid === cleanBase || tCode === cleanBase) return true;
-        if (cleanBase.length >= 6 && (tid.startsWith(cleanBase) || tid.includes(cleanBase))) return true;
-        if (cleanBase.length >= 4 && tForm === cleanBase) return true;
-        return false;
-      });
+      const foundTrial = findTrialByFocusParam(state.trials, targetId, activeCategory);
 
       if (foundTrial) {
         setActiveTab('all');
+        setViewMode('grid');
+        setCollapsedSections({});
         setSearch('');
         setFilterFormulation('');
         setFilterResult('');
@@ -616,7 +603,7 @@ export default function Trials({ onMenuClick }) {
           if (el) {
             el.scrollIntoView({ behavior: 'smooth', block: 'center' });
             clearInterval(scrollInterval);
-          } else if (attempts >= 8) {
+          } else if (attempts >= 12) {
             clearInterval(scrollInterval);
           }
         }, 120);
@@ -624,9 +611,12 @@ export default function Trials({ onMenuClick }) {
         setTimeout(() => {
           updateState({ highlightTrialId: null });
         }, 3000);
+      } else {
+        const cleanFallback = decodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
+        if (cleanFallback) setSearch(cleanFallback);
       }
     }
-  }, [location.search, location.hash, location.state, state.trials, updateState]);
+  }, [location.search, location.hash, location.state, state.trials, activeCategory, updateState]);
 
   // --- Formulation Quick-Peek Modal ---
   const [quickPeekForm, setQuickPeekForm] = useState(null);

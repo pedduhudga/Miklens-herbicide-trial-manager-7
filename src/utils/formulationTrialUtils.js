@@ -462,3 +462,84 @@ export function isFormulationEligibleForTrial(formulation) {
   return getFormulationIngredientsCount(formulation) >= 3;
 }
 
+/**
+ * Resolves a trial from a URL focus parameter, Trial ID, TrialCode, or slugified formulation/title name.
+ * Prioritizes exact ID matches, then active category matches with sustained control duration.
+ *
+ * @param {Array<Object>} trials - All trials
+ * @param {string} rawTarget - Raw focus param or ID
+ * @param {string} activeCategory - Optional active category filter
+ * @returns {Object|null} Matching trial or null
+ */
+export function findTrialByFocusParam(trials = [], rawTarget = '', activeCategory = '') {
+  if (!rawTarget || !Array.isArray(trials) || trials.length === 0) return null;
+
+  let decoded = String(rawTarget);
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    // keep raw string if malformed URI
+  }
+
+  const cleanBase = decoded.replace(/\.+$/, '').trim().toLowerCase();
+  if (!cleanBase) return null;
+  const cleanSlug = cleanBase.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const normCat = activeCategory ? String(activeCategory).toLowerCase() : '';
+
+  const catMatches = (t) => !normCat || (t.Category || 'herbicide').toLowerCase() === normCat;
+
+  // 1. Exact ID or TrialID match (prefer active category, fallback to any)
+  const exactIdMatch =
+    trials.find(t => catMatches(t) && (
+      String(t.ID || t.id || '').trim().toLowerCase() === cleanBase ||
+      String(t.TrialID || '').trim().toLowerCase() === cleanBase
+    )) ||
+    trials.find(t =>
+      String(t.ID || t.id || '').trim().toLowerCase() === cleanBase ||
+      String(t.TrialID || '').trim().toLowerCase() === cleanBase
+    );
+  if (exactIdMatch) return exactIdMatch;
+
+  // 2. Partial UUID / timestamp ID prefix or substring (>= 6 chars)
+  if (cleanBase.length >= 6) {
+    const partialIdMatch =
+      trials.find(t => catMatches(t) && String(t.ID || t.id || '').trim().toLowerCase().includes(cleanBase)) ||
+      trials.find(t => String(t.ID || t.id || '').trim().toLowerCase().includes(cleanBase));
+    if (partialIdMatch) return partialIdMatch;
+  }
+
+  // 3. Slugified / exact FormulationName or Title match (prefer sustained-duration & high-efficacy in active category)
+  if (cleanBase.length >= 2) {
+    const normalizeStr = (s) => String(s || '').trim().toLowerCase().replace(/[-_]+/g, ' ').replace(/\s+/g, ' ');
+    const slugify = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+    const nameMatches = trials.filter(t => {
+      if (!catMatches(t)) return false;
+      const tForm = String(t.FormulationName || '').trim().toLowerCase();
+      const tTitle = String(t.Title || t.Name || '').trim().toLowerCase();
+      return (
+        tForm === cleanBase ||
+        normalizeStr(tForm) === cleanSlug ||
+        slugify(tForm) === cleanBase ||
+        tTitle === cleanBase ||
+        normalizeStr(tTitle) === cleanSlug ||
+        slugify(tTitle) === cleanBase
+      );
+    });
+
+    if (nameMatches.length > 0) {
+      // Pick the strongest sustained trial for that formulation name
+      return [...nameMatches].sort((a, b) => {
+        const daysA = Number(a.FinalControlDuration || calculateEffectiveControlDays(a) || 0);
+        const daysB = Number(b.FinalControlDuration || calculateEffectiveControlDays(b) || 0);
+        if ((daysB > 0) !== (daysA > 0)) return daysB > 0 ? 1 : -1;
+        const effA = getTrialCalculatedEfficacy(a, normCat || 'herbicide') ?? -1;
+        const effB = getTrialCalculatedEfficacy(b, normCat || 'herbicide') ?? -1;
+        return (daysB * 2 + effB) - (daysA * 2 + effA);
+      })[0];
+    }
+  }
+
+  return null;
+}
+
