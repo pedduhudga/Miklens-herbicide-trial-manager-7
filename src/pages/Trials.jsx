@@ -233,10 +233,10 @@ export default function Trials({ onMenuClick }) {
     new URLSearchParams(location.search).get('from') === 'ai-assistant' ||
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('return_to_ai_assistant') === 'true');
 
-  // ── DERIVED DATA ───────────────────────────────────────────────────
-  const trials = (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'));
-  const formulations = (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide'));
-  const projects = (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide'));
+  // ── DERIVED DATA (Memoized for instant re-renders) ──────────────────
+  const trials = useMemo(() => (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [state.trials, activeCategory]);
+  const formulations = useMemo(() => (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [state.formulations, activeCategory]);
+  const projects = useMemo(() => (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [state.projects, activeCategory]);
 
   // Formulations strictly eligible to be linked to new trials (at least 3 ingredients)
   const eligibleFormulations = useMemo(() => {
@@ -327,6 +327,8 @@ export default function Trials({ onMenuClick }) {
 
   // --- Detail modal ---
   const [activeTrial, setActiveTrial] = useState(null);
+  const activeTrialRef = useRef(activeTrial);
+  activeTrialRef.current = activeTrial;
   const detailTrial = activeTrial ? (trials.find(t => t.ID === activeTrial.ID) || activeTrial) : null;
   const [detailTab, setDetailTab] = useState('info');
   const [selectedPhotoForDetails, setSelectedPhotoForDetails] = useState(null);
@@ -1910,27 +1912,26 @@ export default function Trials({ onMenuClick }) {
     }
   };
 
-  const handleDelete = async (id, e) => {
+  const handleDelete = useCallback(async (id, e) => {
     e?.stopPropagation();
     if (isViewer) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete trials.', type: 'error' } }));
       return;
     }
-    const trialToDelete = trials.find(t => t.ID === id);
+    const allTrials = getAppState().trials || [];
+    const trialToDelete = allTrials.find(t => t.ID === id);
     if (!isOwnData(trialToDelete)) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'This trial belongs to another scientist and cannot be deleted.', type: 'error' } }));
       return;
     }
     if (!window.confirm('Delete this trial?')) return;
-    updateState({ trials: (getAppState().trials || state.trials || []).filter(t => t.ID !== id) });
-    if (activeTrial?.ID === id) setActiveTrial(null);
-    try {
-      await deleteTrial({ ID: id }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial deleted', type: 'success' } }));
-    } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete trial', type: 'error' } }));
-    }
-  };
+    updateState({ trials: allTrials.filter(t => t.ID !== id) });
+    if (activeTrialRef.current?.ID === id) setActiveTrial(null);
+    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial deleted', type: 'success' } }));
+    deleteTrial({ ID: id }, getAppState).catch(() => {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to sync trial deletion', type: 'error' } }));
+    });
+  }, [isViewer, isOwnData, getAppState, updateState]);
 
   const handleFinalize = async () => {
     if (isViewer) {
@@ -5972,11 +5973,11 @@ export default function Trials({ onMenuClick }) {
     }
   };
 
-  // ── BULK SELECT ───────────────────────────────────────────────────
-  const toggleBulk = (id) => setSelectedForBulk(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const clearBulk = () => setSelectedForBulk(new Set());
-  const selectAllTrials = (trialsList) => setSelectedForBulk(prev => { const n = new Set(prev); trialsList.forEach(t => n.add(t.ID)); return n; });
-  const deselectAllTrials = (trialsList) => setSelectedForBulk(prev => { const n = new Set(prev); trialsList.forEach(t => n.delete(t.ID)); return n; });
+  // ── BULK SELECT (Stable callbacks preserve TrialCard memoization) ─
+  const toggleBulk = useCallback((id) => setSelectedForBulk(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; }), []);
+  const clearBulk = useCallback(() => setSelectedForBulk(new Set()), []);
+  const selectAllTrials = useCallback((trialsList) => setSelectedForBulk(prev => { const n = new Set(prev); trialsList.forEach(t => n.add(t.ID)); return n; }), []);
+  const deselectAllTrials = useCallback((trialsList) => setSelectedForBulk(prev => { const n = new Set(prev); trialsList.forEach(t => n.delete(t.ID)); return n; }), []);
   const isAllSelected = (trialsList) => trialsList.length > 0 && trialsList.every(t => selectedForBulk.has(t.ID));
   const navigateToCompare = () => {
     // Filter selected trials to only include those from the active category
@@ -6721,33 +6722,32 @@ export default function Trials({ onMenuClick }) {
     }
   }, [duplicateModal, duplicateFormulation, duplicateDate, duplicateDosage, formulations, eligibleFormulations, state.trials, activeCategory, getAppState, updateState]);
 
-  const handleQuickRate = useCallback(async (trial, rating) => {
+  const handleQuickRate = useCallback((trial, rating) => {
     const newRating = trial.Result === rating ? '' : rating;
     const isManual = !!newRating;
     const updated = { ...trial, Result: newRating, isManualRating: isManual };
-    updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-    if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
-    try { await updateTrial({ ID: updated.ID, Result: newRating, isManualRating: isManual }, getAppState); } catch(e) {}
+    updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
+    if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: newRating ? `Rated "${newRating}"` : 'Rating cleared', type: 'success' } }));
-  }, [state.trials, activeTrial, getAppState, updateState]);
+    updateTrial({ ID: updated.ID, Result: newRating, isManualRating: isManual }, getAppState).catch(() => {});
+  }, [getAppState, updateState]);
 
-  const handleMarkComplete = useCallback(async (trial) => {
+  const handleMarkComplete = useCallback((trial) => {
     if (!window.confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`)) return;
     const finDate = toDatetimeLocal(new Date());
     const start = trial.Date ? new Date(trial.Date) : new Date();
     const days = Math.max(0, Math.round((new Date() - start) / 86400000));
     const finalDuration = trial.FinalControlDuration || String(days);
     const updated = { ...trial, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
-    updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-    if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
-    try {
-      await updateTrial({ ID: updated.ID, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration }, getAppState);
-      await syncTrialToQrScript({ ID: updated.ID, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' } }));
-    } catch(e) {}
-  }, [state.trials, activeTrial, getAppState, updateState, syncTrialToQrScript]);
+    updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
+    if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
+    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' } }));
+    const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    updateTrial(patch, getAppState).catch(() => {});
+    syncTrialToQrScript(patch).catch(() => {});
+  }, [getAppState, updateState, syncTrialToQrScript]);
 
-  const handleKanbanStageChange = useCallback(async (trial, newStage) => {
+  const handleKanbanStageChange = useCallback((trial, newStage) => {
     let patch = {};
     if (newStage === 'completed') {
       const finDate = toDatetimeLocal(new Date());
@@ -6766,15 +6766,11 @@ export default function Trials({ onMenuClick }) {
     }
 
     const updated = { ...trial, ...patch };
-    updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-    if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
-    try {
-      await updateTrial({ ID: updated.ID, ...patch }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial moved to ${newStage}`, type: 'success' } }));
-    } catch(e) {
-      console.error('Failed to update trial stage:', e);
-    }
-  }, [state.trials, activeTrial, getAppState, updateState]);
+    updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
+    if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
+    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial moved to ${newStage}`, type: 'success' } }));
+    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(e => console.error('Failed to update trial stage:', e));
+  }, [getAppState, updateState]);
 
   const handleRecordWeather = useCallback(async (trial) => {
     if (!window.confirm(`Do you want to fetch and record the current real-time weather data for "${trial.FormulationName || 'this trial'}"?`)) {
@@ -6850,7 +6846,7 @@ export default function Trials({ onMenuClick }) {
     setActivePhotoComparisonTrial(trial);
   }, []);
 
-  const handleActivateToggle = useCallback(async (trial) => {
+  const handleActivateToggle = useCallback((trial) => {
     const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true || trial.ControlFinalized === 'true';
     const isCurrentlyLive = String(trial.IsLive) !== 'false' && !isCompleted;
     const patch = isCurrentlyLive
@@ -6866,16 +6862,14 @@ export default function Trials({ onMenuClick }) {
           FinalControlDuration: '' 
         };
     const updated = { ...trial, ...patch };
-    updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-    if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
-    try {
-      await updateTrial({ ID: updated.ID, ...patch }, getAppState);
-      await syncTrialToQrScript({ ID: updated.ID, ...patch });
-    } catch(e) {}
+    updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
+    if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     if (!isCurrentlyLive) window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial reactivated — set to Live active status', type: 'success' } }));
-  }, [state.trials, activeTrial, updateState, getAppState, syncTrialToQrScript]);
+    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(() => {});
+    syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
+  }, [updateState, getAppState, syncTrialToQrScript]);
 
-  const handleEditControlDays = useCallback(async (trial) => {
+  const handleEditControlDays = useCallback((trial) => {
     const current = trial.FinalControlDuration || String(Math.max(0, Math.round((new Date() - new Date(trial.Date || Date.now())) / 86400000)));
     const promptLabel = activeCategory === 'nutrition' || activeCategory === 'biostimulant'
       ? `Edit monitoring duration (days) for "${trial.FormulationName}":`
@@ -6889,18 +6883,18 @@ export default function Trials({ onMenuClick }) {
     const days = parseInt(val.trim(), 10);
     if (isNaN(days) || days < 0) { window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Invalid number', type: 'error' } })); return; }
     const updated = { ...trial, FinalControlDuration: String(days) };
-    updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-    if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
-    try { await updateTrial({ ID: updated.ID, FinalControlDuration: String(days) }, getAppState); } catch(e) {}
+    updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
+    if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     const successToast = activeCategory === 'nutrition' || activeCategory === 'biostimulant'
       ? `Monitoring duration set to ${days} days`
       : activeCategory === 'fungicide'
       ? `Protection period set to ${days} days`
       : activeCategory === 'pesticide'
       ? `Suppression period set to ${days} days`
-      : `Control days set to ${days}`;
+      : `Control days set to ${days} days`;
     window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: successToast, type: 'success' } }));
-  }, [state.trials, activeTrial, updateState, getAppState, activeCategory]);
+    updateTrial({ ID: updated.ID, FinalControlDuration: String(days) }, getAppState).catch(() => {});
+  }, [activeCategory, updateState, getAppState]);
 
 
 
@@ -6914,25 +6908,37 @@ export default function Trials({ onMenuClick }) {
     finalized: trials.filter(t => t.IsCompleted === true || t.IsCompleted === 'true').length,
   }), [trials]);
 
-  const performanceCounts = useMemo(() => {
+  // Single-pass KPI computation (avoids 3x redundant loops & JSON parses across 500+ trials)
+  const { performanceCounts, avgEfficacy, avgControlDays } = useMemo(() => {
     let highKill = 0;
     let longControl = 0;
     let needsObs = 0;
     let hasPhotos = 0;
+    let effSum = 0, effCount = 0;
+    let daysSum = 0, daysCount = 0;
     const now = Date.now();
     const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+    const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
+    const minThreshold = isPos ? 15 : 70;
 
     trials.forEach(t => {
       const eff = getTrialCalculatedEfficacy(t, activeCategory);
-      const minThreshold = (activeCategory === 'nutrition' || activeCategory === 'biostimulant') ? 15 : 70;
-      if (eff !== null && eff !== undefined && eff >= minThreshold) highKill++;
+      if (eff !== null && eff !== undefined && !isNaN(eff)) {
+        effSum += eff;
+        effCount++;
+        if (eff >= minThreshold) highKill++;
+      }
 
       let days = 0;
-      if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
-        days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000)) : 0);
+      if (isPos) {
+        days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((now - new Date(t.Date)) / 86400000)) : 0);
       } else {
         const effDays = calculateEffectiveControlDays(t);
         days = effDays > 0 ? effDays : (parseInt(t.FinalControlDuration, 10) || 0);
+      }
+      if (days > 0) {
+        daysSum += days;
+        daysCount++;
       }
       if (days >= 15) longControl++;
 
@@ -6959,45 +6965,21 @@ export default function Trials({ onMenuClick }) {
         }
       }
 
-      const p1 = safeJsonParse(t.PhotoURLs, []);
-      const p2 = safeJsonParse(t.WeedPhotosJSON, []);
-      const photos = [...(Array.isArray(p1) ? p1 : []), ...(Array.isArray(p2) ? p2 : [])];
-      if (photos.some(p => p && !p.deleted && (p.url || p.dataUrl || p.driveId || p.thumbnailUrl || (typeof p === 'string' && p.length > 0)))) {
-        hasPhotos++;
+      if ((typeof t.PhotoURLs === 'string' && t.PhotoURLs.length > 5) || (typeof t.WeedPhotosJSON === 'string' && t.WeedPhotosJSON.length > 5) || Array.isArray(t.PhotoURLs) || Array.isArray(t.WeedPhotosJSON)) {
+        const p1 = safeJsonParse(t.PhotoURLs, []);
+        const p2 = safeJsonParse(t.WeedPhotosJSON, []);
+        const photos = [...(Array.isArray(p1) ? p1 : []), ...(Array.isArray(p2) ? p2 : [])];
+        if (photos.some(p => p && !p.deleted && (p.url || p.dataUrl || p.driveId || p.thumbnailUrl || (typeof p === 'string' && p.length > 0)))) {
+          hasPhotos++;
+        }
       }
     });
 
-    return { highKill, longControl, needsObs, hasPhotos };
-  }, [trials, activeCategory]);
-
-  const avgEfficacy = useMemo(() => {
-    let sum = 0, count = 0;
-    trials.forEach(t => {
-      const eff = getTrialCalculatedEfficacy(t, activeCategory);
-      if (eff !== null && eff !== undefined && !isNaN(eff)) {
-        sum += eff;
-        count++;
-      }
-    });
-    return count > 0 ? Math.round(sum / count) : 0;
-  }, [trials, activeCategory]);
-
-  const avgControlDays = useMemo(() => {
-    let sum = 0, count = 0;
-    trials.forEach(t => {
-      let days = 0;
-      if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
-        days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000)) : 0);
-      } else {
-        const effDays = calculateEffectiveControlDays(t);
-        days = effDays > 0 ? effDays : (parseInt(t.FinalControlDuration, 10) || 0);
-      }
-      if (days > 0) {
-        sum += days;
-        count++;
-      }
-    });
-    return count > 0 ? Math.round(sum / count) : 0;
+    return {
+      performanceCounts: { highKill, longControl, needsObs, hasPhotos },
+      avgEfficacy: effCount > 0 ? Math.round(effSum / effCount) : 0,
+      avgControlDays: daysCount > 0 ? Math.round(daysSum / daysCount) : 0
+    };
   }, [trials, activeCategory]);
 
   const ownerOptions = useMemo(() => {

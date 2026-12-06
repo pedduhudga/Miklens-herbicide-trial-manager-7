@@ -169,6 +169,28 @@ const TrialTimelineView = memo(function TrialTimelineView({
   onQuickPeekFormulation,
   onComparePhotos,
 }) {
+  const [visibleGroupsCount, setVisibleGroupsCount] = useState(6);
+  const groupsSentinelRef = useRef(null);
+
+  useEffect(() => {
+    setVisibleGroupsCount(6);
+  }, [groupedTimelineTrials]);
+
+  useEffect(() => {
+    if (!groupedTimelineTrials || visibleGroupsCount >= groupedTimelineTrials.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleGroupsCount(prev => Math.min(prev + 6, groupedTimelineTrials.length));
+        }
+      },
+      { rootMargin: '500px' }
+    );
+    const el = groupsSentinelRef.current;
+    if (el) observer.observe(el);
+    return () => { if (el) observer.unobserve(el); };
+  }, [visibleGroupsCount, groupedTimelineTrials]);
+
   if (!groupedTimelineTrials || groupedTimelineTrials.length === 0) {
     return (
       <div className="p-8 text-center text-slate-400">
@@ -177,9 +199,12 @@ const TrialTimelineView = memo(function TrialTimelineView({
     );
   }
 
+  const visibleGroups = groupedTimelineTrials.slice(0, visibleGroupsCount);
+  const remainingGroups = groupedTimelineTrials.length - visibleGroupsCount;
+
   return (
     <div className="space-y-6">
-      {groupedTimelineTrials.map(group => {
+      {visibleGroups.map(group => {
         const isCollapsed = !group.isSearchGroup && !!collapsedSections[group.key];
         return (
           <div key={group.key} className="space-y-3">
@@ -247,6 +272,17 @@ const TrialTimelineView = memo(function TrialTimelineView({
           </div>
         );
       })}
+      {remainingGroups > 0 && (
+        <div ref={groupsSentinelRef} className="py-4 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleGroupsCount(prev => Math.min(prev + 6, groupedTimelineTrials.length))}
+            className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition"
+          >
+            Load More Dates ({remainingGroups} more {remainingGroups === 1 ? 'day' : 'days'})
+          </button>
+        </div>
+      )}
     </div>
   );
 });
