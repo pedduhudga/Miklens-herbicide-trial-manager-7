@@ -86,5 +86,19 @@ describe('Automatic 5-Day Google Drive Backup', () => {
     expect(third.triggered).toBe(true);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(getAutoBackupStatus().history.length).toBe(2);
+
+    // Simulate a fresh device/PWA (empty localStorage) where cloud settings already has recent timestamp
+    store.clear();
+    const freshDeviceState = () => ({
+      ...mockGetAppState(),
+      settings: {
+        ...mockGetAppState().settings,
+        lastAutoDriveBackupTs: Date.now() - 60_000
+      }
+    });
+    const fourth = await runAutoDriveBackupIfDue(freshDeviceState);
+    expect(fourth.triggered).toBe(false);
+    expect(fourth.reason).toBe('not_due');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 });

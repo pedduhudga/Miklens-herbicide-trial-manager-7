@@ -13,7 +13,8 @@ export const AUTO_BACKUP_STORAGE_KEYS = {
   lastTs: 'miklens_auto_drive_backup_last_ts',
   lastInfo: 'miklens_auto_drive_backup_last_info',
   history: 'miklens_auto_drive_backup_history',
-  enabled: 'miklens_auto_drive_backup_enabled'
+  enabled: 'miklens_auto_drive_backup_enabled',
+  lockTs: 'miklens_auto_drive_backup_lock_ts'
 };
 
 let autoBackupInProgress = false;
@@ -511,6 +512,15 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
     return { triggered: false, reason: 'offline' };
   }
 
+  // Cross-tab lock (prevents two tabs / PWA + browser from triggering simultaneously)
+  const now = Date.now();
+  if (!force && typeof localStorage !== 'undefined') {
+    const lockTs = Number(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lockTs) || 0);
+    if (lockTs && (now - lockTs) < 2 * 60 * 1000) {
+      return { triggered: false, reason: 'in_progress' };
+    }
+  }
+
   const status = getAutoBackupStatus();
   if (!force && !status.enabled) {
     return { triggered: false, reason: 'disabled' };
@@ -526,16 +536,34 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
     return { triggered: false, reason: 'empty_state' };
   }
 
-  const now = Date.now();
-  if (!force && status.lastTs && (now - status.lastTs) < AUTO_BACKUP_INTERVAL_MS) {
-    return { triggered: false, reason: 'not_due', nextDueTs: status.lastTs + AUTO_BACKUP_INTERVAL_MS };
+  // Check both localStorage AND synced cloud settings timestamp (prevents duplicate backups across Chrome/PWA/mobile)
+  const cloudLastTs = Number(state?.settings?.lastAutoDriveBackupTs || 0);
+  const effectiveLastTs = Math.max(status.lastTs || 0, Number.isFinite(cloudLastTs) ? cloudLastTs : 0);
+
+  if (!force && effectiveLastTs && (now - effectiveLastTs) < AUTO_BACKUP_INTERVAL_MS) {
+    if (typeof localStorage !== 'undefined' && (!status.lastTs || status.lastTs < effectiveLastTs)) {
+      localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastTs, String(effectiveLastTs));
+    }
+    return { triggered: false, reason: 'not_due', nextDueTs: effectiveLastTs + AUTO_BACKUP_INTERVAL_MS };
   }
 
   autoBackupInProgress = true;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lockTs, String(now));
+  }
   try {
     const data = prepareBackupData(state, BACKUP_TYPES.FULL);
     const filename = generateBackupFilename(BACKUP_TYPES.FULL, { auto: !force });
     const entry = await backupToConfiguredDrive(data, filename, getAppState);
+
+    // Sync timestamp to cloud settings (Admin) so other browsers/devices don't duplicate today's backup
+    const role = state?.auth?.user?.Role || state?.auth?.Role || '';
+    if (role === 'Admin' && state?.settings) {
+      apiCall('saveSettings', {
+        settings: { ...state.settings, lastAutoDriveBackupTs: entry.timestamp }
+      }, false, getAppState).catch(() => {});
+    }
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('app:toast', {
         detail: {
@@ -550,6 +578,9 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
     return { triggered: false, reason: 'error', error: err?.message || String(err) };
   } finally {
     autoBackupInProgress = false;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(AUTO_BACKUP_STORAGE_KEYS.lockTs);
+    }
   }
 }
 
