@@ -2281,6 +2281,10 @@ export default function Trials({ onMenuClick }) {
           rainInFirst6hMm: wx.rainInFirst6hMm ?? prev.rainInFirst6hMm,
           rainInFirst24hMm: wx.rainInFirst24hMm ?? prev.rainInFirst24hMm,
           washoffWarning: wx.washoffWarning ?? prev.washoffWarning,
+          dailyRainTimeline: wx.dailyRainTimeline ?? prev.dailyRainTimeline,
+          recentRainMm: wx.recentRainMm ?? prev.recentRainMm,
+          regrowthDriver: wx.regrowthDriver ?? prev.regrowthDriver,
+          regrowthPatternNote: wx.regrowthPatternNote ?? prev.regrowthPatternNote,
         }));
         const summary = wx.intervalSummary ? ` (${wx.intervalSummary})` : '';
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Weather synced for ${wx.obsDate}${summary}`, type: wx.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
@@ -2804,7 +2808,11 @@ export default function Trials({ onMenuClick }) {
       rainfastnessRisk: obsForm.rainfastnessRisk || undefined,
       rainInFirst6hMm: obsForm.rainInFirst6hMm !== '' && obsForm.rainInFirst6hMm != null ? Number(obsForm.rainInFirst6hMm) : undefined,
       rainInFirst24hMm: obsForm.rainInFirst24hMm !== '' && obsForm.rainInFirst24hMm != null ? Number(obsForm.rainInFirst24hMm) : undefined,
-      washoffWarning: obsForm.washoffWarning || undefined
+      washoffWarning: obsForm.washoffWarning || undefined,
+      dailyRainTimeline: Array.isArray(obsForm.dailyRainTimeline) ? obsForm.dailyRainTimeline : undefined,
+      recentRainMm: obsForm.recentRainMm !== '' && obsForm.recentRainMm != null ? Number(obsForm.recentRainMm) : undefined,
+      regrowthDriver: obsForm.regrowthDriver || undefined,
+      regrowthPatternNote: obsForm.regrowthPatternNote || undefined
     };
     // Remove undefined fields to keep records clean
     if (newObs.phytotoxicityPct === undefined) delete newObs.phytotoxicityPct;
@@ -2823,6 +2831,10 @@ export default function Trials({ onMenuClick }) {
     if (newObs.rainInFirst6hMm === undefined) delete newObs.rainInFirst6hMm;
     if (newObs.rainInFirst24hMm === undefined) delete newObs.rainInFirst24hMm;
     if (!newObs.washoffWarning) delete newObs.washoffWarning;
+    if (!newObs.dailyRainTimeline) delete newObs.dailyRainTimeline;
+    if (newObs.recentRainMm === undefined) delete newObs.recentRainMm;
+    if (!newObs.regrowthDriver) delete newObs.regrowthDriver;
+    if (!newObs.regrowthPatternNote) delete newObs.regrowthPatternNote;
 
     catConfig.observationFields?.forEach(f => {
       const val = obsForm[f.key];
@@ -3923,6 +3935,10 @@ export default function Trials({ onMenuClick }) {
               rainInFirst6hMm: photoWeather.rainInFirst6hMm ?? prev.rainInFirst6hMm,
               rainInFirst24hMm: photoWeather.rainInFirst24hMm ?? prev.rainInFirst24hMm,
               washoffWarning: photoWeather.washoffWarning ?? prev.washoffWarning,
+              dailyRainTimeline: photoWeather.dailyRainTimeline ?? prev.dailyRainTimeline,
+              recentRainMm: photoWeather.recentRainMm ?? prev.recentRainMm,
+              regrowthDriver: photoWeather.regrowthDriver ?? prev.regrowthDriver,
+              regrowthPatternNote: photoWeather.regrowthPatternNote ?? prev.regrowthPatternNote,
             }));
           }
         } catch (we) {
@@ -4479,6 +4495,10 @@ export default function Trials({ onMenuClick }) {
       rainInFirst6hMm: weatherData?.rainInFirst6hMm ?? null,
       rainInFirst24hMm: weatherData?.rainInFirst24hMm ?? null,
       washoffWarning: weatherData?.washoffWarning || null,
+      dailyRainTimeline: weatherData?.dailyRainTimeline || null,
+      recentRainMm: weatherData?.recentRainMm ?? null,
+      regrowthDriver: weatherData?.regrowthDriver || null,
+      regrowthPatternNote: weatherData?.regrowthPatternNote || null,
       weatherSource: weatherData?.provider || (weatherData ? 'Auto-Weather' : null),
     };
 
@@ -4536,6 +4556,10 @@ export default function Trials({ onMenuClick }) {
         rainInFirst6hMm: (weatherData?.rainInFirst6hMm !== undefined && weatherData?.rainInFirst6hMm !== null) ? weatherData.rainInFirst6hMm : existing.rainInFirst6hMm,
         rainInFirst24hMm: (weatherData?.rainInFirst24hMm !== undefined && weatherData?.rainInFirst24hMm !== null) ? weatherData.rainInFirst24hMm : existing.rainInFirst24hMm,
         washoffWarning: weatherData?.washoffWarning || existing.washoffWarning,
+        dailyRainTimeline: weatherData?.dailyRainTimeline || existing.dailyRainTimeline,
+        recentRainMm: (weatherData?.recentRainMm !== undefined && weatherData?.recentRainMm !== null) ? weatherData.recentRainMm : existing.recentRainMm,
+        regrowthDriver: weatherData?.regrowthDriver || existing.regrowthDriver,
+        regrowthPatternNote: weatherData?.regrowthPatternNote || existing.regrowthPatternNote,
       };
       if (primaryObsField === 'weedCover') {
         mergedObs.weedCover = Number(mergedPrimaryValue.toFixed(2));
@@ -11315,6 +11339,28 @@ If none are present, write "None".`;
                                   {obs.washoffWarning && (
                                     <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
                                       {obs.washoffWarning}
+                                    </div>
+                                  )}
+                                  {Array.isArray(obs.dailyRainTimeline) && obs.dailyRainTimeline.length > 0 && (() => {
+                                    const rainyDays = obs.dailyRainTimeline.filter(d => d.rainMm >= 0.5);
+                                    return (
+                                      <div className="text-[10px] bg-sky-50/70 border border-sky-200/80 rounded-md px-2 py-1 flex flex-wrap items-center gap-1">
+                                        <span className="font-bold text-sky-900 mr-0.5">Daily Rain Log ({obs.dailyRainTimeline.length}d):</span>
+                                        {rainyDays.length === 0 ? (
+                                          <span className="text-slate-600">0 mm across all days</span>
+                                        ) : (
+                                          rainyDays.map((d, di) => (
+                                            <span key={di} className={`px-1.5 py-0.5 rounded font-semibold border ${d.rainMm >= 10 ? 'bg-blue-100 text-blue-900 border-blue-300' : 'bg-white text-sky-800 border-sky-200'}`} title={`${d.date}: ${d.rainMm}mm rain, Mean ${d.tMean ?? '—'}°C`}>
+                                              DAA {d.daa}: {d.rainMm}mm
+                                            </span>
+                                          ))
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
+                                  {obs.regrowthPatternNote && (
+                                    <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.regrowthDriver === 'RAIN_FLUSH' ? 'bg-indigo-50 text-indigo-800 border-indigo-200' : 'bg-amber-50/80 text-amber-900 border-amber-200'}`}>
+                                      {obs.regrowthPatternNote}
                                     </div>
                                   )}
                                   {obs.agronomicWeatherImpact && (

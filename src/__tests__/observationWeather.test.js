@@ -3,6 +3,7 @@ import {
   fetchObservationWeather,
   computeObservationWeatherSummary,
   analyzePostSprayRainfastness,
+  analyzeDailyRainPattern,
   calculateGDD,
   clearWeatherCache
 } from '../services/weather.js';
@@ -218,5 +219,34 @@ describe('Observation Weather & Microclimate Service', () => {
     expect(analysis.rainInFirst6hMm).toBe(0);
     expect(analysis.rainInFirst24hMm).toBe(0);
     expect(analysis.washoffWarning).toBeNull();
+  });
+
+  it('captures per-day rain timeline and flags RAIN_FLUSH vs DRY_INTERVAL for weed regrowth attribution', () => {
+    const flushDaily = {
+      time: ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06', '2026-03-07'],
+      rain_sum: [0, 0, 0, 0, 22.0, 6.5, 0],
+      temperature_2m_mean: [26, 27, 28, 27, 24, 25, 26],
+      temperature_2m_max: [32, 33, 34, 32, 28, 29, 31],
+      temperature_2m_min: [20, 21, 22, 22, 20, 21, 21]
+    };
+
+    const flush = analyzeDailyRainPattern(flushDaily, '2026-03-01', '2026-03-07');
+    expect(flush).not.toBeNull();
+    expect(flush.dailyRainTimeline).toHaveLength(7);
+    expect(flush.dailyRainTimeline[4]).toMatchObject({ date: '2026-03-05', daa: 4, rainMm: 22.0 });
+    expect(flush.recentRainMm).toBe(28.5);
+    expect(flush.peakRainDay).toEqual({ date: '2026-03-05', daa: 4, rainMm: 22.0 });
+    expect(flush.regrowthDriver).toBe('RAIN_FLUSH');
+    expect(flush.regrowthPatternNote).toContain('Rain-Driven Regrowth/Flush Signal');
+
+    const dryDaily = {
+      time: ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05'],
+      rain_sum: [0, 0.5, 0, 0, 0],
+      temperature_2m_mean: [28, 29, 30, 30, 31]
+    };
+
+    const dry = analyzeDailyRainPattern(dryDaily, '2026-03-01', '2026-03-05');
+    expect(dry.regrowthDriver).toBe('DRY_INTERVAL');
+    expect(dry.regrowthPatternNote).toContain('Dry Interval');
   });
 });

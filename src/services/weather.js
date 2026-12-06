@@ -704,6 +704,65 @@ export function analyzePostSprayRainfastness(hourly, appDate, sprayHour = 8) {
     };
 }
 
+/**
+ * Builds a day-by-day rainfall timeline from application date to observation date
+ * and classifies whether weed regrowth / persistence is likely rain-flush driven or dry-interval efficacy related.
+ */
+export function analyzeDailyRainPattern(daily, appDate, obsDate) {
+    const times = daily?.time;
+    if (!Array.isArray(times) || times.length === 0) return null;
+
+    const rainArr = daily.rain_sum || daily.precipitation_sum || [];
+    const tMeanArr = daily.temperature_2m_mean || [];
+    const tMaxArr = daily.temperature_2m_max || [];
+    const tMinArr = daily.temperature_2m_min || [];
+    const round1 = (v) => (typeof v === 'number' && !isNaN(v) ? Math.round(v * 10) / 10 : null);
+
+    const dailyRainTimeline = times.map((date, idx) => {
+        const rawRain = Number(rainArr[idx]);
+        const rainMm = !isNaN(rawRain) && rawRain >= 0 ? Math.round(rawRain * 10) / 10 : 0;
+        return {
+            date,
+            daa: idx,
+            rainMm,
+            tMean: round1(tMeanArr[idx]),
+            tMax: round1(tMaxArr[idx]),
+            tMin: round1(tMinArr[idx])
+        };
+    });
+
+    const totalRain = Math.round(dailyRainTimeline.reduce((s, d) => s + d.rainMm, 0) * 10) / 10;
+    const recentSlice = dailyRainTimeline.slice(Math.max(0, dailyRainTimeline.length - 5));
+    const recentRainMm = Math.round(recentSlice.reduce((s, d) => s + d.rainMm, 0) * 10) / 10;
+
+    let peakRainDay = null;
+    for (const entry of dailyRainTimeline) {
+        if (entry.rainMm > 0 && (!peakRainDay || entry.rainMm > peakRainDay.rainMm)) {
+            peakRainDay = { date: entry.date, daa: entry.daa, rainMm: entry.rainMm };
+        }
+    }
+
+    let regrowthDriver = 'MODERATE_MOISTURE';
+    let regrowthPatternNote = null;
+
+    if (recentRainMm >= 15.0 || (peakRainDay && peakRainDay.rainMm >= 15.0 && peakRainDay.daa >= 2)) {
+        regrowthDriver = 'RAIN_FLUSH';
+        const peakInfo = peakRainDay ? `peak ${peakRainDay.rainMm}mm on DAA ${peakRainDay.daa} (${peakRainDay.date})` : `${recentRainMm}mm recently`;
+        regrowthPatternNote = `🌧️ Rain-Driven Regrowth/Flush Signal: ${recentRainMm}mm rain in last 5 days (${peakInfo}). New weed emergence or regrowth after initial burndown is likely moisture-triggered rather than product failure.`;
+    } else if (totalRain < 3.0 && dailyRainTimeline.length > 1) {
+        regrowthDriver = 'DRY_INTERVAL';
+        regrowthPatternNote = `☀️ Dry Interval (${totalRain}mm total rain across ${dailyRainTimeline.length}d): Low moisture flush — if weeds persist or regrow without early rain washoff, evaluate product efficacy, rate, or resistance.`;
+    }
+
+    return {
+        dailyRainTimeline,
+        recentRainMm,
+        peakRainDay,
+        regrowthDriver,
+        regrowthPatternNote
+    };
+}
+
 // In-memory cache for observation weather (key: lat_lon_obsDate_appDate)
 const obsWeatherCache = new Map();
 
@@ -761,6 +820,7 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
         let gddSinceApp = null;
         let intervalSummary = null;
         let postSprayRainfastness = null;
+        let dailyRainPattern = null;
 
         // 2. Fetch interval weather if application date is valid and <= obsDate
         if (appDate && appDate <= obsDate) {
@@ -810,6 +870,7 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
                         gddSinceApp = Math.round(gddSum);
 
                         intervalSummary = `${cumulativeRainSinceApp}mm rain (${rainEventsCount} rain events) · Mean ${meanTempSinceApp ?? '—'}°C · ${gddSinceApp} GDD since spray`;
+                        dailyRainPattern = analyzeDailyRainPattern(intData.daily, appDate, obsDate);
                     }
                     if (intData?.hourly) {
                         postSprayRainfastness = analyzePostSprayRainfastness(intData.hourly, appDate, sprayHour);
@@ -877,6 +938,11 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
             peakRainTime: postSprayRainfastness?.peakRainTime ?? null,
             hoursAfterSprayToPeak: postSprayRainfastness?.hoursAfterSprayToPeak ?? null,
             washoffWarning: postSprayRainfastness?.washoffWarning ?? null,
+            dailyRainTimeline: dailyRainPattern?.dailyRainTimeline ?? null,
+            recentRainMm: dailyRainPattern?.recentRainMm ?? null,
+            peakRainDay: dailyRainPattern?.peakRainDay ?? null,
+            regrowthDriver: dailyRainPattern?.regrowthDriver ?? null,
+            regrowthPatternNote: dailyRainPattern?.regrowthPatternNote ?? null,
             agronomicImpact: agronomicImpact.trim() || null,
             condition: currentRain > 0 ? 'Precipitation' : (currentHumidity > 75 ? 'High Humidity' : (currentTemp > 30 ? 'Warm & Dry' : 'Moderate')),
             provider: ambientWeather?.provider || 'Open-Meteo',
