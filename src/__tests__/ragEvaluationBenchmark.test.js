@@ -5,7 +5,8 @@ import {
   toolRunAnova,
   toolCheckSprayWindow,
   toolDiagnoseTrialVariance,
-  toolParseVoiceScout
+  toolParseVoiceScout,
+  toolQueryDatabaseAggregator
 } from '../services/aiTools.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { designExperimentProtocol, createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
@@ -14,6 +15,7 @@ import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIn
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { loadResearchMemory, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { buildAIResponseCacheKey } from '../pages/AIAssistant.jsx';
+import { safeDecodeURIComponent } from '../utils/helpers.js';
 
 vi.mock('../services/sprayAdvisor.js', () => ({
   analyzeSprayWindow: vi.fn(async () => ({
@@ -391,5 +393,17 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     // Accurate DAA pairing must pass
     const validDaaAudit = auditResponseFaithfulness('Trial T-900 achieved 45% control at 7 DAA and 92% control at 14 DAA.', [chunk]);
     expect(validDaaAudit.isFaithful).toBe(true);
+  });
+
+  it('14. Control/Untreated plots are excluded from best-formula queries and safeDecodeURIComponent handles literal %', async () => {
+    const trialsWithControls = [
+      { ID: 'UTC-1', Category: 'herbicide', FormulationName: 'Untreated Control', Dosage: '0 mL', IsCompleted: true, FinalControlDuration: 45, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 90 }]) },
+      { ID: 'CTL-1', Category: 'herbicide', FormulationName: 'Control', Dosage: 'Standard', IsCompleted: true, FinalControlDuration: 40, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 85 }]) },
+      { ID: 'TRT-1', Category: 'herbicide', FormulationName: 'AlphaWeed', Dosage: '25 ml/L', IsCompleted: true, FinalControlDuration: 30, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 88 }]) }
+    ];
+    const res = await toolQueryDatabaseAggregator({ sortBy: 'composite' }, { trials: trialsWithControls, activeCategory: 'herbicide' });
+    expect(res.data.formulationRankings.map(r => r.formulation)).toEqual(['AlphaWeed']);
+    expect(safeDecodeURIComponent('Quizalofop ethyl 5% strong')).toBe('Quizalofop ethyl 5% strong');
+    expect(safeDecodeURIComponent('Quizalofop%20ethyl%205%25%20strong')).toBe('Quizalofop ethyl 5% strong');
   });
 });

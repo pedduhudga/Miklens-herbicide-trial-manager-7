@@ -1,5 +1,25 @@
 import { canonicalizeWeedSpecies } from './weedUtils.js';
 
+export function safeDecodeURIComponent(str) {
+    if (str == null) return '';
+    const s = String(str);
+    try {
+        return decodeURIComponent(s);
+    } catch {
+        return s;
+    }
+}
+
+export function isControlPlotTrial(trial) {
+    if (!trial) return false;
+    if (trial.IsControl === true || trial.IsControl === 'true' || trial.IsControl === 1) return true;
+    const type = String(trial.ControlType || trial.TrialType || '').trim().toLowerCase();
+    if (type === 'control' || type === 'untreated' || type === 'check' || type === 'utc') return true;
+    const name = String(trial.FormulationName || trial.TreatmentName || trial.Name || '').trim().toLowerCase();
+    if (!name) return false;
+    return /^(untreated(\s*(control|check|plot))?|control(\s*(plot|check))?|check(\s*(plot|control))?|water(\s*(control|only|check))?|utc|blank(\s*control)?|no[\s_-]*treatment)$/i.test(name);
+}
+
 export function safeJsonParse(str, fallback = null) {
     try {
         return str ? JSON.parse(str) : fallback;

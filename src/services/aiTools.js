@@ -8,7 +8,7 @@ import { analyzeSprayWindow } from './sprayAdvisor.js';
 import { predictFormulaFeasibility } from '../utils/feasibilityEngine.js';
 import { calculateFormulationCost, getFormulationCostDetails } from '../utils/costUtils.js';
 import { parseVoiceObservation } from '../utils/voiceParser.js';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, isControlPlotTrial } from '../utils/helpers.js';
 import { identifyMoA, identifyHrac, analyzeFormulationSynergy } from '../utils/hracSynergy.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
@@ -876,11 +876,12 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
   if (!nameA || !nameB) {
     const counts = {};
     catTrials.forEach(t => {
+      if (isControlPlotTrial(t)) return;
       const fn = t.FormulationName;
       if (fn) counts[fn] = (counts[fn] || 0) + 1;
     });
     const sorted = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-    const fallbackForms = catFormulations.map(f => f.Name).filter(Boolean);
+    const fallbackForms = catFormulations.map(f => f.Name).filter(n => n && !isControlPlotTrial({ Name: n }));
     const pool = [...new Set([...sorted, ...fallbackForms])];
 
     if (!nameA) {
@@ -1050,7 +1051,10 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
   const dosageNumMatch = dosageFilter.match(/^(\d+(?:\.\d+)?)/);
   const dosageNum = dosageNumMatch ? dosageNumMatch[1] : null;
 
+  const wantsControlsExplicitly = params.includeControls === true || /\b(untreated|control|check|utc)\b/i.test(formulationFilter);
+
   const matchingTrials = catTrials.filter(t => {
+    if (!wantsControlsExplicitly && isControlPlotTrial(t)) return false;
     if (formulationFilter) {
       const fname = (t.FormulationName || '').toLowerCase();
       if (!fname.includes(formulationFilter)) return false;

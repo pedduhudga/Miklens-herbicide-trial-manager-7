@@ -3,7 +3,7 @@
 // Transforms in-memory trials, formulations, projects, and ingredients into
 // highly descriptive, cross-linked semantic chunks optimized for hybrid retrieval.
 
-import { safeJsonParse } from '../../utils/helpers.js';
+import { safeJsonParse, isControlPlotTrial } from '../../utils/helpers.js';
 import { getPrimaryObservationField } from '../../utils/categoryConfig.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
@@ -410,6 +410,7 @@ Technical Properties / Role: ${ing.Description || ing.Notes || 'Certified techni
   // ───────────────────────────────────────────────────────────────────────────
   if (catTrials.length > 0) {
     const trialsWithEfficacy = catTrials
+      .filter(t => !isControlPlotTrial(t))
       .map(t => {
         const eff = getTrialCalculatedEfficacy(t, cat);
         const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);

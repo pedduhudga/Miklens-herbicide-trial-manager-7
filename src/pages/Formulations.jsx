@@ -5,7 +5,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
 import { addFormulation, deleteFormulation, updateFormulation, validateCategoryDataOperation, addIngredient } from '../services/dataLayer.js';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { calculateFormulationCost, getFormulationCostDetails, findIngredientInLibrary, parseIngredientCost, convertQuantityToBase } from '../utils/costUtils.js';
 import { 
@@ -925,7 +925,7 @@ export default function Formulations({ onMenuClick }) {
       }
     }
     if (focusId && state.formulations?.length) {
-      const cleanFocus = decodeURIComponent(focusId).trim().toLowerCase();
+      const cleanFocus = safeDecodeURIComponent(focusId).trim().toLowerCase();
       const formToFocus = (state.formulations || []).find(f => {
         const fid = String(f.ID || '').trim().toLowerCase();
         const fcode = String(f.Code || '').trim().toLowerCase();
@@ -970,7 +970,7 @@ export default function Formulations({ onMenuClick }) {
     const handleNavigate = (e) => {
       const fId = e.detail?.formulaId;
       if (!fId || !state.formulations?.length) return;
-      const cleanFocus = decodeURIComponent(fId).trim().toLowerCase();
+      const cleanFocus = safeDecodeURIComponent(fId).trim().toLowerCase();
       const formToFocus = state.formulations.find(f => {
         const fid = String(f.ID || '').trim().toLowerCase();
         const fcode = String(f.Code || '').trim().toLowerCase();

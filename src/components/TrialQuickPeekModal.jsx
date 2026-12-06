@@ -39,9 +39,12 @@ function PlotThumbnailImage({
       return `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`;
     }
     if (stage === 2 && driveId) {
+      return `https://lh3.googleusercontent.com/d/${driveId}=w600`;
+    }
+    if (stage === 3 && driveId) {
       return `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/uc?export=view&id=${driveId}`)}&w=480&output=jpg`;
     }
-    if (stage === 3) {
+    if (stage === 4) {
       const raw = photo?.rawItem;
       return typeof raw === 'string' ? raw : (raw?.url || raw?.src || raw?.fileData || photo?.fullSrc);
     }
@@ -51,14 +54,14 @@ function PlotThumbnailImage({
   const currentSrc = getSourceForStage(loadStage);
 
   const handleError = () => {
-    if (loadStage < 3 && (driveId || loadStage < 2)) {
+    if (loadStage < 4 && (driveId || loadStage < 1)) {
       setLoadStage(prev => prev + 1);
     } else {
-      setLoadStage(4); // Marked as failed
+      setLoadStage(5); // Marked as failed
     }
   };
 
-  if (loadStage === 4 || !currentSrc) {
+  if (loadStage === 5 || !currentSrc) {
     return (
       <div 
         onClick={onClick}
@@ -93,7 +96,6 @@ function PlotThumbnailImage({
         alt={alt}
         className={className}
         referrerPolicy="no-referrer"
-        crossOrigin="anonymous"
         loading="lazy"
         onError={handleError}
       />
@@ -719,7 +721,6 @@ export default function TrialQuickPeekModal({
                       src={selectedPhoto.fullSrc || selectedPhoto.thumbSrc || selectedPhoto.src} 
                       alt={selectedPhoto.label || "Expanded field photo"} 
                       referrerPolicy="no-referrer"
-                      crossOrigin="anonymous"
                       className="max-w-full max-h-[75vh] rounded-xl shadow-2xl object-contain border border-white/10"
                       onError={(e) => {
                         if (selectedPhoto.driveId) {

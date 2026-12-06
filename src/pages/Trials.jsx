@@ -21,7 +21,7 @@ import {
   Table, Zap, Layers, Target, Check, Columns3, Ruler, Play, Pause
 } from 'lucide-react';
 import jStat from 'jstat';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
@@ -539,7 +539,7 @@ export default function Trials({ onMenuClick }) {
         const fIdx = (state.trials || []).findIndex(t => t.ID === (foundTrial.ID || foundTrial.id));
         if (fIdx >= 36) setDisplayLimit(fIdx + 20);
       } else if (targetId) {
-        const cleanFallback = decodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
+        const cleanFallback = safeDecodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
         if (cleanFallback) setSearch(cleanFallback);
       }
 
@@ -612,7 +612,7 @@ export default function Trials({ onMenuClick }) {
           updateState({ highlightTrialId: null });
         }, 3000);
       } else {
-        const cleanFallback = decodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
+        const cleanFallback = safeDecodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
         if (cleanFallback) setSearch(cleanFallback);
       }
     }

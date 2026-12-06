@@ -2,7 +2,7 @@
 // 7-Stage Advanced Formulation Research Workflow
 // Separates empirical field-validated history from theoretical/predicted candidate performance.
 
-import { safeJsonParse } from '../../utils/helpers.js';
+import { safeJsonParse, isControlPlotTrial } from '../../utils/helpers.js';
 import { calculateFormulationCost } from '../../utils/costUtils.js';
 import { analyzeFormulationSynergy } from '../../utils/hracSynergy.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
@@ -18,7 +18,7 @@ export function runFormulationIntelligenceWorkflow({
   target = ''
 }) {
   const cat = (activeCategory || 'herbicide').toLowerCase();
-  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat && !isControlPlotTrial(t));
   const catForms = formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === cat);
   const catIngs = ingredients.filter(i => (i.Category || 'herbicide').toLowerCase() === cat || !i.Category);
   const effThreshold = (cat === 'nutrition' || cat === 'biostimulant') ? 15 : 70;

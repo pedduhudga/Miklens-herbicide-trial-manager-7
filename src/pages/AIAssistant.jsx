@@ -10,7 +10,7 @@ import {
   PanelLeftOpen, ChevronRight, ChevronDown, Layers, Wrench, RefreshCw, BarChart2, ShieldCheck,
   Compass, Info, Flame, Leaf, Award, Eye, Share2, Printer, History
 } from 'lucide-react';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
 import { _callGeminiApiWithRetries, callGeminiApiStream, resetGeminiState } from '../services/ai.js';
 import { generateTextWithAI } from '../services/multiProviderAI.js';
@@ -2751,7 +2751,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     e.preventDefault();
                     e.stopPropagation();
                     const rawId = dataFormulaId || href.match(/focus=([^&#\s]+)/i)?.[1] || '';
-                    const cleanId = decodeURIComponent(rawId).trim();
+                    const cleanId = safeDecodeURIComponent(rawId).trim();
                     if (cleanId) {
                       sessionStorage.setItem('return_to_ai_assistant', 'true');
                       if (currentSessionId) sessionStorage.setItem('last_ai_session_id', currentSessionId);
@@ -2777,7 +2777,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     e.preventDefault();
                     e.stopPropagation();
                     const rawId = dataTrialId || href.match(/focus=([^&#\s]+)/i)?.[1] || '';
-                    const cleanId = decodeURIComponent(rawId).trim();
+                    const cleanId = safeDecodeURIComponent(rawId).trim();
                     if (cleanId) {
                       const foundTrial = findTrialByFocusParam(state.trials || [], cleanId, activeCategory);
 
@@ -2809,7 +2809,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     e.stopPropagation();
                     const matched = href.match(/focus=([^&#\s]+)/i)?.[1];
                     if (matched) {
-                      const clean = decodeURIComponent(matched).trim();
+                      const clean = safeDecodeURIComponent(matched).trim();
                       const foundTrial = findTrialByFocusParam(state.trials || [], clean, activeCategory);
                       if (foundTrial) {
                         setQuickPeekTrial(foundTrial);
@@ -3040,31 +3040,28 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     const isSourcesExpanded = expandedSourcesIdx === originalIndex;
 
                     return (
-                      <div key={originalIndex} className="group/msg w-full">
+                      <div key={originalIndex} className="group/msg w-full max-w-4xl mx-auto">
                         {/* USER MESSAGE */}
                         {msg.role === 'user' ? (
                           <div className="flex justify-end mb-4">
-                            <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-tr-xs px-4 py-3 bg-slate-900 text-white shadow-md text-sm leading-relaxed">
+                            <div className="max-w-[85%] sm:max-w-[75%] rounded-xl rounded-tr-xs px-4 py-2.5 bg-[#0F172A] text-white shadow-xs text-sm leading-relaxed">
                               <div className="whitespace-pre-wrap font-medium">{msg.content}</div>
                             </div>
                           </div>
                         ) : (
                           /* ASSISTANT MESSAGE */
                           <div className="flex justify-start mb-6">
-                            <div className="max-w-[95%] lg:max-w-[88%] w-full rounded-2xl rounded-tl-xs p-4 sm:p-5 bg-white border border-slate-200/90 shadow-xs text-slate-800 text-sm">
+                            <div className="w-full rounded-xl rounded-tl-xs p-4 sm:p-5 bg-white border border-[#E2E8F0] shadow-xs text-[#0F172A] text-sm">
                               {/* Message Header Bar (Cleanly Docked with Zero Collision!) */}
-                              <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-100">
+                              <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-[#E2E8F0]/80">
                                 <div className="flex items-center gap-2">
-                                  <div 
-                                    className="w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shadow-2xs" 
-                                    style={{ backgroundColor: config.color.hexLight, color: config.color.hex }}
-                                  >
+                                  <div className="w-6 h-6 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center font-bold text-xs">
                                     <Sparkles className="w-3.5 h-3.5" />
                                   </div>
-                                  <span className="font-bold text-xs text-slate-800">
+                                  <span className="font-semibold text-xs text-[#0F172A]">
                                     Miklens Agronomic AI
                                   </span>
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono">
+                                  <span className="text-[10px] px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#64748B] font-mono border border-[#E2E8F0]">
                                     {msg.meta?.model || modelName}
                                   </span>
                                 </div>
@@ -3265,8 +3262,8 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
                 {/* ─── Streaming Live Bubble ─── */}
                 {isLoading && streamingMessage && (
-                  <div className="flex justify-start mb-6">
-                    <div className="max-w-[95%] lg:max-w-[88%] w-full rounded-2xl rounded-tl-xs p-4 sm:p-5 bg-white border border-emerald-300 shadow-md text-slate-800 text-sm">
+                  <div className="flex justify-start mb-6 max-w-4xl mx-auto w-full">
+                    <div className="w-full rounded-xl rounded-tl-xs p-4 sm:p-5 bg-white border border-[#059669]/40 shadow-xs text-[#0F172A] text-sm">
                       <div className="flex items-center gap-2 pb-2 mb-3 border-b border-slate-100">
                         <div 
                           className="w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs animate-pulse" 
@@ -3295,14 +3292,11 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
                 {/* ─── Intelligent Thinking Card ─── */}
                 {isLoading && !streamingMessage && (
-                  <div className="flex justify-start items-start gap-3 my-4">
-                    <div 
-                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs" 
-                      style={{ backgroundColor: config.color.hexLight, color: config.color.hex }}
-                    >
-                      <Sparkles className="w-4 h-4 animate-spin text-emerald-600" style={{ animationDuration: '3s' }} />
+                  <div className="flex justify-start items-start gap-3 my-4 max-w-4xl mx-auto w-full">
+                    <div className="w-8 h-8 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                      <Sparkles className="w-4 h-4 animate-spin" style={{ animationDuration: '3s' }} />
                     </div>
-                    <div className="bg-white border border-emerald-200/80 rounded-2xl rounded-tl-xs px-4 py-3.5 shadow-sm max-w-md">
+                    <div className="bg-white border border-[#E2E8F0] rounded-xl rounded-tl-xs px-4 py-3 shadow-xs max-w-md">
                       <div className="flex items-center gap-2 mb-1.5">
                         <span className="text-base">{THINKING_PHASES[thinkingPhase]?.icon || '🔍'}</span>
                         <span className="text-xs font-bold text-slate-800 animate-pulse">
