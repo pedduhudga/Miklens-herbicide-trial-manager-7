@@ -777,7 +777,7 @@ const obsWeatherCache = new Map();
  * @param {Function} [getAppState=null] - App state getter
  * @returns {Promise<Object|null>} Weather snapshot + interval agronomic metrics
  */
-export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr = null, getAppState = null) {
+export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr = null, getAppState = null, options = {}) {
     try {
         const latNum = parseFloat(lat);
         const lonNum = parseFloat(lon);
@@ -801,7 +801,9 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
         const appDate = extractDateStr(appDateStr);
         const { hour: sprayHour } = extractSprayHour(appDateStr);
 
-        const cacheKey = `${latNum.toFixed(4)}_${lonNum.toFixed(4)}_${obsDate}_${appDate || 'none'}_${sprayHour}`;
+        const targetCategory = options?.category || null;
+        const isHerbicideCategory = !targetCategory || targetCategory === 'herbicide';
+        const cacheKey = `${latNum.toFixed(4)}_${lonNum.toFixed(4)}_${obsDate}_${appDate || 'none'}_${sprayHour}_${isHerbicideCategory ? 'herb' : targetCategory}`;
         if (obsWeatherCache.has(cacheKey)) {
             return obsWeatherCache.get(cacheKey);
         }
@@ -870,9 +872,11 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
                         gddSinceApp = Math.round(gddSum);
 
                         intervalSummary = `${cumulativeRainSinceApp}mm rain (${rainEventsCount} rain events) · Mean ${meanTempSinceApp ?? '—'}°C · ${gddSinceApp} GDD since spray`;
-                        dailyRainPattern = analyzeDailyRainPattern(intData.daily, appDate, obsDate);
+                        if (isHerbicideCategory) {
+                            dailyRainPattern = analyzeDailyRainPattern(intData.daily, appDate, obsDate);
+                        }
                     }
-                    if (intData?.hourly) {
+                    if (isHerbicideCategory && intData?.hourly) {
                         postSprayRainfastness = analyzePostSprayRainfastness(intData.hourly, appDate, sprayHour);
                         if (postSprayRainfastness && (postSprayRainfastness.rainfastnessRisk === 'HIGH' || postSprayRainfastness.rainfastnessRisk === 'MODERATE')) {
                             const washoffTag = `⚠️ ${postSprayRainfastness.rainfastnessRisk} washoff risk (${postSprayRainfastness.peakHourlyRainMm}mm/hr @ ${postSprayRainfastness.hoursAfterSprayToPeak ?? '?'}h post-spray)`;

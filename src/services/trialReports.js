@@ -389,9 +389,13 @@ export function getTimelineData(efficacy, categoryId = 'herbicide', trial = null
   headers.push('Status');
   
   // Add weather columns if any row has weather data!
-  const hasWeather = sortedEfficacy.some(o => o.weatherTemp || o.relative_humidity_2m || o.weatherHumidity || o.weatherWind || o.weatherRain || o.cumulativeRainSinceApp != null || o.rainfastnessRisk || o.regrowthDriver);
+  const isHerbicideCat = categoryId === 'herbicide';
+  const hasWeather = sortedEfficacy.some(o => o.weatherTemp || o.relative_humidity_2m || o.weatherHumidity || o.weatherWind || o.weatherRain || (isHerbicideCat && (o.cumulativeRainSinceApp != null || o.rainfastnessRisk || o.regrowthDriver)));
   if (hasWeather) {
-    headers.push('Temp (°C)', 'Humidity (%)', 'Wind (km/h)', 'Rain (mm)', 'Cumul. Rain (mm)', 'Rainfastness / Regrowth');
+    headers.push('Temp (°C)', 'Humidity (%)', 'Wind (km/h)', 'Rain (mm)');
+    if (isHerbicideCat) {
+      headers.push('Cumul. Rain (mm)', 'Rainfastness / Regrowth');
+    }
   }
   
   headers.push('Notes');
@@ -436,14 +440,17 @@ export function getTimelineData(efficacy, categoryId = 'herbicide', trial = null
       const hum = o.weatherHumidity ?? o.relative_humidity_2m ?? '—';
       const wind = o.weatherWind ?? o.wind_speed_10m ?? '—';
       const rain = o.weatherRain ?? '—';
-      const cumulRain = o.cumulativeRainSinceApp ?? '—';
-      const signalParts = [];
-      if (o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE') {
-        signalParts.push(`${o.rainfastnessRisk} Washoff${o.rainInFirst24hMm != null ? ` (${o.rainInFirst24hMm}mm/24h)` : ''}`);
+      row.push(String(temp), String(hum), String(wind), String(rain));
+      if (isHerbicideCat) {
+        const cumulRain = o.cumulativeRainSinceApp ?? '—';
+        const signalParts = [];
+        if (o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE') {
+          signalParts.push(`${o.rainfastnessRisk} Washoff${o.rainInFirst24hMm != null ? ` (${o.rainInFirst24hMm}mm/24h)` : ''}`);
+        }
+        if (o.regrowthDriver === 'RAIN_FLUSH') signalParts.push('Rain Flush');
+        else if (o.regrowthDriver === 'DRY_INTERVAL') signalParts.push('Dry Interval');
+        row.push(String(cumulRain), signalParts.join(' · ') || '—');
       }
-      if (o.regrowthDriver === 'RAIN_FLUSH') signalParts.push('Rain Flush');
-      else if (o.regrowthDriver === 'DRY_INTERVAL') signalParts.push('Dry Interval');
-      row.push(String(temp), String(hum), String(wind), String(rain), String(cumulRain), signalParts.join(' · ') || '—');
     }
     
     // 7. Notes
@@ -2799,13 +2806,12 @@ export function exportMultipleTrialsToCSV(trials, category = null) {
     'Obs Temp (°C)',
     'Obs Humidity (%)',
     'Obs Wind (km/h)',
-    'Obs Rain (mm)',
-    'Cumul. Rain Since Spray (mm)',
-    'Rainfastness Risk',
-    'Regrowth Weather Signal',
-    'Daily Rain Log',
-    'Observation Notes'
+    'Obs Rain (mm)'
   );
+  if (mainCatId === 'herbicide') {
+    header.push('Cumul. Rain Since Spray (mm)', 'Rainfastness Risk', 'Regrowth Weather Signal', 'Daily Rain Log');
+  }
+  header.push('Observation Notes');
 
   const rows = [];
 
@@ -2948,13 +2954,17 @@ export function exportMultipleTrialsToCSV(trials, category = null) {
           row.push(speciesDetailStr);
         }
 
-        const cumulRain = obs.cumulativeRainSinceApp ?? '';
-        const rainfastRisk = obs.rainfastnessRisk || '';
-        const regrowthSig = obs.regrowthDriver || '';
-        const dailyRainStr = Array.isArray(obs.dailyRainTimeline)
-          ? obs.dailyRainTimeline.filter(d => d.rainMm >= 0.5).map(d => `DAA ${d.daa}: ${d.rainMm}mm`).join(' | ')
-          : '';
-        row.push(phytoNotes, status, temp, hum, wind, rain, cumulRain, rainfastRisk, regrowthSig, dailyRainStr, notes);
+        row.push(phytoNotes, status, temp, hum, wind, rain);
+        if (mainCatId === 'herbicide') {
+          const cumulRain = obs.cumulativeRainSinceApp ?? '';
+          const rainfastRisk = obs.rainfastnessRisk || '';
+          const regrowthSig = obs.regrowthDriver || '';
+          const dailyRainStr = Array.isArray(obs.dailyRainTimeline)
+            ? obs.dailyRainTimeline.filter(d => d.rainMm >= 0.5).map(d => `DAA ${d.daa}: ${d.rainMm}mm`).join(' | ')
+            : '';
+          row.push(cumulRain, rainfastRisk, regrowthSig, dailyRainStr);
+        }
+        row.push(notes);
         rows.push(row);
       });
     } else {
@@ -2963,7 +2973,10 @@ export function exportMultipleTrialsToCSV(trials, category = null) {
       if (mainCatId === 'herbicide') {
         row.push('');
       }
-      row.push('', '', '', '', '', '', '', '', '', '', '');
+      row.push('', '', '', '', '', '', '');
+      if (mainCatId === 'herbicide') {
+        row.push('', '', '', '');
+      }
       rows.push(row);
     }
   });

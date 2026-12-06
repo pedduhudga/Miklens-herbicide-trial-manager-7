@@ -249,4 +249,44 @@ describe('Observation Weather & Microclimate Service', () => {
     expect(dry.regrowthDriver).toBe('DRY_INTERVAL');
     expect(dry.regrowthPatternNote).toContain('Dry Interval');
   });
+
+  it('excludes herbicide rainfastness and weed regrowth signals when category is non-herbicide', async () => {
+    const appDateTime = '2026-03-01T09:00';
+    const obsDate = '2026-03-02';
+    const times = ['2026-03-01T09:00', '2026-03-01T14:00'];
+    const rain = [0, 14.0];
+
+    global.fetch = vi.fn().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('start_date=2026-03-01&end_date=2026-03-02')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            daily: {
+              time: ['2026-03-01', '2026-03-02'],
+              rain_sum: [14.0, 0],
+              temperature_2m_mean: [25, 26],
+              temperature_2m_max: [30, 31],
+              temperature_2m_min: [20, 21]
+            },
+            hourly: { time: times, rain }
+          })
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          daily: { time: [obsDate], temperature_2m_max: [30], relative_humidity_2m_mean: [55], wind_speed_10m_max: [8], rain_sum: [0] }
+        })
+      });
+    });
+
+    const result = await fetchObservationWeather(13.0827, 80.2707, obsDate, appDateTime, null, { category: 'fungicide' });
+    expect(result).not.toBeNull();
+    expect(result.rainfastnessRisk).toBeNull();
+    expect(result.washoffWarning).toBeNull();
+    expect(result.dailyRainTimeline).toBeNull();
+    expect(result.regrowthDriver).toBeNull();
+    expect(result.regrowthPatternNote).toBeNull();
+  });
 });

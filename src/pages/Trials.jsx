@@ -2265,7 +2265,7 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     try {
-      const wx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, date, activeTrial.Date, getAppState);
+      const wx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, date, activeTrial.Date, getAppState, { category: activeTrial.Category || activeCategory });
       if (wx) {
         setObsForm(prev => ({ ...prev,
           weatherTemp: wx.temp !== null ? wx.temp : prev.weatherTemp,
@@ -3918,7 +3918,7 @@ export default function Trials({ onMenuClick }) {
       let photoWeather = null;
       if (resolvedLat && resolvedLon) {
         try {
-          photoWeather = await fetchObservationWeather(resolvedLat, resolvedLon, photoDate, targetTrial.Date, getAppState);
+          photoWeather = await fetchObservationWeather(resolvedLat, resolvedLon, photoDate, targetTrial.Date, getAppState, { category: targetTrial.Category || activeCategory });
           if (photoWeather) {
             setObsForm(prev => ({
               ...prev,
@@ -3974,7 +3974,8 @@ export default function Trials({ onMenuClick }) {
         await createObservationFromAI(targetTrial, daa, result.data, photoDate, photoKeyToUpdate, photoWeather);
         await updatePhotoAiStatus(targetTrial.ID, photoKeyToUpdate, 'completed', '', result.data, photoWeather);
         const wxSummary = photoWeather?.intervalSummary ? ` [${photoWeather.intervalSummary}]` : '';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Logged ${result.data.weeds?.length || result.data.targets?.length || 0} targets at DAA ${daa}${wxSummary}`, type: photoWeather?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
+        const targetCount = result.data.weeds?.length || result.data.weedDetails?.length || result.data.targets?.length || 0;
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Logged ${targetCount} targets at DAA ${daa}${wxSummary}`, type: photoWeather?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
         // Auto-run cover detection in background
         detectWeedCoverAI(dataUrl).then(coverResult => {
           if (coverResult?.cover != null) {
@@ -4303,7 +4304,7 @@ export default function Trials({ onMenuClick }) {
 
     // Normalize target details list
     const isHerbicide = trialCat === 'herbicide';
-    let aiTargetsList = isHerbicide ? (aiData.weeds || []) : (aiData.targets || []);
+    let aiTargetsList = isHerbicide ? (aiData.weeds || aiData.weedDetails || []) : (aiData.targets || []);
     if (!isHerbicide && (!aiTargetsList || aiTargetsList.length === 0) && aiData.details) {
       if (Array.isArray(aiData.details.identifiedDiseases) && aiData.details.identifiedDiseases.length > 0) {
         aiTargetsList = aiData.details.identifiedDiseases.map(d => ({
@@ -5301,7 +5302,7 @@ export default function Trials({ onMenuClick }) {
           if (success && data) {
             let batchWx = null;
             if (trial.Lat && trial.Lon) {
-              batchWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, trial.Date, getAppState).catch(() => null);
+              batchWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, trial.Date, getAppState, { category: trial.Category || activeCategory }).catch(() => null);
             }
             await createObservationFromAI(trial, daa, data, photoDate, imageData, batchWx);
             await updatePhotoAiStatus(trialId, imageData, 'completed', '', data, batchWx);
@@ -5471,12 +5472,13 @@ export default function Trials({ onMenuClick }) {
       if (result.success) {
         let singleWx = null;
         if (activeTrial.Lat && activeTrial.Lon) {
-          singleWx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, photoDate, activeTrial.Date, getAppState).catch(() => null);
+          singleWx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, photoDate, activeTrial.Date, getAppState, { category: activeTrial.Category || activeCategory }).catch(() => null);
         }
         await createObservationFromAI(activeTrial, daa, result.data, photoDate, photoSrc, singleWx);
         await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'completed', '', result.data, singleWx);
         const wxSummary = singleWx?.intervalSummary ? ` [${singleWx.intervalSummary}]` : '';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Detected ${result.data.weeds?.length || result.data.targets?.length || 0} targets at DAA ${daa}${wxSummary}. Observation saved.`, type: 'success' } }));
+        const targetCount = result.data.weeds?.length || result.data.weedDetails?.length || result.data.targets?.length || 0;
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Detected ${targetCount} targets at DAA ${daa}${wxSummary}. Observation saved.`, type: singleWx?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
       } else {
         await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'failed', result.error || 'AI analysis skipped');
         window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis failed: ' + (result.error || 'Unknown error'), type: 'error' } }));
@@ -5520,7 +5522,7 @@ export default function Trials({ onMenuClick }) {
       if (result.success && result.data) {
         let singleWx = null;
         if (trial.Lat && trial.Lon) {
-          singleWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, effectiveTrialDate || photoDate, getAppState).catch(() => null);
+          singleWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, effectiveTrialDate || photoDate, getAppState, { category: trial.Category || activeCategory }).catch(() => null);
         }
         await createObservationFromAI(trial, daa, result.data, photoDate, photoSrc, singleWx);
         await updatePhotoAiStatus(trial.ID, photoSrc, 'completed', '', result.data, singleWx);
@@ -7194,12 +7196,14 @@ export default function Trials({ onMenuClick }) {
         const speciesLine = (o.weedDetails || []).map(w => `${w.species}: ${w.cover}%`).join(', ');
         const wxParts = [];
         if (o.cumulativeRainSinceApp != null) wxParts.push(`Cumul Rain: ${o.cumulativeRainSinceApp}mm`);
-        if (o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE') wxParts.push(`Post-Spray Washoff: ${o.rainfastnessRisk}`);
-        if (o.regrowthDriver === 'RAIN_FLUSH') wxParts.push('Regrowth Signal: Rain-Driven Flush');
-        else if (o.regrowthDriver === 'DRY_INTERVAL') wxParts.push('Moisture: Dry Interval');
-        if (Array.isArray(o.dailyRainTimeline)) {
-          const rainy = o.dailyRainTimeline.filter(d => d.rainMm >= 0.5).map(d => `DAA ${d.daa}=${d.rainMm}mm`).join(', ');
-          if (rainy) wxParts.push(`Daily Rain: ${rainy}`);
+        if (trialCat === 'herbicide') {
+          if (o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE') wxParts.push(`Post-Spray Washoff: ${o.rainfastnessRisk}`);
+          if (o.regrowthDriver === 'RAIN_FLUSH') wxParts.push('Regrowth Signal: Rain-Driven Flush');
+          else if (o.regrowthDriver === 'DRY_INTERVAL') wxParts.push('Moisture: Dry Interval');
+          if (Array.isArray(o.dailyRainTimeline)) {
+            const rainy = o.dailyRainTimeline.filter(d => d.rainMm >= 0.5).map(d => `DAA ${d.daa}=${d.rainMm}mm`).join(', ');
+            if (rainy) wxParts.push(`Daily Rain: ${rainy}`);
+          }
         }
         const wxStr = wxParts.length ? ` [${wxParts.join(' | ')}]` : '';
         return `  DAA ${getDaaVal(o)}: total ${cConf.observationFields?.[0]?.label || 'level'} ${val}${primaryMetricUnit}${speciesLine ? ` (${speciesLine})` : ''}${wxStr}${o.notes ? ` — ${o.notes}` : ''}`;
@@ -11340,18 +11344,18 @@ If none are present, write "None".`;
                                         🌱 Soil Moisture: {obs.soilMoisture}%
                                       </span>
                                     )}
-                                    {(obs.rainfastnessRisk === 'HIGH' || obs.rainfastnessRisk === 'MODERATE') && (
+                                    {activeCategory === 'herbicide' && (obs.rainfastnessRisk === 'HIGH' || obs.rainfastnessRisk === 'MODERATE') && (
                                       <span className={`px-1.5 py-0.5 rounded border font-bold ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-300' : 'bg-amber-50 text-amber-800 border-amber-300'}`} title={obs.washoffWarning || 'Post-spray rainfall occurred within rainfastness window'}>
                                         ⚠️ {obs.rainfastnessRisk} Washoff Risk{obs.rainInFirst24hMm != null ? ` (${obs.rainInFirst24hMm}mm/24h)` : ''}
                                       </span>
                                     )}
                                   </div>
-                                  {obs.washoffWarning && (
+                                  {activeCategory === 'herbicide' && obs.washoffWarning && (
                                     <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
                                       {obs.washoffWarning}
                                     </div>
                                   )}
-                                  {Array.isArray(obs.dailyRainTimeline) && obs.dailyRainTimeline.length > 0 && (() => {
+                                  {activeCategory === 'herbicide' && Array.isArray(obs.dailyRainTimeline) && obs.dailyRainTimeline.length > 0 && (() => {
                                     const rainyDays = obs.dailyRainTimeline.filter(d => d.rainMm >= 0.5);
                                     return (
                                       <div className="text-[10px] bg-sky-50/70 border border-sky-200/80 rounded-md px-2 py-1 flex flex-wrap items-center gap-1">
@@ -11368,7 +11372,7 @@ If none are present, write "None".`;
                                       </div>
                                     );
                                   })()}
-                                  {obs.regrowthPatternNote && (
+                                  {activeCategory === 'herbicide' && obs.regrowthPatternNote && (
                                     <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.regrowthDriver === 'RAIN_FLUSH' ? 'bg-indigo-50 text-indigo-800 border-indigo-200' : 'bg-amber-50/80 text-amber-900 border-amber-200'}`}>
                                       {obs.regrowthPatternNote}
                                     </div>
@@ -11603,13 +11607,27 @@ If none are present, write "None".`;
                                   {photo.weather.temp != null && <span>🌡️ {photo.weather.temp}°C</span>}
                                   {photo.weather.humidity != null && <span>💧 {photo.weather.humidity}%</span>}
                                   {photo.weather.cumulativeRainSinceApp != null && <span className="text-cyan-700 font-semibold">🌧️ {photo.weather.cumulativeRainSinceApp}mm rain</span>}
-                                  {(photo.weather.rainfastnessRisk === 'HIGH' || photo.weather.rainfastnessRisk === 'MODERATE') && (
+                                  {activeCategory === 'herbicide' && (photo.weather.rainfastnessRisk === 'HIGH' || photo.weather.rainfastnessRisk === 'MODERATE') && (
                                     <span className={`font-bold px-1 rounded ${photo.weather.rainfastnessRisk === 'HIGH' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`} title={photo.weather.washoffWarning || 'Post-spray rainfastness risk'}>
                                       ⚠️ {photo.weather.rainfastnessRisk} Washoff
                                     </span>
                                   )}
                                 </p>
                               )}
+                              {activeCategory === 'herbicide' && (() => {
+                                const detected = photo.aiData?.weedDetails || photo.aiData?.weeds || photo.bounds || [];
+                                const names = Array.from(new Set(detected.map(w => w?.species || w?.name).filter(n => n && n.toLowerCase() !== 'total')));
+                                if (names.length === 0) return null;
+                                return (
+                                  <div className="flex flex-wrap gap-1 mt-1">
+                                    {names.map((sp, si) => (
+                                      <span key={si} className="text-[9px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-1 py-0.5 rounded font-medium">
+                                        🌿 {sp}
+                                      </span>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </div>
                              <div className="px-2 pb-2 flex gap-1 flex-wrap">
                               {photo.aiData && (
@@ -13071,7 +13089,7 @@ If none are present, write "None".`;
 
                 {/* Detected Targets Table */}
                 {(() => {
-                  const targets = selectedPhotoForDetails.aiData?.targets || selectedPhotoForDetails.aiData?.weeds || [];
+                  const targets = selectedPhotoForDetails.aiData?.targets || selectedPhotoForDetails.aiData?.weeds || selectedPhotoForDetails.aiData?.weedDetails || [];
                   if (targets.length === 0) return null;
                   return (
                     <div className="space-y-2">
