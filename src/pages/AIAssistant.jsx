@@ -32,6 +32,9 @@ import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
 import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
+import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
+import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
+import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { 
   detectAndExecuteAgronomicTool, 
   toolAuditTrialDoctor, 
@@ -1242,6 +1245,15 @@ export default function AIAssistant({ onMenuClick }) {
       };
       newSessions = [newSession, ...newSessions];
     } else {
+      // Persist project/category research memory for intelligent multi-session continuity
+      updateResearchMemory({
+        category: activeCategory,
+        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
+        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
+        finding: executedTool?.result?.data?.querySummary || null,
+        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
+      });
+
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
         newSessions[sessionIndex] = {
@@ -1267,6 +1279,9 @@ export default function AIAssistant({ onMenuClick }) {
         ingredients: state.ingredients || [],
         activeCategory
       };
+
+      const routedQuery = routeAgronomicQuery(userMsg, toolContext);
+      const researchMemContext = formatResearchMemoryContext(activeCategory);
 
       let executedTool = null;
       try {
@@ -1307,7 +1322,16 @@ export default function AIAssistant({ onMenuClick }) {
         const cachedEntry = AI_RESPONSE_CACHE.get(respCacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < AI_RESPONSE_CACHE_TTL_MS) {
           console.log(`[AI Quota Saver] Zero-token cache hit for "${userMsg.slice(0, 40)}"`);
-          const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
+          // Persist project/category research memory for intelligent multi-session continuity
+      updateResearchMemory({
+        category: activeCategory,
+        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
+        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
+        finding: executedTool?.result?.data?.querySummary || null,
+        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
+      });
+
+      const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
           if (sessionIndex !== -1) {
             newSessions[sessionIndex] = {
               ...newSessions[sessionIndex],
@@ -1426,12 +1450,21 @@ Calculated Ground Truth: ${JSON.stringify(executedTool.result.data)}
 NOTE: Do NOT echo or output raw \`\`\`artifact JSON blocks — the interactive data table/chart widget is attached automatically by the system. Directly cite and synthesize these verified calculations in a crisp, genuine scientific explanation.`
         : '';
 
-      const isRecipeDesignIntent = /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
+      const isRecipeDesignIntent = routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE || /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
       const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
+      const formIntelWorkflow = isRecipeDesignIntent
+        ? runFormulationIntelligenceWorkflow({
+            trials: state.trials || [],
+            formulations: state.formulations || [],
+            ingredients: state.ingredients || [],
+            activeCategory,
+            target: routedQuery.entities.target || ''
+          })
+        : null;
 
       const feasibilityDirective = isFeasibilityIntent ? `
 FEASIBILITY & SPECTRUM PREDICTIONS ("WILL MY NEW FORMULA WORK?"):
-- Provide predicted efficacy percentage based on synergy and real trial records.
+- Provide predicted efficacy percentage based on synergy and real trial records (explicitly labeled as PREDICTED, not field-validated).
 - Categorize targets into Susceptible (85-100%), Moderate, and Tolerant.
 - Output a structured \`\`\`artifact:feasibility ... \`\`\` JSON block when evaluating candidate recipes.` : '';
 
@@ -1439,14 +1472,15 @@ FEASIBILITY & SPECTRUM PREDICTIONS ("WILL MY NEW FORMULA WORK?"):
 FORMULA DUPLICATION AVOIDANCE:
 - Check if proposed formula recipes (ingredients and quantities) match existing database formulations. If identical, flag immediately: "⚠️ Duplicate Formula: This exact recipe already exists as [🧪 Formula: Name](#/formulations?focus=ID). To avoid redundant trials, test a variant or use existing trial records."
 
-NOVEL CANDIDATE FORMULATION RECOMMENDATION DIRECTIVES:
-When the user asks to suggest novel candidate formulations based on historical trial results and inventory synergy:
+7-STAGE FORMULATION RESEARCH WORKFLOW (VERIFIED DATA):
+${JSON.stringify(formIntelWorkflow)}
+CRITICAL: Any predicted efficacy for a novel candidate MUST be clearly labeled as "Predicted (Theoretical — requires RCBD field validation)" and NEVER presented as field-validated performance.
 1. FULL HISTORICAL BENCHMARK GROUNDING:
    - Cite ONLY verified top-performing ${activeCategory} formulas actually present in the database above (${topRankedForms.slice(0, 3).join('; ') || 'as retrieved from context'}). Never invent or cite formulas from another category.
-2. MOA COMPLEMENTARITY & BIOCHEMICAL SYNERGY:
-   - Pair complementary Modes of Action from our verified INGREDIENT INVENTORY & FIELD SYNERGY MATRIX with zero chemical antagonism.
-3. EXACT INGREDIENT RECIPES & PREDICTED EFFICACY:
-   - Provide exact ml/g quantities per liter (or 400 L/ha), Colby synergy estimate, and Susceptible/Moderate/Tolerant breakdown.
+2. MOA COMPLEMENTARITY, COMPATIBILITY & COST:
+   - Pair complementary Modes of Action from our verified INGREDIENT INVENTORY, flag antagonism/pH/solubility uncertainties, and calculate theoretical batch cost.
+3. EXACT INGREDIENT RECIPES & EXPERIMENT DESIGN:
+   - Provide exact ml/g quantities per liter (or 400 L/ha), Susceptible/Moderate/Tolerant breakdown, and recommended RCBD validation controls/replications.
 4. MANDATORY 1-CLICK SAVEABLE \`\`\`formula CODE BLOCKS:
    - Output EACH candidate formulation in a separate \`\`\`formula code block with keys: name, code, category ("${activeCategory}"), dosage, targetSpecs, predictedEfficacy, rationale, ingredients ([{name, quantity, unit}]).` : '';
 
@@ -1506,7 +1540,7 @@ ANALYSIS & TERMINOLOGY GUIDELINES:
 - Target Field: ${config.targetLabel || 'Target'}
 - When analyzing failures: cite weather conditions (temp, humidity, rain${activeCategory === 'herbicide' ? ', post-spray rainfastness washoff, and daily rain flush' : ''}) at application and observation time.
 - DAA = Days After Application. Baseline is DAA=0, post-treatment is DAA>0.
-${feasibilityDirective}
+${researchMemContext ? `\n${researchMemContext}\n` : ''}${feasibilityDirective}
 ${novelRecipeDirective}
 
 ${toolGrounding}
@@ -1719,6 +1753,15 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
         AI_RESPONSE_CACHE.set(respCacheKey, { ts: Date.now(), message: assistantMessageObj });
       }
 
+      // Persist project/category research memory for intelligent multi-session continuity
+      updateResearchMemory({
+        category: activeCategory,
+        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
+        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
+        finding: executedTool?.result?.data?.querySummary || null,
+        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
+      });
+
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
         newSessions[sessionIndex] = {
@@ -1732,6 +1775,15 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       }
     } catch (err) {
       const duration = ((Date.now() - startTime) / 1000).toFixed(1) + 's';
+      // Persist project/category research memory for intelligent multi-session continuity
+      updateResearchMemory({
+        category: activeCategory,
+        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
+        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
+        finding: executedTool?.result?.data?.querySummary || null,
+        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
+      });
+
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
         newSessions[sessionIndex] = {

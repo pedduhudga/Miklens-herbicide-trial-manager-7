@@ -1,0 +1,88 @@
+// src/services/ai/queryRouter.js
+// Intelligent Agronomic Query Router
+// Classifies research intent, extracts category/target/dosage/formulation constraints,
+// and determines which specialist engine should handle the request.
+
+import { findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from '../rag/ragHybridSearch.js';
+
+export const RESEARCH_INTENTS = {
+  ROOT_CAUSE_DIAGNOSIS: 'ROOT_CAUSE_DIAGNOSIS',
+  EXPERIMENT_DESIGN: 'EXPERIMENT_DESIGN',
+  CROSS_TRIAL_INTELLIGENCE: 'CROSS_TRIAL_INTELLIGENCE',
+  FORMULATION_INTELLIGENCE: 'FORMULATION_INTELLIGENCE',
+  COMPARISON: 'COMPARISON',
+  ANOVA: 'ANOVA',
+  SPRAY_WINDOW: 'SPRAY_WINDOW',
+  TRIAL_DOCTOR: 'TRIAL_DOCTOR',
+  DATABASE_QUERY: 'DATABASE_QUERY',
+  GENERAL_RESEARCH: 'GENERAL_RESEARCH'
+};
+
+/**
+ * Routes a natural-language agronomic query to the appropriate specialist engine(s)
+ */
+export function routeAgronomicQuery(query = '', context = {}) {
+  const q = String(query || '').trim();
+  const qLower = q.toLowerCase();
+  const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
+  const trials = Array.isArray(context.trials) ? context.trials : [];
+  const formulations = Array.isArray(context.formulations) ? context.formulations : [];
+
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory);
+  const catFormNames = Array.from(new Set([
+    ...catTrials.map(t => t.FormulationName).filter(Boolean),
+    ...formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory).map(f => f.Name).filter(Boolean)
+  ]));
+
+  const target = findFuzzyEntityInQuery(qLower, KNOWN_AGRONOMIC_TARGETS) || null;
+  const matchedFormulation = findFuzzyEntityInQuery(qLower, catFormNames) || null;
+  const doseMatch = qLower.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
+  const dosage = doseMatch ? `${doseMatch[1]}${doseMatch[2].toLowerCase()}` : null;
+
+  let intent = RESEARCH_INTENTS.GENERAL_RESEARCH;
+  let requiredEvidence = ['rag_chunks'];
+
+  if (/\b(why did|perform poorly|failed in|drop in efficacy|difference between|second trial|regrowth|what went wrong|root cause|inconsistent in)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS;
+    requiredEvidence = ['linked_trials', 'weather', 'timelines', 'hypotheses'];
+  } else if (/\b(design a trial|design trial|design an experiment|protocol|experimental design|rcbd|set up a trial|plan a trial|how should i test)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.EXPERIMENT_DESIGN;
+    requiredEvidence = ['treatments', 'controls', 'replications', 'schedule', 'stats_plan'];
+  } else if (/\b(repeatedly|inconsistently|sufficient evidence|occur frequently|different treatment responses|incomplete observations|poor persistence|cross-trial|across all trials|which weeds.*poor|which formulations.*inconsistent|which locations|which ingredients.*successful)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.CROSS_TRIAL_INTELLIGENCE;
+    requiredEvidence = ['cross_trial_aggregation'];
+  } else if (/\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|candidate|workflow|compatibility)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.FORMULATION_INTELLIGENCE;
+    requiredEvidence = ['ingredients', 'compatibility', 'historical_hits', 'predicted_disclaimer'];
+  } else if (/\b(compare|versus|\bvs\b|head to head|head-to-head)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.COMPARISON;
+    requiredEvidence = ['head_to_head_stats', 'significance_check'];
+  } else if (/\b(anova|f-statistic|tukey|variance analysis|statistical significance)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.ANOVA;
+    requiredEvidence = ['anova_validation'];
+  } else if (/\b(spray window|when to spray|can i spray|delta-t|weather window|spray forecast)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.SPRAY_WINDOW;
+    requiredEvidence = ['weather_forecast'];
+  } else if (/\b(trial doctor|audit trials|data check|anomaly|audit database)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.TRIAL_DOCTOR;
+    requiredEvidence = ['audit_report'];
+  } else if (
+    /\b(best|top|rank|show|list|find|worked|control days|more days|longest|trials)\b/i.test(qLower) ||
+    Boolean(dosage) ||
+    Boolean(target)
+  ) {
+    intent = RESEARCH_INTENTS.DATABASE_QUERY;
+    requiredEvidence = ['full_database_scan'];
+  }
+
+  return {
+    intent,
+    category: activeCategory,
+    entities: {
+      target,
+      formulation: matchedFormulation,
+      dosage
+    },
+    requiredEvidence
+  };
+}

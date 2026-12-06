@@ -1179,15 +1179,15 @@ function InChatComparisonWidget({ data, onPromptClick }) {
           <div className="space-y-1.5 text-[11px]">
             <div className="flex justify-between text-slate-300">
               <span>Mean Efficacy:</span>
-              <strong className="text-emerald-400 font-mono text-xs">{fA.meanEfficacy || '0'}%</strong>
+              <strong className="text-emerald-400 font-mono text-xs">{fA.meanEfficacy != null ? `${fA.meanEfficacy}%` : 'Not tested'}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>Peak Control:</span>
-              <strong className="text-white font-mono">{fA.peakEfficacy || '0'}%</strong>
+              <strong className="text-white font-mono">{fA.peakEfficacy != null ? `${fA.peakEfficacy}%` : 'Not tested'}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>Control Duration:</span>
-              <strong className="text-indigo-300 font-mono">{fA.controlDuration || 'N/A'}d</strong>
+              <strong className="text-indigo-300 font-mono">{fA.controlDuration != null ? `${fA.controlDuration}d` : 'N/A'}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>Batch Cost:</span>
@@ -1209,15 +1209,15 @@ function InChatComparisonWidget({ data, onPromptClick }) {
           <div className="space-y-1.5 text-[11px]">
             <div className="flex justify-between text-slate-300">
               <span>Mean Efficacy:</span>
-              <strong className="text-emerald-400 font-mono text-xs">{fB.meanEfficacy || '0'}%</strong>
+              <strong className="text-emerald-400 font-mono text-xs">{fB.meanEfficacy != null ? `${fB.meanEfficacy}%` : 'Not tested'}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>Peak Control:</span>
-              <strong className="text-white font-mono">{fB.peakEfficacy || '0'}%</strong>
+              <strong className="text-white font-mono">{fB.peakEfficacy != null ? `${fB.peakEfficacy}%` : 'Not tested'}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>Control Duration:</span>
-              <strong className="text-indigo-300 font-mono">{fB.controlDuration || 'N/A'}d</strong>
+              <strong className="text-indigo-300 font-mono">{fB.controlDuration != null ? `${fB.controlDuration}d` : 'N/A'}</strong>
             </div>
             <div className="flex justify-between text-slate-300">
               <span>Batch Cost:</span>
@@ -1336,6 +1336,106 @@ function InChatDataTableWidget({ data }) {
 /**
  * Main Artifact Dispatcher: Parses and renders specialized interactive in-chat widgets
  */
+function InChatExperimentProtocolWidget({ data }) {
+  return (
+    <div className="my-4 p-4 rounded-2xl bg-slate-900 text-slate-100 border border-indigo-500/40 shadow-lg space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+            Experiment Protocol • Pending Approval
+          </span>
+          <h4 className="font-bold text-sm text-white mt-1.5">{data.protocolTitle}</h4>
+        </div>
+        <span className="text-xs font-mono text-emerald-400 shrink-0">{data.totalPlots || 0} Plots</span>
+      </div>
+      <p className="text-xs text-slate-300 leading-relaxed"><strong className="text-white">Objective:</strong> {data.objective}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/70">
+        <div><span className="text-slate-400">Design:</span> <strong className="text-white">{data.design}</strong></div>
+        <div><span className="text-slate-400">Replications:</span> <strong className="text-white">{data.replications}</strong></div>
+        <div><span className="text-slate-400">Spray Volume:</span> <strong className="text-white">{data.sprayVolume}</strong></div>
+        <div><span className="text-slate-400">Target:</span> <strong className="text-emerald-300">{data.target}</strong></div>
+      </div>
+      {Array.isArray(data.treatments) && data.treatments.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-bold uppercase text-slate-400">Treatments & Controls</div>
+          {data.treatments.map((t, i) => (
+            <div key={i} className="flex items-center justify-between text-xs bg-slate-800/50 px-2.5 py-1.5 rounded-lg">
+              <span><strong className="text-indigo-300 font-mono">{t.code}</strong> — {t.name}</span>
+              <span className="text-[11px] text-slate-400">{t.dosage}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {data.statisticalPlan && (
+        <p className="text-[11px] text-slate-300 bg-slate-800/40 p-2 rounded-lg border border-slate-700/50">
+          <strong className="text-indigo-300">Stats Plan:</strong> {data.statisticalPlan}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function InChatRootCauseWidget({ data }) {
+  return (
+    <div className="my-4 p-4 rounded-2xl bg-slate-900 text-slate-100 border border-amber-500/40 shadow-lg space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+          Root-Cause Diagnostic ({data.trialsAnalyzed || 0} Trials)
+        </span>
+        <span className="text-xs font-bold text-white">{data.formulation}</span>
+      </div>
+      {Array.isArray(data.confirmedFindings) && data.confirmedFindings.length > 0 && (
+        <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-2.5 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-emerald-400">Confirmed Findings (Empirical)</div>
+          {data.confirmedFindings.map((f, i) => <div key={i} className="text-xs text-slate-200">• {f}</div>)}
+        </div>
+      )}
+      {Array.isArray(data.hypotheses) && data.hypotheses.length > 0 && (
+        <div className="bg-amber-950/30 border border-amber-500/30 rounded-xl p-2.5 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-amber-400">Hypotheses (To Test)</div>
+          {data.hypotheses.map((h, i) => <div key={i} className="text-xs text-slate-200">• {h}</div>)}
+        </div>
+      )}
+      {data.nextExperiment && (
+        <div className="text-xs text-indigo-200 bg-indigo-950/40 border border-indigo-500/30 rounded-xl p-2.5">
+          <strong className="text-indigo-300">Recommended Next Experiment:</strong> {data.nextExperiment}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InChatCrossTrialWidget({ data }) {
+  return (
+    <div className="my-4 p-4 rounded-2xl bg-slate-900 text-slate-100 border border-emerald-500/30 shadow-lg space-y-2.5 text-xs">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
+          Cross-Trial Portfolio Intelligence ({data.totalTrialsScanned || 0} Trials)
+        </span>
+        <span className="text-[11px] text-amber-300 font-mono">{data.incompleteTrialsCount || 0} Incomplete</span>
+      </div>
+      {data.poorControlTargets?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg">
+          <strong className="text-rose-300">Repeatedly Poor Control (&lt;70%):</strong>{' '}
+          {data.poorControlTargets.slice(0, 4).map(t => `${t.target} (${t.meanEfficacy}% avg)`).join(', ')}
+        </div>
+      )}
+      {data.poorPersistenceFormulations?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg">
+          <strong className="text-amber-300">High Peak (&gt;=80%) / Poor Persistence (&lt;10d):</strong>{' '}
+          {data.poorPersistenceFormulations.slice(0, 4).map(f => `${f.formulation} (${f.peakEfficacy}%, ${f.avgDuration}d)`).join(', ')}
+        </div>
+      )}
+      {data.winningIngredients?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg">
+          <strong className="text-emerald-300">Frequent Winning Ingredients:</strong>{' '}
+          {data.winningIngredients.slice(0, 5).map(i => `${i.ingredient} (${i.successfulFormulations} wins)`).join(', ')}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix }) {
   if (!artifactType || !data) return null;
 
@@ -1372,6 +1472,12 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
     case 'data_table':
     case 'database_query':
       return <InChatDataTableWidget data={data} />;
+    case 'experiment_protocol':
+      return <InChatExperimentProtocolWidget data={data} />;
+    case 'root_cause_diagnosis':
+      return <InChatRootCauseWidget data={data} />;
+    case 'cross_trial_intelligence':
+      return <InChatCrossTrialWidget data={data} />;
     default:
       return null;
   }

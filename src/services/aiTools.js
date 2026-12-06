@@ -14,6 +14,9 @@ import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js'
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './rag/ragHybridSearch.js';
+import { routeAgronomicQuery, RESEARCH_INTENTS } from './ai/queryRouter.js';
+import { designExperimentProtocol } from './ai/experimentDesigner.js';
+import { analyzeCrossTrialPatterns } from './ai/crossTrialIntelligence.js';
 import { getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { extractCleanDosage, generateTimelineFix, generateBaselineFix, generateSpikeFix, repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';
 
@@ -55,34 +58,71 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
       reps: anovaResult.trtRepCounts ? (anovaResult.trtRepCounts[name] || 1) : 1
     })).sort((a, b) => b.mean - a.mean);
 
-    const fStat = anovaResult.fStatistic !== null ? Number(anovaResult.fStatistic).toFixed(2) : 'N/A';
-    const pVal = anovaResult.pValue !== null ? Number(anovaResult.pValue).toFixed(4) : 'N/A';
-    const isSignificant = anovaResult.pValue !== null && anovaResult.pValue < 0.05;
+    const replicatedCount = treatments.filter(t => t.reps >= 2).length;
+    const missingObsCount = filteredTrials.filter(t => getTrialCalculatedEfficacy(t, activeCategory) === null).length;
+    const totalReps = treatments.reduce((acc, t) => acc + t.reps, 0);
+    const dfTreatmentsVal = anovaResult.dfBetween ?? anovaResult.dfTreatments ?? Math.max(0, treatments.length - 1);
+    const dfErrorVal = anovaResult.dfWithin ?? anovaResult.dfError ?? Math.max(0, totalReps - treatments.length);
+    const hasValidReplication = replicatedCount >= 2 && dfErrorVal > 0;
+
+    const ssBetween = anovaResult.ssBetween ?? anovaResult.ssTreatments ?? null;
+    const ssTotal = anovaResult.ssTotal ?? null;
+    const etaSquared = (ssBetween != null && ssTotal != null && ssTotal > 0)
+      ? Math.round((ssBetween / ssTotal) * 1000) / 1000
+      : (anovaResult.etaSquared ?? null);
+
+    const fStat = (hasValidReplication && anovaResult.fStatistic !== null) ? Number(anovaResult.fStatistic).toFixed(2) : 'N/A';
+    const pVal = (hasValidReplication && anovaResult.pValue !== null) ? Number(anovaResult.pValue).toFixed(4) : 'N/A';
+    const isSignificant = hasValidReplication && anovaResult.pValue !== null && anovaResult.pValue < 0.05;
+
+    const limitations = [];
+    if (!hasValidReplication) limitations.push('Insufficient within-treatment replication (need >=2 replicates per treatment and dfError > 0 for valid F-test).');
+    if (missingObsCount > 0) limitations.push(`${missingObsCount} trial(s) lacked valid final efficacy observations and were excluded/imputed.`);
+    if (treatments.length < 2) limitations.push('Fewer than 2 distinct treatments available.');
+
+    const significanceText = !hasValidReplication
+      ? 'Numerical comparison only — insufficient replication for statistical significance testing'
+      : isSignificant
+      ? `Statistically Significant (p = ${pVal} < 0.05)`
+      : `Not Statistically Significant (p = ${pVal} >= 0.05); differences are numerical only`;
 
     return {
       success: true,
       data: {
+        design,
         fStatistic: fStat,
         pValue: pVal,
+        etaSquared,
         isSignificant,
-        significanceText: isSignificant ? 'Statistically Significant (p < 0.05)' : 'Not Statistically Significant (p ≥ 0.05)',
+        hasValidReplication,
+        significanceText,
         treatments,
         grandMean: Math.round((anovaResult.grandMean || 0) * 10) / 10,
-        dfTreatments: anovaResult.dfTreatments,
-        dfError: anovaResult.dfError,
+        dfTreatments: dfTreatmentsVal,
+        dfError: dfErrorVal,
+        sampleSize: totalReps,
+        missingObservations: missingObsCount,
+        limitations,
         trialCount: filteredTrials.length,
         target: target || 'All Targets',
         metric
       },
       artifact: {
         artifactType: 'anova',
+        design,
         target: target || 'All Targets',
         metric,
         fStatistic: fStat,
         pValue: pVal,
+        etaSquared,
         isSignificant,
+        hasValidReplication,
+        significanceText,
         treatments,
         grandMean: Math.round((anovaResult.grandMean || 0) * 10) / 10,
+        dfTreatments: dfTreatmentsVal,
+        dfError: dfErrorVal,
+        limitations,
         trialCount: filteredTrials.length
       }
     };
@@ -101,6 +141,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
   let useLat = lat ? parseFloat(lat) : null;
   let useLon = lon ? parseFloat(lon) : null;
   let locName = location || 'Field Site';
+  let isFallbackLocation = false;
 
   // If no lat/lon, try resolving from existing trials
   if (useLat === null || useLon === null || isNaN(useLat) || isNaN(useLon)) {
@@ -110,10 +151,13 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
       useLon = parseFloat(trialWithLoc.Longitude || trialWithLoc.Lon || trialWithLoc.LocationLon);
       locName = trialWithLoc.Location || locName;
     } else {
-      // Standard agricultural test coordinates (Pune Agricultural Research Zone default)
-      useLat = 18.5204;
-      useLon = 73.8567;
-      locName = location || 'Research Farm (Pune Regional Zone)';
+      // Explicit fallback to Bangalore, Karnataka (never silently presented as the user's field)
+      useLat = 12.9716;
+      useLon = 77.5946;
+      isFallbackLocation = true;
+      locName = location
+        ? `${location} (Unresolved coordinates — showing Bangalore, Karnataka fallback)`
+        : 'Bangalore, Karnataka (Fallback Reference — specify your field location or enable GPS)';
     }
   }
 
@@ -137,10 +181,16 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
       issues: w.issues || []
     }));
 
+    const fallbackNote = isFallbackLocation
+      ? ' [Fallback location: Bangalore, Karnataka — provide your field location or GPS for local accuracy.]'
+      : '';
+
     return {
       success: true,
       data: {
         location: locName,
+        isFallbackLocation,
+        coordinates: { lat: useLat, lon: useLon },
         bestWindow: best ? {
           hour: `${best.hour}:00`,
           score: best.score,
@@ -151,13 +201,14 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
           deltaT: Number(best.deltaT).toFixed(1)
         } : null,
         topWindows,
-        summary: best && best.score >= 80
+        summary: (best && best.score >= 80
           ? `Optimal spraying window detected at ${best.hour}:00 with Delta-T of ${Number(best.deltaT).toFixed(1)} and wind ${Math.round(best.conditions.windSpeed)} km/h.`
-          : 'Caution advised: High Delta-T or wind gusts present in upcoming forecast.'
+          : 'Caution advised: High Delta-T or wind gusts present in upcoming forecast.') + fallbackNote
       },
       artifact: {
         artifactType: 'spray_window',
         location: locName,
+        isFallbackLocation,
         currentScore,
         bestWindow: best ? {
           hour: `${best.hour}:00`,
@@ -790,17 +841,19 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
   const getStats = (name) => {
     const fTrials = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(name.toLowerCase()));
     const fObj = catFormulations.find(f => (f.Name || '').toLowerCase().includes(name.toLowerCase()));
-    
-    const effs = fTrials.map(t => {
-      const raw = safeJsonParse(t.EfficacyDataJSON, []);
-      const last = raw[raw.length - 1];
-      return last ? Number(last.controlPct ?? last.efficacy ?? 0) : null;
-    }).filter(v => v !== null);
 
-    const durations = fTrials.map(t => Number(t.FinalControlDuration || 0)).filter(d => d > 0);
-    const meanEff = effs.length > 0 ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : 85;
-    const peakEff = effs.length > 0 ? Math.round(Math.max(...effs)) : 95;
-    const avgDur = durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 30;
+    const effs = fTrials
+      .map(t => getTrialCalculatedEfficacy(t, cat))
+      .filter(v => v !== null && !isNaN(v));
+
+    const durations = fTrials
+      .map(t => Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0))
+      .filter(d => d > 0);
+
+    // Strictly report null / Not tested when no empirical data exists — NEVER invent numbers!
+    const meanEff = effs.length > 0 ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : null;
+    const peakEff = effs.length > 0 ? Math.round(Math.max(...effs)) : null;
+    const avgDur = durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null;
 
     let costPerL = 'N/A';
     if (fObj) {
@@ -811,6 +864,9 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
     return {
       name: fObj?.Name || name,
       trialCount: fTrials.length,
+      evaluatedCount: effs.length,
+      effs,
+      status: effs.length > 0 ? 'Tested' : 'Not tested',
       meanEfficacy: meanEff,
       peakEfficacy: peakEff,
       controlDuration: avgDur,
@@ -822,26 +878,67 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
   const statA = getStats(nameA);
   const statB = getStats(nameB);
 
-  const winner = statA.meanEfficacy >= statB.meanEfficacy ? statA.name : statB.name;
-  const margin = Math.abs(statA.meanEfficacy - statB.meanEfficacy);
-  const verdict = margin > 5
-    ? `${winner} demonstrates a statistically superior mean control margin (+${margin}%) over ${winner === statA.name ? statB.name : statA.name} across verified field trials.`
-    : `Both ${statA.name} and ${statB.name} deliver competitive performance (within ${margin}% efficacy spread) with comparable control longevity.`;
+  let winner = null;
+  let verdict = '';
+  let isStatisticallyTested = false;
+
+  if (statA.meanEfficacy === null && statB.meanEfficacy === null) {
+    verdict = `Insufficient data: Neither ${statA.name} nor ${statB.name} has evaluated field trials in ${cat.toUpperCase()}.`;
+  } else if (statA.meanEfficacy === null || statB.meanEfficacy === null) {
+    const tested = statA.meanEfficacy !== null ? statA : statB;
+    const untested = statA.meanEfficacy === null ? statA : statB;
+    winner = tested.name;
+    verdict = `Insufficient comparative data: ${untested.name} has not been field-tested yet. ${tested.name} has ${tested.meanEfficacy}% mean efficacy across ${tested.evaluatedCount} trial(s).`;
+  } else {
+    winner = statA.meanEfficacy >= statB.meanEfficacy ? statA.name : statB.name;
+    const runnerUp = winner === statA.name ? statB.name : statA.name;
+    const margin = Math.abs(statA.meanEfficacy - statB.meanEfficacy);
+
+    // Run real ANOVA significance check when both formulations have >= 2 evaluated replicates
+    if (statA.evaluatedCount >= 2 && statB.evaluatedCount >= 2) {
+      try {
+        const pairTrials = [
+          ...catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameA.toLowerCase())),
+          ...catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameB.toLowerCase()))
+        ];
+        const anova = performANOVA(pairTrials, { metric: 'controlPct', activeCategory: cat });
+        if (anova && anova.pValue != null && !anova.error) {
+          isStatisticallyTested = true;
+          const pStr = Number(anova.pValue).toFixed(4);
+          verdict = anova.pValue < 0.05
+            ? `${winner} is numerically higher (+${margin}%) and statistically significant (p = ${pStr} < 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) over ${runnerUp}.`
+            : `${winner} is numerically higher (+${margin}%) than ${runnerUp}, but the difference is NOT statistically significant (p = ${pStr} >= 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}).`;
+        }
+      } catch {}
+    }
+
+    if (!isStatisticallyTested) {
+      verdict = margin > 0
+        ? `${winner} is numerically higher (+${margin}%) than ${runnerUp}, but sample size (nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) is insufficient for statistical significance testing.`
+        : `${statA.name} and ${statB.name} have identical mean efficacy (${statA.meanEfficacy}%) across available trials.`;
+    }
+  }
+
+  const stripEffs = ({ effs: _effs, ...rest }) => rest;
+  const cleanA = stripEffs(statA);
+  const cleanB = stripEffs(statB);
 
   return {
     success: true,
     data: {
-      formulaA: statA,
-      formulaB: statB,
+      formulaA: cleanA,
+      formulaB: cleanB,
       winner,
+      isStatisticallyTested,
       verdict,
       target: target || 'All Targets'
     },
     artifact: {
       artifactType: 'comparison',
-      formulaA: statA,
-      formulaB: statB,
+      formulaA: cleanA,
+      formulaB: cleanB,
       winner,
+      isStatisticallyTested,
       verdict,
       target: target || 'All Targets'
     }
@@ -1083,12 +1180,159 @@ export async function toolDoseResponseSimulator({ formulaName = '', target = '' 
 }
 
 /**
+ * 9. ROOT-CAUSE PERFORMANCE VARIANCE DIAGNOSTIC TOOL
+ * Answers "Why did our formulation perform poorly in the second trial?"
+ * Compares dosage, target/growth stage, weather/rainfastness, and timelines,
+ * separating Confirmed Findings from Hypotheses and recommending the next experiment.
+ */
+export async function toolDiagnoseTrialVariance({ formulation = null, target = null }, context = {}) {
+  const { trials = [], activeCategory = 'herbicide' } = context;
+  const cat = (activeCategory || 'herbicide').toLowerCase();
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
+
+  let linked = catTrials;
+  if (formulation) {
+    const fMatches = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(formulation.toLowerCase()));
+    if (fMatches.length > 0) linked = fMatches;
+  } else if (target) {
+    const tMatches = catTrials.filter(t => `${t.WeedSpecies || ''} ${t.DiseaseTarget || ''} ${t.PestTarget || ''} ${t.Target || ''}`.toLowerCase().includes(target.toLowerCase()));
+    if (tMatches.length > 0) linked = tMatches;
+  }
+
+  const evaluated = linked
+    .map(t => {
+      const obs = safeJsonParse(t.EfficacyDataJSON, []);
+      const eff = getTrialCalculatedEfficacy(t, cat);
+      const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+      const hasWashoff = Array.isArray(obs) && obs.some(o => o.rainfastnessRisk === 'HIGH' || o.rainfastnessRisk === 'MODERATE');
+      return {
+        trialId: String(t.ID || t.id),
+        formulation: t.FormulationName || 'Treatment',
+        dosage: extractCleanDosage(t),
+        target: t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || 'Mixed',
+        growthStage: t.WeedGrowthStage || t.GrowthStage || 'Unspecified',
+        temp: t.Temperature ?? null,
+        humidity: t.Humidity ?? null,
+        rainfall: t.Rainfall ?? null,
+        hasWashoff,
+        obsCount: Array.isArray(obs) ? obs.length : 0,
+        efficacy: eff !== null ? Math.round(eff) : null,
+        controlDays: days,
+        date: t.Date || ''
+      };
+    })
+    .filter(x => x.efficacy !== null)
+    .sort((a, b) => b.efficacy - a.efficacy);
+
+  const bestTrial = evaluated[0] || null;
+  const worstTrial = evaluated.length >= 2 ? evaluated[evaluated.length - 1] : null;
+  const confirmedFindings = [];
+  const hypotheses = [];
+
+  if (bestTrial && worstTrial && bestTrial.trialId !== worstTrial.trialId) {
+    confirmedFindings.push(`Efficacy spread observed: ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`);
+    if (bestTrial.dosage !== worstTrial.dosage) {
+      confirmedFindings.push(`Dosage differed: ${bestTrial.dosage} (higher efficacy) vs ${worstTrial.dosage} (lower efficacy).`);
+    }
+    if (bestTrial.target !== worstTrial.target) {
+      confirmedFindings.push(`Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
+    }
+    if (worstTrial.hasWashoff || (worstTrial.rainfall && Number(worstTrial.rainfall) > 2)) {
+      confirmedFindings.push(`Post-spray precipitation/washoff risk recorded in the lower-performing trial (${worstTrial.rainfall || 'rainfastness risk flagged'}).`);
+      hypotheses.push('Hypothesis: Early rainfall before cuticular absorption reduced active retention; test organosilicone/adjuvant rainfastness.');
+    }
+    if (worstTrial.temp && Number(worstTrial.temp) >= 34) {
+      confirmedFindings.push(`High application temperature (${worstTrial.temp}°C) recorded in the lower-performing trial.`);
+      hypotheses.push('Hypothesis: Rapid droplet evaporation / heat stress reduced foliar uptake.');
+    }
+    if (worstTrial.growthStage !== bestTrial.growthStage && worstTrial.growthStage !== 'Unspecified') {
+      hypotheses.push(`Hypothesis: Advanced weed/target growth stage (${worstTrial.growthStage}) reduced translocation/susceptibility.`);
+    }
+    if (worstTrial.obsCount < bestTrial.obsCount) {
+      confirmedFindings.push(`Observation timeline is shorter in the lower-performing trial (${worstTrial.obsCount} obs vs ${bestTrial.obsCount} obs).`);
+    }
+  } else if (evaluated.length === 1) {
+    confirmedFindings.push(`Only 1 evaluated trial found (${evaluated[0].formulation}: ${evaluated[0].efficacy}% at ${evaluated[0].dosage}); multi-trial comparison requires >=2 trials.`);
+  } else {
+    confirmedFindings.push('No evaluated trials with recorded efficacy found for this formulation/target.');
+  }
+
+  if (hypotheses.length === 0) {
+    hypotheses.push('Hypothesis: Microclimate, spray coverage/water volume, or target biotype sensitivity differences caused plot-to-plot variance.');
+  }
+
+  const nextExperiment = `Run a paired side-by-side RCBD trial (3 reps) comparing ${formulation || bestTrial?.formulation || 'the candidate'} at ${bestTrial?.dosage || 'standard rate'} vs +20% rate + adjuvant, logging BBCH growth stage and 24h post-spray rainfastness.`;
+
+  return {
+    success: true,
+    data: {
+      formulation: formulation || bestTrial?.formulation || 'Multiple Formulations',
+      trialsAnalyzed: evaluated.length,
+      bestTrial,
+      worstTrial,
+      confirmedFindings,
+      hypotheses,
+      nextExperiment
+    },
+    artifact: {
+      artifactType: 'root_cause_diagnosis',
+      formulation: formulation || bestTrial?.formulation || 'Multiple Formulations',
+      trialsAnalyzed: evaluated.length,
+      bestTrial,
+      worstTrial,
+      confirmedFindings,
+      hypotheses,
+      nextExperiment
+    }
+  };
+}
+
+/**
  * Tool Intent Detector & Direct Executor (Supercharged Agentic Dispatcher)
  * Automatically determines if a user message should trigger an agronomic tool.
  */
 export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   const q = String(userMessage || '').toLowerCase();
   const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
+  const routed = routeAgronomicQuery(userMessage, context);
+
+  if (routed.intent === RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS) {
+    const result = await toolDiagnoseTrialVariance({
+      formulation: routed.entities.formulation,
+      target: routed.entities.target
+    }, context);
+    return { toolName: 'diagnose_trial_variance', result };
+  }
+
+  if (routed.intent === RESEARCH_INTENTS.EXPERIMENT_DESIGN) {
+    const result = designExperimentProtocol({
+      query: userMessage,
+      formulations: context.formulations || [],
+      target: routed.entities.target,
+      dosage: routed.entities.dosage,
+      activeCategory
+    });
+    return { toolName: 'experiment_designer', result };
+  }
+
+  if (routed.intent === RESEARCH_INTENTS.CROSS_TRIAL_INTELLIGENCE) {
+    const crossData = analyzeCrossTrialPatterns({
+      trials: context.trials || [],
+      formulations: context.formulations || [],
+      activeCategory
+    });
+    return {
+      toolName: 'cross_trial_intelligence',
+      result: {
+        success: true,
+        data: crossData,
+        artifact: {
+          artifactType: 'cross_trial_intelligence',
+          ...crossData
+        }
+      }
+    };
+  }
 
   // 1. Head-to-Head Comparison request (e.g. "compare A vs B", "Glycyl vs Goweed")
   if (/\b(compare|versus|\bvs\b|head to head|head-to-head|which is better|which one is best|between them)\b/i.test(q)) {

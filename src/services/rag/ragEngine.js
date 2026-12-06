@@ -19,23 +19,37 @@ const queryCache = new Map();
 const MAX_QUERY_CACHE_SIZE = 60;
 
 /**
- * Computes a fast, content-sensitive signature hash for a category's corpus
- * Detects edits (observations, finalization, formulation/ingredient updates), not just array lengths.
+ * Computes a fast, content-addressed signature hash (v4) for a category's corpus.
+ * Hashes normalized observation content (not just length), weather, formulation ingredients,
+ * raw-material costs, and project metadata so any edit invalidates stale RAG caches.
  */
 export function computeCorpusSignature({ trials = [], formulations = [], projects = [], ingredients = [], cat = 'herbicide' }) {
+  const SCHEMA_VERSION = 'v4';
   const tSig = trials
     .filter(t => (t.Category || 'herbicide').toLowerCase() === cat)
-    .map(t => `${t.ID || t.id}:${t.FormulationName || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${(t.EfficacyDataJSON || '').length}:${t.FinalControlDuration || ''}:${t.UpdatedAt || t.Date || ''}`)
+    .map(t => {
+      const obsHash = simpleHash(String(t.EfficacyDataJSON || '').trim());
+      const wxSig = `${t.Temperature ?? ''},${t.Humidity ?? ''},${t.Rainfall ?? ''},${t.WindSpeed ?? ''}`;
+      return `${t.ID || t.id}:${t.FormulationName || ''}:${t.Dosage || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${obsHash}:${t.FinalControlDuration || ''}:${wxSig}:${t.UpdatedAt || t.Date || ''}`;
+    })
     .join('|');
   const fSig = formulations
     .filter(f => (f.Category || 'herbicide').toLowerCase() === cat)
-    .map(f => `${f.ID || f.id}:${f.Name || f.FormulationName || ''}:${(f.IngredientsJSON || '').length}:${Array.isArray(f.Ingredients) ? f.Ingredients.length : 0}`)
+    .map(f => {
+      const ingRaw = Array.isArray(f.Ingredients) ? JSON.stringify(f.Ingredients) : String(f.IngredientsJSON || '');
+      const ingHash = simpleHash(ingRaw);
+      return `${f.ID || f.id}:${f.Name || f.FormulationName || ''}:${f.Dosage || ''}:${ingHash}`;
+    })
     .join('|');
   const iSig = ingredients
     .filter(i => (i.Category || 'herbicide').toLowerCase() === cat || !i.Category)
-    .map(i => `${i.ID || i.id || i.Name}:${i.CostPerUnit || ''}`)
+    .map(i => `${i.ID || i.id || i.Name}:${i.CostPerUnit || ''}:${i.HRAC || i.ModeOfAction || ''}`)
     .join('|');
-  return simpleHash(`v3_${VECTOR_DIM}_${cat}_${projects.length}_${tSig}_${fSig}_${iSig}`);
+  const pSig = projects
+    .filter(p => (p.Category || 'herbicide').toLowerCase() === cat)
+    .map(p => `${p.ID || p.id}:${p.ProjectName || p.Name || ''}:${p.Design || ''}`)
+    .join('|');
+  return simpleHash(`${SCHEMA_VERSION}_${VECTOR_DIM}_${cat}_${simpleHash(tSig)}_${simpleHash(fSig)}_${simpleHash(iSig)}_${simpleHash(pSig)}`);
 }
 
 /**
@@ -62,7 +76,7 @@ export async function initRAGIndex({
   }
 
   // Check persistent IndexedDB cache
-  const storedHash = await getRAGMeta(`hash_v3_${cat}`);
+  const storedHash = await getRAGMeta(`hash_v4_${cat}`);
   let chunks = [];
 
   if (!forceReindex && storedHash === corpusHash) {
@@ -85,7 +99,7 @@ export async function initRAGIndex({
 
     // Save chunks to IndexedDB in background
     putStoredChunks(chunks).catch(() => {});
-    setRAGMeta(`hash_v3_${cat}`, corpusHash).catch(() => {});
+    setRAGMeta(`hash_v4_${cat}`, corpusHash).catch(() => {});
   }
 
   // Build BM25 Inverted Index
