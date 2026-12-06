@@ -2,7 +2,7 @@ import React, { useMemo, useState, memo } from 'react';
 import { useAppState } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import ChartCard from '../components/ChartCard.jsx';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, isControlPlotTrial } from '../utils/helpers.js';
 import { BarChart3, TrendingUp, Leaf, Activity, ChevronDown, ChevronUp, Download, Sparkles, Award, CheckCircle, Filter, Thermometer, CloudRain, Droplets, Wind, ShieldCheck, Zap } from 'lucide-react';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 
@@ -142,6 +142,7 @@ export default function Analytics({ onMenuClick }) {
 
     const groups = {};
     trials.forEach(t => {
+      if (isControlPlotTrial(t)) return;
       const name = t.FormulationName;
       if (!name) return;
       if (recTarget && !String(t[tField] || '').toLowerCase().includes(recTarget.toLowerCase())) return;

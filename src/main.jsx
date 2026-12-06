@@ -129,6 +129,15 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
 }
 
 // Auto-heal stale PWA chunk mismatches
+function triggerSafeAutoReload() {
+  try {
+    const key = 'miklens_chunk_heal_reloaded';
+    if (sessionStorage.getItem(key) === CURRENT_BUILD_ID) return;
+    sessionStorage.setItem(key, CURRENT_BUILD_ID);
+  } catch { /* ignore */ }
+  window.location.reload();
+}
+
 if (typeof window !== 'undefined') {
   const handleStaleCache = async (errStr) => {
     if (errStr.includes('Failed to fetch dynamically imported module') || errStr.includes('Loading chunk')) {

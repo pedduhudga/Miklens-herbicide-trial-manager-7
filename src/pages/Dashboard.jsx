@@ -3,7 +3,7 @@ import { useAppState } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import { useNavigate } from 'react-router-dom';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, isControlPlotTrial } from '../utils/helpers.js';
 import SprayAdvisor from '../components/SprayAdvisor.jsx';
 import SmartAlerts from '../components/SmartAlerts.jsx';
 import {
@@ -204,6 +204,7 @@ export default function Dashboard({ onMenuClick }) {
 
     const formulaMap = {};
     filtered.forEach(t => {
+      if (isControlPlotTrial(t)) return;
       const name = t.FormulationName;
       if (!name) return;
       if (!formulaMap[name]) {

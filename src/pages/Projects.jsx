@@ -5565,7 +5565,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
               <div style="border: 1px solid #ddd; padding: 10px; border-radius: 8px; text-align: center; background: #fff; page-break-inside: avoid; break-inside: avoid;">
                 <p style="font-size: 11px; font-weight: bold; margin: 4px 0; color: #1e293b;">${label}</p>
                 <p style="font-size: 9px; color: #64748b; margin: 0 0 8px 0;">Captured: ${dateStr}</p>
-                <img src="${p.resolvedSrc}" crossorigin="anonymous" style="width: 100%; height: 190px; object-fit: contain; background: #f8fafc; border-radius: 4px; display: block; margin: 0 auto;" />
+                <img src="${p.resolvedSrc}" referrerpolicy="no-referrer" style="width: 100%; height: 190px; object-fit: contain; background: #f8fafc; border-radius: 4px; display: block; margin: 0 auto;" />
               </div>
             `;
           }).join('')}
