@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
-  X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw 
+  X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw, Camera 
 } from 'lucide-react';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 
@@ -52,6 +52,7 @@ export default function CameraCapture({
   const [isCapturing, setIsCapturing] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [isStreamReady, setIsStreamReady] = useState(false);
+  const [colorEnhance, setColorEnhance] = useState('vivid'); // 'vivid' | 'raw'
 
   // Stable refs so parent re-renders (e.g. background AI updates, pot auto-advance, inline onClose)
   // NEVER restart or blink the hardware camera stream
@@ -59,6 +60,9 @@ export default function CameraCapture({
   onCloseRef.current = onClose;
   const streamRef = useRef(null);
   const isRestartingRef = useRef(false);
+  const imageCaptureRef = useRef(null);
+  const photoCapabilitiesRef = useRef(null);
+  const nativeCameraInputRef = useRef(null);
 
   // Auto-hide mobile bottom nav & QR code scan button while camera is active
   useEffect(() => {
@@ -110,7 +114,7 @@ export default function CameraCapture({
         facingMode: { ideal: 'environment' },
         width: { ideal: 1920, min: 1280 },
         height: { ideal: 1080, min: 720 },
-        frameRate: { ideal: 24, max: 24 }
+        frameRate: { ideal: 30, max: 30 }
       }
     };
 
@@ -168,6 +172,44 @@ export default function CameraCapture({
           }
           if (capabilities.exposureCompensation) setExposureSupported(true);
           if (capabilities.focusMode) setFocusSupported(true);
+
+          // Enable continuous hardware metering (white balance, exposure, autofocus) for realistic color & exposure
+          try {
+            const autoAdvanced = {};
+            if (Array.isArray(capabilities.whiteBalanceMode) && capabilities.whiteBalanceMode.includes('continuous')) {
+              autoAdvanced.whiteBalanceMode = 'continuous';
+            }
+            if (Array.isArray(capabilities.exposureMode) && capabilities.exposureMode.includes('continuous')) {
+              autoAdvanced.exposureMode = 'continuous';
+            }
+            if (Array.isArray(capabilities.focusMode) && capabilities.focusMode.includes('continuous')) {
+              autoAdvanced.focusMode = 'continuous';
+            }
+            if (Object.keys(autoAdvanced).length > 0) {
+              track.applyConstraints({ advanced: [autoAdvanced] }).catch(() => {});
+            }
+          } catch (_) {}
+
+          // Initialize hardware ImageCapture API for real HDR/ISP still-photo capture (instead of video screenshots)
+          imageCaptureRef.current = null;
+          photoCapabilitiesRef.current = null;
+          if (typeof window !== 'undefined' && typeof window.ImageCapture === 'function') {
+            try {
+              const ic = new window.ImageCapture(track);
+              imageCaptureRef.current = ic;
+              if (typeof ic.getPhotoCapabilities === 'function') {
+                ic.getPhotoCapabilities()
+                  .then((pCaps) => {
+                    if (!isCancelled && imageCaptureRef.current === ic) {
+                      photoCapabilitiesRef.current = pCaps || null;
+                    }
+                  })
+                  .catch(() => {});
+              }
+            } catch (_) {
+              imageCaptureRef.current = null;
+            }
+          }
 
           // Watchdog: recover ONLY if OS genuinely kills the live track while mounted
           track.onended = () => {
@@ -509,53 +551,207 @@ export default function CameraCapture({
     const displayWidth = video.clientWidth;
     const displayHeight = video.clientHeight;
     const targetRatio = displayWidth && displayHeight ? displayWidth / displayHeight : (videoWidth / videoHeight);
-    const videoRatio = videoWidth / videoHeight;
 
-    let srcX, srcY, srcW, srcH;
-    if (videoRatio > targetRatio) {
-      srcH = videoHeight;
-      srcW = videoHeight * targetRatio;
-      srcX = (videoWidth - srcW) / 2;
-      srcY = 0;
-    } else {
-      srcW = videoWidth;
-      srcH = videoWidth / targetRatio;
-      srcX = 0;
-      srcY = (videoHeight - srcH) / 2;
+    const cropAndEncodeSource = (source, sourceW, sourceH, maxEdge = 2560, quality = 0.94) => {
+      const sourceRatio = sourceW / sourceH;
+      let sx, sy, sw, sh;
+      if (sourceRatio > targetRatio) {
+        sh = sourceH;
+        sw = sourceH * targetRatio;
+        sx = (sourceW - sw) / 2;
+        sy = 0;
+      } else {
+        sw = sourceW;
+        sh = sourceW / targetRatio;
+        sx = 0;
+        sy = (sourceH - sh) / 2;
+      }
+      let dw = Math.round(sw);
+      let dh = Math.round(sh);
+      if (dw > maxEdge || dh > maxEdge) {
+        const scale = maxEdge / Math.max(dw, dh);
+        dw = Math.round(dw * scale);
+        dh = Math.round(dh * scale);
+      }
+      canvas.width = dw;
+      canvas.height = dh;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (colorEnhance === 'vivid' && 'filter' in ctx) {
+        ctx.filter = 'contrast(1.06) saturate(1.15) brightness(1.01)';
+      } else if ('filter' in ctx) {
+        ctx.filter = 'none';
+      }
+      ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
+      if ('filter' in ctx) {
+        ctx.filter = 'none';
+      }
+      return { dw, dh };
+    };
+
+    // 1. Primary Path: Real Hardware Still-Photo via ImageCapture.takePhoto()
+    // Triggers phone's full ISP (HDR, realistic green color grading, multi-frame detail)
+    if (imageCaptureRef.current && captureMode !== 'burst') {
+      try {
+        const pCaps = photoCapabilitiesRef.current;
+        const photoSettings = {};
+        if (pCaps?.imageWidth?.max) {
+          photoSettings.imageWidth = Math.min(pCaps.imageWidth.max, 3840);
+        }
+        if (pCaps?.imageHeight?.max) {
+          photoSettings.imageHeight = Math.min(pCaps.imageHeight.max, 3840);
+        }
+        if (Array.isArray(pCaps?.fillLightMode)) {
+          if (flashOn && pCaps.fillLightMode.includes('flash')) {
+            photoSettings.fillLightMode = 'flash';
+          } else if (!flashOn && pCaps.fillLightMode.includes('off')) {
+            photoSettings.fillLightMode = 'off';
+          }
+        }
+
+        const blob = await imageCaptureRef.current.takePhoto(
+          Object.keys(photoSettings).length > 0 ? photoSettings : undefined
+        );
+        if (blob && blob.size > 0) {
+          if (typeof createImageBitmap === 'function') {
+            const bitmap = await createImageBitmap(blob);
+            try {
+              const { dw, dh } = cropAndEncodeSource(bitmap, bitmap.width, bitmap.height, 2560, 0.94);
+              if (!isCanvasAllBlack(ctx, dw, dh)) {
+                const stillUrl = canvas.toDataURL('image/jpeg', 0.94);
+                canvas.width = 0;
+                canvas.height = 0;
+                return stillUrl;
+              }
+            } finally {
+              try { bitmap.close(); } catch (_) {}
+            }
+          } else {
+            const objUrl = URL.createObjectURL(blob);
+            try {
+              const img = await new Promise((resolve, reject) => {
+                const el = new Image();
+                el.onload = () => resolve(el);
+                el.onerror = reject;
+                el.src = objUrl;
+              });
+              const { dw, dh } = cropAndEncodeSource(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 2560, 0.94);
+              if (!isCanvasAllBlack(ctx, dw, dh)) {
+                const stillUrl = canvas.toDataURL('image/jpeg', 0.94);
+                canvas.width = 0;
+                canvas.height = 0;
+                return stillUrl;
+              }
+            } finally {
+              URL.revokeObjectURL(objUrl);
+            }
+          }
+        }
+      } catch (icErr) {
+        console.warn('[CameraCapture] ImageCapture.takePhoto() fallback to video frame:', icErr?.message || icErr);
+      }
     }
 
-    // Standard 1080p/2K resolution: crystal-sharp foliage & pest clarity, instant capture, light RAM
+    // 2. Fallback Path: Video stream frame capture (iOS Safari, Firefox, Burst mode)
     const capDimension = 1920;
-    let destW = Math.round(srcW);
-    let destH = Math.round(srcH);
-    if (destW > capDimension || destH > capDimension) {
-      const scale = capDimension / Math.max(destW, destH);
-      destW = Math.round(destW * scale);
-      destH = Math.round(destH * scale);
-    }
-
-    canvas.width = destW;
-    canvas.height = destH;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, destW, destH);
+    const { dw: destW, dh: destH } = cropAndEncodeSource(video, videoWidth, videoHeight, capDimension, 0.92);
 
     // If sensor briefly delivered a black frame, wait 120ms for next decoded frame and retry once
     if (isCanvasAllBlack(ctx, destW, destH)) {
       await new Promise(r => setTimeout(r, 120));
       if (video.videoWidth > 0 && video.readyState >= 2) {
-        ctx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, destW, destH);
+        cropAndEncodeSource(video, videoWidth, videoHeight, capDimension, 0.92);
       }
       if (isCanvasAllBlack(ctx, destW, destH)) {
         return null;
       }
     }
 
-    // High quality JPEG (0.92) — NO extra compression; immediately release GPU canvas backing buffer after readback
+    // High quality JPEG (0.92) — immediately release GPU canvas backing buffer after readback
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
     canvas.width = 0;
     canvas.height = 0;
     return dataUrl;
+  };
+
+  // ── Native Phone Camera (capture="environment") Handler ────────────────────
+  // Opens the phone's built-in Camera app for full hardware HDR & native color grading.
+  const handleNativeCameraFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsCapturing(true);
+    try {
+      const objUrl = URL.createObjectURL(file);
+      let dataUrl;
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = objUrl;
+        });
+        const maxEdge = 2560;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxEdge || h > maxEdge) {
+          const scale = maxEdge / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        const canvas = canvasRef.current || document.createElement('canvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        canvas.width = w;
+        canvas.height = h;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        // Preserve 100% of the phone camera's native HDR & color grading
+        ctx.drawImage(img, 0, 0, w, h);
+        dataUrl = canvas.toDataURL('image/jpeg', 0.94);
+        canvas.width = 0;
+        canvas.height = 0;
+      } finally {
+        URL.revokeObjectURL(objUrl);
+      }
+
+      if (!dataUrl) return;
+      triggerHaptic('medium');
+
+      const currentTargetTrial = activeTrial;
+      const newCount = sessionCaptures.length + 1;
+      const captureMeta = {
+        id: `${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+        dataUrl,
+        targetTrial: currentTargetTrial,
+        trialId: currentTargetTrial?.ID,
+        potLabel: currentTargetTrial?.PotLabel || currentTargetTrial?.PlotNumber || `Pot #${newCount}`,
+        plotNumber: currentTargetTrial?.PlotNumber,
+        treatmentName: currentTargetTrial?.FormulationName || 'Untreated Control',
+        count: newCount,
+        timestamp: new Date().toISOString()
+      };
+
+      if (captureMode === 'multi') {
+        setSessionCaptures(prev => [...prev, captureMeta]);
+        if (onCapture) onCapture(dataUrl, captureMeta);
+        if (autoAdvancePot && trials && trials.length > 1) {
+          setTimeout(() => {
+            setCurrentTrialIdx(prev => (prev + 1 < trials.length ? prev + 1 : 0));
+          }, 150);
+        }
+      } else {
+        if (onCapture) onCapture(dataUrl, captureMeta);
+        onClose();
+      }
+    } catch (err) {
+      console.error('[CameraCapture] Native camera import failed:', err);
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { msg: 'Failed to load photo from phone camera.', type: 'error' }
+      }));
+    } finally {
+      setIsCapturing(false);
+    }
   };
 
   // ── Shutter Action ────────────────────────────────────────────────────────
@@ -692,15 +888,29 @@ export default function CameraCapture({
         {/* ── TOP MOBILE-FIRST TOOLBAR (Compact, zero overflow, fully fits 360px) ── */}
         <div className="w-full flex items-center justify-between z-[10002] px-1 py-1 mb-1 text-white gap-1.5 shrink-0">
           
-          {/* Aspect Ratio Single-Pill Cycle Button */}
-          <button
-            type="button"
-            onClick={cycleAspectRatio}
-            className="px-2 py-0.5 text-[11px] font-black rounded-full bg-black/60 border border-white/20 text-slate-200 active:scale-95 transition shrink-0"
-            title="Cycle Aspect Ratio"
-          >
-            {aspectRatio}
-          </button>
+          {/* Aspect Ratio + Vivid/Raw Color Grading Pills */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={cycleAspectRatio}
+              className="px-2 py-0.5 text-[11px] font-black rounded-full bg-black/60 border border-white/20 text-slate-200 active:scale-95 transition shrink-0"
+              title="Cycle Aspect Ratio"
+            >
+              {aspectRatio}
+            </button>
+            <button
+              type="button"
+              onClick={() => { triggerHaptic('light'); setColorEnhance(m => m === 'vivid' ? 'raw' : 'vivid'); }}
+              className={`px-2 py-0.5 text-[10px] font-black rounded-full border active:scale-95 transition shrink-0 ${
+                colorEnhance === 'vivid'
+                  ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
+                  : 'bg-black/60 border-white/20 text-slate-300'
+              }`}
+              title="Toggle Natural Vivid Color Grading vs Raw Sensor"
+            >
+              {colorEnhance === 'vivid' ? 'Vivid' : 'Raw'}
+            </button>
+          </div>
 
           {/* Mode Switcher: Single vs Multi vs Burst */}
           <div className="flex items-center gap-0.5 bg-black/60 p-0.5 rounded-full border border-white/15 text-[11px] shrink-0">
@@ -799,7 +1009,14 @@ export default function CameraCapture({
             className="relative overflow-hidden bg-[#0a0f1d] transition-[width,height] duration-200 shadow-2xl flex items-center justify-center cursor-crosshair" 
             style={previewStyle}
           >
-            <video ref={videoRef} className="w-full h-full object-cover" autoPlay playsInline muted />
+            <video
+              ref={videoRef}
+              className="w-full h-full object-cover"
+              style={colorEnhance === 'vivid' ? { filter: 'contrast(1.05) saturate(1.12) brightness(1.01)' } : undefined}
+              autoPlay
+              playsInline
+              muted
+            />
             <canvas ref={canvasRef} className="hidden" />
 
             {/* Subtle Initial Stream Readiness Indicator (only shown briefly until first live frame renders) */}
@@ -974,8 +1191,16 @@ export default function CameraCapture({
         {/* ── BOTTOM SHUTTER BAR (Ergonomic & Touch-Optimized) ───────────── */}
         <div className="w-full flex justify-around items-center px-4 pt-1.5 z-[10001] min-h-[76px]">
           
-          {/* Left Slot: Thumbnail Preview of Recent Shot */}
-          <div className="w-12 h-12 flex items-center justify-center">
+          {/* Left Slot: Thumbnail Preview or Native Phone Camera (HDR) Launcher */}
+          <div className="w-14 h-12 flex items-center justify-center">
+            <input
+              ref={nativeCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleNativeCameraFile}
+              className="hidden"
+            />
             {sessionCaptures.length > 0 ? (
               <button 
                 type="button"
@@ -993,9 +1218,17 @@ export default function CameraCapture({
                 </div>
               </button>
             ) : (
-              <span className="text-[9px] text-slate-500 font-extrabold uppercase tracking-wider text-center">
-                Tap to Focus
-              </span>
+              <button
+                type="button"
+                onClick={() => { triggerHaptic('light'); nativeCameraInputRef.current?.click(); }}
+                className="flex flex-col items-center justify-center px-2 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white active:scale-95 transition"
+                title="Open your Phone's Native Camera App (Full HDR & Color Grading)"
+              >
+                <Camera className="w-4 h-4 text-emerald-400" />
+                <span className="text-[8px] font-extrabold uppercase tracking-tight mt-0.5 whitespace-nowrap">
+                  Phone Cam
+                </span>
+              </button>
             )}
           </div>
 

@@ -9,6 +9,10 @@ import ConflictResolverModal from './components/ConflictResolverModal.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import PermissionGuard from './components/PermissionGuard.jsx';
 import PWAStatus from './components/PWAStatus.jsx';
+import TwoFactorGate from './components/TwoFactorGate.jsx';
+import PullToRefresh from './components/PullToRefresh.jsx';
+import MobileQuickDock from './components/MobileQuickDock.jsx';
+import QuotaExceededModal from './components/QuotaExceededModal.jsx';
 import { useAuth } from './hooks/useAuth.js';
 import { useAppState } from './hooks/useAppState.jsx';
 import { useSync } from './hooks/useSync.js';
@@ -126,7 +130,38 @@ function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const toggleSidebar = () => setSidebarOpen(!sidebarOpen);
   const { state, updateState, getAppState } = useAppState();
-  const { isAuthenticated, isViewer, isAdmin, user } = useAuth();
+  const { isAuthenticated, isViewer, isAdmin, user, logout } = useAuth();
+  const [mfaVerified, setMfaVerified] = useState(false);
+
+  // Reset MFA gate whenever authentication drops
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setMfaVerified(false);
+    }
+  }, [isAuthenticated]);
+
+  // 15-minute inactivity auto-logout & cache purge
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+    let timerId = null;
+    const resetTimer = () => {
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('app:toast', {
+          detail: { msg: 'Session locked after 15 minutes of inactivity.', type: 'warn' }
+        }));
+        logout();
+      }, IDLE_TIMEOUT_MS);
+    };
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+    return () => {
+      if (timerId) clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [isAuthenticated, logout]);
 
   // Android hardware back button & modal dismiss support
   useEffect(() => {
@@ -427,12 +462,43 @@ function AppLayout() {
     );
   }
 
+  if (firebaseEnabled && !mfaVerified) {
+    return (
+      <TwoFactorGate
+        authUser={state.auth}
+        settings={state.settings}
+        onVerified={() => setMfaVerified(true)}
+        onSignOut={logout}
+      />
+    );
+  }
+
+  const handleRefreshData = React.useCallback(async () => {
+    try {
+      const result = await getAllData({}, getAppState);
+      if (result && !result._errType) {
+        updateState({
+          trials: Array.isArray(result?.trials) ? result.trials : [],
+          projects: Array.isArray(result?.projects) ? result.projects : [],
+          formulations: Array.isArray(result?.formulations) ? result.formulations : [],
+          ingredients: Array.isArray(result?.ingredients) ? result.ingredients : [],
+          organisations: Array.isArray(result?.organisations) ? result.organisations : [],
+          blocks: Array.isArray(result?.blocks) ? result.blocks : [],
+        });
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Data synced with server', type: 'success' } }));
+      }
+    } catch (err) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sync failed: ' + (err?.message || 'Offline'), type: 'error' } }));
+    }
+  }, [getAppState, updateState]);
+
   return (
     <div className="flex h-[100dvh] h-screen overflow-hidden bg-slate-100 font-sans">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main content area - mobile optimized */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-transparent">
+        <PullToRefresh onRefresh={handleRefreshData}>
         <div key={location.pathname} className="flex-1 flex flex-col min-w-0 overflow-hidden animate-page-enter">
           <Routes>
           <Route path="/categories" element={
@@ -631,13 +697,16 @@ function AppLayout() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
+        </PullToRefresh>
 
     </main>
 
+      <MobileQuickDock onRefreshData={handleRefreshData} />
       <BottomNav onMoreClick={toggleSidebar} />
       <Toast />
       <LoadingOverlay />
       <PWAStatus />
+      <QuotaExceededModal />
       
       {state.activeConflict && (
         <ConflictResolverModal

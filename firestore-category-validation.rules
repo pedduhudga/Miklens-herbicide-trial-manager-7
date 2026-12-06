@@ -1,152 +1,186 @@
-// Firestore Security Rules for Category Isolation Enforcement
-// Aligned with src/services/firebase.js:
+// Zero-Trust Firestore Security Rules for Miklens Agronomic Trial Manager
+// Aligned with src/services/firebase.js & src/services/mfaService.js:
 // - Herbicide uses base collection names (trials, projects, formulations, blocks)
 // - Other categories use ${category}_${collectionType} (e.g. fungicide_trials)
+// - Per-user MFA, Trusted Devices & Security Activity stored at /security/mfa_<uid>
+//
+// PRODUCTION ROLLOUT:
+// 1. Disable self-registration in Firebase Console -> Authentication -> Settings -> User actions.
+// 2. Deploy with: firebase deploy --only firestore:rules (or paste into Firebase Console -> Firestore -> Rules).
 
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // ═══ HELPER FUNCTIONS ═══════════════════════════════════════════════════════
-    
-    // Valid categories in the application
+
+    // ═══ AUTHENTICATION & AUTHORIZATION HELPERS ═════════════════════════════
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.uid != null
+        && request.auth.token.email != null;
+    }
+
+    function userDocExists() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Active user check: must be Firebase-authenticated AND have an active user doc in `users/<uid>`.
+    // Prevents any unauthorized/self-registered Firebase Auth account from accessing data.
+    function isAuthorized() {
+      return isSignedIn()
+        && userDocExists()
+        && userDoc().get('IsActive', true) != false
+        && userDoc().get('isActive', true) != false
+        && userDoc().get('disabled', false) != true;
+    }
+
+    function userRoleLower() {
+      return userDocExists()
+        ? (
+            (userDoc().get('Role', '') is string && userDoc().get('Role', '') != '')
+              ? userDoc().get('Role', '').lower()
+              : (userDoc().get('role', '') is string ? userDoc().get('role', '').lower() : 'user')
+          )
+        : 'user';
+    }
+
+    function isAdmin() {
+      return isAuthorized() && userRoleLower() in ['admin', 'developer'];
+    }
+
+    function isNotViewer() {
+      return isAuthorized() && userRoleLower() != 'viewer';
+    }
+
+    // ═══ CATEGORY ISOLATION HELPERS ══════════════════════════════════════════
+
     function isValidCategory(category) {
       return category in ['herbicide', 'fungicide', 'pesticide', 'nutrition', 'biostimulant'];
     }
-    
-    // Check if document has a valid category field
-    function hasValidCategory(data) {
-      let category = 'Category' in data ? data.Category : ('category' in data ? data.category : null);
-      return category != null && isValidCategory(category);
-    }
-    
-    // Get category from document data
+
     function getCategory(data) {
       return 'Category' in data ? data.Category : ('category' in data ? data.category : 'herbicide');
     }
-    
-    // Check if user is authenticated
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-    
-    // Check if user is admin
-    function isAdmin() {
-      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
-      return userDoc != null && 'Role' in userDoc.data && 
-             (userDoc.data.Role == 'Admin' || userDoc.data.Role == 'admin');
-    }
-    
-    // Check if user has access to specific category
+
     function hasCategoryAccess(category) {
-      if (!isAuthenticated()) return false;
-      let userDoc = get(/databases/$(database)/documents/users/$(request.auth.uid));
-      if (userDoc == null) return true; // Fallback during initial provisioning
-      let user = userDoc.data;
-      
-      // Admin users have access to all categories
-      if ('Role' in user && (user.Role == 'Admin' || user.Role == 'admin')) {
-        return true;
-      }
-      
-      // Check category access list
-      if ('categoryAccess' in user && user.categoryAccess[category] != null) {
-        return user.categoryAccess[category].read != false;
-      }
-      
-      if ('CategoryAccess' in user && user.CategoryAccess[category] != null) {
-        return true;
-      }
-      
-      // Default: allow access
-      return true;
+      return isAuthorized()
+        && userDocExists()
+        && (
+          userRoleLower() in ['admin', 'developer']
+          || ('categoryAccess' in userDoc() && category in userDoc().categoryAccess && userDoc().categoryAccess[category].get('read', true) != false)
+          || ('CategoryAccess' in userDoc() && category in userDoc().CategoryAccess && userDoc().CategoryAccess[category].get('read', true) != false)
+          || (!('categoryAccess' in userDoc()) && !('CategoryAccess' in userDoc()) && category == 'herbicide')
+        );
     }
-    
-    // Check if user owns the document
+
+    function canWriteCategory(category) {
+      return isNotViewer()
+        && hasCategoryAccess(category)
+        && (
+          isAdmin()
+          || !('categoryAccess' in userDoc())
+          || !(category in userDoc().categoryAccess)
+          || userDoc().categoryAccess[category].get('write', true) != false
+        );
+    }
+
     function isOwner(docData) {
-      return isAuthenticated() && 
-             ('CreatedBy' in docData ? docData.CreatedBy == request.auth.uid : true);
+      return isAuthorized()
+        && 'CreatedBy' in docData
+        && docData.CreatedBy == request.auth.uid;
     }
-    
-    // Check if user has edit permission
+
     function canEdit(docData) {
-      return isOwner(docData) || 
-             isAdmin() ||
-             ('SharedWithEdit' in docData && request.auth.uid in docData.SharedWithEdit);
+      return isAdmin()
+        || isOwner(docData)
+        || ('SharedWithEdit' in docData && request.auth.uid in docData.SharedWithEdit);
     }
-    
-    // Check if trial category matches project category
+
     function trialProjectCategoryMatch(trialData) {
       let pid = 'ProjectId' in trialData ? trialData.ProjectId : ('ProjectID' in trialData ? trialData.ProjectID : null);
-      if (pid == null || pid == '') {
-        return true;
-      }
       let trialCategory = getCategory(trialData);
       let coll = trialCategory == 'herbicide' ? 'projects' : (trialCategory + '_projects');
-      let projectPath = /databases/$(database)/documents/$(coll)/$(pid);
-      return exists(projectPath);
+      return pid == null || pid == '' || exists(/databases/$(database)/documents/$(coll)/$(pid));
     }
-    
-    // Check if formulation ingredients are category-compatible
-    function formulationIngredientCategoryMatch(formulationData) {
-      return true; // Backward compatibility
-    }
-    
-    // Comprehensive category isolation check
+
     function enforcesCategoryIsolation(data, targetCategory) {
       let docCategory = getCategory(data);
-      return docCategory == targetCategory && 
-             hasCategoryAccess(docCategory) &&
-             trialProjectCategoryMatch(data) &&
-             formulationIngredientCategoryMatch(data);
+      return docCategory == targetCategory
+        && isValidCategory(docCategory)
+        && canWriteCategory(docCategory)
+        && trialProjectCategoryMatch(data);
     }
-    
-    // ═══ USER MANAGEMENT & SETTINGS ═════════════════════════════════════════════
-    
+
+    // ═══ PER-USER MFA, TRUSTED DEVICES & SECURITY LOGS ═══════════════════════
+
+    match /security/{docId} {
+      allow read, write: if isSignedIn() && docId == ('mfa_' + request.auth.uid);
+    }
+
+    // ═══ USER MANAGEMENT & SETTINGS ══════════════════════════════════════════
+
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && (
-        isAdmin() || 
-        (request.auth.uid == userId && (!('Role' in request.resource.data) || request.resource.data.Role == 'User' || request.resource.data.Role == 'user'))
-      );
-      allow update: if isAuthenticated() && (
-        isAdmin() || 
-        (request.auth.uid == userId && 
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['Role', 'categoryAccess', 'CategoryAccess', 'tabPermissions', 'IsActive', 'disabled'])
-        )
-      );
+      // Users can read their own profile; Admins can read all users.
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      // Forbid storing plaintext Password/password fields in Firestore.
+      // Only Admins can create user profiles.
+      allow create: if isAdmin()
+        && !('Password' in request.resource.data && request.resource.data.Password != null)
+        && !('password' in request.resource.data && request.resource.data.password != null);
+
+      allow update: if isAuthorized()
+        && !('Password' in request.resource.data && request.resource.data.Password != null)
+        && !('password' in request.resource.data && request.resource.data.password != null)
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId &&
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['Role', 'role', 'categoryAccess', 'CategoryAccess', 'tabPermissions', 'IsActive', 'isActive', 'disabled'])
+          )
+        );
+
       allow delete: if isAdmin();
     }
 
     match /settings/{settingId} {
-      // Allow unauthenticated read specifically for globalQR settings required by public field QR scanner
-      allow read: if isAuthenticated() || settingId == 'globalQR';
-      // Only administrators are allowed to modify global settings and API keys
+      // Only globalQR (display config, no secrets) is readable for public live QR view.
+      // Global settings (API keys, appSecretToken) require Admin or authorized user read (never unauthenticated).
+      allow read: if settingId == 'globalQR' || isAuthorized();
       allow write: if isAdmin();
     }
-    
-    // ═══ SHARED COLLECTIONS ═════════════════════════════════════════════════════
-    
+
+    // ═══ SHARED COLLECTIONS ══════════════════════════════════════════════════
+
     match /organisations/{orgId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && (isAdmin() || hasCategoryAccess('herbicide'));
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
-    
+
     match /ingredients/{ingredientId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && (isAdmin() || hasCategoryAccess('herbicide'));
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
-    
+
     match /analysisLog/{logId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAuthorized();
     }
 
     match /syncConflicts/{conflictId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAuthorized();
     }
 
     match /sprayLogs/{logId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAuthorized();
+    }
+
+    match /massObservations/{obsId} {
+      allow read, write: if isAuthorized();
     }
 
     match /massObservations/{obsId} {
@@ -154,157 +188,172 @@ service cloud.firestore {
     }
 
     match /aiChatSessions/{sessionId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAuthorized();
     }
 
     match /embeddingsAll/{embeddingId} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAuthorized();
     }
-    
-    // ═══ HERBICIDE COLLECTIONS (Standard names) ═════════════════════════════════
-    
+
+    // ═══ HERBICIDE COLLECTIONS (Base Names) ══════════════════════════════════
+
     match /trials/{trialId} {
-      // Allow public read for live trials accessed via physical QR codes in field
-      allow read: if (isAuthenticated() && hasCategoryAccess('herbicide')) || 
-                     (resource != null && ('IsLive' in resource.data && resource.data.IsLive == true));
-      allow create: if isAuthenticated() && hasCategoryAccess('herbicide') && enforcesCategoryIsolation(request.resource.data, 'herbicide');
-      allow update: if isAuthenticated() && hasCategoryAccess('herbicide') && enforcesCategoryIsolation(request.resource.data, 'herbicide') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('herbicide') && canEdit(resource.data);
+      // Only explicitly published live QR trials (IsLive == true) can be read without auth
+      allow read: if (isAuthorized() && hasCategoryAccess('herbicide'))
+        || (resource != null && resource.data.get('IsLive', false) == true);
+      allow create: if enforcesCategoryIsolation(request.resource.data, 'herbicide');
+      allow update: if enforcesCategoryIsolation(request.resource.data, 'herbicide') && canEdit(resource.data);
+      allow delete: if canWriteCategory('herbicide') && canEdit(resource.data);
     }
-    
+
     match /projects/{projectId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('herbicide')) || request.auth == null;
-      allow create: if isAuthenticated() && hasCategoryAccess('herbicide');
-      allow update: if isAuthenticated() && hasCategoryAccess('herbicide') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('herbicide') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('herbicide');
+      allow create: if canWriteCategory('herbicide');
+      allow update, delete: if canWriteCategory('herbicide') && canEdit(resource.data);
     }
-    
+
     match /formulations/{formulationId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('herbicide')) || request.auth == null;
-      allow create: if isAuthenticated() && hasCategoryAccess('herbicide');
-      allow update: if isAuthenticated() && hasCategoryAccess('herbicide') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('herbicide') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('herbicide');
+      allow create: if canWriteCategory('herbicide');
+      allow update, delete: if canWriteCategory('herbicide') && canEdit(resource.data);
     }
-    
+
     match /blocks/{blockId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('herbicide')) || request.auth == null;
-      allow write: if isAuthenticated() && hasCategoryAccess('herbicide');
+      allow read: if isAuthorized() && hasCategoryAccess('herbicide');
+      allow write: if canWriteCategory('herbicide');
     }
 
-    // ═══ FUNGICIDE COLLECTIONS ══════════════════════════════════════════════════
-    
+    // ═══ FUNGICIDE COLLECTIONS ═══════════════════════════════════════════════
+
     match /fungicide_trials/{trialId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('fungicide')) || 
-                     (resource != null && ('IsLive' in resource.data && resource.data.IsLive == true));
-      allow create: if isAuthenticated() && hasCategoryAccess('fungicide') && enforcesCategoryIsolation(request.resource.data, 'fungicide');
-      allow update: if isAuthenticated() && hasCategoryAccess('fungicide') && enforcesCategoryIsolation(request.resource.data, 'fungicide') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('fungicide') && canEdit(resource.data);
+      allow read: if (isAuthorized() && hasCategoryAccess('fungicide'))
+        || (resource != null && resource.data.get('IsLive', false) == true);
+      allow create: if enforcesCategoryIsolation(request.resource.data, 'fungicide');
+      allow update: if enforcesCategoryIsolation(request.resource.data, 'fungicide') && canEdit(resource.data);
+      allow delete: if canWriteCategory('fungicide') && canEdit(resource.data);
     }
-    
+
     match /fungicide_projects/{projectId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('fungicide')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('fungicide') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('fungicide');
+      allow create: if canWriteCategory('fungicide');
+      allow update, delete: if canWriteCategory('fungicide') && canEdit(resource.data);
     }
-    
+
     match /fungicide_formulations/{formulationId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('fungicide')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('fungicide') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('fungicide');
+      allow create: if canWriteCategory('fungicide');
+      allow update, delete: if canWriteCategory('fungicide') && canEdit(resource.data);
     }
-    
+
     match /fungicide_ingredients/{id} {
-      allow read, write: if isAuthenticated() && hasCategoryAccess('fungicide');
+      allow read: if isAuthorized() && hasCategoryAccess('fungicide');
+      allow write: if canWriteCategory('fungicide');
     }
-    
+
     match /fungicide_blocks/{id} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('fungicide')) || request.auth == null;
-      allow write: if isAuthenticated() && hasCategoryAccess('fungicide');
+      allow read: if isAuthorized() && hasCategoryAccess('fungicide');
+      allow write: if canWriteCategory('fungicide');
     }
 
-    // ═══ PESTICIDE COLLECTIONS ══════════════════════════════════════════════════
-    
+    // ═══ PESTICIDE COLLECTIONS ═══════════════════════════════════════════════
+
     match /pesticide_trials/{trialId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('pesticide')) || 
-                     (resource != null && ('IsLive' in resource.data && resource.data.IsLive == true));
-      allow create: if isAuthenticated() && hasCategoryAccess('pesticide') && enforcesCategoryIsolation(request.resource.data, 'pesticide');
-      allow update: if isAuthenticated() && hasCategoryAccess('pesticide') && enforcesCategoryIsolation(request.resource.data, 'pesticide') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('pesticide') && canEdit(resource.data);
+      allow read: if (isAuthorized() && hasCategoryAccess('pesticide'))
+        || (resource != null && resource.data.get('IsLive', false) == true);
+      allow create: if enforcesCategoryIsolation(request.resource.data, 'pesticide');
+      allow update: if enforcesCategoryIsolation(request.resource.data, 'pesticide') && canEdit(resource.data);
+      allow delete: if canWriteCategory('pesticide') && canEdit(resource.data);
     }
-    
+
     match /pesticide_projects/{projectId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('pesticide')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('pesticide') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('pesticide');
+      allow create: if canWriteCategory('pesticide');
+      allow update, delete: if canWriteCategory('pesticide') && canEdit(resource.data);
     }
-    
+
     match /pesticide_formulations/{formulationId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('pesticide')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('pesticide') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('pesticide');
+      allow create: if canWriteCategory('pesticide');
+      allow update, delete: if canWriteCategory('pesticide') && canEdit(resource.data);
     }
-    
+
     match /pesticide_ingredients/{id} {
-      allow read, write: if isAuthenticated() && hasCategoryAccess('pesticide');
+      allow read: if isAuthorized() && hasCategoryAccess('pesticide');
+      allow write: if canWriteCategory('pesticide');
     }
-    
+
     match /pesticide_blocks/{id} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('pesticide')) || request.auth == null;
-      allow write: if isAuthenticated() && hasCategoryAccess('pesticide');
+      allow read: if isAuthorized() && hasCategoryAccess('pesticide');
+      allow write: if canWriteCategory('pesticide');
     }
 
-    // ═══ NUTRITION COLLECTIONS ══════════════════════════════════════════════════
-    
+    // ═══ NUTRITION COLLECTIONS ═══════════════════════════════════════════════
+
     match /nutrition_trials/{trialId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('nutrition')) || 
-                     (resource != null && ('IsLive' in resource.data && resource.data.IsLive == true));
-      allow create: if isAuthenticated() && hasCategoryAccess('nutrition') && enforcesCategoryIsolation(request.resource.data, 'nutrition');
-      allow update: if isAuthenticated() && hasCategoryAccess('nutrition') && enforcesCategoryIsolation(request.resource.data, 'nutrition') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('nutrition') && canEdit(resource.data);
-    }
-    
-    match /nutrition_projects/{projectId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('nutrition')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('nutrition') && canEdit(resource.data);
-    }
-    
-    match /nutrition_formulations/{formulationId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('nutrition')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('nutrition') && canEdit(resource.data);
-    }
-    
-    match /nutrition_ingredients/{id} {
-      allow read, write: if isAuthenticated() && hasCategoryAccess('nutrition');
-    }
-    
-    match /nutrition_blocks/{id} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('nutrition')) || request.auth == null;
-      allow write: if isAuthenticated() && hasCategoryAccess('nutrition');
+      allow read: if (isAuthorized() && hasCategoryAccess('nutrition'))
+        || (resource != null && resource.data.get('IsLive', false) == true);
+      allow create: if enforcesCategoryIsolation(request.resource.data, 'nutrition');
+      allow update: if enforcesCategoryIsolation(request.resource.data, 'nutrition') && canEdit(resource.data);
+      allow delete: if canWriteCategory('nutrition') && canEdit(resource.data);
     }
 
-    // ═══ BIOSTIMULANT COLLECTIONS ═══════════════════════════════════════════════
-    
+    match /nutrition_projects/{projectId} {
+      allow read: if isAuthorized() && hasCategoryAccess('nutrition');
+      allow create: if canWriteCategory('nutrition');
+      allow update, delete: if canWriteCategory('nutrition') && canEdit(resource.data);
+    }
+
+    match /nutrition_formulations/{formulationId} {
+      allow read: if isAuthorized() && hasCategoryAccess('nutrition');
+      allow create: if canWriteCategory('nutrition');
+      allow update, delete: if canWriteCategory('nutrition') && canEdit(resource.data);
+    }
+
+    match /nutrition_ingredients/{id} {
+      allow read: if isAuthorized() && hasCategoryAccess('nutrition');
+      allow write: if canWriteCategory('nutrition');
+    }
+
+    match /nutrition_blocks/{id} {
+      allow read: if isAuthorized() && hasCategoryAccess('nutrition');
+      allow write: if canWriteCategory('nutrition');
+    }
+
+    // ═══ BIOSTIMULANT COLLECTIONS ════════════════════════════════════════════
+
     match /biostimulant_trials/{trialId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('biostimulant')) || 
-                     (resource != null && ('IsLive' in resource.data && resource.data.IsLive == true));
-      allow create: if isAuthenticated() && hasCategoryAccess('biostimulant') && enforcesCategoryIsolation(request.resource.data, 'biostimulant');
-      allow update: if isAuthenticated() && hasCategoryAccess('biostimulant') && enforcesCategoryIsolation(request.resource.data, 'biostimulant') && canEdit(resource.data);
-      allow delete: if isAuthenticated() && hasCategoryAccess('biostimulant') && canEdit(resource.data);
+      allow read: if (isAuthorized() && hasCategoryAccess('biostimulant'))
+        || (resource != null && resource.data.get('IsLive', false) == true);
+      allow create: if enforcesCategoryIsolation(request.resource.data, 'biostimulant');
+      allow update: if enforcesCategoryIsolation(request.resource.data, 'biostimulant') && canEdit(resource.data);
+      allow delete: if canWriteCategory('biostimulant') && canEdit(resource.data);
     }
-    
+
     match /biostimulant_projects/{projectId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('biostimulant')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('biostimulant') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('biostimulant');
+      allow create: if canWriteCategory('biostimulant');
+      allow update, delete: if canWriteCategory('biostimulant') && canEdit(resource.data);
     }
-    
+
     match /biostimulant_formulations/{formulationId} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('biostimulant')) || request.auth == null;
-      allow create, update, delete: if isAuthenticated() && hasCategoryAccess('biostimulant') && canEdit(resource.data);
+      allow read: if isAuthorized() && hasCategoryAccess('biostimulant');
+      allow create: if canWriteCategory('biostimulant');
+      allow update, delete: if canWriteCategory('biostimulant') && canEdit(resource.data);
     }
-    
+
     match /biostimulant_ingredients/{id} {
-      allow read, write: if isAuthenticated() && hasCategoryAccess('biostimulant');
+      allow read: if isAuthorized() && hasCategoryAccess('biostimulant');
+      allow write: if canWriteCategory('biostimulant');
     }
-    
+
     match /biostimulant_blocks/{id} {
-      allow read: if (isAuthenticated() && hasCategoryAccess('biostimulant')) || request.auth == null;
-      allow write: if isAuthenticated() && hasCategoryAccess('biostimulant');
+      allow read: if isAuthorized() && hasCategoryAccess('biostimulant');
+      allow write: if canWriteCategory('biostimulant');
+    }
+
+    // ═══ DEFAULT DENY ════════════════════════════════════════════════════════
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

@@ -1,12 +1,47 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const BUILD_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+function pwaAutoUpdatePlugin() {
+  return {
+    name: 'pwa-auto-update-manifest',
+    apply: 'build',
+    closeBundle() {
+      const distDir = path.resolve(process.cwd(), 'dist')
+      if (!fs.existsSync(distDir)) return
+
+      // 1. Emit version.json with cache-busting buildId for installed PWAs & webapps
+      fs.writeFileSync(
+        path.join(distDir, 'version.json'),
+        JSON.stringify({ buildId: BUILD_ID, builtAt: new Date().toISOString() }, null, 2),
+        'utf8'
+      )
+
+      // 2. Stamp dist/sw.js with BUILD_ID so every deploy changes sw.js byte-for-byte
+      const swPath = path.join(distDir, 'sw.js')
+      if (fs.existsSync(swPath)) {
+        const swContent = fs.readFileSync(swPath, 'utf8')
+        if (!swContent.startsWith(`// build:${BUILD_ID}`)) {
+          fs.writeFileSync(swPath, `// build:${BUILD_ID}\n${swContent}`, 'utf8')
+        }
+      }
+    },
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig({
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
   plugins: [
     react(), 
-    tailwindcss()
+    tailwindcss(),
+    pwaAutoUpdatePlugin(),
   ],
   // Use relative base path for GitHub Pages subdirectory and Capacitor file:// support
   base: './',

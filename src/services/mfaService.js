@@ -1,0 +1,210 @@
+/**
+ * MFA, New Device Verification, Trusted Devices, and Email OTP Service
+ * Reads/writes /security/mfa_<uid> in Firestore and communicates with Apps Script for Email OTPs.
+ */
+
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { getFirebaseDB, getFirebaseAuth, isFirebaseReady } from './firebase.js';
+import { isValidAppsScriptUrl, sanitizeJsonObject } from '../utils/security.js';
+import { sha256Hex, normalizeBackupCode } from '../utils/totp.js';
+
+const TRUST_TTL_DAYS = 30;
+const SS_MFA_PASS_KEY = 'miklens_trial_mfa_tab_verified';
+
+export function clearMfaTabSession() {
+  try { sessionStorage.removeItem(SS_MFA_PASS_KEY); } catch { /* ignore */ }
+}
+
+export function hasValidMfaTabSession(uid, deviceId) {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(SS_MFA_PASS_KEY) || 'null');
+    if (!raw || raw.uid !== uid || raw.deviceId !== deviceId) return false;
+    return Date.now() - raw.verifiedAt < 8 * 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+
+export function saveMfaTabSession(uid, deviceId) {
+  try {
+    sessionStorage.setItem(SS_MFA_PASS_KEY, JSON.stringify({ uid, deviceId, verifiedAt: Date.now() }));
+  } catch { /* ignore */ }
+}
+
+export const DEFAULT_MFA_CONFIG = {
+  totpEnabled: false,
+  totpSecret: '',
+  emailOtpEnabled: false,
+  requireOtpEveryLogin: false,
+  securityAlertEmail: '',
+  trustedDevices: [],
+  backupCodeHashes: [],
+  securityLogs: [],
+};
+
+function resolveUid(explicitUid) {
+  if (explicitUid) return explicitUid;
+  try {
+    if (isFirebaseReady()) {
+      return getFirebaseAuth().currentUser?.uid || '';
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
+function mfaDocRef(uid) {
+  const db = getFirebaseDB();
+  return doc(db, 'security', `mfa_${uid}`);
+}
+
+export async function fsGetMfaConfig(explicitUid = '') {
+  if (!isFirebaseReady()) return { ...DEFAULT_MFA_CONFIG };
+  const uid = resolveUid(explicitUid);
+  if (!uid) return { ...DEFAULT_MFA_CONFIG };
+  const snap = await getDoc(mfaDocRef(uid));
+  if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
+  return { ...DEFAULT_MFA_CONFIG, ...snap.data() };
+}
+
+export async function fsSaveMfaConfig(patch, explicitUid = '') {
+  if (!isFirebaseReady()) throw new Error('Firebase not configured');
+  const uid = resolveUid(explicitUid);
+  if (!uid) throw new Error('User not signed in');
+  const clean = sanitizeJsonObject(patch) || {};
+  await setDoc(mfaDocRef(uid), { ...clean, _updatedAt: serverTimestamp() }, { merge: true });
+}
+
+export function isDeviceTrusted(mfaConfig, deviceId) {
+  if (!mfaConfig || !deviceId) return false;
+  const devices = Array.isArray(mfaConfig.trustedDevices) ? mfaConfig.trustedDevices : [];
+  const now = Date.now();
+  return devices.some((d) => d.deviceId === deviceId && (!d.expiresAt || d.expiresAt > now));
+}
+
+export async function trustDeviceInMfa(mfaConfig, deviceIdentity, ttlDays = TRUST_TTL_DAYS, explicitUid = '') {
+  const now = Date.now();
+  const expiresAt = now + ttlDays * 24 * 60 * 60 * 1000;
+  const existing = Array.isArray(mfaConfig?.trustedDevices) ? mfaConfig.trustedDevices : [];
+  const filtered = existing.filter((d) => d.deviceId !== deviceIdentity.deviceId && (!d.expiresAt || d.expiresAt > now));
+  const updated = [
+    {
+      deviceId: deviceIdentity.deviceId,
+      label: deviceIdentity.label,
+      browser: deviceIdentity.browser,
+      os: deviceIdentity.os,
+      trustedAt: now,
+      lastUsedAt: now,
+      expiresAt,
+    },
+    ...filtered,
+  ].slice(0, 15);
+  await fsSaveMfaConfig({ trustedDevices: updated }, explicitUid);
+  return updated;
+}
+
+export async function touchTrustedDevice(mfaConfig, deviceIdentity, explicitUid = '') {
+  const existing = Array.isArray(mfaConfig?.trustedDevices) ? mfaConfig.trustedDevices : [];
+  const idx = existing.findIndex((d) => d.deviceId === deviceIdentity.deviceId);
+  if (idx === -1) return existing;
+  const updated = existing.map((d, i) =>
+    i === idx ? { ...d, lastUsedAt: Date.now(), label: deviceIdentity.label } : d
+  );
+  await fsSaveMfaConfig({ trustedDevices: updated }, explicitUid);
+  return updated;
+}
+
+export async function revokeTrustedDevice(mfaConfig, targetDeviceId, explicitUid = '') {
+  const existing = Array.isArray(mfaConfig?.trustedDevices) ? mfaConfig.trustedDevices : [];
+  const updated = existing.filter((d) => d.deviceId !== targetDeviceId);
+  await fsSaveMfaConfig({ trustedDevices: updated }, explicitUid);
+  return updated;
+}
+
+export async function revokeAllTrustedDevices(explicitUid = '') {
+  await fsSaveMfaConfig({ trustedDevices: [] }, explicitUid);
+  return [];
+}
+
+export async function fsRecordSecurityEvent(mfaConfig, event, explicitUid = '') {
+  try {
+    const existing = Array.isArray(mfaConfig?.securityLogs) ? mfaConfig.securityLogs : [];
+    const entry = {
+      timestamp: Date.now(),
+      type: event.type || 'EVENT',
+      deviceId: String(event.deviceId || '').slice(0, 12),
+      deviceLabel: event.deviceLabel || 'Unknown',
+      detail: event.detail || '',
+      status: event.status || 'OK',
+    };
+    const updated = [entry, ...existing].slice(0, 25);
+    await fsSaveMfaConfig({ securityLogs: updated }, explicitUid);
+    return updated;
+  } catch {
+    return mfaConfig?.securityLogs || [];
+  }
+}
+
+export async function verifyAndConsumeBackupCode(mfaConfig, rawInput, explicitUid = '') {
+  const normalized = normalizeBackupCode(rawInput);
+  if (!normalized) return { ok: false, remainingHashes: mfaConfig?.backupCodeHashes || [] };
+  const inputHash = await sha256Hex(normalized);
+  const hashes = Array.isArray(mfaConfig?.backupCodeHashes) ? mfaConfig.backupCodeHashes : [];
+  const idx = hashes.indexOf(inputHash);
+  if (idx === -1) return { ok: false, remainingHashes: hashes };
+  const remainingHashes = hashes.filter((_, i) => i !== idx);
+  await fsSaveMfaConfig({ backupCodeHashes: remainingHashes }, explicitUid);
+  return { ok: true, remainingHashes };
+}
+
+async function postAppsScriptSecurity(scriptUrl, appSecretToken, action, payload = {}) {
+  if (!isValidAppsScriptUrl(scriptUrl)) {
+    throw new Error('Google Apps Script HTTPS URL is not configured.');
+  }
+  const auth = isFirebaseReady() ? getFirebaseAuth() : null;
+  const user = auth?.currentUser || null;
+  const idToken = user ? await user.getIdToken() : '';
+  const res = await fetch(scriptUrl.trim(), {
+    method: 'POST',
+    body: JSON.stringify({
+      action,
+      appSecretToken: appSecretToken || '',
+      idToken,
+      authEmail: user?.email || '',
+      payload,
+    }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  if (!data || (data.status === 'error' || data.success === false)) {
+    throw new Error(data?.message || data?.error || 'Apps Script security check failed');
+  }
+  return data;
+}
+
+export async function gsRequestLoginOtp(scriptUrl, appSecretToken, { alertEmail, deviceId, deviceLabel, reason }) {
+  return postAppsScriptSecurity(scriptUrl, appSecretToken, 'requestLoginOtp', {
+    alertEmail: alertEmail || '',
+    deviceId: deviceId || '',
+    deviceLabel: deviceLabel || '',
+    reason: reason || 'New Device Verification',
+  });
+}
+
+export async function gsVerifyLoginOtp(scriptUrl, appSecretToken, { alertEmail, otp, deviceId, deviceLabel }) {
+  return postAppsScriptSecurity(scriptUrl, appSecretToken, 'verifyLoginOtp', {
+    alertEmail: alertEmail || '',
+    otp: String(otp || '').trim(),
+    deviceId: deviceId || '',
+    deviceLabel: deviceLabel || '',
+  });
+}
+
+export async function gsSendSecurityAlert(scriptUrl, appSecretToken, { alertEmail, deviceId, deviceLabel, title, method }) {
+  return postAppsScriptSecurity(scriptUrl, appSecretToken, 'sendSecurityAlert', {
+    alertEmail: alertEmail || '',
+    deviceId: deviceId || '',
+    deviceLabel: deviceLabel || '',
+    title: title || 'New Device Sign-In Alert',
+    method: method || 'Verified',
+  });
+}

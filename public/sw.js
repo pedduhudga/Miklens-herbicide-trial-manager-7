@@ -118,6 +118,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Strictly Network-Only for deployment version check & service worker script
+  if (url.pathname.endsWith('/version.json') || url.pathname.endsWith('/sw.js')) {
+    return;
+  }
+
   // CRITICAL: Bypass Service Worker for external APIs / Google Drive redirect links / map tiles
   // Native fetch handles Google Drive redirects; CDN images pass through to IMAGE_CACHE for offline viewability
   if (

@@ -161,6 +161,13 @@ function appReducer(state, action) {
     }
     case 'SET_AUTH': {
       const authState = { ...state.auth, ...action.payload };
+      delete authState.password;
+      delete authState.Password;
+      if (authState.user && typeof authState.user === 'object') {
+        authState.user = { ...authState.user };
+        delete authState.user.password;
+        delete authState.user.Password;
+      }
       safeLocalStorageSet('appAuth', authState);
       return { ...state, auth: authState };
     }

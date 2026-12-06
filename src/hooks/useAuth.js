@@ -4,6 +4,8 @@ import { loginUser } from '../services/db.js';
 import { fbLogin, fbLogout } from '../services/firebaseAuth.js';
 import { initFirebase, isFirebaseReady } from '../services/firebase.js';
 import { hasAccess } from '../utils/categoryConfig.js';
+import { purgeAllSensitiveBrowserCaches } from '../utils/security.js';
+import { clearMfaTabSession } from '../services/mfaService.js';
 
 export function useAuth() {
   const { state, dispatch, getAppState } = useAppState();
@@ -71,6 +73,8 @@ export function useAuth() {
     if (authProvider === 'firebase') {
       try { await fbLogout(); } catch (_) {}
     }
+    clearMfaTabSession();
+    await purgeAllSensitiveBrowserCaches();
     dispatch({ type: 'LOGOUT' });
   }, [dispatch, state.auth]);
 

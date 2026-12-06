@@ -96,7 +96,7 @@ export default function UserManagement({ onMenuClick }) {
       const mapped = list.map(u => ({
         id: u.uid || u.ID,
         username: u.Username || u.username,
-        password: u.Password || u.password || '••••••',
+        password: '••••••',
         role: String(u.Role || u.role || 'user').toLowerCase(),
         disabled: u.IsActive === false || u.disabled === true,
         categoryAccess: u.categoryAccess || { ...DEFAULT_CATEGORY_ACCESS },
@@ -225,21 +225,10 @@ export default function UserManagement({ onMenuClick }) {
 
         if (editingUser) {
           const newPass = form.password.trim();
-          const currentPass = editingUser.password;
-          if (newPass && newPass !== currentPass) {
-            if (currentPass && currentPass !== '••••••') {
-              // fbAdminUpdateUserPassword is statically imported at the top
-              const authRes = await fbAdminUpdateUserPassword(form.username.trim(), currentPass, newPass);
-              if (!authRes.success) {
-                toast('Failed to update Firebase Auth password: ' + authRes.message, 'error');
-                setLoading(false);
-                return;
-              }
-            } else {
-              toast('Cannot update Firebase Auth password directly because their current password is not yet synced in Firestore. Please use "Send Password Reset Email" instead.', 'error');
-              setLoading(false);
-              return;
-            }
+          if (newPass) {
+            toast('For security, plaintext passwords are never stored in Firestore. Use "Send Password Reset Email" to change a user password.', 'error');
+            setLoading(false);
+            return;
           }
 
           const res = await fbUpdateUserProfile(editingUser.id, {
@@ -250,7 +239,6 @@ export default function UserManagement({ onMenuClick }) {
             tabPermissions: profileData.tabPermissions,
             viewableUsers: form.viewableUsers || [],
             allowDataAccess: form.role === 'developer' ? !!form.allowDataAccess : false,
-            ...(newPass ? { Password: newPass } : {})
           });
           if (res.success) {
             toast('User updated');
@@ -427,7 +415,7 @@ export default function UserManagement({ onMenuClick }) {
             <thead className="bg-slate-50 border-b">
               <tr>
                 <th className="px-6 py-4 font-semibold text-slate-700">User</th>
-                <th className="px-6 py-4 font-semibold text-slate-700">Password</th>
+                <th className="px-6 py-4 font-semibold text-slate-700">Auth</th>
                 <th className="px-6 py-4 font-semibold text-slate-700">Role</th>
                 <th className="px-6 py-4 font-semibold text-slate-700">Status</th>
                 <th className="px-6 py-4 font-semibold text-slate-700 text-right">Actions</th>
@@ -447,8 +435,8 @@ export default function UserManagement({ onMenuClick }) {
                       </div>
                     </div>
                   </td>
-                  <td className="px-6 py-4 font-mono text-xs text-slate-600">
-                    {u.password || '••••••'}
+                  <td className="px-6 py-4 font-mono text-xs text-slate-500">
+                    Managed
                   </td>
                   <td className="px-6 py-4">
                     <span className={`px-3 py-1 text-xs font-bold rounded-full uppercase ${

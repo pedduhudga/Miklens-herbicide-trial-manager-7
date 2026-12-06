@@ -117,9 +117,23 @@ function doPost(e) {
             }
         }
 
-        if (!appSecretToken || appSecretToken !== expectedToken) {
+        if (!appSecretToken || !constantTimeEqual_(appSecretToken, expectedToken)) {
             Logger.log(`Unauthorized request attempt: Action: ${action}`);
             return sendResponse({ status: 'error', message: 'Unauthorized: Invalid security handshake token.' });
+        }
+
+        // Security / 2FA Email OTP & Alert actions (Firebase-authenticated)
+        if (action === 'requestLoginOtp') {
+            const otpRes = handleSecurityRequestLoginOtp_(request, payload || {});
+            return sendResponse({ status: 'success', success: true, ...otpRes });
+        }
+        if (action === 'verifyLoginOtp') {
+            const verifyRes = handleSecurityVerifyLoginOtp_(request, payload || {});
+            return sendResponse({ status: 'success', success: true, ...verifyRes });
+        }
+        if (action === 'sendSecurityAlert') {
+            const alertRes = handleSecuritySendAlert_(request, payload || {});
+            return sendResponse({ status: 'success', success: true, ...alertRes });
         }
 
         // Log incoming request (redacting large data)
@@ -130,9 +144,122 @@ function doPost(e) {
         const result = executeActionWithLock(action, () => executeAction(action, payload, auth));
         return sendResponse({ status: 'success', data: result, ...result });
     } catch (error) {
-        Logger.log('doPost Error: ' + error.message);
-        return sendResponse({ status: 'error', message: error.message, stack: error.stack });
+        Logger.log('doPost Error: ' + error.message + '\n' + (error.stack || ''));
+        return sendResponse({ status: 'error', message: error.message });
     }
+}
+
+function constantTimeEqual_(a, b) {
+    const sa = String(a || '');
+    const sb = String(b || '');
+    if (sa.length !== sb.length) return false;
+    let diff = 0;
+    for (let i = 0; i < sa.length; i++) {
+        diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+    }
+    return diff === 0;
+}
+
+function sha256Hex_(input) {
+    const raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(input), Utilities.Charset.UTF_8);
+    return raw.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
+}
+
+function resolveSecurityRecipient_(request, payload) {
+    const candidate = String((payload && payload.alertEmail) || (request && request.authEmail) || '').trim();
+    if (!candidate || candidate.indexOf('@') === -1) {
+        throw new Error('No security alert email configured.');
+    }
+    return candidate;
+}
+
+function handleSecurityRequestLoginOtp_(request, payload) {
+    const toEmail = resolveSecurityRecipient_(request, payload);
+    const deviceId = String(payload.deviceId || 'unknown').slice(0, 64);
+    const deviceLabel = String(payload.deviceLabel || 'Unknown Device').slice(0, 120);
+    const reason = String(payload.reason || 'Login Verification').slice(0, 120);
+
+    const cache = CacheService.getScriptCache();
+    const rateKey = 'otp_rate_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
+    if (cache.get(rateKey)) {
+        throw new Error('Please wait 45 seconds before requesting another OTP.');
+    }
+
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const otpKey = 'otp_code_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
+    cache.put(otpKey, JSON.stringify({ hash: sha256Hex_(code), attempts: 0 }), 600);
+    cache.put(rateKey, '1', 45);
+
+    MailApp.sendEmail({
+        to: toEmail,
+        subject: '[Miklens Trial Manager] Your Verification Code: ' + code,
+        body: [
+            'Miklens Agronomic Trial Manager — Security Verification',
+            '',
+            'Reason: ' + reason,
+            'Device: ' + deviceLabel,
+            'Verification Code: ' + code,
+            '',
+            'This code expires in 10 minutes. If you did not attempt to sign in, change your password immediately.'
+        ].join('\n')
+    });
+
+    const masked = toEmail.replace(/(^.).*(@.*$)/, '$1***$2');
+    return { sentTo: masked };
+}
+
+function handleSecurityVerifyLoginOtp_(request, payload) {
+    const toEmail = resolveSecurityRecipient_(request, payload);
+    const deviceId = String(payload.deviceId || 'unknown').slice(0, 64);
+    const otp = String(payload.otp || '').trim();
+    if (!/^\d{6}$/.test(otp)) {
+        throw new Error('Invalid 6-digit OTP format.');
+    }
+
+    const cache = CacheService.getScriptCache();
+    const otpKey = 'otp_code_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
+    const raw = cache.get(otpKey);
+    if (!raw) {
+        throw new Error('OTP expired or not requested. Please request a new code.');
+    }
+    const record = JSON.parse(raw);
+    if ((record.attempts || 0) >= 5) {
+        cache.remove(otpKey);
+        throw new Error('Too many invalid OTP attempts. Please request a new code.');
+    }
+
+    if (!constantTimeEqual_(sha256Hex_(otp), record.hash)) {
+        record.attempts = (record.attempts || 0) + 1;
+        cache.put(otpKey, JSON.stringify(record), 600);
+        throw new Error('Incorrect OTP code.');
+    }
+
+    cache.remove(otpKey);
+    return { verified: true };
+}
+
+function handleSecuritySendAlert_(request, payload) {
+    const toEmail = resolveSecurityRecipient_(request, payload);
+    const title = String(payload.title || 'Security Alert').slice(0, 120);
+    const deviceLabel = String(payload.deviceLabel || 'Unknown Device').slice(0, 120);
+    const method = String(payload.method || 'Verified').slice(0, 120);
+
+    MailApp.sendEmail({
+        to: toEmail,
+        subject: '[Miklens Trial Manager] ' + title,
+        body: [
+            'Miklens Agronomic Trial Manager — Security Alert',
+            '',
+            'Event: ' + title,
+            'Device: ' + deviceLabel,
+            'Method: ' + method,
+            'Time: ' + new Date().toISOString(),
+            '',
+            'If this was not you, revoke all trusted devices in Settings -> Account Security and reset your password.'
+        ].join('\n')
+    });
+
+    return { alerted: true };
 }
 /* --- CORE LOGIC ROUTER --- */
 function executeAction(action, payload, auth) {

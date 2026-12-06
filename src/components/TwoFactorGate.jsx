@@ -1,0 +1,440 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound, RefreshCw, LogOut, Lock } from 'lucide-react';
+import {
+  fsGetMfaConfig,
+  isDeviceTrusted,
+  trustDeviceInMfa,
+  touchTrustedDevice,
+  fsRecordSecurityEvent,
+  verifyAndConsumeBackupCode,
+  gsRequestLoginOtp,
+  gsVerifyLoginOtp,
+  gsSendSecurityAlert,
+  hasValidMfaTabSession,
+  saveMfaTabSession,
+  clearMfaTabSession,
+} from '../services/mfaService.js';
+import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp.js';
+
+export { clearMfaTabSession };
+
+export default function TwoFactorGate({ authUser, settings, onVerified, onSignOut }) {
+  const [phase, setPhase] = useState('checking'); // checking | challenge | locked
+  const [mfaConfig, setMfaConfig] = useState(null);
+  const [device] = useState(() => getOrCreateDeviceIdentity());
+  const [isNewDevice, setIsNewDevice] = useState(false);
+
+  const [needEmailOtp, setNeedEmailOtp] = useState(false);
+  const [needTotp, setNeedTotp] = useState(false);
+  const [emailOtpDone, setEmailOtpDone] = useState(false);
+  const [totpDone, setTotpDone] = useState(false);
+
+  const [otpInput, setOtpInput] = useState('');
+  const [otpSentTo, setOtpSentTo] = useState('');
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [sendingOtp, setSendingOtp] = useState(false);
+
+  const [totpInput, setTotpInput] = useState('');
+  const [useBackupMode, setUseBackupMode] = useState(false);
+  const [trustDevice, setTrustDevice] = useState(true);
+
+  const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState('');
+  const [failCount, setFailCount] = useState(0);
+  const [lockSecs, setLockSecs] = useState(0);
+  const otpAutoRequestedRef = useRef(false);
+
+  const uid = authUser?.uid || authUser?.ID || '';
+  const userEmail = authUser?.Username || authUser?.email || '';
+  const scriptUrl = settings?.scriptUrl || '';
+  const appSecretToken = settings?.appSecretToken || '';
+
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = setInterval(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(t);
+  }, [otpCooldown]);
+
+  useEffect(() => {
+    if (lockSecs <= 0) return;
+    const t = setInterval(() => {
+      setLockSecs((s) => {
+        if (s <= 1) {
+          setPhase('challenge');
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [lockSecs]);
+
+  const sendEmailOtp = useCallback(async (cfg, newDev) => {
+    if (!scriptUrl) {
+      setError('Google Apps Script URL not configured for Email OTP.');
+      return;
+    }
+    setSendingOtp(true);
+    setError('');
+    try {
+      const res = await gsRequestLoginOtp(scriptUrl, appSecretToken, {
+        alertEmail: cfg.securityAlertEmail || userEmail,
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        reason: newDev ? 'New Device Sign-In Verification' : 'Email 2FA Login Verification',
+      });
+      setOtpSentTo(res.sentTo || cfg.securityAlertEmail || userEmail || 'your email');
+      setOtpCooldown(45);
+    } catch (err) {
+      setError(err.message || 'Failed to send Email OTP.');
+    } finally {
+      setSendingOtp(false);
+    }
+  }, [scriptUrl, appSecretToken, device.deviceId, device.label, userEmail]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function evaluateSecurity() {
+      // Only enforce Firestore MFA when Firebase Auth UID is present
+      if (!uid || authUser?.authProvider === 'sheet') {
+        onVerified();
+        return;
+      }
+
+      if (hasValidMfaTabSession(uid, device.deviceId)) {
+        onVerified();
+        return;
+      }
+
+      try {
+        const cfg = await fsGetMfaConfig(uid);
+        if (cancelled) return;
+
+        const trusted = isDeviceTrusted(cfg, device.deviceId);
+        const newDev = !trusted;
+        const reqEmail = Boolean(cfg.emailOtpEnabled && scriptUrl && (newDev || cfg.requireOtpEveryLogin));
+        const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret);
+
+        setMfaConfig(cfg);
+        setIsNewDevice(newDev);
+        setNeedEmailOtp(reqEmail);
+        setNeedTotp(reqTotp);
+        setTrustDevice(!cfg.requireOtpEveryLogin);
+
+        if (!reqEmail && !reqTotp) {
+          if (newDev) {
+            const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
+            await trustDeviceInMfa(cfg, device, 30, uid);
+            await fsRecordSecurityEvent(cfg, {
+              type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
+              deviceId: device.deviceId,
+              deviceLabel: device.label,
+              detail: hadPriorDevices ? `New device signed in (${userEmail})` : `Initial device registered (${userEmail})`,
+            }, uid);
+            if (hadPriorDevices && scriptUrl) {
+              gsSendSecurityAlert(scriptUrl, appSecretToken, {
+                alertEmail: cfg.securityAlertEmail || userEmail,
+                deviceId: device.deviceId,
+                deviceLabel: device.label,
+                title: 'New Device Signed Into Trial Manager',
+                method: 'Password Only (Enable 2FA / Email OTP in Settings)',
+              }).catch(() => {});
+            }
+          } else {
+            await touchTrustedDevice(cfg, device, uid);
+          }
+          saveMfaTabSession(uid, device.deviceId);
+          onVerified();
+          return;
+        }
+
+        setPhase('challenge');
+        if (reqEmail && !otpAutoRequestedRef.current) {
+          otpAutoRequestedRef.current = true;
+          sendEmailOtp(cfg, newDev);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError('Security check failed: ' + (err.message || 'Please retry.'));
+          setPhase('challenge');
+        }
+      }
+    }
+
+    evaluateSecurity();
+    return () => { cancelled = true; };
+  }, [uid, authUser?.authProvider, userEmail, device, scriptUrl, appSecretToken, onVerified, sendEmailOtp]);
+
+  const registerFailure = async (reason) => {
+    const nextFail = failCount + 1;
+    setFailCount(nextFail);
+    if (mfaConfig && uid) {
+      await fsRecordSecurityEvent(mfaConfig, {
+        type: 'MFA_FAILED',
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        detail: reason,
+        status: 'FAILED',
+      }, uid);
+    }
+    if (nextFail >= 5) {
+      setLockSecs(60);
+      setPhase('locked');
+      if (scriptUrl && mfaConfig) {
+        gsSendSecurityAlert(scriptUrl, appSecretToken, {
+          alertEmail: mfaConfig.securityAlertEmail || userEmail,
+          deviceId: device.deviceId,
+          deviceLabel: device.label,
+          title: 'Multiple Failed 2FA Verification Attempts',
+          method: 'Blocked for 60s',
+        }).catch(() => {});
+      }
+    }
+  };
+
+  const finishVerification = async (methodsUsed) => {
+    let latestCfg = mfaConfig;
+    if (isNewDevice && trustDevice && !mfaConfig?.requireOtpEveryLogin) {
+      const trustedDevices = await trustDeviceInMfa(mfaConfig, device, 30, uid);
+      latestCfg = { ...mfaConfig, trustedDevices };
+    } else if (!isNewDevice) {
+      const trustedDevices = await touchTrustedDevice(mfaConfig, device, uid);
+      latestCfg = { ...mfaConfig, trustedDevices };
+    }
+
+    await fsRecordSecurityEvent(latestCfg, {
+      type: isNewDevice ? 'NEW_DEVICE_VERIFIED' : 'LOGIN_VERIFIED',
+      deviceId: device.deviceId,
+      deviceLabel: device.label,
+      detail: `${methodsUsed.join(' + ')} (${userEmail})`,
+    }, uid);
+
+    if (isNewDevice && scriptUrl) {
+      gsSendSecurityAlert(scriptUrl, appSecretToken, {
+        alertEmail: mfaConfig?.securityAlertEmail || userEmail,
+        deviceId: device.deviceId,
+        deviceLabel: device.label,
+        title: 'New Device Verified & Signed In',
+        method: methodsUsed.join(' + '),
+      }).catch(() => {});
+    }
+
+    saveMfaTabSession(uid, device.deviceId);
+    onVerified();
+  };
+
+  const handleVerifySubmit = async (e) => {
+    e.preventDefault();
+    if (phase === 'locked') return;
+    setError('');
+    setVerifying(true);
+
+    try {
+      const methodsUsed = [];
+
+      if (needEmailOtp && !emailOtpDone) {
+        if (!/^\d{6}$/.test(otpInput.trim())) {
+          setError('Enter the 6-digit Email OTP code.');
+          setVerifying(false);
+          return;
+        }
+        await gsVerifyLoginOtp(scriptUrl, appSecretToken, {
+          alertEmail: mfaConfig.securityAlertEmail || userEmail,
+          otp: otpInput.trim(),
+          deviceId: device.deviceId,
+          deviceLabel: device.label,
+        });
+        setEmailOtpDone(true);
+        methodsUsed.push('Email OTP');
+      } else if (emailOtpDone) {
+        methodsUsed.push('Email OTP');
+      }
+
+      if (needTotp && !totpDone) {
+        if (useBackupMode) {
+          const res = await verifyAndConsumeBackupCode(mfaConfig, totpInput, uid);
+          if (!res.ok) {
+            await registerFailure('Invalid 2FA backup code');
+            setError('Invalid or already-used backup recovery code.');
+            setVerifying(false);
+            return;
+          }
+          setMfaConfig((prev) => ({ ...prev, backupCodeHashes: res.remainingHashes }));
+          setTotpDone(true);
+          methodsUsed.push('2FA Backup Code');
+        } else {
+          const ok = await verifyTotpCode(mfaConfig.totpSecret, totpInput);
+          if (!ok) {
+            await registerFailure('Invalid Authenticator TOTP code');
+            setError('Invalid 6-digit Authenticator code. Check your device time and try again.');
+            setVerifying(false);
+            return;
+          }
+          setTotpDone(true);
+          methodsUsed.push('Authenticator 2FA');
+        }
+      } else if (totpDone) {
+        methodsUsed.push('Authenticator 2FA');
+      }
+
+      await finishVerification(methodsUsed);
+    } catch (err) {
+      await registerFailure(err.message || 'Verification error');
+      setError(err.message || 'Verification failed. Please check the code and retry.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  if (phase === 'checking') {
+    return (
+      <div className="fixed inset-0 bg-[#020617] flex items-center justify-center z-[20000] text-slate-100">
+        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl">
+          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center mx-auto mb-4">
+            <ShieldCheck className="w-6 h-6 text-emerald-400 animate-pulse" />
+          </div>
+          <h2 className="text-lg font-bold text-white">Verifying Device & Security</h2>
+          <p className="text-xs text-slate-400 mt-1.5">Checking 2FA and trusted device status...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 bg-[#020617] flex items-center justify-center p-4 z-[20000] text-slate-100 overflow-y-auto">
+      <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 max-w-md w-full shadow-2xl">
+        <div className="flex items-center gap-3 mb-4">
+          <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${
+            phase === 'locked'
+              ? 'bg-red-500/15 border border-red-500/30 text-red-400'
+              : 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
+          }`}>
+            {phase === 'locked' ? <Lock className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5" />}
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-white">
+              {phase === 'locked' ? 'Verification Temporarily Locked' : isNewDevice ? 'New Device Verification' : 'Two-Factor Verification'}
+            </h2>
+            <p className="text-xs text-slate-400">{userEmail || 'Miklens Trial Manager'}</p>
+          </div>
+        </div>
+
+        <div className="text-xs bg-slate-800/70 border border-slate-700/70 rounded-xl px-3.5 py-2.5 mb-5 text-slate-300">
+          <span className="font-semibold text-slate-200">Device:</span> {device.label}
+        </div>
+
+        {phase === 'locked' ? (
+          <div className="text-center py-6 space-y-4">
+            <p className="text-sm text-red-300">
+              Too many failed verification attempts. Please wait <strong>{lockSecs}s</strong> before trying again.
+            </p>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleVerifySubmit} className="space-y-4">
+            {needEmailOtp && !emailOtpDone && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-emerald-400" />
+                    Email OTP {otpSentTo ? `(${otpSentTo})` : ''}
+                  </label>
+                  <button
+                    type="button"
+                    disabled={otpCooldown > 0 || sendingOtp}
+                    onClick={() => sendEmailOtp(mfaConfig, isNewDevice)}
+                    className="text-xs text-emerald-400 hover:text-emerald-300 disabled:text-slate-500 inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${sendingOtp ? 'animate-spin' : ''}`} />
+                    {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Send OTP'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit Email OTP"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-center tracking-[0.35em] font-mono text-base focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
+
+            {needTotp && !totpDone && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                    {useBackupMode ? <KeyRound className="w-3.5 h-3.5 text-amber-400" /> : <Smartphone className="w-3.5 h-3.5 text-emerald-400" />}
+                    {useBackupMode ? 'Backup Recovery Code' : 'Authenticator App Code'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => { setUseBackupMode((v) => !v); setTotpInput(''); setError(''); }}
+                    className="text-xs text-emerald-400 hover:text-emerald-300"
+                  >
+                    {useBackupMode ? 'Use Authenticator App' : 'Use Backup Code'}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  inputMode={useBackupMode ? 'text' : 'numeric'}
+                  maxLength={useBackupMode ? 12 : 6}
+                  value={totpInput}
+                  onChange={(e) => setTotpInput(useBackupMode ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder={useBackupMode ? 'XXXX-XXXX' : '000000'}
+                  autoFocus
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-center tracking-[0.3em] font-mono text-base focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
+
+            {isNewDevice && !mfaConfig?.requireOtpEveryLogin && (
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={trustDevice}
+                  onChange={(e) => setTrustDevice(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500"
+                />
+                <span>Trust this device for 30 days</span>
+              </label>
+            )}
+
+            {error && (
+              <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-xl px-3.5 py-2.5">
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="submit"
+                disabled={verifying}
+                className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold text-sm transition"
+              >
+                {verifying ? 'Verifying...' : 'Verify & Continue'}
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-medium transition inline-flex items-center gap-1.5"
+              >
+                <LogOut className="w-4 h-4" />
+                Exit
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
