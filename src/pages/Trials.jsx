@@ -5291,7 +5291,7 @@ export default function Trials({ onMenuClick }) {
     setTimeout(() => setAiBatchProgress({ current: 0, total: 0, message: '' }), 5000);
   };
 
-  const updatePhotoAiStatus = useCallback(async (trialId, photoSrc, status, errorMsg = '', aiData = null) => {
+  const updatePhotoAiStatus = useCallback(async (trialId, photoSrc, status, errorMsg = '', aiData = null, photoWeather = null) => {
     const currentTrials = getAppState().trials || [];
     const trial = currentTrials.find(t => t.ID === trialId);
     if (!trial) return;
@@ -5330,7 +5330,8 @@ export default function Trials({ onMenuClick }) {
           aiError: errorMsg || '',
           ...(isNonPlot ? { isNonPlot: true } : {}),
           ...(status === 'failed' ? { aiFailedAt: Date.now() } : {}),
-          ...(compactAiData ? { aiData: compactAiData } : {})
+          ...(compactAiData ? { aiData: compactAiData } : {}),
+          ...(photoWeather ? { weather: photoWeather } : {})
         };
       }
       return pObj;
