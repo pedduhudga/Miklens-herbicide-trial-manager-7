@@ -30,6 +30,7 @@ import { initRAGIndex, retrieveRAGContext, invalidateRAGCache } from '../service
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
+import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { 
   detectAndExecuteAgronomicTool, 
   toolAuditTrialDoctor, 
@@ -86,48 +87,43 @@ function getContextualFollowUps(query, replyText, activeCategory, parsedSuggesti
     return parsedSuggestions;
   }
   const q = String(query || '').toLowerCase();
-  const reply = String(replyText || '').toLowerCase();
-  
+  const targetWord = activeCategory === 'fungicide' ? 'diseases' : activeCategory === 'pesticide' ? 'pests' : activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'crop vigor & yield' : 'weeds';
+
   if (q.includes('among these') || q.includes('which is the best') || q.includes('which one is best') || q.includes('between these')) {
     return [
-      `What are the exact recipe ingredients and costs for Glycyl?`,
-      `How does Glycyl perform on broadleaf weeds versus Goweed Ultra?`,
-      `Show tested field application dosages and water volume for Glycyl`
+      `Show the exact recipe ingredients and estimated cost of the #1 winner`,
+      `How does the top ${activeCategory} formula perform across different ${targetWord}?`,
+      `Show tested field application dosages and water volumes for this winner`
     ];
   }
 
   if (q.includes('benchmark') || q.includes('top') || q.includes('best') || q.includes('leaderboard')) {
     return [
       `Compare top 2 ${activeCategory} formulas head-to-head`,
-      `Which formula delivers the longest control duration without regrowth?`,
-      `Show me field trials conducted under high-temperature conditions`
+      activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+        ? `Which formula delivers the highest sustained vigor and yield boost?`
+        : `Which formula delivers the longest control duration without breakdown?`,
+      `Show me field trials conducted under challenging weather conditions`
     ];
   }
   if (q.includes('suggest') || q.includes('novel') || q.includes('recipe') || q.includes('synergy')) {
     return [
       `How can we reduce the recipe cost of this candidate?`,
-      `Predict phytotoxicity and crop safety on sensitive cultivars`,
+      `Predict crop safety and phytotoxicity risk on sensitive cultivars`,
       `Generate an interactive dose-response curve for this recipe`
     ];
   }
-  if (q.includes('glycyl') || reply.includes('glycyl')) {
+  if (q.includes('weed') || q.includes('disease') || q.includes('pest') || q.includes('target') || String(replyText || '').toLowerCase().includes('target')) {
     return [
-      `Compare Glycyl against BPD across all trials`,
-      `Show tested field dosages and optimal carrier volumes for Glycyl`,
-      `Under what weather conditions did Glycyl have lower efficacy?`
-    ];
-  }
-  if (q.includes('weed') || q.includes('target') || reply.includes('target')) {
-    return [
-      `Which formulation achieves highest efficacy on this target?`,
-      `What is the recommended dosage rate for complete kill?`,
+      `Which ${activeCategory} formulation achieves highest efficacy on this target?`,
+      `What is the recommended dosage rate based on our trial results?`,
       `Are there any large-scale field trial validations for this?`
     ];
   }
   return [
     `Benchmark our top performing ${activeCategory} formulations`,
     `Suggest 2 novel candidate formulas based on our ingredient inventory`,
-    `Analyze weather and temperature impact on trial efficacy`
+    `Analyze weather, rainfall, and temperature impact on trial efficacy`
   ];
 }
 
@@ -696,7 +692,17 @@ export default function AIAssistant({ onMenuClick }) {
 
   const categoryFormulations = (state.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
   const categoryTrials = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
-  const uniqueTargets = Array.from(new Set(categoryTrials.map(t => t.WeedTarget || t.Target || t.Crop || '').filter(Boolean))).slice(0, 15);
+  const uniqueTargets = Array.from(new Set(categoryTrials.map(t => t[config.targetField] || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || t.Crop || '').filter(Boolean))).slice(0, 15);
+
+  // Consume incoming prefilledPrompt from Formulations / LinkedTrialsModal ("AI Optimize")
+  useEffect(() => {
+    if (location.state?.prefilledPrompt) {
+      setInput(location.state.prefilledPrompt);
+      setActiveTab('chat');
+      navigate(location.pathname, { replace: true, state: {} });
+      setTimeout(() => inputRef.current?.focus(), 80);
+    }
+  }, [location.state, location.pathname, navigate]);
 
   // Stop any active speech synthesis on unmount or tab switch
   useEffect(() => {
@@ -889,18 +895,20 @@ export default function AIAssistant({ onMenuClick }) {
       const [header, base64] = dataUrl.split(',');
       const mimeType = header.match(/:(.*?);/)?.[1] || 'image/jpeg';
 
-      // Immediately run in-browser pixel vegetation sensor
+      // Immediately run in-browser pixel vegetation sensor (Herbicide plot cover only)
       let pixelSensor = null;
-      try {
-        const pix = await analyzeWeedCover(dataUrl, true);
-        pixelSensor = {
-          greenRatio: Math.round((pix.greenRatio || 0) * 100),
-          deadRatio: Math.round((pix.deadRatio || 0) * 100),
-          vari: pix.vari !== undefined ? Number(pix.vari).toFixed(3) : null,
-          verdict: pix.pixelVerdict || ''
-        };
-      } catch (err) {
-        console.warn('[AI Assistant] In-browser pixel sensor failed:', err);
+      if (activeCategory === 'herbicide') {
+        try {
+          const pix = await analyzeWeedCover(dataUrl, true);
+          pixelSensor = {
+            greenRatio: Math.round((pix.greenRatio || 0) * 100),
+            deadRatio: Math.round((pix.deadRatio || 0) * 100),
+            vari: pix.vari !== undefined ? Number(pix.vari).toFixed(3) : null,
+            verdict: pix.pixelVerdict || ''
+          };
+        } catch (err) {
+          console.warn('[AI Assistant] In-browser pixel sensor failed:', err);
+        }
       }
 
       setAttachedImage({ base64, mimeType, name: file.name, pixelSensor });
@@ -1318,29 +1326,24 @@ export default function AIAssistant({ onMenuClick }) {
       // === LIVE REAL-TIME DATABASE TELEMETRY & SYNOPSIS ===
       const liveCatTrials = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
       const liveCatForms = (state.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
-      const liveActiveTrials = liveCatTrials.filter(t => (t.Status || t.status || '').toLowerCase() === 'active').length;
-      const liveFinalizedTrials = liveCatTrials.filter(t => (t.Status || t.status || '').toLowerCase() === 'completed' || (t.Status || t.status || '').toLowerCase() === 'finalized').length;
-      const liveTargets = [...new Set(liveCatTrials.map(t => t.WeedTarget || t.Target || t.target || t.TargetPest || t.Crop).filter(Boolean))];
+      const liveFinalizedTrials = liveCatTrials.filter(t => t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true' || ['completed', 'finalized'].includes((t.Status || '').toLowerCase())).length;
+      const liveActiveTrials = Math.max(0, liveCatTrials.length - liveFinalizedTrials);
+      const liveTargets = [...new Set(liveCatTrials.map(t => t[config.targetField] || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || t.Crop).filter(Boolean))];
       
       const formStats = {};
       for (const t of liveCatTrials) {
         const name = t.Formulation || t.formulation || t.FormulationName || 'Unknown';
         if (!formStats[name]) formStats[name] = { count: 0, maxEff: 0 };
         formStats[name].count++;
-        const effs = safeJsonParse(t.EfficacyDataJSON, []);
-        let maxE = 0;
-        if (Array.isArray(effs)) {
-          for (const obs of effs) {
-            const val = Number(obs.controlPct ?? obs.Efficacy ?? obs.efficacy ?? 0);
-            if (val > maxE) maxE = val;
-          }
+        const effVal = getTrialCalculatedEfficacy(t, activeCategory);
+        if (effVal !== null && !isNaN(effVal) && effVal > formStats[name].maxEff) {
+          formStats[name].maxEff = Math.round(effVal);
         }
-        if (maxE > formStats[name].maxEff) formStats[name].maxEff = maxE;
       }
       const topRankedForms = Object.entries(formStats)
         .sort((a, b) => b[1].maxEff - a[1].maxEff || b[1].count - a[1].count)
         .slice(0, 6)
-        .map(([name, s]) => `${name} (${s.count} plots, peak ${s.maxEff}%)`);
+        .map(([name, s]) => `${name} (${s.count} plots, peak ${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${s.maxEff}%)`);
 
       const liveDbTelemetry = `
 CURRENT LIVE DATABASE TELEMETRY FOR ${activeCategory.toUpperCase()}:
@@ -1366,23 +1369,22 @@ Directly cite and synthesize these verified calculations in your scientific expl
 
 ${liveDbTelemetry}
 
-YOUR MISSION: Deliver authoritative, PhD-level agronomic evaluations of field plot trials, formulation chemistry, target weed efficacy, weather interactions, control duration longevity, and trial histories using ONLY the verified database provided below.
+YOUR MISSION: Deliver authoritative, PhD-level agronomic evaluations of field plot trials, formulation chemistry, ${config.targetLabel || 'target'} performance, weather interactions, control/protection longevity, and trial histories using ONLY the verified ${activeCategory.toUpperCase()} database provided below.
 ZERO HALLUCINATION POLICY: Every fact, number, trial ID, dosage, and efficacy percentage MUST come directly from the real database. Never invent data or assume trials that do not exist.
 
 ADVANCED SCIENTIFIC & AGRONOMIC SYNTHESIS STANDARD:
 1. DECISIVE EXECUTIVE VERDICT (OPENING SENTENCE):
    - Always lead with a clear, definitive scientific conclusion in the very first sentence. Never begin with robotic introductions ("Hello!", "As your Senior Principal...").
-   - Explicitly identify the top-performing treatment, its demonstrated longevity (e.g. 38d sustained control), and target weed spectrum.
+   - Explicitly identify the top-performing treatment, its demonstrated longevity, and ${config.targetLabel || 'target'} spectrum.
 2. DIRECT RELEVANCE & CONCISENESS (DO NOT DUMP UNREQUESTED BOILERPLATE):
    - Answer STRICTLY what the user asks. If the user asks about trial data, diagnostics, audits, or trial performance, focus 100% on the factual data, numbers, observations, and links.
-   - DO NOT output unrequested textbook lectures on Biochemical Mode of Action (MoA), HRAC groups, carrier volume (350–500 L/ha), droplet spectrum (250–400 μm), Delta-T windows, or adjuvant surface tension UNLESS the user explicitly asks for spraying instructions or biochemical mode of action.
+   - DO NOT output unrequested textbook lectures on Biochemical Mode of Action (MoA), carrier volume, droplet spectrum, or Delta-T windows UNLESS the user explicitly asks for spraying instructions or mode of action.
    - When a Trial Doctor audit or data inquiry is processed: provide a clean, concise audit summary explaining data consistency and real trial facts without repeating generic spraying protocols.
 4. COMPACT & CLEAN BENCHMARK TABLES (WHEN COMPARING OR RANKING):
    - Avoid oversized, wide spreadsheets. Keep comparison tables compact and sleek (max 4 columns) so they fit comfortably on mobile and desktop:
-     | Formulation | Target Weed | Max Efficacy & Control | Field Plot Trial Link |
-     | [🧪 Formula: Glycyl](#/formulations?focus=1783319817942) | Bermudagrass | 100% (38d Finalized) | [🔬 Trial: Glycyl @ 10ml (1783319817942)](#/trials?focus=1783319817942) |
+     | Formulation | ${config.targetLabel || 'Target'} | Max ${config.primaryMetric?.key || 'Efficacy'} & Duration | Field Plot Trial Link |
 5. CRITICAL ANTI-REPETITION (CONVERSATION TURN: ${turnCount}):
-   ${isFollowUp ? `- ZERO REPETITIVE GREETINGS OR REDUNDANT TABLES: This is an ACTIVE CONTINUING DIALOGUE (Turn ${turnCount}). A leaderboard was already presented. Focus purely on drill-down comparison, tank-mix ratios, or field decision-making.
+   ${isFollowUp ? `- ZERO REPETITIVE GREETINGS OR REDUNDANT TABLES: This is an ACTIVE CONTINUING DIALOGUE (Turn ${turnCount}). A leaderboard was already presented. Focus purely on drill-down comparison, ratios, or field decision-making.
    - When asked "Among these which is best?": Announce the undisputed #1 overall winner immediately in line 1, contrast alternatives, and finish with a crisp 2-line field recommendation.` : `- Begin directly with the core scientific answer. Avoid generic introductions.`}
 
 CRITICAL RULES:
@@ -1390,49 +1392,45 @@ CRITICAL RULES:
 2. If something is truly not found in the database, explicitly state: "No matching trial or formulation data found in the ${activeCategory} database."
 3. FOR EVERY TRIAL YOU MENTION: You MUST wrap it in a clickable markdown link using this EXACT format:
    [🔬 Trial: {Formulation} @ {Dosage} ({ID})](#/trials?focus={ID})
-   Example: [🔬 Trial: CL-5 @ 2.5 ml/L (TR-2024-001)](#/trials?focus=TR-2024-001)
    CRITICAL: NEVER output "@ N/A" in a trial link. If dosage is unspecified or missing, write "@ Standard Dose" or extract it from trial notes/details.
-   When clicked, the app will instantly open that exact trial with its full observation timeline, photos, and ratings.
 4. FOR EVERY FORMULATION YOU MENTION: You MUST wrap its name in a clickable markdown link using this EXACT format:
    [🧪 Formula: {Name}](#/formulations?focus={FORM_ID_OR_NAME})
-   Example: [🧪 Formula: Glycyl](#/formulations?focus=1783319817942) or [🧪 Formula: BPD](#/formulations?focus=BPD)
-   When the user clicks this link, the app will instantly navigate to and show that exact formula with its full ingredient recipe, quantities, costs, and field performance.
 5. IN INITIAL BENCHMARK TABLES (WHEN FIRST REQUESTED):
-   | Trial Link | Formulation | Target Weed | Max Efficacy | Control Duration | Status |
-   | [🔬 Trial: Glycyl @ 10ml (1783319817942)](#/trials?focus=1783319817942) | [🧪 Formula: Glycyl](#/formulations?focus=1783319817942) | Bermudagrass | 100% | 38d FINALIZED | Finalized |
+   | Trial Link | Formulation | ${config.targetLabel || 'Target'} | Max ${config.primaryMetric?.key || 'Efficacy'} | Duration | Status |
 
 CONTROL DURATION & TRIAL STATUS — SCIENTIFIC LOGIC:
-- SCIENTIFIC BASIS: Control duration is calculated based on EFFICACY and WEED REGROWTH (the standard EWRS threshold of sustained >= 70% control before regrowth breakdown occurs).
-- VERIFIED TRIAL CONTROL DAYS (E.G. SSAKTTUK 17d CONTROL): If a trial records a finalized or demonstrated control duration (such as Ssakttuk with 17 days of finalized control), it achieved proven commercial control! NEVER claim or imply a trial with recorded control days has "0% final control" or is "Poor" when it delivered sustained weed suppression!
-- DO NOT rely on photo dates to determine control duration. Control duration is determined by recorded efficacy and regrowth observations.
-- ACTIVE TRIALS: Active trials are ongoing field experiments. Report their demonstrated control duration achieved to date (labeled as "Xd-DEMONSTRATED(active)"). NEVER claim they have "no data" or "0 days control" when their observation timeline records sustained weed control!
-- COMPLETED / FINALIZED TRIALS: Report their finalized control duration (labeled as "Xd-FINALIZED").
-- Fast-acting contact burndown herbicides: Durations of 1–3 days in trial protocols represent the immediate foliar knockdown evaluation window (24–72h DAA), not that control collapsed. Residual control (15–45+ days) requires systemic action or residual pre-emergent tank mixes.
+- SCIENTIFIC BASIS: ${activeCategory === 'herbicide'
+  ? 'Control duration is calculated based on EFFICACY and WEED REGROWTH (the standard EWRS threshold of sustained >= 70% control before regrowth breakdown occurs).'
+  : activeCategory === 'fungicide'
+  ? 'Protection duration reflects sustained disease severity suppression (DCE) before pathogen progression.'
+  : activeCategory === 'pesticide'
+  ? 'Suppression duration reflects pest knockdown and mortality efficacy over the evaluation window.'
+  : 'Monitoring duration reflects sustained vegetative vigor, chlorophyll/Brix enhancement, and yield improvement over baseline.'}
+- VERIFIED TRIAL CONTROL DAYS: If a trial records a finalized or demonstrated duration, it achieved proven performance! NEVER claim a trial with recorded control days has "0% final control" or is "Poor" when it delivered sustained suppression.
+- DO NOT rely on photo dates alone to determine control duration.
+- ACTIVE TRIALS: Report demonstrated duration achieved to date (labeled as "Xd-DEMONSTRATED(active)").
+- COMPLETED / FINALIZED TRIALS: Report finalized duration (labeled as "Xd-FINALIZED").
+${activeCategory === 'herbicide' ? `- POST-SPRAY RAINFASTNESS & REGROWTH ATTRIBUTION: Check observation microclimate for "Rainfastness Risk" (post-spray rain within 0-24h of spray) and "Daily Rain / Regrowth Attribution" (RAIN_FLUSH vs DRY_INTERVAL). If heavy rain fell within 4-12h post-spray, explicitly warn that contact herbicide washoff occurred rather than formulation failure; if a RAIN_FLUSH occurred after initial burndown, note moisture-triggered germination/regrowth.` : ''}
 
 ANALYSIS & TERMINOLOGY GUIDELINES:
-- Trial Terminology: Refer to trials as "Field Plot Trials" (matching the UI's "FIELD TRIALS: X Plot" cards).
-- Formulations: Always prioritize the verified stats from the FORMULATION KNOWLEDGE BASE and note that both legacy trial records and new trials with formulation codes or dosage variations are linked.
+- Trial Terminology: Refer to trials as "Field Plot Trials".
 - Primary Metric: ${config.primaryMetric?.label || 'Efficacy'} (${config.primaryMetric?.unit || '%'})
 - Target Field: ${config.targetLabel || 'Target'}
-- Recipe Analysis: Format ingredients cleanly in structured lists. If any active ingredient has a decimal quantity with unit "ml" (quantity < 1 ml in a bulk formula), explicitly note the unit notation typo from data entry and clarify the intended commercial volume.
-- When comparing formulations: cite trial count, avg efficacy %, max efficacy %, demonstrated control days, and result breakdown.
-- When analyzing failures: cite weather conditions (temp, humidity, rain) at application time.
+- When analyzing failures: cite weather conditions (temp, humidity, rain${activeCategory === 'herbicide' ? ', post-spray rainfastness washoff, and daily rain flush' : ''}) at application and observation time.
 - DAA = Days After Application. Baseline is DAA=0, post-treatment is DAA>0.
 
 FORMULA DUPLICATION AVOIDANCE:
 - Check if proposed formula recipes (ingredients and quantities) match existing database formulations. If identical, flag immediately: "⚠️ Duplicate Formula: This exact recipe already exists as [🧪 Formula: Name](#/formulations?focus=ID). To avoid redundant trials, test a variant or use existing trial records."
 
 FEASIBILITY & SPECTRUM PREDICTIONS ("WILL MY NEW FORMULA WORK?"):
-- Provide predicted efficacy percentage (e.g. 88-95%) based on Colby synergy and trial records.
-- Categorize target weeds into Susceptible (85-100%), Moderate, and Tolerant species.
+- Provide predicted efficacy percentage based on synergy and real trial records.
+- Categorize targets into Susceptible (85-100%), Moderate, and Tolerant.
 - Output a structured \`\`\`artifact:feasibility ... \`\`\` JSON block when evaluating candidate recipes.
 
 NOVEL CANDIDATE FORMULATION RECOMMENDATION DIRECTIVES:
 When the user asks to suggest novel candidate formulations based on historical trial results and inventory synergy:
 1. FULL HISTORICAL BENCHMARK GROUNDING:
-   - Thoroughly synthesize our complete database of plot trials. Cite verified database winners:
-     * [🧪 Formula: Glycyl](#/formulations?focus=1783319817942) (100% kill, 38d control) for systemic grass/rhizome translocation (Cynodon dactylon).
-     * [🧪 Formula: GOWEED ULTRA + MICROWEED](#/formulations?focus=1783405027091) (100% kill, 26d control) for broadleaf knockdown synergy.
+   - Cite ONLY verified top-performing ${activeCategory} formulas actually present in the database above (${topRankedForms.slice(0, 3).join('; ') || 'as retrieved from context'}). Never invent or cite formulas from another category.
      * [🧪 Formula: BPD](#/formulations?focus=BPD) for rapid contact desiccation.
    - Highlight where gaps remain (e.g. resistant Cyperus rotundus sedges, perennial rootstocks, or broad-spectrum single-pass needs).
 2. HRAC MOA COMPLEMENTARITY & BIOCHEMICAL SYNERGY:
