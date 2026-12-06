@@ -608,7 +608,10 @@ function FormulationCompactCard({
         <div className="flex items-center justify-between text-xs mb-2">
           <span className="text-[10px] text-slate-400 font-semibold">Cost: <strong className="text-slate-800">{CURRENCY_SYMBOL}{form._costVal.toFixed(1)}</strong></span>
           <span className="text-[10px] text-slate-400 font-semibold">Trials: <strong className="text-indigo-700">{stats?.total || 0}</strong></span>
-          <span className="text-[10px] text-slate-400 font-semibold">Kill: <strong className="text-emerald-700">{stats?.avgEfficacy !== null ? `${stats.avgEfficacy}%` : '–'}</strong></span>
+          <span className="text-[10px] text-slate-400 font-semibold">
+            {(form.Category || 'herbicide') === 'nutrition' || (form.Category || 'herbicide') === 'biostimulant' ? 'Vigor:' : (form.Category || 'herbicide') === 'fungicide' ? 'DCE:' : 'Kill:'}{' '}
+            <strong className="text-emerald-700">{stats?.avgEfficacy != null ? `${(form.Category || 'herbicide') === 'nutrition' || (form.Category || 'herbicide') === 'biostimulant' ? '+' : ''}${stats.avgEfficacy}%` : '–'}</strong>
+          </span>
         </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button
@@ -810,12 +813,13 @@ export default function Formulations({ onMenuClick }) {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [sharingFormulation, setSharingFormulation] = useState(null);
   const [viewingLinkedTrialsForm, setViewingLinkedTrialsForm] = useState(null);
-  const [sortBy, setSortBy] = useState('best'); // 'best' | 'control-days' | 'efficacy' | 'spectrum' | 'trials' | 'cost' | 'newest'
+  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'best' | 'control-days' | 'efficacy' | 'spectrum' | 'trials' | 'cost'
   const [performanceFilter, setPerformanceFilter] = useState('all'); // 'all' | 'high-kill' | 'long-control' | 'broad-spectrum'
   const [selectedForCompare, setSelectedForCompare] = useState(new Set());
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
   const [isGeneratorModalOpen, setIsGeneratorModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'compact' | 'table'
+  const [displayLimit, setDisplayLimit] = useState(36);
 
   const toggleCompareSelection = (formId) => {
     setSelectedForCompare(prev => {
@@ -1295,13 +1299,21 @@ export default function Formulations({ onMenuClick }) {
   }, [state.formulations, state.trials, state.projects, state.ingredients, activeCategory]);
 
   const sortedFormulations = useMemo(() => {
-    let list = formulationsWithStats.filter(
-      f => !searchTerm || f.Name.toLowerCase().includes(searchTerm.toLowerCase())
-    );
+    const q = searchTerm.trim().toLowerCase();
+    const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
+    const highEffThreshold = isPos ? 15 : 90;
+    let list = formulationsWithStats.filter(f => {
+      if (!q) return true;
+      if ((f.Name || '').toLowerCase().includes(q)) return true;
+      if ((f.Code || '').toLowerCase().includes(q)) return true;
+      if ((f.Notes || '').toLowerCase().includes(q)) return true;
+      if (Array.isArray(f._parsedIngs) && f._parsedIngs.some(i => (i?.name || '').toLowerCase().includes(q))) return true;
+      return false;
+    });
 
     // Performance quick filters
     if (performanceFilter === 'high-kill') {
-      list = list.filter(f => (f._stats?.avgEfficacy ?? 0) >= 90);
+      list = list.filter(f => (f._stats?.avgEfficacy ?? 0) >= highEffThreshold);
     } else if (performanceFilter === 'long-control') {
       list = list.filter(f => (f._stats?.avgCtrlDays ?? 0) >= 10);
     } else if (performanceFilter === 'broad-spectrum') {
@@ -1346,14 +1358,44 @@ export default function Formulations({ onMenuClick }) {
       if (sortBy === 'cost') {
         return (a._costVal || 0) - (b._costVal || 0);
       }
-      // 'newest' default
-      const aTs = getTimestamp(a.CreatedAt || a._createdAt);
-      const bTs = getTimestamp(b.CreatedAt || b._createdAt);
-      return bTs - aTs;
+      // 'newest' default (falls back to numeric timestamp ID when CreatedAt is absent from Sheets)
+      const getFormTs = (f) => {
+        const ts = getTimestamp(f.CreatedAt || f._createdAt);
+        if (ts > 0) return ts;
+        const idStr = String(f.ID || '');
+        if (/^\d{10,15}$/.test(idStr)) return Number(idStr);
+        const m = idStr.match(/(\d{10,13})/);
+        return m ? Number(m[1]) : 0;
+      };
+      return getFormTs(b) - getFormTs(a);
     });
 
     return list;
-  }, [formulationsWithStats, searchTerm, sortBy, performanceFilter]);
+  }, [formulationsWithStats, searchTerm, sortBy, performanceFilter, activeCategory]);
+
+  // Single-pass filter counts & KPI metrics
+  const filterCounts = useMemo(() => {
+    const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
+    const highEffThreshold = isPos ? 15 : 90;
+    let highKill = 0, longControl = 0, broadSpectrum = 0, organic = 0, duplicates = 0, tested = 0;
+    formulationsWithStats.forEach(f => {
+      if ((f._trialsCount || 0) > 0) tested++;
+      if ((f._stats?.avgEfficacy ?? 0) >= highEffThreshold) highKill++;
+      if ((f._stats?.avgCtrlDays ?? 0) >= 10) longControl++;
+      if ((f._stats?.targetCount ?? 0) >= 2) broadSpectrum++;
+      if (f._synergy?.isOrganicBio) organic++;
+      if (f._duplicates?.length > 0) duplicates++;
+    });
+    return { highKill, longControl, broadSpectrum, organic, duplicates, tested };
+  }, [formulationsWithStats, activeCategory]);
+
+  useEffect(() => {
+    setDisplayLimit(36);
+  }, [searchTerm, sortBy, performanceFilter, activeCategory, viewMode]);
+
+  const visibleFormulations = useMemo(() => {
+    return sortedFormulations.slice(0, displayLimit);
+  }, [sortedFormulations, displayLimit]);
 
   const formulationsToCompare = useMemo(() => {
     return (state.formulations || []).filter(f => selectedForCompare.has(f.ID));
@@ -1461,32 +1503,36 @@ export default function Formulations({ onMenuClick }) {
               <div className="bg-white/5 backdrop-blur-xs rounded-xl p-3 border border-white/10 flex flex-col">
                 <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Catalog</span>
                 <span className="text-lg font-bold text-white mt-0.5">{formulationsWithStats.length}</span>
-                <span className="text-[10px] text-slate-400">Tested recipes</span>
+                <span className="text-[10px] text-slate-400">{filterCounts.tested} field-tested</span>
               </div>
               <div className="bg-emerald-500/10 backdrop-blur-xs rounded-xl p-3 border border-emerald-500/20 flex flex-col">
                 <span className="text-[10px] font-medium text-emerald-300 uppercase tracking-wider flex items-center gap-1">
-                  ⚡ High Kill
+                  {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '🌿 Top Vigor' : activeCategory === 'fungicide' ? '🛡️ High DCE' : activeCategory === 'pesticide' ? '⚡ High Mort.' : '⚡ High Kill'}
                 </span>
                 <span className="text-lg font-bold text-emerald-400 mt-0.5">
-                  {formulationsWithStats.filter(f => (f._stats?.avgEfficacy || 0) >= 90).length}
+                  {filterCounts.highKill}
                 </span>
-                <span className="text-[10px] text-emerald-300/70">≥90% efficacy</span>
+                <span className="text-[10px] text-emerald-300/70">
+                  {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '≥15% boost' : '≥90% efficacy'}
+                </span>
               </div>
               <div className="bg-amber-500/10 backdrop-blur-xs rounded-xl p-3 border border-amber-500/20 flex flex-col">
                 <span className="text-[10px] font-medium text-amber-300 uppercase tracking-wider flex items-center gap-1">
-                  ⏳ Residual
+                  {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '📅 Monitored' : activeCategory === 'fungicide' ? '🛡️ Protection' : activeCategory === 'pesticide' ? '⏳ Suppression' : '⏳ Residual'}
                 </span>
                 <span className="text-lg font-bold text-amber-400 mt-0.5">
-                  {formulationsWithStats.filter(f => (f._stats?.avgControlDays || 0) >= 10).length}
+                  {filterCounts.longControl}
                 </span>
-                <span className="text-[10px] text-amber-300/70">≥10d control</span>
+                <span className="text-[10px] text-amber-300/70">
+                  {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '≥10d tracked' : '≥10d control'}
+                </span>
               </div>
               <div className="bg-teal-500/10 backdrop-blur-xs rounded-xl p-3 border border-teal-500/20 flex flex-col">
                 <span className="text-[10px] font-medium text-teal-300 uppercase tracking-wider flex items-center gap-1">
                   🍃 Bio / Org
                 </span>
                 <span className="text-lg font-bold text-teal-400 mt-0.5">
-                  {formulationsWithStats.filter(f => f._synergy?.isOrganicBio).length}
+                  {filterCounts.organic}
                 </span>
                 <span className="text-[10px] text-teal-300/70">Bio-friendly</span>
               </div>
@@ -1662,11 +1708,19 @@ export default function Formulations({ onMenuClick }) {
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
             }`}
           >
-            <span>⚡ High Kill Rate (90%+)</span>
+            <span>
+              {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                ? '🌿 Top Vigor (15%+)'
+                : activeCategory === 'fungicide'
+                ? '🛡️ High Control (90%+)'
+                : activeCategory === 'pesticide'
+                ? '⚡ High Mortality (90%+)'
+                : '⚡ High Kill Rate (90%+)'}
+            </span>
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               performanceFilter === 'high-kill' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'
             }`}>
-              {formulationsWithStats.filter(f => (f._stats?.avgEfficacy || 0) >= 90).length}
+              {filterCounts.highKill}
             </span>
           </button>
           <button
@@ -1678,11 +1732,19 @@ export default function Formulations({ onMenuClick }) {
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-amber-50 hover:text-amber-700'
             }`}
           >
-            <span>⏳ Long Residual (10d+)</span>
+            <span>
+              {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                ? '📅 Monitored (10d+)'
+                : activeCategory === 'fungicide'
+                ? '🛡️ Long Protection (10d+)'
+                : activeCategory === 'pesticide'
+                ? '⏳ Long Suppression (10d+)'
+                : '⏳ Long Residual (10d+)'}
+            </span>
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               performanceFilter === 'long-control' ? 'bg-white/20 text-white' : 'bg-amber-50 text-amber-700'
             }`}>
-              {formulationsWithStats.filter(f => (f._stats?.avgControlDays || 0) >= 10).length}
+              {filterCounts.longControl}
             </span>
           </button>
           <button
@@ -1703,7 +1765,7 @@ export default function Formulations({ onMenuClick }) {
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               performanceFilter === 'broad-spectrum' ? 'bg-white/20 text-white' : 'bg-teal-50 text-teal-700'
             }`}>
-              {formulationsWithStats.filter(f => (f._stats?.weedsControlledCount || 0) >= 2).length}
+              {filterCounts.broadSpectrum}
             </span>
           </button>
           <button
@@ -1719,10 +1781,10 @@ export default function Formulations({ onMenuClick }) {
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               performanceFilter === 'organic' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
             }`}>
-              {formulationsWithStats.filter(f => f._synergy?.isOrganicBio).length}
+              {filterCounts.organic}
             </span>
           </button>
-          {formulationsWithStats.some(f => f._duplicates?.length > 0) && (
+          {filterCounts.duplicates > 0 && (
             <button
               type="button"
               onClick={() => setPerformanceFilter('duplicates')}
@@ -1736,7 +1798,7 @@ export default function Formulations({ onMenuClick }) {
               <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                 performanceFilter === 'duplicates' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
               }`}>
-                {formulationsWithStats.filter(f => f._duplicates?.length > 0).length}
+                {filterCounts.duplicates}
               </span>
             </button>
           )}
@@ -1782,8 +1844,9 @@ export default function Formulations({ onMenuClick }) {
             isOwnData={isOwnData}
           />
         ) : viewMode === 'compact' ? (
+          <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {sortedFormulations.map(form => {
+            {visibleFormulations.map(form => {
               const ownUid = user?.uid || user?.ID || user?.id;
               const isOwn = isOwnData(form);
               const isShared = !!(form.CreatedBy && form.CreatedBy !== ownUid);
@@ -1816,9 +1879,22 @@ export default function Formulations({ onMenuClick }) {
               );
             })}
           </div>
+          {sortedFormulations.length > displayLimit && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setDisplayLimit(prev => prev + 36)}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition"
+              >
+                Show More Formulations ({sortedFormulations.length - displayLimit} remaining)
+              </button>
+            </div>
+          )}
+          </div>
         ) : (
+          <div className="space-y-4">
           <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 transition-all duration-200 ${selectedForCompare.size >= 1 ? 'pb-32 sm:pb-20' : 'pb-20 sm:pb-10'}`}>
-            {sortedFormulations.map(form => {
+            {visibleFormulations.map(form => {
               const ownUid = user?.uid || user?.ID || user?.id;
               const isOwn = isOwnData(form);
               const isShared = !!(form.CreatedBy && form.CreatedBy !== ownUid);
@@ -1850,6 +1926,18 @@ export default function Formulations({ onMenuClick }) {
                 />
               );
             })}
+          </div>
+          {sortedFormulations.length > displayLimit && (
+            <div className="flex justify-center pb-12">
+              <button
+                type="button"
+                onClick={() => setDisplayLimit(prev => prev + 36)}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition"
+              >
+                Show More Formulations ({sortedFormulations.length - displayLimit} remaining)
+              </button>
+            </div>
+          )}
           </div>
         )}
 
@@ -1888,7 +1976,7 @@ export default function Formulations({ onMenuClick }) {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={editingForm && !name.includes('(Copy)') ? 'Edit Formulation' : 'New Formulation'}
+        title={editingForm ? 'Edit Formulation' : 'New Formulation'}
         headerActions={
           <button
             type="submit"
@@ -1915,7 +2003,7 @@ export default function Formulations({ onMenuClick }) {
               className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 shadow-md hover:shadow-lg transition active:scale-95"
             >
               <Check className="w-4 h-4" />
-              <span>{editingForm && !name.includes('(Copy)') ? 'Save Changes' : 'Create Formulation'}</span>
+              <span>{editingForm ? 'Save Changes' : 'Create Formulation'}</span>
             </button>
           </div>
         }
