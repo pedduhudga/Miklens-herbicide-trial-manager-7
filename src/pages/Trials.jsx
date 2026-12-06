@@ -161,7 +161,7 @@ const emptyForm = (category = 'herbicide') => {
     Category: category,
     TrialName: '',
     ProjectID: '', BlockID: '', FormulationID: '', FormulationName: '', InvestigatorName: '',
-    TrialDesign: 'PotTrial',
+    TrialDesign: 'Standard',
     Date: toDatetimeLocal(new Date()), Location: '', Dosage: '',
     Lat: '', Lon: '',
     Result: '', Notes: '', Conclusion: '',
@@ -1664,7 +1664,7 @@ export default function Trials({ onMenuClick }) {
         ThousandGrainWeight: trial.ThousandGrainWeight || '', HarvestDAA: trial.HarvestDAA || '',
         ApplicationTiming: trial.ApplicationTiming || '',
         WeedGrowthStage: trial.WeedGrowthStage || '',
-        TrialDesign: trial.TrialDesign || 'RCBD',
+        TrialDesign: trial.TrialDesign || (trial.ProjectID ? 'RCBD' : 'Standard'),
         MainFactor: trial.MainFactor || '',
         SubFactor: trial.SubFactor || '',
         SubBlockID: trial.SubBlockID || '',
@@ -6471,7 +6471,9 @@ export default function Trials({ onMenuClick }) {
       const trialCat = trial.Category || 'herbicide';
       const cConf = getCategoryConfig(trialCat);
       const targetLabel = cConf.targetLabel || 'Weed Species';
-      const targetValue = trial[cConf.targetField] || trial.WeedSpecies || '';
+      const targetValue = trialCat === 'herbicide'
+        ? (trial.WeedSpecies || '')
+        : (trial[cConf.targetField] || '');
 
       const blockIndex = blocks && trial.BlockID ? blocks.findIndex(b => String(b.ID) === String(trial.BlockID)) : -1;
       const blockColorIdx = blockIndex !== -1 ? (blockIndex % 6) : 0;
@@ -6479,13 +6481,17 @@ export default function Trials({ onMenuClick }) {
       const blockEmoji = emojiMap[blockColorIdx] || '🟢';
       
       const blockName = trial.BlockID ? (blocks?.find(b => String(b.ID) === String(trial.BlockID))?.Name || '') : '';
-      const designType = trial.TrialDesign || 'RCBD';
+      const rawDesignType = trial.TrialDesign || (trial.ProjectID ? 'RCBD' : 'Standard');
+      const isOpenFieldMisdefaultedPot = rawDesignType === 'PotTrial' && !trial.ProjectID && !trial.PotRow && !trial.PotCol && !trial.PotLabel && /open field|fallow|non-crop/i.test(trial.SiteType || '');
+      const designType = isOpenFieldMisdefaultedPot ? 'Standard' : rawDesignType;
 
-      // Generic design label: show project name for Pot Trials instead of internal layout descriptor
+      // Generic design label: show project name for Pot Trials, or Individual Field / Standard Trial when ungrouped
       const trialProj = state.projects?.find(p => p.ID === trial.ProjectID);
       const designLabel = designType === 'PotTrial'
         ? (trialProj?.Name || 'Pot Trials')
-        : designType;
+        : designType === 'Standard'
+          ? (/pot|greenhouse|indoor|lab|shade/i.test(trial.SiteType || '') ? 'Standard Trial' : 'Individual Field')
+          : designType;
 
       // Build a sensible banner title: skip block names that are internal layout descriptors
       const isLayoutDescriptor = /greenhouse|pot layout|polyhouse|grid layout/i.test(blockName);
@@ -10069,14 +10075,14 @@ If none are present, write "None".`;
                   <Info className="w-3.5 h-3.5" /> Guide
                 </button>
               </div>
-              <select value={formData.TrialDesign || 'PotTrial'} onChange={e => setFormData({...formData, TrialDesign: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
+              <select value={formData.TrialDesign || (formData.ProjectID ? 'RCBD' : 'Standard')} onChange={e => setFormData({...formData, TrialDesign: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
+                <option value="Standard">🌾 Individual Field / Standard Trial (No Formal Design)</option>
                 <option value="PotTrial">🌿 Pot Trial / Greenhouse Grid (Rows × Pots/Benches)</option>
                 <option value="RCBD">🪴 RCBD (Randomized Block - Bench / Field)</option>
                 <option value="CRD">🧪 CRD — Completely Randomized (Growth Chamber / Pots / Lab)</option>
                 <option value="Split-Plot">Split-Plot Design</option>
                 <option value="Lattice">Alpha-Lattice Design</option>
                 <option value="Factorial">Factorial Design</option>
-                <option value="Standard">🪴 Single Pot / Individual Inhouse Study</option>
               </select>
             </div>
             {(formData.TrialDesign === 'Split-Plot' || formData.TrialDesign === 'Factorial') && (
