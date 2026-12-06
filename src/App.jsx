@@ -328,6 +328,11 @@ function AppLayout() {
         import('./services/trialAutoFinalize.js').then(({ runDailyLifecycleCheck }) => {
           runDailyLifecycleCheck(result.trials, user, getAppState);
         }).catch(err => console.error('[AutoFinalize] Failed to run lifecycle check:', err));
+
+        // Trigger 5-day Automatic Complete App Backup to Google Drive
+        import('./services/cloudBackup.js').then(({ runAutoDriveBackupIfDue }) => {
+          runAutoDriveBackupIfDue(getAppState);
+        }).catch(err => console.warn('[AutoDriveBackup] Startup check failed:', err));
       } catch (error) {
         if (!cancelled) {
           const source = firebaseEnabled ? 'Firebase' : 'Google Sheet';
@@ -388,6 +393,17 @@ function AppLayout() {
     reloadForCategory();
     return () => { cancelled = true; };
   }, [activeCategory, isAuthenticated, isConfigured, hasCredentials, updateState, getAppState]);
+
+  // ── Periodic 5-day Auto-Backup Check (every 6h while app stays open) ─────
+  useEffect(() => {
+    if (!isAuthenticated || !isConfigured) return;
+    const intervalId = setInterval(() => {
+      import('./services/cloudBackup.js').then(({ runAutoDriveBackupIfDue }) => {
+        runAutoDriveBackupIfDue(getAppState);
+      }).catch(() => {});
+    }, 6 * 60 * 60 * 1000);
+    return () => clearInterval(intervalId);
+  }, [isAuthenticated, isConfigured, getAppState]);
 
   // ── Category-specific Dynamic Theme Synchronization ─────────────────────
   useEffect(() => {

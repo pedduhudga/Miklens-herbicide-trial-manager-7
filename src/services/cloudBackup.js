@@ -4,6 +4,19 @@
  */
 
 import { safeJsonParse } from '../utils/helpers.js';
+import { apiCall } from './db.js';
+
+export const AUTO_BACKUP_INTERVAL_DAYS = 5;
+export const AUTO_BACKUP_INTERVAL_MS = AUTO_BACKUP_INTERVAL_DAYS * 24 * 60 * 60 * 1000;
+export const AUTO_BACKUP_FOLDER_NAME = 'Miklens_App_Backups';
+export const AUTO_BACKUP_STORAGE_KEYS = {
+  lastTs: 'miklens_auto_drive_backup_last_ts',
+  lastInfo: 'miklens_auto_drive_backup_last_info',
+  history: 'miklens_auto_drive_backup_history',
+  enabled: 'miklens_auto_drive_backup_enabled'
+};
+
+let autoBackupInProgress = false;
 
 // Backup providers
 export const BACKUP_PROVIDERS = {
@@ -339,7 +352,10 @@ export function prepareBackupData(state, type = BACKUP_TYPES.FULL) {
         projects: state.projects || [],
         formulations: state.formulations || [],
         ingredients: state.ingredients || [],
-        blocks: state.blocks || []
+        blocks: state.blocks || [],
+        organisations: state.organisations || [],
+        sprayLogs: state.sprayLogs || [],
+        settings: state.settings || {}
       };
       break;
       
@@ -373,11 +389,168 @@ export function prepareBackupData(state, type = BACKUP_TYPES.FULL) {
 /**
  * Generate backup filename
  */
-export function generateBackupFilename(type = BACKUP_TYPES.FULL) {
+export function generateBackupFilename(type = BACKUP_TYPES.FULL, { auto = false } = {}) {
   const date = new Date();
   const dateStr = date.toISOString().split('T')[0];
   const timeStr = date.toTimeString().slice(0, 5).replace(':', '-');
-  return `herbicide-trials-${type}-${dateStr}-${timeStr}.json`;
+  const prefix = auto ? 'miklens-auto-backup' : 'miklens-backup';
+  return `${prefix}-${type}-${dateStr}_${timeStr}.json`;
+}
+
+/**
+ * Safely encodes a JSON object to UTF-8 Base64 string.
+ */
+function encodeJsonToBase64(data) {
+  const jsonStr = JSON.stringify(data, null, 2);
+  if (typeof TextEncoder !== 'undefined') {
+    const bytes = new TextEncoder().encode(jsonStr);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+  return btoa(unescape(encodeURIComponent(jsonStr)));
+}
+
+export function isConfiguredDriveAvailable(state) {
+  const url = state?.settings?.scriptUrl;
+  return Boolean(url && String(url).trim().startsWith('http'));
+}
+
+export function getAutoBackupStatus() {
+  if (typeof localStorage === 'undefined') {
+    return { enabled: true, lastTs: null, lastInfo: null, history: [], nextDueTs: null };
+  }
+  const enabledRaw = localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.enabled);
+  const enabled = enabledRaw !== 'false';
+  const lastTsRaw = localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lastTs);
+  const lastTs = lastTsRaw ? Number(lastTsRaw) : null;
+  const lastInfo = safeJsonParse(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lastInfo), null);
+  const history = safeJsonParse(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.history), []);
+  const nextDueTs = lastTs ? lastTs + AUTO_BACKUP_INTERVAL_MS : null;
+  return {
+    enabled,
+    lastTs: Number.isFinite(lastTs) ? lastTs : null,
+    lastInfo,
+    history: Array.isArray(history) ? history : [],
+    nextDueTs
+  };
+}
+
+export function setAutoBackupEnabled(enabled) {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.enabled, enabled ? 'true' : 'false');
+  }
+}
+
+function recordBackupHistory(entry) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastTs, String(entry.timestamp));
+    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastInfo, JSON.stringify(entry));
+    const prev = safeJsonParse(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.history), []);
+    const next = [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, 10);
+    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.history, JSON.stringify(next));
+  } catch (e) {
+    console.warn('[CloudBackup] Failed to persist backup history:', e.message);
+  }
+}
+
+/**
+ * Uploads complete backup JSON directly to the dedicated `Miklens_App_Backups` folder
+ * inside the user's configured Google Drive folder via the Apps Script Web App URL.
+ */
+export async function backupToConfiguredDrive(data, filename, getAppState) {
+  const state = typeof getAppState === 'function' ? getAppState() : null;
+  if (!isConfiguredDriveAvailable(state)) {
+    throw new Error('Google Apps Script Drive URL is not configured in Settings');
+  }
+
+  const base64Data = encodeJsonToBase64(data);
+  const res = await apiCall(
+    'uploadPhoto',
+    {
+      fileData: base64Data,
+      fileName: filename,
+      mimeType: 'application/json',
+      folderPath: [AUTO_BACKUP_FOLDER_NAME]
+    },
+    false,
+    getAppState
+  );
+
+  if (!res || res._errType || res.error || !res.id) {
+    throw new Error(res?.message || res?.error || 'Google Drive upload via Apps Script failed');
+  }
+
+  const entry = {
+    timestamp: Date.now(),
+    dateIso: new Date().toISOString(),
+    filename: res.name || filename,
+    folderName: res.folderName || AUTO_BACKUP_FOLDER_NAME,
+    fileId: res.id,
+    url: res.url || `https://drive.google.com/file/d/${res.id}/view`,
+    counts: {
+      trials: data.trials?.length || 0,
+      projects: data.projects?.length || 0,
+      formulations: data.formulations?.length || 0
+    }
+  };
+  recordBackupHistory(entry);
+  return entry;
+}
+
+/**
+ * Runs an automatic complete-app backup to Google Drive once every 5 days.
+ */
+export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {}) {
+  if (autoBackupInProgress) return { triggered: false, reason: 'in_progress' };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { triggered: false, reason: 'offline' };
+  }
+
+  const status = getAutoBackupStatus();
+  if (!force && !status.enabled) {
+    return { triggered: false, reason: 'disabled' };
+  }
+
+  const state = typeof getAppState === 'function' ? getAppState() : null;
+  if (!isConfiguredDriveAvailable(state)) {
+    return { triggered: false, reason: 'not_configured' };
+  }
+
+  const hasData = (state?.trials?.length || 0) > 0 || (state?.projects?.length || 0) > 0 || (state?.formulations?.length || 0) > 0;
+  if (!hasData) {
+    return { triggered: false, reason: 'empty_state' };
+  }
+
+  const now = Date.now();
+  if (!force && status.lastTs && (now - status.lastTs) < AUTO_BACKUP_INTERVAL_MS) {
+    return { triggered: false, reason: 'not_due', nextDueTs: status.lastTs + AUTO_BACKUP_INTERVAL_MS };
+  }
+
+  autoBackupInProgress = true;
+  try {
+    const data = prepareBackupData(state, BACKUP_TYPES.FULL);
+    const filename = generateBackupFilename(BACKUP_TYPES.FULL, { auto: !force });
+    const entry = await backupToConfiguredDrive(data, filename, getAppState);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: {
+          msg: `☁️ Auto-backup saved to Google Drive (${AUTO_BACKUP_FOLDER_NAME}/${entry.filename})`,
+          type: 'success'
+        }
+      }));
+    }
+    return { triggered: true, ...entry };
+  } catch (err) {
+    console.warn('[AutoDriveBackup] Failed:', err?.message || err);
+    return { triggered: false, reason: 'error', error: err?.message || String(err) };
+  } finally {
+    autoBackupInProgress = false;
+  }
 }
 
 /**
@@ -426,6 +599,14 @@ export function restoreFromBackup(backupData, currentState) {
   
   if (backupData.blocks) {
     restoredState.blocks = mergeArrays(currentState.blocks || [], backupData.blocks, 'ID');
+  }
+
+  if (backupData.organisations) {
+    restoredState.organisations = mergeArrays(currentState.organisations || [], backupData.organisations, 'ID');
+  }
+
+  if (backupData.sprayLogs) {
+    restoredState.sprayLogs = mergeArrays(currentState.sprayLogs || [], backupData.sprayLogs, 'ID');
   }
   
   if (backupData.settings) {

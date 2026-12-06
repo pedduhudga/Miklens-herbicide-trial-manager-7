@@ -24,7 +24,14 @@ import {
   prepareBackupData,
   generateBackupFilename,
   downloadLocalBackup,
-  restoreFromBackup
+  restoreFromBackup,
+  isConfiguredDriveAvailable,
+  backupToConfiguredDrive,
+  getAutoBackupStatus,
+  setAutoBackupEnabled,
+  runAutoDriveBackupIfDue,
+  AUTO_BACKUP_FOLDER_NAME,
+  AUTO_BACKUP_INTERVAL_DAYS
 } from '../services/cloudBackup.js';
 import { 
   Cloud, CloudOff, Download, Upload, Trash2, 
@@ -33,18 +40,26 @@ import {
 } from 'lucide-react';
 
 export default function CloudBackup({ onClose }) {
-  const { state, updateState } = useAppState();
-  
+  const { state, updateState, getAppState } = useAppState();
+  const isConfiguredDrive = isConfiguredDriveAvailable(state);
+
   const [activeTab, setActiveTab] = useState('backup'); // backup, restore, settings
-  const [selectedProvider, setSelectedProvider] = useState(BACKUP_PROVIDERS.LOCAL_FILE);
+  const [selectedProvider, setSelectedProvider] = useState(
+    isConfiguredDrive ? BACKUP_PROVIDERS.GOOGLE_DRIVE : BACKUP_PROVIDERS.LOCAL_FILE
+  );
   const [backupType, setBackupType] = useState(BACKUP_TYPES.FULL);
   const [isLoading, setIsLoading] = useState(false);
   const [message, setMessage] = useState(null);
   const [backups, setBackups] = useState([]);
+  const [autoStatus, setAutoStatus] = useState(() => getAutoBackupStatus());
   const [isSignedIn, setIsSignedIn] = useState({
     google: isSignedInGoogle(),
     dropbox: isDropboxAuthenticated()
   });
+
+  const refreshAutoStatus = useCallback(() => {
+    setAutoStatus(getAutoBackupStatus());
+  }, []);
 
   // Check auth status periodically
   useEffect(() => {
@@ -125,11 +140,16 @@ export default function CloudBackup({ onClose }) {
       
       switch (selectedProvider) {
         case BACKUP_PROVIDERS.GOOGLE_DRIVE:
-          if (!isSignedIn.google) {
-            throw new Error('Please sign in to Google Drive first');
+          if (isConfiguredDrive) {
+            const entry = await backupToConfiguredDrive(data, filename, getAppState);
+            refreshAutoStatus();
+            setMessage({ type: 'success', text: `Backup saved to Google Drive (${AUTO_BACKUP_FOLDER_NAME}/${entry.filename})` });
+          } else if (isSignedIn.google) {
+            await backupToGoogleDrive(data, filename);
+            setMessage({ type: 'success', text: 'Backup saved to Google Drive' });
+          } else {
+            throw new Error('Please configure your Google Apps Script URL in Settings or sign in to Google Drive');
           }
-          await backupToGoogleDrive(data, filename);
-          setMessage({ type: 'success', text: 'Backup saved to Google Drive' });
           break;
           
         case BACKUP_PROVIDERS.DROPBOX:
@@ -307,8 +327,10 @@ export default function CloudBackup({ onClose }) {
                 >
                   <provider.icon className="w-5 h-5" />
                   <span className="text-xs font-medium">{provider.label}</span>
-                  {provider.id === BACKUP_PROVIDERS.GOOGLE_DRIVE && isSignedIn.google && (
-                    <span className="text-[10px] text-emerald-600 font-bold">● Connected</span>
+                  {provider.id === BACKUP_PROVIDERS.GOOGLE_DRIVE && (isConfiguredDrive || isSignedIn.google) && (
+                    <span className="text-[10px] text-emerald-600 font-bold">
+                      ● {isConfiguredDrive ? 'App Drive Ready' : 'Connected'}
+                    </span>
                   )}
                   {provider.id === BACKUP_PROVIDERS.DROPBOX && isSignedIn.dropbox && (
                     <span className="text-[10px] text-emerald-600 font-bold">● Connected</span>
@@ -321,6 +343,44 @@ export default function CloudBackup({ onClose }) {
           {/* Backup Tab */}
           {activeTab === 'backup' && (
             <div className="space-y-4">
+              {isConfiguredDrive && (
+                <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/70 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-emerald-800">
+                      🔄 Automatic Backup: Every {AUTO_BACKUP_INTERVAL_DAYS} Days ({autoStatus.enabled ? 'Enabled' : 'Paused'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setIsLoading(true);
+                        setMessage({ type: 'info', text: 'Running complete app backup to Google Drive...' });
+                        try {
+                          const res = await runAutoDriveBackupIfDue(getAppState, { force: true });
+                          refreshAutoStatus();
+                          if (res.triggered) {
+                            setMessage({ type: 'success', text: `Saved ${res.filename} to ${AUTO_BACKUP_FOLDER_NAME}` });
+                          } else {
+                            setMessage({ type: 'error', text: res.error || `Skipped (${res.reason})` });
+                          }
+                        } finally {
+                          setIsLoading(false);
+                        }
+                      }}
+                      disabled={isLoading}
+                      className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      Run Now
+                    </button>
+                  </div>
+                  <p className="text-emerald-700">
+                    Folder: <span className="font-mono font-semibold">{AUTO_BACKUP_FOLDER_NAME}</span> (inside your configured Google Drive folder)
+                  </p>
+                  <p className="text-emerald-700">
+                    Last Backup: {autoStatus.lastInfo ? `${formatDate(autoStatus.lastInfo.dateIso)} — ${autoStatus.lastInfo.filename}` : 'Not run yet (will trigger automatically)'}
+                    {autoStatus.nextDueTs ? ` · Next Due: ${formatDate(autoStatus.nextDueTs)}` : ''}
+                  </p>
+                </div>
+              )}
               <div>
                 <label className="text-sm font-medium text-slate-700 mb-2 block">Backup Type</label>
                 <select
@@ -463,9 +523,31 @@ export default function CloudBackup({ onClose }) {
               )}
 
               {!isLoading && backups.length === 0 && (
-                <div className="text-center py-8">
-                  <Database className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                  <p className="text-sm text-slate-500">No backups found</p>
+                <div className="space-y-3">
+                  {autoStatus.history?.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-slate-600 uppercase">Recent Drive Backups ({AUTO_BACKUP_FOLDER_NAME})</p>
+                      {autoStatus.history.map((h, i) => (
+                        <div key={i} className="flex items-center justify-between p-2.5 bg-slate-50 rounded-lg border border-slate-200 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-800 truncate">{h.filename}</p>
+                            <p className="text-slate-500">{formatDate(h.dateIso)} · {h.counts?.trials ?? 0} trials</p>
+                          </div>
+                          {h.url && (
+                            <a href={h.url} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 rounded bg-blue-50 text-blue-700 font-semibold hover:bg-blue-100 shrink-0">
+                              Open in Drive
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="text-center py-6">
+                    <Database className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                    <p className="text-sm text-slate-500">
+                      {isConfiguredDrive ? 'Use "Open in Drive" above to download a backup JSON, then restore via Local File.' : 'No backups found'}
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
@@ -486,23 +568,39 @@ export default function CloudBackup({ onClose }) {
                       <div>
                         <p className="font-medium text-slate-800">Google Drive</p>
                         <p className="text-xs text-slate-500">
-                          {isSignedIn.google ? 'Connected' : 'Not connected'}
+                          {isConfiguredDrive ? `Connected via Configured Drive URL (Folder: ${AUTO_BACKUP_FOLDER_NAME})` : (isSignedIn.google ? 'Connected' : 'Not connected')}
                         </p>
                       </div>
                     </div>
-                    <button
-                      onClick={() => isSignedIn.google 
-                        ? handleSignOut(BACKUP_PROVIDERS.GOOGLE_DRIVE)
-                        : handleSignIn(BACKUP_PROVIDERS.GOOGLE_DRIVE)
-                      }
-                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
-                        isSignedIn.google
-                          ? 'text-red-600 hover:bg-red-50'
-                          : 'text-blue-600 hover:bg-blue-50'
-                      }`}
-                    >
-                      {isSignedIn.google ? 'Disconnect' : 'Connect'}
-                    </button>
+                    {isConfiguredDrive ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = !autoStatus.enabled;
+                          setAutoBackupEnabled(next);
+                          refreshAutoStatus();
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          autoStatus.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {autoStatus.enabled ? `Auto (${AUTO_BACKUP_INTERVAL_DAYS}d): ON` : `Auto (${AUTO_BACKUP_INTERVAL_DAYS}d): OFF`}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => isSignedIn.google 
+                          ? handleSignOut(BACKUP_PROVIDERS.GOOGLE_DRIVE)
+                          : handleSignIn(BACKUP_PROVIDERS.GOOGLE_DRIVE)
+                        }
+                        className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
+                          isSignedIn.google
+                            ? 'text-red-600 hover:bg-red-50'
+                            : 'text-blue-600 hover:bg-blue-50'
+                        }`}
+                      >
+                        {isSignedIn.google ? 'Disconnect' : 'Connect'}
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-slate-200">
