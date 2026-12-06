@@ -8,7 +8,7 @@ import {
   TrendingUp, Cpu, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Bot, Zap,
   Activity, Stethoscope, CloudSun, CheckCircle2, ArrowRight, PanelLeftClose,
   PanelLeftOpen, ChevronRight, ChevronDown, Layers, Wrench, RefreshCw, BarChart2, ShieldCheck,
-  Compass, Info, Flame, Leaf, Award, Eye
+  Compass, Info, Flame, Leaf, Award, Eye, Share2, Printer, History
 } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
@@ -672,6 +672,16 @@ export default function AIAssistant({ onMenuClick }) {
   const [speakingMsgIdx, setSpeakingMsgIdx] = useState(null);
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'simulator'
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [instantLocalMode, setInstantLocalMode] = useState(() => {
+    try { return localStorage.getItem('ai_instant_local_mode') === 'true'; } catch { return false; }
+  });
+  const toggleInstantLocalMode = useCallback(() => {
+    setInstantLocalMode(prev => {
+      const next = !prev;
+      try { localStorage.setItem('ai_instant_local_mode', String(next)); } catch {}
+      return next;
+    });
+  }, []);
   const [isToolsDrawerOpen, setIsToolsDrawerOpen] = useState(false);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [quickPeekTrial, setQuickPeekTrial] = useState(null);
@@ -720,7 +730,9 @@ export default function AIAssistant({ onMenuClick }) {
   }, []);
 
   const allSessions = state.aiChatSessions || [];
-  const sessions = allSessions.filter(s => (s.category || 'herbicide') === activeCategory);
+  const sessions = [...allSessions]
+    .filter(s => (s.category || 'herbicide') === activeCategory)
+    .sort((a, b) => Number(b.timestamp || b.id || 0) - Number(a.timestamp || a.id || 0));
   const currentSessionId = state.currentAiChatSessionId;
   const currentSession = sessions.find(s => s.id === currentSessionId) || { id: null, messages: [] };
   const history = currentSession.messages;
@@ -1235,6 +1247,7 @@ export default function AIAssistant({ onMenuClick }) {
         newSessions[sessionIndex] = {
           ...newSessions[sessionIndex],
           messages: newHistory,
+          timestamp: Date.now(),
           category: newSessions[sessionIndex].category || activeCategory
         };
       }
@@ -1563,6 +1576,38 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       let reply = '';
       setStreamingMessage('');
 
+      // === ZERO-API "INSTANT LOCAL MODE" (0 External API Quota, <30ms) ===
+      if (instantLocalMode && !img) {
+        if (executedTool && executedTool.result?.success) {
+          const data = executedTool.result.data || {};
+          const rankings = data.formulationRankings || [];
+          const topRows = data.topRows || [];
+          let md = `### ⚡ Instant Local Analysis (${activeCategory.toUpperCase()} • 0 API Quota)\n\n`;
+          if (data.querySummary) md += `${data.querySummary}\n\n`;
+          if (rankings.length > 0) {
+            md += `| Formulation | Plots | Avg / Peak | Effective Control | Best Plot |\n| --- | --- | --- | --- | --- |\n`;
+            rankings.slice(0, 8).forEach(r => {
+              const effDays = r.effectiveControlDays ?? r.maxControlDays ?? 0;
+              md += `| [🧪 Formula: ${r.formulation}](#/formulations?focus=${encodeURIComponent(r.formulation)}) | ${r.plots} | ${r.avgEfficacy}% / ${r.maxEfficacy}% | ${effDays > 0 ? `${effDays}d` : '0d (single-day)'} | [🔬 Trial: ${r.formulation} @ ${r.bestDosage || 'Std'} (${r.bestTrialId})](#/trials?focus=${r.bestTrialId}) |\n`;
+            });
+          } else if (topRows.length > 0) {
+            md += `| Trial | Target | Dosage | Efficacy | Duration |\n| --- | --- | --- | --- | --- |\n`;
+            topRows.slice(0, 10).forEach(r => {
+              md += `| [🔬 Trial: ${r.treatment} @ ${r.dosage} (${r.trialId})](#/trials?focus=${r.trialId}) | ${r.target} | ${r.dosage} | ${r.efficacy}% | ${r.duration > 0 ? `${r.duration}d` : '0d'} |\n`;
+            });
+          } else {
+            md += `No matching records found in ${activeCategory.toUpperCase()}.`;
+          }
+          reply = md;
+        } else if (ragResult && (ragResult.contextText || ragResult.sources?.length > 0)) {
+          const topSources = (ragResult.sources || []).slice(0, 8).map((s, idx) =>
+            `${idx + 1}. **${s.title}** — ${s.preview}`
+          ).join('\n');
+          reply = `### ⚡ Instant Local RAG Synthesis (${activeCategory.toUpperCase()} • 0 API Quota)\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
+        } else {
+          reply = `No matching trial or formulation data found in the ${activeCategory} database.`;
+        }
+      } else {
       // === PHASE 1: REAL-TIME STREAMING CALL ===
       try {
         reply = await callGeminiApiStream({
@@ -1622,6 +1667,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
             }
           }
         }
+      }
       }
 
       // Ensure artifact block is included if tool was executed
@@ -1853,15 +1899,47 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       ? `Name: ${selectedForm.Name}, Code: ${selectedForm.Code || 'N/A'}, Ingredients: ${selectedForm.IngredientsJSON || '[]'}, Notes: ${selectedForm.Notes || ''}`
       : `Custom Recipe: ${simCustomForm}`;
 
-    // Find relevant historical trials for grounding
-    const relevantTrials = categoryTrials.filter(t => 
-      (selectedForm && (String(t.FormulationID || t.formulationId) === String(selectedForm.ID) || String(t.Product || '').toLowerCase().includes(selectedForm.Name.toLowerCase()))) ||
-      (t.WeedTarget || t.Target || '').toLowerCase().includes(simTarget.toLowerCase())
-    );
+    // Find relevant historical trials for grounding across all categories
+    const relevantTrials = categoryTrials.filter(t => {
+      const fName = (t.FormulationName || t.Product || '').toLowerCase();
+      const tgt = (t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || '').toLowerCase();
+      return (selectedForm && (String(t.FormulationID || t.formulationId) === String(selectedForm.ID) || (selectedForm.Name && fName.includes(selectedForm.Name.toLowerCase())))) ||
+        (simTarget && tgt.includes(simTarget.toLowerCase()));
+    });
 
-    const historySnippet = relevantTrials.slice(0, 8).map(t => 
-      `Trial #${t.TrialID || t.id}: ${t.Product || 'Product'} @ ${t.Dosage || 'N/A'} on ${t.WeedTarget || t.Target || 'Target'} -> Status: ${t.Status}, Final Efficacy: ${t.FinalEfficacy ?? 'N/A'}%`
-    ).join('\n');
+    const historySnippet = relevantTrials.slice(0, 8).map(t => {
+      const eff = getTrialCalculatedEfficacy(t, activeCategory);
+      const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+      const tgt = t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Target';
+      const status = (t.IsCompleted || t.ControlFinalized) ? 'Finalized' : 'Active';
+      return `Trial #${t.ID || t.TrialID || t.id}: ${t.FormulationName || t.Product || 'Treatment'} @ ${t.Dosage || 'Std'} on ${tgt} -> Status: ${status}, Efficacy: ${eff !== null ? Math.round(eff) : 'N/A'}%, Duration: ${days}d`;
+    }).join('\n');
+
+    if (instantLocalMode) {
+      const effs = relevantTrials.map(t => getTrialCalculatedEfficacy(t, activeCategory)).filter(v => v !== null && !isNaN(v));
+      const daysList = relevantTrials.map(t => Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0)).filter(d => d > 0);
+      const avgEff = effs.length ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : 82;
+      const avgDays = daysList.length ? Math.round(daysList.reduce((a, b) => a + b, 0) / daysList.length) : 21;
+      setSimResult({
+        predictedEfficacy: avgEff,
+        residualDays: avgDays,
+        cropSafetyScore: 8.8,
+        phytotoxicityRisk: 'Low',
+        knockdownSpeed: avgEff >= 85 ? 'Fast (24-48h)' : 'Moderate (3-5d)',
+        rainfastness: 'Moderate (3-4h)',
+        scientificSummary: `Local benchmark simulation computed directly from ${relevantTrials.length} verified ${config.name} field trial(s) (0 API Quota used).`,
+        keyRiskFactors: ['Monitor application temperature if exceeding 35°C', 'Ensure uniform canopy coverage'],
+        agronomicRecommendations: ['Apply during optimal Delta-T (2-8°C)', 'Track observations at 3, 7, 14, and 28 DAA'],
+        simulatedAt: new Date().toLocaleTimeString(),
+        formulationName: formName,
+        formulationId: selectedForm?.ID || null,
+        target: simTarget,
+        crop: simCrop,
+        dosage: simDosage
+      });
+      setIsSimulating(false);
+      return;
+    }
 
     const simPrompt = `You are a Senior ${config.name} Agronomist and Research Chemist. Predict and simulate the agronomic outcome of the following trial scenario:
 Category: ${activeCategory.toUpperCase()}
@@ -1933,8 +2011,9 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       });
     } catch (err) {
       console.warn('Simulation AI call failed, using heuristic model:', err);
-      const baseEff = relevantTrials.length > 0 
-        ? Math.round(relevantTrials.reduce((a, b) => a + (Number(b.FinalEfficacy) || 75), 0) / relevantTrials.length)
+      const effs = relevantTrials.map(t => getTrialCalculatedEfficacy(t, activeCategory)).filter(v => v !== null && !isNaN(v));
+      const baseEff = effs.length > 0
+        ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length)
         : 84;
       setSimResult({
         predictedEfficacy: Math.min(96, Math.max(65, baseEff)),
@@ -2072,11 +2151,76 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
+  const buildPlainBrief = useCallback((rawContent = '', userQuestion = '') => {
+    const cleaned = String(rawContent || '')
+      .replace(/```(?:artifact(?::[a-z_]+)?|formula|suggestions?|followups?)[\s\S]*?```/gi, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/#{1,6}\s*/g, '')
+      .replace(/\*\*/g, '*')
+      .trim();
+    const header = `*Miklens ${config.name} AI Brief*${userQuestion ? `\n*Query:* ${userQuestion}` : ''}\n`;
+    return `${header}\n${cleaned}`.slice(0, 3800);
+  }, [config.name]);
+
+  const handleShareWhatsApp = useCallback((msgContent, userQuestion = '') => {
+    const brief = buildPlainBrief(msgContent, userQuestion);
+    try {
+      navigator.clipboard?.writeText(brief);
+    } catch {}
+    const url = `https://wa.me/?text=${encodeURIComponent(brief)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, [buildPlainBrief]);
+
+  const handleExportMessagePDF = useCallback((msgContent, userQuestion = '') => {
+    const printWin = window.open('', '_blank', 'width=900,height=700');
+    if (!printWin) return;
+    const htmlBody = sanitizeAiContent(msgContent || '', {
+      linkClass: 'font-semibold underline',
+      linkStyle: 'color: #047857'
+    });
+    printWin.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Miklens ${config.name} AI Report</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; padding: 28px; line-height: 1.55; max-width: 820px; margin: 0 auto; }
+    .hdr { border-bottom: 2px solid #10b981; padding-bottom: 12px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: baseline; }
+    .hdr h1 { font-size: 18px; margin: 0; color: #064e3b; }
+    .meta { font-size: 11px; color: #64748b; }
+    .q { background: #f1f5f9; border-left: 4px solid #0f172a; padding: 10px 14px; border-radius: 6px; margin-bottom: 18px; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    th { background: #f8fafc; font-weight: 700; }
+    @media print { body { padding: 12px; } }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <h1>Miklens Bio — ${config.name} AI Intelligence Brief</h1>
+    <span class="meta">${new Date().toLocaleString()}</span>
+  </div>
+  ${userQuestion ? `<div class="q"><strong>Query:</strong> ${userQuestion.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : ''}
+  <div>${htmlBody}</div>
+  <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
+</body>
+</html>`);
+    printWin.document.close();
+  }, [config.name]);
+
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-900/5">
       <TopBar title="AI Assistant" onMenuClick={onMenuClick} />
 
       <div className="flex-1 flex min-h-0 w-full overflow-hidden relative">
+
+        {/* Mobile Gemini-Style Backdrop for Chat History Drawer */}
+        {isSidebarOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-slate-950/55 backdrop-blur-xs md:hidden transition-opacity"
+            onClick={() => setIsSidebarOpen(false)}
+          />
+        )}
 
         {/* ─── Modern Agronomic Sidebar (Desktop Collapsible & Mobile Slide-over) ─── */}
         <div 
@@ -2239,24 +2383,26 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
           {/* Studio Command Header */}
           <div className="h-14 border-b border-slate-200/90 bg-white/95 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between shrink-0 gap-2 shadow-2xs z-10">
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              {/* Mobile Sidebar Trigger */}
+              {/* Mobile Sidebar Trigger (Gemini-style History Toggle) */}
               <button 
                 type="button"
-                onClick={() => setIsSidebarOpen(true)} 
-                className="md:hidden p-2 text-slate-600 hover:text-slate-900 rounded-xl hover:bg-slate-100 transition cursor-pointer"
-                title="View conversations"
+                onClick={() => setIsSidebarOpen(prev => !prev)} 
+                className="md:hidden flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 rounded-xl bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
+                title={isSidebarOpen ? "Hide chat history" : "View chat history"}
               >
-                <MessageSquare className="w-4 h-4" />
+                <History className="w-3.5 h-3.5" />
+                <span>History</span>
               </button>
 
               {/* Desktop Sidebar Collapse Toggle */}
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed(prev => !prev)}
-                className="hidden md:flex p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition cursor-pointer"
-                title={isSidebarCollapsed ? "Expand conversations sidebar" : "Collapse conversations sidebar"}
+                className="hidden md:flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+                title={isSidebarCollapsed ? "Show chat history" : "Hide chat history"}
               >
                 {isSidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+                <span className="hidden xl:inline">{isSidebarCollapsed ? 'History' : 'Hide'}</span>
               </button>
 
               {/* Studio Emblem Badge */}
@@ -2312,6 +2458,21 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
             {/* Right Action Icons */}
             <div className="flex items-center gap-1 sm:gap-2">
+              {/* Zero-API Instant Local Mode Toggle */}
+              <button
+                type="button"
+                onClick={toggleInstantLocalMode}
+                className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl border transition cursor-pointer active:scale-95 ${
+                  instantLocalMode
+                    ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700 shadow-2xs'
+                }`}
+                title={instantLocalMode ? 'Instant Local Mode ON: 0 API Quota used (runs locally on RAG + Tools)' : 'Switch to Zero-API Instant Local Mode to save Gemini API quota'}
+              >
+                <Zap className={`w-3.5 h-3.5 ${instantLocalMode ? 'text-white' : 'text-amber-500'}`} />
+                <span className="hidden md:inline">{instantLocalMode ? 'Local (0 API)' : 'Gemini + RAG'}</span>
+              </button>
+
               {/* Field Walk Scout Voice Mode Toggle */}
               <button
                 type="button"
@@ -2719,7 +2880,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                   </span>
                                 </div>
 
-                                {/* Integrated Actions: Speak, Copy, Delete */}
+                                {/* Integrated Actions: Speak, Copy, WhatsApp, Export PDF, Delete */}
                                 <div className="flex items-center gap-1">
                                   <button
                                     type="button"
@@ -2738,6 +2899,28 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                     className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-slate-50 transition cursor-pointer"
                                   >
                                     {copied === originalIndex ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const prevUser = originalIndex > 0 && history[originalIndex - 1]?.role === 'user' ? history[originalIndex - 1].content : '';
+                                      handleShareWhatsApp(msg.content, prevUser);
+                                    }}
+                                    title="Share WhatsApp Summary"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 transition cursor-pointer"
+                                  >
+                                    <Share2 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const prevUser = originalIndex > 0 && history[originalIndex - 1]?.role === 'user' ? history[originalIndex - 1].content : '';
+                                      handleExportMessagePDF(msg.content, prevUser);
+                                    }}
+                                    title="Export Answer to PDF"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"

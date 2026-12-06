@@ -170,7 +170,7 @@ export default function Login() {
       <div className="hidden lg:flex w-1/2 relative overflow-hidden flex-col justify-between p-16">
         {/* Background Image */}
         <img
-          src="/farm-bg.jpg"
+          src="./field_banner.jpg"
           alt="Herbicide Trial Field"
           className="absolute inset-0 w-full h-full object-cover opacity-25"
         />
