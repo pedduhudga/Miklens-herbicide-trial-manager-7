@@ -7101,7 +7101,12 @@ export default function Trials({ onMenuClick }) {
     if (fields.includes('Date') && trial.Date) lines.push(`Date:${fmt(trial.Date)}`);
     if (fields.includes('Dosage') && trial.Dosage) lines.push(`Dose:${trial.Dosage}`);
     if (fields.includes('Location') && trial.Location) lines.push(`Loc:${trial.Location}`);
-    if (fields.includes('WeedSpecies') && trial.WeedSpecies) lines.push(`Weeds:${trial.WeedSpecies}`);
+    if (fields.includes('WeedSpecies')) {
+      const tCat = trial.Category || activeCategory || 'herbicide';
+      const tConf = getCategoryConfig(tCat);
+      const tVal = tCat === 'herbicide' ? trial.WeedSpecies : trial[tConf.targetField];
+      if (tVal) lines.push(`${tCat === 'herbicide' ? 'Weeds' : tConf.targetLabel}:${tVal}`);
+    }
     if (fields.includes('Result') && trial.Result) lines.push(`Result:${trial.Result}`);
     if (trial.Replication) lines.push(`Rep:${trial.Replication}`);
     return lines.join('\n');
@@ -7169,7 +7174,9 @@ export default function Trials({ onMenuClick }) {
       const cConf = getCategoryConfig(trialCat);
       const targetLabel = cConf.targetLabel || 'Weed Species';
       const targetField = cConf.targetField || 'WeedSpecies';
-      const targetValue = detailTrial[targetField] || detailTrial.WeedSpecies || 'Not specified';
+      const targetValue = trialCat === 'herbicide'
+        ? (detailTrial.WeedSpecies || 'Not specified')
+        : (detailTrial[targetField] || 'Not specified');
       let primaryMetricKey = cConf.primaryMetric?.key || 'WCE';
       let primaryMetricLabel = cConf.primaryMetric?.label || 'Weed Control Efficiency';
       if (isStandardTrial) {
@@ -7344,7 +7351,10 @@ LANGUAGE AND TONE RULES — follow strictly:
       ? `This is a standard, non-replicated trial (Replication = N/A). Do NOT use any statistical validation terms (avoid: ANOVA, replication, variance, SD, SE, CV, proved, significant, achieved). Use purely observational language (e.g., observed, recorded, estimated, measured, detected). Do NOT claim statistical significance.` 
       : `This is a replicated trial design. You may use statistical terms (e.g., ANOVA, replications, variance, SD, SE, CV, significant, achieved) where appropriate to describe the statistical validity of the trial.`}
 12. TIME-QUALIFY ALL EFFICACY AND REGROWTH STATEMENTS: Every statement of control or regrowth must be time-qualified (e.g. write "100% control was observed up to X DAA" instead of "achieved 100% control" or "successfully addressed", and "No regrowth was observed through the final assessment (X DAA)" instead of "No regrowth"). Do NOT overstate conclusions.
-13. CROP-FREE LANGUAGE FOR NON-CROP TRIALS: Since this is a non-crop weed trial, you must NEVER refer to "the crop" or "crop population" or "crop injury". Instead, write "the weed population", "weed canopy", or "weed vegetation". E.g., write "The weed population exhibited dense vegetative growth prior to herbicide application." instead of "the crop exhibited full vegetative vigor".
+${trialCat === 'herbicide'
+  ? `13. CROP-FREE LANGUAGE FOR NON-CROP TRIALS: Since this is a non-crop weed trial, you must NEVER refer to "the crop" or "crop population" or "crop injury". Instead, write "the weed population", "weed canopy", or "weed vegetation". E.g., write "The weed population exhibited dense vegetative growth prior to herbicide application." instead of "the crop exhibited full vegetative vigor".`
+  : `13. CROP & TARGET CONTEXT: Refer accurately to the evaluated ${detailTrial.Crop || 'crop'} canopy and target (${targetValue}) throughout the narrative.`
+}
 
 OUTPUT STRUCTURE — write exactly these 5 sections, nothing else (keep the entire narrative concise and short to avoid repetitive summaries):
 
@@ -7656,7 +7666,9 @@ If none are present, write "None".`;
       const cConf = getCategoryConfig(trialCat);
       const targetLabel = cConf.targetLabel || 'Weed Species';
       const targetField = cConf.targetField || 'WeedSpecies';
-      const targetValue = trial[targetField] || trial.WeedSpecies || 'Not specified';
+      const targetValue = trialCat === 'herbicide'
+        ? (trial.WeedSpecies || 'Not specified')
+        : (trial[targetField] || 'Not specified');
       const primaryField = getPrimaryObservationField(trialCat);
       const primaryMetricLabel = cConf.primaryMetric?.label || 'Efficacy';
       const obsText = efficacy.map(o => {
@@ -10749,7 +10761,7 @@ If none are present, write "None".`;
                       if (activeCategory === 'herbicide') {
                         infoFields.push(['Weed Species', detailTrial.WeedSpecies, Activity]);
                       } else {
-                        infoFields.push([catConfig.targetLabel, detailTrial[catConfig.targetField] || detailTrial.WeedSpecies || '—', Activity]);
+                        infoFields.push([catConfig.targetLabel, detailTrial[catConfig.targetField] || '—', Activity]);
                       }
 
                       if (detailTrial.TrialDesign === 'PotTrial') {
@@ -10989,7 +11001,9 @@ If none are present, write "None".`;
                         {!isViewer && sorted.length > 0 && (
                           <button 
                             onClick={handleAutoReconcileTimeline} 
-                            title="Automatically reconcile conflicting weed cover, repair false regrowth, and sync ratings with field evidence"
+                            title={activeCategory === 'herbicide'
+                              ? 'Automatically reconcile conflicting weed cover, repair false regrowth, and sync ratings with field evidence'
+                              : 'Automatically reconcile conflicting observation metrics, repair anomalies, and sync ratings with field evidence'}
                             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200 rounded-lg hover:bg-teal-100 transition shadow-sm"
                           >
                             <Sparkles className="w-3.5 h-3.5 text-teal-600" />AI Reconcile
@@ -11636,18 +11650,22 @@ If none are present, write "None".`;
                                   <Sparkles className="w-3 h-3" />View AI
                                 </button>
                               )}
-                              <button onClick={() => identifyWeedFromPhoto(src, false, idx)} title="AI Weed ID"
-                                className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-100">
-                                <Leaf className="w-3 h-3" />Weed ID
-                              </button>
-                              <button onClick={() => identifyWeedFromPhoto(src, true, idx)} title="AI Bounding Box Analysis"
-                                className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-cyan-50 text-cyan-700 rounded-lg hover:bg-cyan-100">
-                                <Eye className="w-3 h-3" />Bounds
-                              </button>
-                              <button onClick={() => detectWeedCoverAI(src)} title="Detect Weed Cover"
-                                className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-violet-50 text-violet-700 rounded-lg hover:bg-violet-100">
-                                <ScanLine className="w-3 h-3" />Cover
-                              </button>
+                              {activeCategory === 'herbicide' && (
+                                <>
+                                  <button onClick={() => identifyWeedFromPhoto(src, false, idx)} title="AI Weed ID"
+                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-100">
+                                    <Leaf className="w-3 h-3" />Weed ID
+                                  </button>
+                                  <button onClick={() => identifyWeedFromPhoto(src, true, idx)} title="AI Bounding Box Analysis"
+                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-cyan-50 text-cyan-700 rounded-lg hover:bg-cyan-100">
+                                    <Eye className="w-3 h-3" />Bounds
+                                  </button>
+                                  <button onClick={() => detectWeedCoverAI(src)} title="Detect Weed Cover"
+                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-violet-50 text-violet-700 rounded-lg hover:bg-violet-100">
+                                    <ScanLine className="w-3 h-3" />Cover
+                                  </button>
+                                </>
+                              )}
                               {!isViewer && (
                                 <>
                                   <button onClick={() => handleCropExistingPhoto(idx, rawSrc)} title="Crop photo"
