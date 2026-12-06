@@ -14,9 +14,12 @@ export function designExperimentProtocol({
   query = '',
   formulations = [],
   target = null,
+  crop = null,
   growthStage = null,
   dosage = null,
+  treatmentDosages = null,
   sprayVolume = null,
+  applicationMethod = null,
   referenceProduct = null,
   referenceDosage = null,
   activeCategory = 'herbicide',
@@ -45,8 +48,22 @@ export function designExperimentProtocol({
     ? Number(replications)
     : (repMatch ? parseInt(repMatch[1], 10) : null);
 
-  // Validate dosage units if dosage is supplied
-  const dosageValid = dosage ? VALID_DOSAGE_UNIT_REGEX.test(String(dosage)) : false;
+  // Helper to resolve treatment-specific dosage (supports per-treatment map or shared dosage)
+  const getTreatmentDosage = (formName) => {
+    if (treatmentDosages && typeof treatmentDosages === 'object') {
+      const exact = treatmentDosages[formName];
+      if (exact) return exact;
+      const lowerKey = Object.keys(treatmentDosages).find(k => k.toLowerCase() === String(formName).toLowerCase());
+      if (lowerKey) return treatmentDosages[lowerKey];
+    }
+    return dosage || null;
+  };
+
+  // Validate dosage units if dosage or treatmentDosages supplied
+  const hasAnyTreatmentDosage = selectedFormulations.length > 0 && selectedFormulations.every(n => Boolean(getTreatmentDosage(n)));
+  const dosageValid = hasAnyTreatmentDosage
+    ? selectedFormulations.every(n => VALID_DOSAGE_UNIT_REGEX.test(String(getTreatmentDosage(n))))
+    : (dosage ? VALID_DOSAGE_UNIT_REGEX.test(String(dosage)) : false);
 
   // Identify missing required experimental inputs — NEVER silently invent them
   const missingInputs = [];
@@ -63,10 +80,10 @@ export function designExperimentProtocol({
   if ((cat === 'herbicide' || cat === 'fungicide' || cat === 'pesticide') && !growthStage) {
     missingInputs.push('Specify target growth stage (e.g. BBCH stage / seedling vs vegetative) or crop stage.');
   }
-  if (!dosage) {
+  if (!dosage && !hasAnyTreatmentDosage) {
     missingInputs.push('Specify application dosage rate(s) with units (e.g. ml/L, g/L, or L/ha).');
   } else if (!dosageValid) {
-    missingInputs.push(`Dosage "${dosage}" is missing a standard unit (ml/L, g/L, L/ha, kg/ha, g/ha, or %).`);
+    missingInputs.push(`Dosage rate is missing a standard unit (ml/L, g/L, L/ha, kg/ha, g/ha, or %).`);
   }
   if (!resolvedSprayVolume) missingInputs.push('Specify spray volume (e.g. 400 L/ha or 500 L/ha).');
   if (resolvedReplications === null || isNaN(resolvedReplications) || resolvedReplications < 2) {
@@ -92,7 +109,7 @@ export function designExperimentProtocol({
           code: `T${idx + 1}`,
           name,
           role: 'Test Treatment',
-          dosage: dosage || 'REQUIRED: Specify dosage'
+          dosage: getTreatmentDosage(name) || 'REQUIRED: Specify dosage'
         }))
       : Array.from({ length: Math.max(1, requestedCount || 2) }, (_, idx) => ({
           code: `T${idx + 1}`,
@@ -146,8 +163,10 @@ export function designExperimentProtocol({
     objective: `Evaluate comparative ${config.primaryMetric?.label || 'efficacy'}, persistence, and crop safety on ${target || '[target required]'} relative to Untreated Control (UTC) and Standard Reference.`,
     hypothesis: `At least one test treatment will demonstrate >=${cat === 'nutrition' || cat === 'biostimulant' ? '15%' : '70%'} ${config.primaryMetric?.label || 'efficacy'} and statistically significant separation from UTC (p < 0.05).`,
     target: target || 'REQUIRED',
+    crop: crop || '',
     growthStage: growthStage || 'REQUIRED',
-    dosage: dosage || 'REQUIRED',
+    dosage: dosage || (hasAnyTreatmentDosage ? 'Treatment-specific' : 'REQUIRED'),
+    applicationMethod: applicationMethod || 'Foliar Spray',
     design: designLabel,
     designCode,
     designProposed: !designExplicitlySpecified,
@@ -178,13 +197,19 @@ export function designExperimentProtocol({
   };
 }
 
+const IN_FLIGHT_PROTOCOLS = new Set();
+const LAUNCHED_PROTOCOL_KEYS = new Map();
+
 /**
  * Persists an approved experiment protocol to the database as a real Project + linked Treatment/Control Plot Trials.
- * Never reports success unless addProjectFn persists the project and returns a valid ID.
+ * Transaction-safe: requires confirmed persistent project ID, requires addTrialFn, prevents duplicate clicks,
+ * and rolls back created records if any plot creation fails.
  */
 export async function createProjectFromApprovedProtocol(protocol, {
   addProjectFn,
-  addTrialFn = null,
+  addTrialFn,
+  deleteTrialFn = null,
+  deleteProjectFn = null,
   getAppState,
   activeCategory = 'herbicide',
   originatingProjectId = null
@@ -198,50 +223,66 @@ export async function createProjectFromApprovedProtocol(protocol, {
   if (typeof addProjectFn !== 'function') {
     throw new Error('Database project creation service (addProject) is unavailable.');
   }
-
-  const cat = (protocol.category || activeCategory || 'herbicide').toLowerCase();
-  const generatedId = `proj_${Date.now()}`;
-  const approvedProtocol = {
-    ...protocol,
-    status: 'APPROVED',
-    approvedAt: new Date().toISOString(),
-    originatingProjectId: originatingProjectId || null
-  };
-
-  const projectPayload = {
-    ID: generatedId,
-    ProjectName: protocol.protocolTitle,
-    Name: protocol.protocolTitle,
-    Category: cat,
-    Design: protocol.designCode || 'RCBD',
-    Target: protocol.target,
-    Crop: protocol.crop || '',
-    Replications: Number(protocol.replications) || 2,
-    OriginatingProjectID: originatingProjectId || null,
-    ProtocolJSON: JSON.stringify(approvedProtocol),
-    Description: `${protocol.objective} | ${protocol.statisticalPlan}`,
-    Status: 'Active',
-    CreatedAt: new Date().toISOString()
-  };
-
-  const createdProject = await addProjectFn(projectPayload, getAppState);
-  const persistentProjectId = createdProject?.ID || createdProject?.id || generatedId;
-  if (!persistentProjectId) {
-    throw new Error('Project creation did not return a persistent project ID.');
+  if (typeof addTrialFn !== 'function') {
+    throw new Error('Database trial/plot creation service (addTrial) is required to launch an experiment.');
   }
 
-  // Create treatment & control plot trials linked to the persistent project ID
-  let createdPlotsCount = 0;
-  const createdTrials = [];
-  const reps = Math.max(1, Number(protocol.replications) || 1);
-  const treatments = Array.isArray(protocol.treatments) ? protocol.treatments : [];
+  const cat = (protocol.category || activeCategory || 'herbicide').toLowerCase();
+  const dedupKey = `${cat}::${protocol.protocolTitle}::${JSON.stringify(protocol.treatments || [])}::${protocol.replications}`;
+  if (IN_FLIGHT_PROTOCOLS.has(dedupKey)) {
+    throw new Error('Project creation is already in progress for this protocol.');
+  }
+  if (LAUNCHED_PROTOCOL_KEYS.has(dedupKey)) {
+    return LAUNCHED_PROTOCOL_KEYS.get(dedupKey);
+  }
 
-  if (typeof addTrialFn === 'function' && treatments.length > 0) {
+  IN_FLIGHT_PROTOCOLS.add(dedupKey);
+  const createdTrials = [];
+  let persistentProjectId = null;
+
+  try {
+    const approvedProtocol = {
+      ...protocol,
+      status: 'APPROVED',
+      approvedAt: new Date().toISOString(),
+      originatingProjectId: originatingProjectId || null
+    };
+
+    const projectPayload = {
+      ProjectName: protocol.protocolTitle,
+      Name: protocol.protocolTitle,
+      Category: cat,
+      Design: protocol.designCode || 'RCBD',
+      Target: protocol.target,
+      Crop: protocol.crop || '',
+      GrowthStage: protocol.growthStage || '',
+      SprayVolume: protocol.sprayVolume || '',
+      Replications: Number(protocol.replications) || 2,
+      OriginatingProjectID: originatingProjectId || null,
+      ProtocolJSON: JSON.stringify(approvedProtocol),
+      Description: `${protocol.objective} | ${protocol.statisticalPlan}`,
+      Status: 'Active',
+      CreatedAt: new Date().toISOString()
+    };
+
+    const createdProject = await addProjectFn(projectPayload, getAppState);
+    // Strictly require a confirmed project ID returned by persistence layer — NO local fallback!
+    persistentProjectId = createdProject?.ID || createdProject?.id || null;
+    if (!persistentProjectId) {
+      throw new Error('Persistence layer did not return a confirmed project ID.');
+    }
+
+    const reps = Math.max(1, Number(protocol.replications) || 1);
+    const treatments = Array.isArray(protocol.treatments) ? protocol.treatments : [];
+    if (treatments.length === 0) {
+      throw new Error('Protocol has no treatments to create plot trials.');
+    }
+
     for (let r = 1; r <= reps; r++) {
       for (const trt of treatments) {
         const isControl = trt.role === 'Untreated Control';
         const trialPayload = {
-          ID: `tr_${persistentProjectId}_R${r}_${trt.code}_${Date.now()}_${createdPlotsCount}`,
+          ID: `tr_${persistentProjectId}_R${r}_${trt.code}_${Date.now()}_${createdTrials.length}`,
           ProjectID: persistentProjectId,
           Category: cat,
           FormulationName: trt.name,
@@ -250,6 +291,11 @@ export async function createProjectFromApprovedProtocol(protocol, {
           DiseaseTarget: cat === 'fungicide' ? protocol.target : '',
           PestTarget: cat === 'pesticide' ? protocol.target : '',
           Target: protocol.target,
+          Crop: protocol.crop || '',
+          WeedGrowthStage: cat === 'herbicide' ? (protocol.growthStage || '') : '',
+          GrowthStage: protocol.growthStage || '',
+          SprayVolume: protocol.sprayVolume || '',
+          ApplicationMethod: protocol.applicationMethod || 'Foliar Spray',
           Design: protocol.designCode || 'RCBD',
           Replication: r,
           BlockID: `Block ${r}`,
@@ -257,30 +303,55 @@ export async function createProjectFromApprovedProtocol(protocol, {
           IsControl: isControl,
           ControlType: isControl ? 'Untreated Check (UTC)' : (trt.role === 'Positive Reference Check' ? 'Standard Reference' : ''),
           EfficacyDataJSON: '[]',
-          Notes: `Protocol Plot ${trt.code} (Rep ${r}) — ${protocol.sprayVolume || ''}`
+          Notes: `Protocol Plot ${trt.code} (Rep ${r}) | Stage: ${protocol.growthStage || 'N/A'} | Spray Vol: ${protocol.sprayVolume || 'N/A'}`
         };
         const createdTrial = await addTrialFn(trialPayload, getAppState);
         createdTrials.push(createdTrial || trialPayload);
-        createdPlotsCount++;
       }
     }
-  }
 
-  // Persist protocol record locally linked to persistentProjectId
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const key = 'miklens_approved_protocols_v1';
-      const existing = JSON.parse(localStorage.getItem(key) || '[]');
-      existing.unshift({ ...approvedProtocol, linkedProjectId: persistentProjectId, status: 'LAUNCHED' });
-      localStorage.setItem(key, JSON.stringify(existing.slice(0, 50)));
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const key = 'miklens_approved_protocols_v1';
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        existing.unshift({ ...approvedProtocol, linkedProjectId: persistentProjectId, status: 'LAUNCHED' });
+        localStorage.setItem(key, JSON.stringify(existing.slice(0, 50)));
+      }
+    } catch {}
+
+    const result = {
+      success: true,
+      projectId: persistentProjectId,
+      project: createdProject,
+      createdPlotsCount: createdTrials.length,
+      createdTrials
+    };
+    LAUNCHED_PROTOCOL_KEYS.set(dedupKey, result);
+    return result;
+  } catch (err) {
+    // Attempt rollback of any partially created trials & project
+    const rollbackErrors = [];
+    if (typeof deleteTrialFn === 'function') {
+      for (const ct of createdTrials) {
+        try {
+          await deleteTrialFn(ct.ID || ct.id, getAppState);
+        } catch (rbErr) {
+          rollbackErrors.push(rbErr.message);
+        }
+      }
     }
-  } catch {}
-
-  return {
-    success: true,
-    projectId: persistentProjectId,
-    project: createdProject || { ...projectPayload, ID: persistentProjectId },
-    createdPlotsCount,
-    createdTrials
-  };
+    if (persistentProjectId && typeof deleteProjectFn === 'function') {
+      try {
+        await deleteProjectFn(persistentProjectId, getAppState);
+      } catch (rbErr) {
+        rollbackErrors.push(rbErr.message);
+      }
+    }
+    const partialInfo = persistentProjectId
+      ? ` (Partial state: project=${persistentProjectId}, plotsCreated=${createdTrials.length}${rollbackErrors.length ? ', rollbackErrors=' + rollbackErrors.join('; ') : ''})`
+      : '';
+    throw new Error(`${err.message}${partialInfo}`, { cause: err });
+  } finally {
+    IN_FLIGHT_PROTOCOLS.delete(dedupKey);
+  }
 }

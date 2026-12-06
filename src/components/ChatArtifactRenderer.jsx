@@ -1057,8 +1057,11 @@ function InChatDatabaseReconciliationWidget({ data, onPromptClick }) {
 /**
  * Superpower Widget 4: Hands-Free Voice Field Scout Observation Confirmation Card
  */
-function InChatVoiceScoutWidget({ data, onSaveObservation }) {
+function InChatVoiceScoutWidget({ data, onSaveObservation, availableTrials = [] }) {
   const [saved, setSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [selectedTrialId, setSelectedTrialId] = useState(data.matchedTrialId ? String(data.matchedTrialId) : '');
   const [plot, setPlot] = useState(data.plot ?? '');
   const [daa, setDaa] = useState(data.daa !== null && data.daa !== undefined ? String(data.daa) : '');
   const [efficacy, setEfficacy] = useState(data.efficacy !== null && data.efficacy !== undefined ? String(data.efficacy) : '');
@@ -1066,20 +1069,33 @@ function InChatVoiceScoutWidget({ data, onSaveObservation }) {
     data.phytotoxicityPct !== null && data.phytotoxicityPct !== undefined ? String(data.phytotoxicityPct) : ''
   );
 
-  const canSave = !saved && daa.trim() !== '' && efficacy.trim() !== '' && !isNaN(Number(daa)) && !isNaN(Number(efficacy));
+  const daaNum = Number(daa);
+  const effNum = Number(efficacy);
+  const hasValidRange = daa.trim() !== '' && !isNaN(daaNum) && daaNum >= 0 && daaNum <= 365
+    && efficacy.trim() !== '' && !isNaN(effNum) && effNum >= 0 && effNum <= 100;
+  const hasTargetTrial = Boolean(selectedTrialId) || Boolean(data.matchedTrialId);
+  const canSave = !saved && !isSaving && hasValidRange && (hasTargetTrial || availableTrials.length === 0);
 
-  const handleSave = () => {
-    if (!canSave) return;
-    setSaved(true);
-    if (onSaveObservation) {
-      onSaveObservation({
+  const handleSave = async () => {
+    if (!canSave || typeof onSaveObservation !== 'function') return;
+    setSaveError('');
+    setIsSaving(true);
+    try {
+      await onSaveObservation({
         ...data,
+        matchedTrialId: selectedTrialId || data.matchedTrialId || null,
         plot: plot.trim() || null,
-        daa: Number(daa),
-        efficacy: Number(efficacy),
+        daa: daaNum,
+        efficacy: effNum,
         phytotoxicityPct: phytotoxicityPct.trim() !== '' ? Number(phytotoxicityPct) : null,
         originalTranscript: data.originalTranscript || data.notes || ''
       });
+      // Only mark saved AFTER database operation resolves cleanly
+      setSaved(true);
+    } catch (err) {
+      setSaveError(err?.message || 'Failed to save observation to database.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -1151,14 +1167,39 @@ function InChatVoiceScoutWidget({ data, onSaveObservation }) {
         </label>
       </div>
 
-      <div className="p-2 bg-white/80 rounded-lg border border-emerald-100 text-slate-700 mb-3 text-[11px]">
+      <div className="p-2 bg-white/80 rounded-lg border border-emerald-100 text-slate-700 mb-2.5 text-[11px]">
         <span className="font-bold text-slate-500">Original Transcript: </span>
         <span className="italic">"{data.originalTranscript || data.notes || '—'}"</span>
       </div>
 
+      {!data.matchedTrialId && availableTrials.length > 0 && (
+        <label className="block mb-2.5">
+          <span className="text-[10px] font-bold text-amber-800 block mb-1">Select Target Trial * (No automatic match found)</span>
+          <select
+            value={selectedTrialId}
+            disabled={saved || isSaving}
+            onChange={(e) => setSelectedTrialId(e.target.value)}
+            className="w-full text-xs bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-slate-800 outline-none focus:border-emerald-500"
+          >
+            <option value="">-- Select exact trial to attach observation --</option>
+            {availableTrials.slice(0, 60).map(t => (
+              <option key={t.ID} value={t.ID}>
+                {t.FormulationName || 'Treatment'} @ {t.Dosage || 'Std'} ({t.ID})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {saveError && (
+        <div className="mb-2.5 p-2 rounded-lg bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-semibold">
+          Save failed: {saveError}
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] text-slate-500 italic">
-          {canSave || saved ? 'Verify extracted values before saving.' : 'Enter missing DAA and Efficacy (%) to enable saving.'}
+          {canSave || saved ? 'Verify extracted values before saving.' : 'Select target trial and enter valid DAA (0–365) & Efficacy (0–100%).'}
         </span>
         <button
           type="button"
@@ -1172,7 +1213,9 @@ function InChatVoiceScoutWidget({ data, onSaveObservation }) {
               : 'bg-slate-300 text-slate-500 cursor-not-allowed'
           }`}
         >
-          {saved ? (
+          {isSaving ? (
+            <span>Saving...</span>
+          ) : saved ? (
             <>
               <Check className="w-3.5 h-3.5" />
               <span>Saved to Plot</span>
@@ -1612,7 +1655,7 @@ function InChatCrossTrialWidget({ data }) {
   );
 }
 
-export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix, onApproveProtocol }) {
+export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix, onApproveProtocol, availableTrials = [] }) {
   if (!artifactType || !data) return null;
 
   switch (artifactType.toLowerCase()) {
@@ -1638,7 +1681,7 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
     case 'data_fix':
       return <InChatTimelineFixWidget data={data} onApplyDataFix={onApplyDataFix} />;
     case 'voice_scout':
-      return <InChatVoiceScoutWidget data={data} onSaveObservation={onSaveObservation} />;
+      return <InChatVoiceScoutWidget data={data} onSaveObservation={onSaveObservation} availableTrials={availableTrials} />;
     case 'comparison':
     case 'head_to_head':
       return <InChatComparisonWidget data={data} onPromptClick={onPromptClick} />;

@@ -106,6 +106,21 @@ Demonstrated Control Duration: ${controlDaysLabel}
 Spray Conditions: ${weather}
 Field Notes / Observations: ${t.Notes || t.Description || 'Normal application behavior observed with standard carrier water volume.'}`;
 
+    const rawObs = safeJsonParse(t.EfficacyDataJSON, []);
+    const structuredObservations = Array.isArray(rawObs)
+      ? rawObs
+          .map(o => {
+            const daaVal = Number(o.daa ?? o.day ?? o.DAA);
+            const effVal = Number(o.controlPct ?? o.control ?? o.efficacy ?? o[primaryObsField]);
+            if (!Number.isFinite(daaVal) && !Number.isFinite(effVal)) return null;
+            return {
+              daa: Number.isFinite(daaVal) ? daaVal : null,
+              efficacy: Number.isFinite(effVal) ? effVal : null
+            };
+          })
+          .filter(Boolean)
+      : [];
+
     const summaryHash = simpleHash(trialId + summaryText);
     chunks.push({
       id: `trial_${trialId}_summary`,
@@ -123,13 +138,13 @@ Field Notes / Observations: ${t.Notes || t.Description || 'Normal application be
         location,
         efficacy: robustEff,
         controlDays,
+        observations: structuredObservations,
         isCompleted: Boolean(t.IsCompleted || t.ControlFinalized),
         chunkType: 'trial_summary'
       }
     });
 
     // B. Observation Timeline Chunk (if observations exist)
-    const rawObs = safeJsonParse(t.EfficacyDataJSON, []);
     if (Array.isArray(rawObs) && rawObs.length > 0) {
       const obsLines = rawObs.map(o => {
         const daa = o.daa ?? o.day ?? o.DAA ?? 'N/A';
@@ -174,6 +189,10 @@ ${obsLines}`;
           trialId,
           formulation: formName,
           target,
+          dosage,
+          efficacy: robustEff,
+          controlDays,
+          observations: structuredObservations,
           observationCount: rawObs.length,
           chunkType: 'trial_observations'
         }

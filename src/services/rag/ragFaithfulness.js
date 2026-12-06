@@ -97,19 +97,58 @@ function verifyClaimAgainstChunk(claim, chunk) {
 
   if (claim.type === 'trial_id') {
     const tid = String(m.trialId || chunk.entityId || '').toLowerCase();
-    return tid === String(claim.value).toLowerCase() || cText.includes(String(claim.value).toLowerCase());
+    if (tid) {
+      return tid === String(claim.value).toLowerCase();
+    }
+    return cText.includes(String(claim.value).toLowerCase());
   }
 
   if (claim.type === 'efficacy') {
-    if (m.efficacy != null && Math.abs(Math.round(Number(m.efficacy)) - claim.value) <= 1) return true;
-    if (m.meanEfficacy != null && Math.abs(Math.round(Number(m.meanEfficacy)) - claim.value) <= 1) return true;
-    if (m.avgEfficacy != null && parseInt(String(m.avgEfficacy), 10) === claim.value) return true;
+    const clause = String(claim.localClause || claim.localSentence || '');
+    const daaMatch =
+      clause.match(/\b(\d{1,3})\s*(?:days?\s*after\s*application|daa)\b/i) ||
+      clause.match(/\bdaa\s*(\d{1,3})\b/i);
+
+    if (daaMatch && Array.isArray(m.observations) && m.observations.length > 0) {
+      const targetDaa = parseInt(daaMatch[1], 10);
+      const obsAtDaa = m.observations.filter(o => o && o.daa != null && Number(o.daa) === targetDaa);
+      if (obsAtDaa.length === 0) return false;
+      return obsAtDaa.some(o => o.efficacy != null && Math.abs(Math.round(Number(o.efficacy)) - claim.value) <= 1);
+    }
+
+    const hasStructuredEfficacy =
+      (m.efficacy != null && !isNaN(Number(m.efficacy))) ||
+      (m.meanEfficacy != null && !isNaN(Number(m.meanEfficacy))) ||
+      (m.avgEfficacy != null && !isNaN(parseInt(String(m.avgEfficacy), 10))) ||
+      (Array.isArray(m.observations) && m.observations.length > 0);
+
+    if (hasStructuredEfficacy) {
+      if (m.efficacy != null && !isNaN(Number(m.efficacy)) && Math.abs(Math.round(Number(m.efficacy)) - claim.value) <= 1) return true;
+      if (m.meanEfficacy != null && !isNaN(Number(m.meanEfficacy)) && Math.abs(Math.round(Number(m.meanEfficacy)) - claim.value) <= 1) return true;
+      if (m.avgEfficacy != null && !isNaN(parseInt(String(m.avgEfficacy), 10)) && parseInt(String(m.avgEfficacy), 10) === claim.value) return true;
+      if (Array.isArray(m.observations) && m.observations.some(o => o && o.efficacy != null && Math.abs(Math.round(Number(o.efficacy)) - claim.value) <= 1)) {
+        return true;
+      }
+      return false;
+    }
+
     return cText.includes(`${claim.value}%`) || cText.includes(`${claim.value - 1}%`) || cText.includes(`${claim.value + 1}%`);
   }
 
   if (claim.type === 'duration_or_daa') {
-    if (m.controlDays != null && !isNaN(Number(m.controlDays)) && Number(m.controlDays) === claim.value) return true;
-    if (m.avgDuration != null && !isNaN(Number(m.avgDuration)) && Number(m.avgDuration) === claim.value) return true;
+    if (Array.isArray(m.observations) && m.observations.some(o => o && o.daa != null && Number(o.daa) === claim.value)) {
+      return true;
+    }
+    const hasStructuredDuration =
+      (m.controlDays != null && !isNaN(Number(m.controlDays))) ||
+      (m.avgDuration != null && !isNaN(Number(m.avgDuration)));
+
+    if (hasStructuredDuration) {
+      if (m.controlDays != null && !isNaN(Number(m.controlDays)) && Number(m.controlDays) === claim.value) return true;
+      if (m.avgDuration != null && !isNaN(Number(m.avgDuration)) && Number(m.avgDuration) === claim.value) return true;
+      return false;
+    }
+
     return (
       cText.includes(`${claim.value} days`) ||
       cText.includes(`${claim.value}d`) ||
@@ -119,15 +158,24 @@ function verifyClaimAgainstChunk(claim, chunk) {
   }
 
   if (claim.type === 'cost') {
-    if (m.costPerL != null && Math.abs(Number(m.costPerL) - claim.value) < 0.05) return true;
-    if (m.cost != null && Math.abs(Number(m.cost) - claim.value) < 0.05) return true;
+    const hasStructuredCost =
+      (m.costPerL != null && !isNaN(Number(m.costPerL))) ||
+      (m.cost != null && !isNaN(Number(m.cost)));
+    if (hasStructuredCost) {
+      if (m.costPerL != null && Math.abs(Number(m.costPerL) - claim.value) < 0.05) return true;
+      if (m.cost != null && Math.abs(Number(m.cost) - claim.value) < 0.05) return true;
+      return false;
+    }
     return cText.includes(`${claim.value}`);
   }
 
   if (claim.type === 'dosage') {
     const norm = claim.value.toLowerCase();
     const compact = norm.replace(/\s+/g, '');
-    if (m.dosage && String(m.dosage).toLowerCase().replace(/\s+/g, '') === compact) return true;
+    if (m.dosage != null && String(m.dosage).trim() !== '' && String(m.dosage).toLowerCase() !== 'standard') {
+      const mDosageCompact = String(m.dosage).toLowerCase().replace(/\s+/g, '');
+      return mDosageCompact === compact;
+    }
     return cText.includes(norm) || cCompact.includes(compact);
   }
 
@@ -241,8 +289,17 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
       status = 'unsupported';
     } else {
       const targetChunks = scopedChunks.length > 0 ? scopedChunks : retrievedChunks;
+      const relIdx = Math.max(0, claim.index - startBound);
+      const beforeText = localSentence.slice(0, relIdx);
+      const afterText = localSentence.slice(relIdx);
+      const clauseStart = Math.max(beforeText.lastIndexOf(','), beforeText.lastIndexOf(';'), beforeText.search(/\band\b(?![\s\S]*\band\b)/i));
+      const clauseEndMatch = afterText.search(/,|;|\band\b/i);
+      const localClause = localSentence.slice(
+        clauseStart !== -1 ? clauseStart : 0,
+        clauseEndMatch !== -1 ? relIdx + clauseEndMatch : localSentence.length
+      );
       for (const chunk of targetChunks) {
-        if (verifyClaimAgainstChunk(claim, chunk)) {
+        if (verifyClaimAgainstChunk({ ...claim, localSentence, localClause }, chunk)) {
           verified = true;
           status = 'verified';
           groundTruthSource = chunk.title;

@@ -14,7 +14,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
 import { _callGeminiApiWithRetries, callGeminiApiStream, resetGeminiState } from '../services/ai.js';
 import { generateTextWithAI } from '../services/multiProviderAI.js';
-import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, addProject, addTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
+import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, deleteTrial, addProject, deleteProject, addTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { 
@@ -1083,60 +1083,89 @@ export default function AIAssistant({ onMenuClick }) {
 
   const handleSaveVoiceObservation = async (obsData) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot save trial observations.', type: 'error' } }));
-      return;
+      const msg = 'Viewer role cannot save trial observations.';
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      throw new Error(msg);
     }
 
+    const daaNum = Number(obsData.daa);
+    const effNum = Number(obsData.efficacy);
+    if (obsData.daa === null || obsData.daa === undefined || isNaN(daaNum) || daaNum < 0 || daaNum > 365) {
+      const msg = 'DAA must be a valid number between 0 and 365 before saving.';
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      throw new Error(msg);
+    }
+    if (obsData.efficacy === null || obsData.efficacy === undefined || isNaN(effNum) || effNum < 0 || effNum > 100) {
+      const msg = 'Efficacy (%) must be a valid number between 0 and 100 before saving.';
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      throw new Error(msg);
+    }
+    if (obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && obsData.phytotoxicityPct !== '') {
+      const phytoNum = Number(obsData.phytotoxicityPct);
+      if (isNaN(phytoNum) || phytoNum < 0 || phytoNum > 100) {
+        const msg = 'Phytotoxicity (%) must be between 0 and 100.';
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+        throw new Error(msg);
+      }
+    }
+
+    const catTrials = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
+    let targetTrial = null;
+    if (obsData.matchedTrialId) {
+      targetTrial = catTrials.find(t => String(t.ID) === String(obsData.matchedTrialId)) || null;
+    } else if (obsData.formulation) {
+      const formMatches = catTrials.filter(t => t.FormulationName && t.FormulationName.toLowerCase() === obsData.formulation.toLowerCase());
+      if (formMatches.length === 1) {
+        targetTrial = formMatches[0];
+      } else if (formMatches.length > 1) {
+        const msg = `Multiple trials match "${obsData.formulation}". Please select the exact target trial.`;
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+        throw new Error(msg);
+      }
+    }
+
+    if (!targetTrial) {
+      const msg = 'No matching trial selected. Please select the exact target trial before saving.';
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      throw new Error(msg);
+    }
+
+    const existingEff = safeJsonParse(targetTrial.EfficacyDataJSON, []);
+    const newObs = {
+      ...(obsData.plot ? { plot: obsData.plot } : {}),
+      daa: daaNum,
+      controlPct: effNum,
+      ...(obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && obsData.phytotoxicityPct !== ''
+        ? { phytotoxicityPct: Number(obsData.phytotoxicityPct) }
+        : {}),
+      ...(obsData.cropInjury ? { cropInjury: obsData.cropInjury } : {}),
+      notes: obsData.notes || obsData.originalTranscript || 'Recorded via Field Walk Scout',
+      originalTranscript: obsData.originalTranscript || obsData.notes || '',
+      timestamp: new Date().toISOString()
+    };
+
+    const updatedEff = [...existingEff, newObs];
+    const updatedTrial = {
+      ...targetTrial,
+      EfficacyDataJSON: JSON.stringify(updatedEff)
+    };
+
     try {
-      const targetTrial = (state.trials || []).find(t => 
-        t.ID === obsData.matchedTrialId ||
-        (t.FormulationName && obsData.formulation && t.FormulationName.toLowerCase().includes(obsData.formulation.toLowerCase()))
-      ) || (state.trials || [])[0];
-
-      if (!targetTrial) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trial found to attach observation to.', type: 'error' } }));
-        return;
-      }
-
-      if (obsData.daa === null || obsData.daa === undefined || isNaN(Number(obsData.daa)) || obsData.efficacy === null || obsData.efficacy === undefined || isNaN(Number(obsData.efficacy))) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'DAA and Efficacy (%) must be verified before saving.', type: 'error' } }));
-        return;
-      }
-
-      const existingEff = safeJsonParse(targetTrial.EfficacyDataJSON, []);
-      const newObs = {
-        ...(obsData.plot ? { plot: obsData.plot } : {}),
-        daa: Number(obsData.daa),
-        controlPct: Number(obsData.efficacy),
-        ...(obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && !isNaN(Number(obsData.phytotoxicityPct))
-          ? { phytotoxicityPct: Number(obsData.phytotoxicityPct) }
-          : {}),
-        ...(obsData.cropInjury ? { cropInjury: obsData.cropInjury } : {}),
-        notes: obsData.notes || obsData.originalTranscript || 'Recorded via Field Walk Scout',
-        originalTranscript: obsData.originalTranscript || obsData.notes || '',
-        timestamp: new Date().toISOString()
-      };
-
-      const updatedEff = [...existingEff, newObs];
-      const updatedTrial = {
-        ...targetTrial,
-        EfficacyDataJSON: JSON.stringify(updatedEff)
-      };
-
       await updateTrial(updatedTrial, getAppState);
-
       const updatedTrials = (state.trials || []).map(t => t.ID === targetTrial.ID ? updatedTrial : t);
       updateState({ trials: updatedTrials });
 
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
-          msg: `✓ Observation successfully saved to trial ${targetTrial.FormulationName || targetTrial.ID} (Plot ${obsData.plot})!`, 
-          type: 'success' 
-        } 
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: {
+          msg: `✓ Observation successfully saved to trial ${targetTrial.FormulationName || targetTrial.ID}${obsData.plot ? ` (${obsData.plot})` : ''}!`,
+          type: 'success'
+        }
       }));
+      return { success: true, trialId: targetTrial.ID };
     } catch (err) {
       console.error('[AI Assistant] Failed to save observation:', err);
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to save: ${err.message}`, type: 'error' } }));
+      throw err;
     }
   };
 
@@ -2277,6 +2306,8 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     const result = await createProjectFromApprovedProtocol(protocol, {
       addProjectFn: addProject,
       addTrialFn: addTrial,
+      deleteTrialFn: deleteTrial,
+      deleteProjectFn: deleteProject,
       getAppState,
       activeCategory,
       originatingProjectId: activeProjectId
@@ -3087,6 +3118,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                         onSaveObservation={handleSaveVoiceObservation}
                                         onApplyDataFix={handleApplyDataFix}
                                         onApproveProtocol={handleApproveProtocol}
+                                        availableTrials={(state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase())}
                                       />
                                     );
                                   }

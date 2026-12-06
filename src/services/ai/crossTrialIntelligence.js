@@ -74,6 +74,10 @@ export function analyzeCrossTrialPatterns({
     const eff = getTrialCalculatedEfficacy(t, cat);
     const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
     const obs = safeJsonParse(t.EfficacyDataJSON, []);
+    const lastObsDaa = (Array.isArray(obs) && obs.length > 0)
+      ? Number(obs[obs.length - 1]?.daa ?? obs[obs.length - 1]?.day ?? obs[obs.length - 1]?.DAA ?? 0)
+      : 0;
+    const assessmentDaa = (!isNaN(lastObsDaa) && lastObsDaa > 0) ? lastObsDaa : 'unspecified';
 
     if (!Array.isArray(obs) || obs.length < 2 || eff === null) {
       incompleteTrials.push({
@@ -107,13 +111,16 @@ export function analyzeCrossTrialPatterns({
       }
     }
 
-    // Stratified cohort key: formulation + target + dosage
-    const cohortKey = `${fname.toLowerCase()}||${(target || 'unspecified').toLowerCase()}||${normDose}`;
+    // Stratified cohort key: formulation + target + dosage + crop + growthStage + assessmentDaa
+    const cohortKey = `${fname.toLowerCase()}||${(target || 'unspecified').toLowerCase()}||${normDose}||${crop.toLowerCase()}||${stage.toLowerCase()}||daa_${assessmentDaa}`;
     if (!cohortStats.has(cohortKey)) {
       cohortStats.set(cohortKey, {
         formulation: fname,
         target: target || 'Unspecified',
         dosage: dose,
+        crop,
+        growthStage: stage,
+        assessmentDaa,
         locations: new Set(),
         crops: new Set(),
         stages: new Set(),
@@ -130,16 +137,19 @@ export function analyzeCrossTrialPatterns({
       if (days > 0) cs.pairedPairs.push({ eff, days, trialId: tid });
     }
 
-    // Stratified location cohort: location + formulation + target + dosage + crop
+    // Within-location cohort: location + formulation + target + dosage + crop + growthStage + assessmentDaa
     if (loc && loc !== 'Unspecified Station') {
-      const locKey = `${loc.toLowerCase()}||${fname.toLowerCase()}||${(target || 'unspecified').toLowerCase()}||${normDose}||${crop.toLowerCase()}`;
+      const locKey = `${loc.toLowerCase()}||${cohortKey}`;
       if (!locationCohortStats.has(locKey)) {
         locationCohortStats.set(locKey, {
           location: loc,
+          cohortKey,
           formulation: fname,
           target: target || 'Unspecified',
           dosage: dose,
           crop,
+          growthStage: stage,
+          assessmentDaa,
           effs: []
         });
       }
@@ -183,22 +193,25 @@ export function analyzeCrossTrialPatterns({
     .sort((a, b) => b.stdDev - a.stdDev)
     .slice(0, 8);
 
-  // 3. Stratified dosage evidence: strictly grouped by (formulation + target + dosage), n >= 3
+  // 3. Stratified dosage evidence: strictly grouped by (formulation + target + dosage + crop + stage + DAA), n >= 3
   const dosageEvidence = Array.from(cohortStats.values())
     .filter(c => c.dosage && c.dosage !== 'Standard Rate' && c.effs.length >= 3)
     .map(c => ({
       formulation: c.formulation,
       target: c.target,
       dosage: c.dosage,
+      crop: c.crop,
+      growthStage: c.growthStage,
+      assessmentDaa: c.assessmentDaa,
       trials: c.effs.length,
       meanEfficacy: Math.round(mean(c.effs)),
-      ci95: computeStudentT95CI(c.effs, `${c.formulation} on ${c.target} @ ${c.dosage}`),
+      ci95: computeStudentT95CI(c.effs, `${c.formulation} on ${c.target} (${c.crop}, ${c.growthStage}, DAA ${c.assessmentDaa}) @ ${c.dosage}`),
       confounders: [
         c.locations.size > 1 ? `${c.locations.size} locations` : null,
         c.crops.size > 1 ? `${c.crops.size} crops` : null,
         c.stages.size > 1 ? `${c.stages.size} growth stages` : null
       ].filter(Boolean),
-      comparisonType: 'Descriptive cohort summary (non-randomized across locations/crops)'
+      comparisonType: c.locations.size > 1 ? 'Descriptive cohort summary across locations' : 'Single-location comparable cohort'
     }))
     .sort((a, b) => b.trials - a.trials)
     .slice(0, 10);
@@ -241,21 +254,61 @@ export function analyzeCrossTrialPatterns({
     .sort((a, b) => b.successfulFormulations - a.successfulFormulations || b.avgEfficacy - a.avgEfficacy)
     .slice(0, 10);
 
-  // 5. Controlled Location Variance: grouped by location + formulation + target + dosage + crop (n >= 2)
+  // 5a. Within-Location Variability: grouped by location + formulation + target + dosage + crop + stage + DAA (n >= 2)
   const locationVariance = Array.from(locationCohortStats.values())
     .filter(l => l.effs.length >= 2)
     .map(l => ({
+      variabilityScope: 'Within-Location',
       location: l.location,
       formulation: l.formulation,
       target: l.target,
       dosage: l.dosage,
       crop: l.crop,
+      growthStage: l.growthStage,
+      assessmentDaa: l.assessmentDaa,
       trials: l.effs.length,
       meanEfficacy: Math.round(mean(l.effs)),
       stdDev: Math.round(stdDev(l.effs) * 10) / 10,
-      ci95: computeStudentT95CI(l.effs, `${l.formulation} on ${l.target} (${l.crop}) @ ${l.location}`)
+      ci95: computeStudentT95CI(l.effs, `${l.formulation} on ${l.target} (${l.crop}, DAA ${l.assessmentDaa}) @ ${l.location}`)
     }))
     .sort((a, b) => b.trials - a.trials)
+    .slice(0, 8);
+
+  // 5b. Between-Location Differences: compare SAME (formulation + target + dosage + crop + stage + DAA) cohort across >= 2 locations
+  const byCohortAcrossLocs = new Map();
+  Array.from(locationCohortStats.values())
+    .filter(l => l.effs.length >= 1)
+    .forEach(l => {
+      if (!byCohortAcrossLocs.has(l.cohortKey)) byCohortAcrossLocs.set(l.cohortKey, []);
+      byCohortAcrossLocs.get(l.cohortKey).push({
+        location: l.location,
+        n: l.effs.length,
+        meanEfficacy: Math.round(mean(l.effs)),
+        formulation: l.formulation,
+        target: l.target,
+        dosage: l.dosage,
+        crop: l.crop,
+        assessmentDaa: l.assessmentDaa
+      });
+    });
+
+  const betweenLocationDifferences = Array.from(byCohortAcrossLocs.values())
+    .filter(locs => locs.length >= 2)
+    .map(locs => {
+      const means = locs.map(x => x.meanEfficacy);
+      const spread = Math.round(Math.max(...means) - Math.min(...means));
+      return {
+        variabilityScope: 'Between-Location (Matched Cohort)',
+        formulation: locs[0].formulation,
+        target: locs[0].target,
+        dosage: locs[0].dosage,
+        crop: locs[0].crop,
+        assessmentDaa: locs[0].assessmentDaa,
+        locations: locs.map(x => ({ location: x.location, n: x.n, meanEfficacy: x.meanEfficacy })),
+        betweenLocationSpreadPct: spread
+      };
+    })
+    .sort((a, b) => b.betweenLocationSpreadPct - a.betweenLocationSpreadPct)
     .slice(0, 8);
 
   // 6. Paired high-efficacy (>=80%) but poor-persistence (<10d) aggregated from SAME-TRIAL pairs
@@ -299,6 +352,7 @@ export function analyzeCrossTrialPatterns({
     dosageEvidence,
     winningIngredients,
     locationVariance,
+    betweenLocationDifferences,
     incompleteTrialsCount: incompleteTrials.length,
     incompleteTrialsSample: incompleteTrials.slice(0, 10),
     poorPersistenceFormulations,

@@ -225,6 +225,7 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     // Failing DB call must NOT report success
     await expect(createProjectFromApprovedProtocol(completeProto, {
       addProjectFn: async () => { throw new Error('Firestore permission denied'); },
+      addTrialFn: vi.fn(),
       activeCategory: 'herbicide'
     })).rejects.toThrow('Firestore permission denied');
 
@@ -273,5 +274,122 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     invalidateRAGCache();
     const rag = await retrieveRAGContext({ query: 'AlphaWeed efficacy on Cynodon dactylon at 25 ml/L', trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide', topK: 10 });
     expect(rag.contextText).toContain('T-001');
+  });
+
+  it('11. Transaction-safe project creation rejects missing ID/addTrialFn, rolls back on plot error & preserves protocol metadata', async () => {
+    const proto = designExperimentProtocol({
+      query: 'Design an RCBD trial for AlphaWeed and FlashKnock in Rice',
+      formulations: [
+        { ID: 'F-1', Name: 'AlphaWeed', Category: 'herbicide' },
+        { ID: 'F-2', Name: 'FlashKnock', Category: 'herbicide' }
+      ],
+      crop: 'Rice',
+      target: 'Cynodon dactylon',
+      growthStage: 'BBCH 21',
+      dosage: '25 ml/L',
+      treatmentDosages: { AlphaWeed: '20 ml/L', FlashKnock: '30 ml/L' },
+      sprayVolume: '400 L/ha',
+      applicationMethod: 'Knapsack sprayer',
+      referenceProduct: 'Standard Glyphosate 41%',
+      referenceDosage: '35 ml/L',
+      replications: 2,
+      design: 'RCBD',
+      activeCategory: 'herbicide'
+    }).data;
+    expect(proto.isEligibleForApproval).toBe(true);
+
+    // Must reject when addProjectFn does not return a confirmed persistent ID
+    await expect(createProjectFromApprovedProtocol(proto, {
+      addProjectFn: async () => ({ ok: true }),
+      addTrialFn: async (t) => ({ ...t, ID: 'tr_1' }),
+      activeCategory: 'herbicide'
+    })).rejects.toThrow(/confirmed project id/i);
+
+    // Must reject when addTrialFn is missing
+    await expect(createProjectFromApprovedProtocol(proto, {
+      addProjectFn: async (p) => ({ ...p, ID: 'proj_no_trial_fn' }),
+      activeCategory: 'herbicide'
+    })).rejects.toThrow(/addTrial/i);
+
+    // Must roll back created plots and project if a later plot fails
+    let trialCount = 0;
+    const deleteTrialFn = vi.fn(async () => {});
+    const deleteProjectFn = vi.fn(async () => {});
+    await expect(createProjectFromApprovedProtocol(proto, {
+      addProjectFn: async (p) => ({ ...p, ID: 'proj_rollback_1' }),
+      addTrialFn: async (t) => {
+        trialCount += 1;
+        if (trialCount === 3) throw new Error('Plot 3 write failed');
+        return { ...t, ID: `tr_rb_${trialCount}` };
+      },
+      deleteTrialFn,
+      deleteProjectFn,
+      activeCategory: 'herbicide'
+    })).rejects.toThrow(/Plot 3 write failed/i);
+    expect(deleteTrialFn).toHaveBeenCalledTimes(2);
+    expect(deleteProjectFn).toHaveBeenCalledTimes(1);
+    expect(deleteProjectFn.mock.calls[0][0]).toBe('proj_rollback_1');
+
+    // Successful launch preserves Crop, GrowthStage, SprayVolume, ApplicationMethod & per-treatment dosages
+    const capturedTrials = [];
+    const launched = await createProjectFromApprovedProtocol(proto, {
+      addProjectFn: async (p) => ({ ...p, ID: 'proj_ok_meta' }),
+      addTrialFn: async (t) => {
+        capturedTrials.push(t);
+        return { ...t, ID: `tr_ok_${capturedTrials.length}` };
+      },
+      activeCategory: 'herbicide'
+    });
+    expect(launched.success).toBe(true);
+    expect(capturedTrials.length).toBe(8);
+    expect(capturedTrials[0].Crop).toBe('Rice');
+    expect(capturedTrials[0].GrowthStage).toBe('BBCH 21');
+    expect(capturedTrials[0].SprayVolume).toBe('400 L/ha');
+    expect(capturedTrials[0].ApplicationMethod).toBe('Knapsack sprayer');
+    const alphaPlots = capturedTrials.filter(t => t.FormulationName === 'AlphaWeed');
+    const flashPlots = capturedTrials.filter(t => t.FormulationName === 'FlashKnock');
+    expect(alphaPlots.every(t => t.Dosage === '20 ml/L')).toBe(true);
+    expect(flashPlots.every(t => t.Dosage === '30 ml/L')).toBe(true);
+  });
+
+  it('12. Cross-trial intelligence stratifies cohorts by crop/stage/DAA and separates between-location differences', () => {
+    const cohortTrials = [
+      { ID: 'C-1', Category: 'herbicide', FormulationName: 'AlphaWeed', WeedSpecies: 'Cynodon', Crop: 'Rice', GrowthStage: 'BBCH 21', Dosage: '25 ml/L', Location: 'Pune', IsCompleted: true, FinalControlDuration: 30, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 88 }]) },
+      { ID: 'C-2', Category: 'herbicide', FormulationName: 'AlphaWeed', WeedSpecies: 'Cynodon', Crop: 'Rice', GrowthStage: 'BBCH 21', Dosage: '25 ml/L', Location: 'Nashik', IsCompleted: true, FinalControlDuration: 20, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 62 }]) },
+      { ID: 'C-3', Category: 'herbicide', FormulationName: 'AlphaWeed', WeedSpecies: 'Cynodon', Crop: 'Maize', GrowthStage: 'BBCH 21', Dosage: '25 ml/L', Location: 'Pune', IsCompleted: true, FinalControlDuration: 35, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 94 }]) }
+    ];
+    const intel = analyzeCrossTrialPatterns({ trials: cohortTrials, formulations: [], activeCategory: 'herbicide' });
+    // Rice (Pune vs Nashik) is a matched between-location cohort; Maize is a separate crop cohort
+    expect(intel.betweenLocationDifferences.length).toBe(1);
+    expect(intel.betweenLocationDifferences[0].crop).toBe('Rice');
+    expect(intel.betweenLocationDifferences[0].betweenLocationSpreadPct).toBe(26);
+  });
+
+  it('13. Faithfulness audit validates structured observation DAA and rejects mismatched structured metadata', () => {
+    const chunk = {
+      id: 'trial_T-900_obs',
+      entityId: 'T-900',
+      title: 'Observations for Trial AlphaWeed (T-900)',
+      text: 'Trial T-900 DAA 7: Control: 45%, DAA 14: Control: 92%, 30 days control duration.',
+      metadata: {
+        trialId: 'T-900',
+        formulation: 'AlphaWeed',
+        efficacy: 92,
+        controlDays: 30,
+        dosage: '25 ml/L',
+        observations: [
+          { daa: 7, efficacy: 45 },
+          { daa: 14, efficacy: 92 }
+        ]
+      }
+    };
+
+    // Wrong DAA pairing (92% happened at DAA 14, NOT DAA 7) must be rejected
+    const wrongDaaAudit = auditResponseFaithfulness('Trial T-900 achieved 92% control at 7 DAA.', [chunk]);
+    expect(wrongDaaAudit.isFaithful).toBe(false);
+
+    // Accurate DAA pairing must pass
+    const validDaaAudit = auditResponseFaithfulness('Trial T-900 achieved 45% control at 7 DAA and 92% control at 14 DAA.', [chunk]);
+    expect(validDaaAudit.isFaithful).toBe(true);
   });
 });
