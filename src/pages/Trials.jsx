@@ -11751,8 +11751,8 @@ If none are present, write "None".`;
                     </div>
                   )}
 
-                  {/* Weed ID / Cover Detection Results */}
-                  {(weedIdLoading || weedIdResult || detectingCover || coverDetectResult) && (
+                  {/* Weed ID / Cover Detection Results (Herbicide Only) */}
+                  {activeCategory === 'herbicide' && (weedIdLoading || weedIdResult || detectingCover || coverDetectResult) && (
                     <div className="border rounded-xl p-4 bg-slate-50 space-y-3">
                       {/* Weed ID */}
                       {(weedIdLoading || weedIdResult) && (
@@ -11816,9 +11816,10 @@ If none are present, write "None".`;
                     </div>
                   )}
 
-                  {/* Quick weed ID input */}
+                  {/* Quick weed ID input (Herbicide Only) */}
+                  {activeCategory === 'herbicide' && (
                   <div className="border-2 border-dashed border-slate-200 rounded-xl p-3">
-                    <p className="text-xs font-semibold text-slate-500 mb-2 flex items-center gap-1"><Leaf className="w-3.5 h-3.5" />Identify {activeCategory === 'herbicide' ? 'Weed' : catConfig.targetLabel} from New Photo</p>
+                    <p className="text-xs font-semibold text-slate-500 mb-2 flex items-center gap-1"><Leaf className="w-3.5 h-3.5" />Identify Weed from New Photo</p>
                     <input ref={weedIdInputRef} type="file" accept="image/*" className="hidden" onChange={e => {
                       const f = e.target.files?.[0];
                       if (!f) return;
@@ -11828,9 +11829,10 @@ If none are present, write "None".`;
                       e.target.value = '';
                     }} />
                     <button onClick={() => weedIdInputRef.current?.click()} className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">
-                      <Leaf className="w-3.5 h-3.5" /> Upload & Identify {activeCategory === 'herbicide' ? 'Weeds' : `${catConfig.targetLabel}s`}
+                      <Leaf className="w-3.5 h-3.5" /> Upload & Identify Weeds
                     </button>
                   </div>
+                  )}
                 </div>
               )}
 
@@ -11852,24 +11854,33 @@ If none are present, write "None".`;
                       ))}
                       <polyline points={chartDataComputed.pts} fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinejoin="round" />
                       {chartDataComputed.wcePts && <polyline points={chartDataComputed.wcePts} fill="none" stroke="#818cf8" strokeWidth="2" strokeDasharray="5,3" strokeLinejoin="round" />}
-                      {chartDataComputed.chartData.map((o, i) => (
+                      {chartDataComputed.chartData.map((o, i) => {
+                        const yVal = Number(getObservationPrimaryValue(activeCategory, o) ?? 0);
+                        return (
                         <g key={i}>
-                          <circle cx={chartDataComputed.cx(o.daa)} cy={chartDataComputed.cy(o.weedCover ?? 0)} r="4" fill="#10b981" stroke="white" strokeWidth="1.5" />
+                          <circle cx={chartDataComputed.cx(o.daa)} cy={chartDataComputed.cy(yVal)} r="4" fill="#10b981" stroke="white" strokeWidth="1.5" />
                           <text x={chartDataComputed.cx(o.daa)} y={chartDataComputed.H - 8} fontSize="9" fill="#64748b" textAnchor="middle">{o.daa}</text>
                         </g>
-                      ))}
+                        );
+                      })}
                       <line x1={chartDataComputed.PX} y1={chartDataComputed.PY} x2={chartDataComputed.PX} y2={chartDataComputed.H-chartDataComputed.PB} stroke="#cbd5e1" strokeWidth="1.5" />
                       <line x1={chartDataComputed.PX} y1={chartDataComputed.H-chartDataComputed.PB} x2={chartDataComputed.W-16} y2={chartDataComputed.H-chartDataComputed.PB} stroke="#cbd5e1" strokeWidth="1.5" />
                       <text x={chartDataComputed.W/2} y={chartDataComputed.H} fontSize="9" fill="#94a3b8" textAnchor="middle">Days After Application</text>
                     </svg>
                   </div>
                   <div className="mt-3 grid grid-cols-4 gap-2">
-                    {[
-                      [activeCategory === 'herbicide' ? 'First Cover' : `Initial ${catConfig.primaryMetric.key}`, `${chartDataComputed.chartData[0]?.weedCover ?? '—'}%`,'bg-blue-50 text-blue-700'],
-                      [activeCategory === 'herbicide' ? 'Last Cover' : `Final ${catConfig.primaryMetric.key}`, `${chartDataComputed.chartData[chartDataComputed.chartData.length-1]?.weedCover ?? '—'}%`,'bg-emerald-50 text-emerald-700'],
-                      [`Final ${activeCategory === 'herbicide' ? 'WCE' : catConfig.primaryMetric.key}`, chartDataComputed.lastWce !== null ? `${chartDataComputed.lastWce}%` : '—','bg-indigo-50 text-indigo-700'],
-                      ['Observations',chartDataComputed.chartData.length,'bg-slate-50 text-slate-700']
-                    ].map(([l,v,cls]) => (
+                    {(() => {
+                      const firstVal = chartDataComputed.chartData[0] ? getObservationPrimaryValue(activeCategory, chartDataComputed.chartData[0]) : null;
+                      const lastObs = chartDataComputed.chartData[chartDataComputed.chartData.length - 1];
+                      const lastVal = lastObs ? getObservationPrimaryValue(activeCategory, lastObs) : null;
+                      const chartUnit = catConfig.primaryMetric.unit || '%';
+                      return [
+                        [activeCategory === 'herbicide' ? 'First Cover' : `Initial ${catConfig.primaryMetric.key}`, firstVal != null ? `${firstVal}${chartUnit}` : '—', 'bg-blue-50 text-blue-700'],
+                        [activeCategory === 'herbicide' ? 'Last Cover' : `Final ${catConfig.primaryMetric.key}`, lastVal != null ? `${lastVal}${chartUnit}` : '—', 'bg-emerald-50 text-emerald-700'],
+                        [`Final ${activeCategory === 'herbicide' ? 'WCE' : catConfig.primaryMetric.key}`, chartDataComputed.lastWce !== null ? `${chartDataComputed.lastWce}%` : '—', 'bg-indigo-50 text-indigo-700'],
+                        ['Observations', chartDataComputed.chartData.length, 'bg-slate-50 text-slate-700']
+                      ];
+                    })().map(([l,v,cls]) => (
                       <div key={l} className={`rounded-lg p-2 text-center ${cls}`}><p className="text-xs font-bold opacity-70">{l}</p><p className="text-lg font-bold">{v}</p></div>
                     ))}
                   </div>
@@ -11894,7 +11905,7 @@ If none are present, write "None".`;
                     <div className="text-center py-12 text-slate-400 border-2 border-dashed rounded-xl">
                       <BarChart3 className="w-10 h-10 mx-auto mb-3 opacity-30" />
                       <p>No statistical data yet</p>
-                      <p className="text-xs mt-1">Click Calculate Statistics to compute WCE and ANOVA from observations</p>
+                      <p className="text-xs mt-1">Click Calculate Statistics to compute {catConfig.primaryMetric.key} and ANOVA from observations</p>
                     </div>
                   ) : (
                     <div className="space-y-5">
@@ -13434,7 +13445,7 @@ If none are present, write "None".`;
                         </span>
                       )}
                     </label>
-                    {isPrimary && (
+                    {isPrimary && activeCategory === 'herbicide' && (
                       <div className="flex items-center gap-2">
                         <input ref={obsPhotoRef} type="file" accept="image/*" className="hidden" onChange={e => {
                           const f = e.target.files?.[0];
@@ -13666,20 +13677,22 @@ If none are present, write "None".`;
               <p className="text-xs text-slate-400 italic">No {activeCategory === 'herbicide' ? 'species' : catConfig.targetLabel.toLowerCase()} added — total {activeCategory === 'herbicide' ? 'cover' : catConfig.primaryMetric.label.toLowerCase()} only will be saved.</p>
             ) : (
               <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                <datalist id="eppo-weed-datalist">
-                  {EPPO_CODES.filter(item => item.type === 'weed').map(item => (
-                    <option key={item.code} value={`${item.commonName} (${item.scientificName})`}>
-                      {item.code} â€” {item.scientificName}
-                    </option>
-                  ))}
-                </datalist>
+                {activeCategory === 'herbicide' && (
+                  <datalist id="eppo-weed-datalist">
+                    {EPPO_CODES.filter(item => item.type === 'weed').map(item => (
+                      <option key={item.code} value={`${item.commonName} (${item.scientificName})`}>
+                        {item.code} â€” {item.scientificName}
+                      </option>
+                    ))}
+                  </datalist>
+                )}
                 {obsForm.weedDetails.map((wd, wi) => {
-                  const bio = wd.species ? getWeedBiology(canonicalizeWeedSpecies(wd.species)) : null;
+                  const bio = (activeCategory === 'herbicide' && wd.species) ? getWeedBiology(canonicalizeWeedSpecies(wd.species)) : null;
                   return (
                     <div key={wi} className="bg-slate-50 rounded-lg p-2 space-y-1">
                       <div className="grid grid-cols-12 gap-1.5 items-center">
                         <input 
-                          list="eppo-weed-datalist"
+                          list={activeCategory === 'herbicide' ? 'eppo-weed-datalist' : undefined}
                           value={wd.species} 
                           onChange={e => { const d=[...obsForm.weedDetails]; d[wi]={...d[wi],species:e.target.value}; setObsForm(p=>({...p,weedDetails:d})); }}
                           onBlur={e => {
