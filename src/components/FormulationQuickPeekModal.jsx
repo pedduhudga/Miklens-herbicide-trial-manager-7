@@ -4,6 +4,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { calculateFormulationCost, getFormulationCostDetails, findIngredientInLibrary, parseIngredientCost, convertQuantityToBase } from '../utils/costUtils.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { analyzeFormulationSynergy } from '../utils/hracSynergy.js';
+import { getFormulationTrialStats } from '../utils/formulationTrialUtils.js';
 import { useNavigate } from 'react-router-dom';
 
 export default function FormulationQuickPeekModal({
@@ -20,28 +21,9 @@ export default function FormulationQuickPeekModal({
   const config = getCategoryConfig(activeCategory);
 
   const stats = useMemo(() => {
-    if (!formulation) return { totalTrials: 0, winRate: 0, avgEff: null, cost: 0, ings: [] };
+    if (!formulation) return { totalTrials: 0, winRate: 0, avgEff: null, cost: 0, unitLabel: '', ings: [] };
 
-    const fId = String(formulation.ID || '').toLowerCase();
-    const fName = String(formulation.Name || '').toLowerCase();
-    const fCode = String(formulation.Code || '').toLowerCase();
-
-    const linked = (allTrials || []).filter(t => {
-      const tf = String(t.FormulationID || t.FormulationName || '').trim().toLowerCase();
-      return tf && (tf === fId || tf === fName || tf === fCode);
-    });
-
-    const winCount = linked.filter(t => {
-      const r = (t.Result || '').toLowerCase();
-      return r === 'excellent' || r === 'good';
-    }).length;
-    const winRate = linked.length > 0 ? Math.round((winCount / linked.length) * 100) : 0;
-
-    const effs = linked
-      .map(t => Number(t.FinalEfficacy ?? t.Efficacy ?? t.AverageEfficacy))
-      .filter(v => !isNaN(v) && v > 0);
-    const avgEff = effs.length > 0 ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : null;
-
+    const trialStats = getFormulationTrialStats(formulation, allTrials, [], activeCategory);
     const ings = safeJsonParse(formulation.IngredientsJSON, []);
     const costDetails = getFormulationCostDetails(ings, ingredientsList);
     const cost = costDetails.totalCost > 0 ? costDetails.totalCost : parseFloat(formulation.EstimatedCost || 0);
@@ -53,14 +35,14 @@ export default function FormulationQuickPeekModal({
     }
 
     return {
-      totalTrials: linked.length,
-      winRate,
-      avgEff,
+      totalTrials: trialStats.total,
+      winRate: trialStats.winRate,
+      avgEff: trialStats.avgEfficacy,
       cost,
       unitLabel,
       ings
     };
-  }, [formulation, allTrials, ingredientsList]);
+  }, [formulation, allTrials, ingredientsList, activeCategory]);
 
   const synergy = useMemo(() => {
     return analyzeFormulationSynergy(stats.ings, formulation?.Category || 'herbicide');

@@ -133,21 +133,25 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
             </div>
 
             <div className="bg-blue-50/60 p-3.5 rounded-2xl border border-blue-100 text-center">
-              <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider block">Avg Efficacy</span>
+              <span className="text-[11px] font-bold text-blue-600 uppercase tracking-wider block">
+                {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Avg Vigor Boost' : activeCategory === 'fungicide' ? 'Avg DCE Control' : activeCategory === 'pesticide' ? 'Avg Mortality' : 'Avg Efficacy'}
+              </span>
               <span className="text-2xl font-black text-blue-700 leading-tight block mt-0.5">
-                {stats.avgEfficacy !== null ? `${stats.avgEfficacy}%` : 'N/A'}
+                {stats.avgEfficacy !== null ? `${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${stats.avgEfficacy}%` : 'N/A'}
               </span>
               <span className="text-[10px] text-blue-600 font-medium">
-                Peak: {stats.maxEfficacy !== null ? `${stats.maxEfficacy}%` : 'N/A'}
+                Peak: {stats.peakEfficacy !== null ? `${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${stats.peakEfficacy}%` : 'N/A'}
               </span>
             </div>
 
             <div className="bg-purple-50/60 p-3.5 rounded-2xl border border-purple-100 text-center">
-              <span className="text-[11px] font-bold text-purple-600 uppercase tracking-wider block">Finalized Control</span>
+              <span className="text-[11px] font-bold text-purple-600 uppercase tracking-wider block">
+                {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Monitoring' : activeCategory === 'fungicide' ? 'Protection' : 'Finalized Control'}
+              </span>
               <span className="text-2xl font-black text-purple-700 leading-tight block mt-0.5">
                 {stats.avgCtrlDays !== null ? `${stats.avgCtrlDays}d` : 'N/A'}
               </span>
-              <span className="text-[10px] text-purple-600 font-medium">{stats.finalized} finalized studies</span>
+              <span className="text-[10px] text-purple-600 font-medium">{stats.finalizedCount ?? 0} finalized studies</span>
             </div>
           </div>
 
@@ -185,6 +189,12 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
             </button>
             <button
               onClick={() => {
+                if (!isFormulationEligibleForTrial(formulation)) {
+                  window.dispatchEvent(new CustomEvent('app:toast', {
+                    detail: { msg: 'This formulation cannot be linked to a field study yet. Please complete the formulation recipe first.', type: 'warning' }
+                  }));
+                  return;
+                }
                 onClose();
                 navigate(`/large-scale-trials?formulation=${encodeURIComponent(formulation.Name || formulation.Code || formulation.ID)}`);
               }}

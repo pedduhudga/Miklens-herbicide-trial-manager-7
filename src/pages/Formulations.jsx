@@ -322,7 +322,22 @@ function FormulationCard({
                 <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                 <span className="font-semibold truncate">Duplicate Recipe of "{form._duplicates[0].Name}"</span>
               </div>
-              <span className="text-[10px] font-bold text-amber-700 underline shrink-0">Inspect</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[10px] font-bold text-amber-700 underline">Inspect</span>
+                {isOwn && !isViewer && (stats?.total || 0) === 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete && onDelete(form);
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 text-[10px] font-bold transition"
+                    title="Delete unused duplicate recipe"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -849,7 +864,8 @@ export default function Formulations({ onMenuClick }) {
         newTrialWithFormulation: {
           id: form.ID,
           name: form.Name,
-          code: form.Code
+          code: form.Code,
+          category: form.Category || state.activeCategory || 'herbicide'
         }
       }
     });

@@ -673,17 +673,23 @@ export default function Trials({ onMenuClick }) {
       }
 
       const initial = emptyForm(activeCategory);
+      const tConf = getCategoryConfig(activeCategory);
+      const targetKey = tConf.targetField || 'WeedSpecies';
       setFormData({
         ...initial,
         FormulationID: match ? match.ID : (id || ''),
         FormulationName: match ? match.Name : (name || ''),
         TrialName: `${match?.Name || name || 'New'} Trial`,
-        ...(data.target ? { TargetWeed: data.target, WeedSpecies: data.target } : {}),
+        ...(data.target ? { [targetKey]: data.target, ...(activeCategory === 'herbicide' ? { TargetWeed: data.target } : {}) } : {}),
         ...(data.crop ? { Crop: data.crop } : {}),
         ...(data.dosage ? { Dosage: data.dosage } : {})
       });
       setEditingTrial(null);
       setIsModalOpen(true);
+      navigate(location.pathname, { replace: true, state: {} });
+    } else if (location.state?.searchFilter) {
+      setFilterFormulation(location.state.searchFilter);
+      setActiveTab('all');
       navigate(location.pathname, { replace: true, state: {} });
     }
   }, [location.state, activeCategory, navigate, location.pathname, formulations]);
