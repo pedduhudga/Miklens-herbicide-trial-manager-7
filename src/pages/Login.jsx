@@ -1,8 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth.js';
 import { useAppState } from '../hooks/useAppState.jsx';
-import { Lock, User, Key, Eye, EyeOff, AlertCircle, ShieldCheck, Mail, X, Sprout, ArrowRight, HelpCircle } from 'lucide-react';
-import { fbResetPassword } from '../services/firebaseAuth.js';
+import { Lock, User, Key, Eye, EyeOff, AlertCircle, ShieldCheck, Mail, X, Sprout, ArrowRight, HelpCircle, Fingerprint } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { getFirebaseAuth, isFirebaseReady } from '../services/firebase.js';
+import { fbResetPassword, fbGetUserProfile } from '../services/firebaseAuth.js';
+import {
+  fsGetMfaConfig,
+  verifyPasskeyLocallyFor2FA,
+  saveMfaTabSession,
+  getBiometricLoginHint,
+} from '../services/mfaService.js';
+import { getOrCreateDeviceIdentity } from '../utils/totp.js';
+import { isWebAuthnSupported } from '../utils/webauthn.js';
 
 export default function Login() {
   const { login } = useAuth();
@@ -20,7 +30,77 @@ export default function Login() {
   const [forgotError, setForgotError] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState('');
 
+  // Biometric / Passkey quick unlock state (when Firebase session exists on device)
+  const [biometricCandidate, setBiometricCandidate] = useState(null);
+  const [biometricLoading, setBiometricLoading] = useState(false);
+
   const firebaseEnabled = !!state.settings?.firebaseEnabled;
+
+  useEffect(() => {
+    if (!firebaseEnabled || !isFirebaseReady() || !isWebAuthnSupported()) return;
+    let cancelled = false;
+    const auth = getFirebaseAuth();
+    const hint = getBiometricLoginHint();
+
+    const checkUser = async (fbUser) => {
+      if (!fbUser || cancelled) return;
+      try {
+        const mfaCfg = await fsGetMfaConfig(fbUser.uid);
+        if (!cancelled && Array.isArray(mfaCfg?.passkeys) && mfaCfg.passkeys.length > 0) {
+          setBiometricCandidate({
+            uid: fbUser.uid,
+            email: fbUser.email || hint?.email || '',
+            mfaCfg,
+            fbUser,
+          });
+        }
+      } catch { /* ignore */ }
+    };
+
+    if (auth.currentUser) {
+      checkUser(auth.currentUser);
+    }
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser) checkUser(fbUser);
+      else if (!cancelled) setBiometricCandidate(null);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [firebaseEnabled]);
+
+  const handleBiometricLogin = async () => {
+    if (!biometricCandidate || biometricLoading) return;
+    setError('');
+    setBiometricLoading(true);
+    try {
+      const { fbUser, mfaCfg, uid, email } = biometricCandidate;
+      await verifyPasskeyLocallyFor2FA(mfaCfg, uid);
+      const token = await fbUser.getIdToken(true);
+      const profile = await fbGetUserProfile(uid);
+      if (profile && profile.IsActive === false) {
+        throw new Error('Account is disabled. Contact administrator.');
+      }
+      const role = String(profile?.Role || profile?.role || 'user').toLowerCase();
+      const device = getOrCreateDeviceIdentity();
+      saveMfaTabSession(uid, device.deviceId);
+      dispatch({
+        type: 'SET_AUTH',
+        payload: {
+          user: { ...(profile || { Username: email }), uid, role },
+          token,
+          uid,
+          username: email,
+          authProvider: 'firebase',
+        },
+      });
+    } catch (err) {
+      setError(err?.message || 'Fingerprint / Face unlock failed. Please sign in with your password.');
+    } finally {
+      setBiometricLoading(false);
+    }
+  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -177,6 +257,29 @@ export default function Login() {
           </p>
 
           <form onSubmit={handleLogin} className="mt-8 space-y-5">
+            {biometricCandidate && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  disabled={biometricLoading}
+                  onClick={handleBiometricLogin}
+                  className="w-full py-3.5 px-4 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 font-semibold text-sm transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Fingerprint className="w-5 h-5" />
+                  <span>
+                    {biometricLoading
+                      ? 'Verifying Biometric...'
+                      : `Unlock with Fingerprint / Face (${biometricCandidate.email})`}
+                  </span>
+                </button>
+                <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                  <div className="flex-1 h-px bg-white/10" />
+                  <span>or sign in with password</span>
+                  <div className="flex-1 h-px bg-white/10" />
+                </div>
+              </div>
+            )}
+
             {error && (
               <div className="flex items-center gap-3 p-4 bg-red-950/40 border border-red-800/50 rounded-2xl">
                 <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />

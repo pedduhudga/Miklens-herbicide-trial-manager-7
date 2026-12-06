@@ -16,6 +16,27 @@ import {
 
 const TRUST_TTL_DAYS = 15;
 const SS_MFA_PASS_KEY = 'miklens_trial_mfa_tab_verified';
+const LS_BIOMETRIC_HINT_KEY = 'miklens_biometric_hint';
+
+export function saveBiometricLoginHint({ uid, email }) {
+  if (!uid || !email) return;
+  try {
+    localStorage.setItem(LS_BIOMETRIC_HINT_KEY, JSON.stringify({ uid, email }));
+  } catch { /* ignore */ }
+}
+
+export function getBiometricLoginHint() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_BIOMETRIC_HINT_KEY) || 'null');
+    return raw && raw.uid && raw.email ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearBiometricLoginHint() {
+  try { localStorage.removeItem(LS_BIOMETRIC_HINT_KEY); } catch { /* ignore */ }
+}
 
 export function clearMfaTabSession() {
   try { sessionStorage.removeItem(SS_MFA_PASS_KEY); } catch { /* ignore */ }
@@ -253,6 +274,7 @@ export async function registerPasskeyInMfa({ uid = '', email = '', userName = ''
 
   const updated = [passkeyRecord, ...existing.filter((p) => p.credentialId !== created.credentialId)].slice(0, 10);
   await fsSaveMfaConfig({ passkeys: updated }, resolvedUid);
+  saveBiometricLoginHint({ uid: resolvedUid, email: resolvedEmail });
   await fsRecordSecurityEvent(mfaCfg, {
     type: 'PASSKEY_ADDED',
     deviceId: identity.deviceId,
@@ -271,6 +293,7 @@ export async function removePasskeyInMfa(credentialId, explicitUid = '') {
   const existing = Array.isArray(mfaCfg.passkeys) ? mfaCfg.passkeys : [];
   const updated = existing.filter((p) => p.credentialId !== credentialId);
   await fsSaveMfaConfig({ passkeys: updated }, uid);
+  if (updated.length === 0) clearBiometricLoginHint();
   await fsRecordSecurityEvent(mfaCfg, {
     type: 'PASSKEY_REMOVED',
     deviceId: identity.deviceId,

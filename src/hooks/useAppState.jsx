@@ -168,11 +168,17 @@ function appReducer(state, action) {
         delete authState.user.password;
         delete authState.user.Password;
       }
-      safeLocalStorageSet('appAuth', authState);
+      try {
+        sessionStorage.setItem('appAuth', JSON.stringify(authState));
+        localStorage.removeItem('appAuth');
+      } catch (e) {}
       return { ...state, auth: authState };
     }
     case 'LOGOUT':
-      try { localStorage.removeItem('appAuth'); } catch (e) {}
+      try {
+        sessionStorage.removeItem('appAuth');
+        localStorage.removeItem('appAuth');
+      } catch (e) {}
       return { ...state, auth: { user: null, token: null }, hasLoadedInitialData: false };
     case 'SET_CATEGORY': {
       safeLocalStorageSet('activeCategory', action.payload);
@@ -517,12 +523,12 @@ export function AppStateProvider({ children }) {
         }
       }).catch(err => console.error('Failed to load sync queue from IndexedDB:', err));
 
-      const savedAuth = localStorage.getItem('appAuth');
+      // Session-scoped auth: closing the PWA/browser requires Password or Fingerprint/Face on next launch
+      try { localStorage.removeItem('appAuth'); } catch {}
+      const savedAuth = sessionStorage.getItem('appAuth');
       if (savedAuth) {
         const parsedAuth = JSON.parse(savedAuth);
         dispatch({ type: 'SET_STATE', payload: { auth: parsedAuth } });
-        
-        // Auth state is hydrated; settings retrieval will be handled by the reactive settings sync effect
       }
 
       const savedCategory = localStorage.getItem('activeCategory');
