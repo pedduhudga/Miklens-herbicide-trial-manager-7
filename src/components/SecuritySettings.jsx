@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Shield, ShieldCheck, Smartphone, Mail, Laptop, Trash2,
-  KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock,
+  KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useAppState } from '../hooks/useAppState.jsx';
@@ -15,7 +15,10 @@ import {
   gsRequestLoginOtp,
   gsVerifyLoginOtp,
   trustDeviceInMfa,
+  registerPasskeyInMfa,
+  removePasskeyInMfa,
 } from '../services/mfaService.js';
+import { isWebAuthnSupported } from '../utils/webauthn.js';
 import {
   generateTotpSecret,
   getOtpAuthUri,
@@ -49,6 +52,10 @@ export default function SecuritySettings() {
   const [testOtpSent, setTestOtpSent] = useState(false);
   const [testOtpCode, setTestOtpCode] = useState('');
   const [testingEmailOtp, setTestingEmailOtp] = useState(false);
+
+  // Passkey / Biometric state
+  const [addingPasskey, setAddingPasskey] = useState(false);
+  const webAuthnReady = isWebAuthnSupported();
 
   const uid = user?.uid || user?.ID || '';
   const userEmail = user?.Username || user?.email || '';
@@ -219,6 +226,30 @@ export default function SecuritySettings() {
     notify('All trusted devices revoked.', 'info');
   };
 
+  const handleAddPasskey = async () => {
+    setAddingPasskey(true);
+    try {
+      const res = await registerPasskeyInMfa({
+        uid,
+        email: userEmail,
+        userName: user?.Name || userEmail,
+      });
+      setMfa((prev) => ({ ...prev, passkeys: res.passkeys }));
+      notify('Passkey / Biometric (Face Unlock / Fingerprint) registered on this device!', 'success');
+    } catch (err) {
+      notify(err?.message || 'Failed to register Passkey.', 'error');
+    } finally {
+      setAddingPasskey(false);
+    }
+  };
+
+  const handleRemovePasskey = async (credentialId) => {
+    if (!window.confirm('Remove this Passkey / Biometric from your account?')) return;
+    const updated = await removePasskeyInMfa(credentialId, uid);
+    setMfa((prev) => ({ ...prev, passkeys: updated }));
+    notify('Passkey removed.', 'info');
+  };
+
   if (!fbEnabled || !uid) {
     return (
       <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex items-start gap-3">
@@ -242,6 +273,7 @@ export default function SecuritySettings() {
   }
 
   const devices = Array.isArray(mfa?.trustedDevices) ? mfa.trustedDevices : [];
+  const passkeys = Array.isArray(mfa?.passkeys) ? mfa.passkeys : [];
   const logs = Array.isArray(mfa?.securityLogs) ? mfa.securityLogs : [];
 
   return (
@@ -487,7 +519,67 @@ export default function SecuritySettings() {
         )}
       </div>
 
-      {/* 3. Trusted Devices */}
+      {/* 3. Passkeys (Face Unlock, Fingerprint & Windows Hello) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+              passkeys.length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
+            }`}>
+              <Fingerprint className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="font-bold text-slate-800 text-sm">Passkeys (Face Unlock, Fingerprint &amp; Windows Hello)</h4>
+              <p className="text-xs text-slate-500">
+                {passkeys.length > 0
+                  ? `${passkeys.length} biometric passkey(s) registered for 1-tap 2FA unlock`
+                  : 'Use your phone Fingerprint, Face ID / Face Unlock, or Windows Hello PIN for 1-tap verification'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={!webAuthnReady || addingPasskey}
+            onClick={handleAddPasskey}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold transition inline-flex items-center gap-1.5"
+          >
+            <Fingerprint className="w-4 h-4" />
+            {addingPasskey ? 'Waiting for Biometric...' : 'Add Face / Fingerprint Passkey'}
+          </button>
+        </div>
+
+        {!webAuthnReady && (
+          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
+            WebAuthn Passkeys require HTTPS and a modern browser (Chrome, Edge, Safari, Android).
+          </p>
+        )}
+
+        {passkeys.length > 0 && (
+          <div className="divide-y divide-slate-100">
+            {passkeys.map((pk) => (
+              <div key={pk.credentialId} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-slate-800">{pk.label || 'Biometric Passkey'}</div>
+                  <div className="text-slate-400">
+                    Added: {pk.createdAt ? new Date(pk.createdAt).toLocaleDateString() : '—'} · Last used: {pk.lastUsedAt ? new Date(pk.lastUsedAt).toLocaleString() : '—'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRemovePasskey(pk.credentialId)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                  title="Remove passkey"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Trusted Devices */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">

@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound, RefreshCw, LogOut, Lock } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound, RefreshCw, LogOut, Lock, Fingerprint } from 'lucide-react';
 import {
   fsGetMfaConfig,
+  fsSaveMfaConfig,
   isDeviceTrusted,
   trustDeviceInMfa,
   touchTrustedDevice,
   fsRecordSecurityEvent,
   verifyAndConsumeBackupCode,
+  verifyPasskeyLocallyFor2FA,
   gsRequestLoginOtp,
   gsVerifyLoginOtp,
   gsSendSecurityAlert,
@@ -14,6 +16,7 @@ import {
   saveMfaTabSession,
   clearMfaTabSession,
 } from '../services/mfaService.js';
+import { isWebAuthnSupported } from '../utils/webauthn.js';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp.js';
 
 export { clearMfaTabSession };
@@ -35,7 +38,9 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
   const [sendingOtp, setSendingOtp] = useState(false);
 
   const [totpInput, setTotpInput] = useState('');
-  const [useBackupMode, setUseBackupMode] = useState(false);
+  const [totpMode, setTotpMode] = useState('totp'); // 'totp' | 'backup' | 'recovery'
+  const [recoveryOtpInput, setRecoveryOtpInput] = useState('');
+  const [disableLostTotp, setDisableLostTotp] = useState(true);
   const [trustDevice, setTrustDevice] = useState(true);
 
   const [verifying, setVerifying] = useState(false);
@@ -252,7 +257,30 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
       }
 
       if (needTotp && !totpDone) {
-        if (useBackupMode) {
+        if (totpMode === 'recovery') {
+          if (!scriptUrl) {
+            setError('Google Apps Script URL is not configured for Email OTP recovery. Use a Backup Code or Passkey, or contact your Admin.');
+            setVerifying(false);
+            return;
+          }
+          if (!/^\d{6}$/.test(recoveryOtpInput.trim())) {
+            setError('Enter the 6-digit Email OTP recovery code.');
+            setVerifying(false);
+            return;
+          }
+          await gsVerifyLoginOtp(scriptUrl, appSecretToken, {
+            alertEmail: mfaConfig.securityAlertEmail || userEmail,
+            otp: recoveryOtpInput.trim(),
+            deviceId: device.deviceId,
+            deviceLabel: device.label,
+          });
+          if (disableLostTotp && uid) {
+            await fsSaveMfaConfig({ totpEnabled: false, totpSecret: '', backupCodeHashes: [] }, uid);
+            setMfaConfig((prev) => ({ ...prev, totpEnabled: false, totpSecret: '', backupCodeHashes: [] }));
+          }
+          setTotpDone(true);
+          methodsUsed.push('Email Recovery OTP');
+        } else if (totpMode === 'backup') {
           const res = await verifyAndConsumeBackupCode(mfaConfig, totpInput, uid);
           if (!res.ok) {
             await registerFailure('Invalid 2FA backup code');
@@ -282,6 +310,21 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
     } catch (err) {
       await registerFailure(err.message || 'Verification error');
       setError(err.message || 'Verification failed. Please check the code and retry.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handlePasskeyUnlock = async () => {
+    if (phase === 'locked' || verifying) return;
+    setError('');
+    setVerifying(true);
+    try {
+      const res = await verifyPasskeyLocallyFor2FA(mfaConfig, uid);
+      await finishVerification([`Passkey (${res.label})`]);
+    } catch (err) {
+      await registerFailure(err?.message || 'Passkey verification failed');
+      setError(err?.message || 'Biometric / Passkey verification failed.');
     } finally {
       setVerifying(false);
     }
@@ -340,6 +383,21 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
           </div>
         ) : (
           <form onSubmit={handleVerifySubmit} className="space-y-4">
+            {isWebAuthnSupported() && Array.isArray(mfaConfig?.passkeys) && mfaConfig.passkeys.length > 0 && (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={verifying}
+                  onClick={handlePasskeyUnlock}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold text-xs sm:text-sm transition inline-flex items-center justify-center gap-2"
+                >
+                  <Fingerprint className="w-4 h-4" />
+                  1-Tap Unlock with Face / Fingerprint / Passkey
+                </button>
+                <div className="text-center text-[11px] text-slate-500">or verify with code below</div>
+              </div>
+            )}
+
             {needEmailOtp && !emailOtpDone && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -370,30 +428,93 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
             )}
 
             {needTotp && !totpDone && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
-                    {useBackupMode ? <KeyRound className="w-3.5 h-3.5 text-amber-400" /> : <Smartphone className="w-3.5 h-3.5 text-emerald-400" />}
-                    {useBackupMode ? 'Backup Recovery Code' : 'Authenticator App Code'}
+                    {totpMode === 'backup' ? (
+                      <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                    ) : totpMode === 'recovery' ? (
+                      <Mail className="w-3.5 h-3.5 text-sky-400" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                    )}
+                    {totpMode === 'backup'
+                      ? 'Backup Recovery Code'
+                      : totpMode === 'recovery'
+                        ? 'Lost Authenticator Recovery'
+                        : 'Authenticator App Code'}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => { setUseBackupMode((v) => !v); setTotpInput(''); setError(''); }}
-                    className="text-xs text-emerald-400 hover:text-emerald-300"
-                  >
-                    {useBackupMode ? 'Use Authenticator App' : 'Use Backup Code'}
-                  </button>
+                  <div className="flex items-center gap-2.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTotpMode((m) => (m === 'backup' ? 'totp' : 'backup'));
+                        setTotpInput('');
+                        setError('');
+                      }}
+                      className="text-emerald-400 hover:text-emerald-300"
+                    >
+                      {totpMode === 'backup' ? 'Use App Code' : 'Use Backup Code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTotpMode((m) => (m === 'recovery' ? 'totp' : 'recovery'));
+                        setError('');
+                      }}
+                      className="text-sky-400 hover:text-sky-300"
+                    >
+                      {totpMode === 'recovery' ? 'Back to App Code' : 'Lost Authenticator?'}
+                    </button>
+                  </div>
                 </div>
-                <input
-                  type="text"
-                  inputMode={useBackupMode ? 'text' : 'numeric'}
-                  maxLength={useBackupMode ? 12 : 6}
-                  value={totpInput}
-                  onChange={(e) => setTotpInput(useBackupMode ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder={useBackupMode ? 'XXXX-XXXX' : '000000'}
-                  autoFocus
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-center tracking-[0.3em] font-mono text-base focus:outline-none focus:border-emerald-500"
-                />
+
+                {totpMode === 'recovery' ? (
+                  <div className="bg-sky-500/10 border border-sky-500/30 rounded-xl p-3 space-y-2.5">
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      Lost your phone or backup codes? Request a 6-digit recovery OTP to your security email ({mfaConfig?.securityAlertEmail || userEmail}).
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={recoveryOtpInput}
+                        onChange={(e) => setRecoveryOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="6-digit Recovery OTP"
+                        className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-center tracking-[0.25em] font-mono text-sm focus:outline-none focus:border-sky-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={otpCooldown > 0 || sendingOtp || !scriptUrl}
+                        onClick={() => sendEmailOtp(mfaConfig, true)}
+                        className="px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                      >
+                        {sendingOtp ? 'Sending...' : otpCooldown > 0 ? `${otpCooldown}s` : 'Send OTP'}
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={disableLostTotp}
+                        onChange={(e) => setDisableLostTotp(e.target.checked)}
+                        className="rounded border-slate-600 bg-slate-950 text-sky-500"
+                      />
+                      <span>Reset lost Authenticator app after verification</span>
+                    </label>
+                  </div>
+                ) : (
+                  <input
+                    type="text"
+                    inputMode={totpMode === 'backup' ? 'text' : 'numeric'}
+                    maxLength={totpMode === 'backup' ? 12 : 6}
+                    value={totpInput}
+                    onChange={(e) => setTotpInput(totpMode === 'backup' ? e.target.value.toUpperCase() : e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder={totpMode === 'backup' ? 'XXXX-XXXX' : '000000'}
+                    autoFocus
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-center tracking-[0.3em] font-mono text-base focus:outline-none focus:border-emerald-500"
+                  />
+                )}
               </div>
             )}
 

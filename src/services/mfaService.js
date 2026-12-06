@@ -6,7 +6,13 @@
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseDB, getFirebaseAuth, isFirebaseReady } from './firebase.js';
 import { isValidAppsScriptUrl, sanitizeJsonObject } from '../utils/security.js';
-import { sha256Hex, normalizeBackupCode } from '../utils/totp.js';
+import { sha256Hex, normalizeBackupCode, getOrCreateDeviceIdentity } from '../utils/totp.js';
+import {
+  generateClientChallenge,
+  createPasskeyCredential,
+  getPasskeyAssertion,
+  verifyWebAuthnAssertionLocal,
+} from '../utils/webauthn.js';
 
 const TRUST_TTL_DAYS = 30;
 const SS_MFA_PASS_KEY = 'miklens_trial_mfa_tab_verified';
@@ -38,6 +44,7 @@ export const DEFAULT_MFA_CONFIG = {
   requireOtpEveryLogin: false,
   securityAlertEmail: '',
   trustedDevices: [],
+  passkeys: [],
   backupCodeHashes: [],
   securityLogs: [],
 };
@@ -207,4 +214,111 @@ export async function gsSendSecurityAlert(scriptUrl, appSecretToken, { alertEmai
     title: title || 'New Device Sign-In Alert',
     method: method || 'Verified',
   });
+}
+
+// ─── WebAuthn Passkeys / Biometrics (Face Unlock, Fingerprint, Windows Hello) ─
+
+export async function registerPasskeyInMfa({ uid = '', email = '', userName = '' } = {}) {
+  const resolvedUid = resolveUid(uid);
+  const auth = isFirebaseReady() ? getFirebaseAuth() : null;
+  const resolvedEmail = email || auth?.currentUser?.email || '';
+  if (!resolvedUid || !resolvedEmail) {
+    throw new Error('You must be signed in with Firebase to register a Passkey.');
+  }
+
+  const identity = getOrCreateDeviceIdentity();
+  const mfaCfg = await fsGetMfaConfig(resolvedUid);
+  const existing = Array.isArray(mfaCfg.passkeys) ? mfaCfg.passkeys : [];
+  const challengeB64Url = generateClientChallenge();
+
+  const created = await createPasskeyCredential({
+    challengeB64Url,
+    userId: resolvedUid,
+    userEmail: resolvedEmail,
+    userName: userName || resolvedEmail,
+    excludeCredentialIds: existing.map((p) => p.credentialId),
+  });
+
+  const nowIso = new Date().toISOString();
+  const passkeyRecord = {
+    credentialId: created.credentialId,
+    publicKeySpkiB64: created.publicKeySpkiB64,
+    alg: created.alg,
+    transports: created.transports,
+    rpId: created.rpId,
+    label: identity.label,
+    createdAt: nowIso,
+    lastUsedAt: nowIso,
+  };
+
+  const updated = [passkeyRecord, ...existing.filter((p) => p.credentialId !== created.credentialId)].slice(0, 10);
+  await fsSaveMfaConfig({ passkeys: updated }, resolvedUid);
+  await fsRecordSecurityEvent(mfaCfg, {
+    type: 'PASSKEY_ADDED',
+    deviceId: identity.deviceId,
+    deviceLabel: identity.label,
+    detail: `Registered biometric/passkey (${identity.label})`,
+  }, resolvedUid);
+
+  return { passkeys: updated, record: passkeyRecord };
+}
+
+export async function removePasskeyInMfa(credentialId, explicitUid = '') {
+  const uid = resolveUid(explicitUid);
+  if (!uid) return [];
+  const identity = getOrCreateDeviceIdentity();
+  const mfaCfg = await fsGetMfaConfig(uid);
+  const existing = Array.isArray(mfaCfg.passkeys) ? mfaCfg.passkeys : [];
+  const updated = existing.filter((p) => p.credentialId !== credentialId);
+  await fsSaveMfaConfig({ passkeys: updated }, uid);
+  await fsRecordSecurityEvent(mfaCfg, {
+    type: 'PASSKEY_REMOVED',
+    deviceId: identity.deviceId,
+    deviceLabel: identity.label,
+    detail: 'Removed a registered Passkey / Biometric',
+  }, uid);
+  return updated;
+}
+
+export async function verifyPasskeyLocallyFor2FA(mfaConfig, explicitUid = '') {
+  const passkeys = Array.isArray(mfaConfig?.passkeys) ? mfaConfig.passkeys : [];
+  if (passkeys.length === 0) {
+    throw new Error('No Passkeys registered on this account.');
+  }
+
+  const challengeB64Url = generateClientChallenge();
+  const rpId = typeof window !== 'undefined' ? window.location.hostname : '';
+  const assertion = await getPasskeyAssertion({
+    challengeB64Url,
+    allowCredentialIds: passkeys.map((p) => p.credentialId),
+    rpId,
+  });
+
+  const matched = passkeys.find((p) => p.credentialId === assertion.credentialId);
+  if (!matched) {
+    throw new Error('This Passkey is not registered to your account.');
+  }
+
+  const check = await verifyWebAuthnAssertionLocal({
+    publicKeySpkiB64: matched.publicKeySpkiB64,
+    alg: matched.alg || -7,
+    expectedChallenge: challengeB64Url,
+    expectedRpId: matched.rpId || rpId,
+    expectedOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+    assertion,
+  });
+
+  if (!check.ok) {
+    throw new Error(check.error || 'Passkey verification failed.');
+  }
+
+  const uid = resolveUid(explicitUid);
+  if (uid) {
+    const updated = passkeys.map((p) =>
+      p.credentialId === matched.credentialId ? { ...p, lastUsedAt: new Date().toISOString() } : p
+    );
+    fsSaveMfaConfig({ passkeys: updated }, uid).catch(() => {});
+  }
+
+  return { ok: true, label: matched.label || 'Biometric Passkey' };
 }

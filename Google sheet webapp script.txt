@@ -255,11 +255,22 @@ function handleSecuritySendAlert_(request, payload) {
             'Method: ' + method,
             'Time: ' + new Date().toISOString(),
             '',
-            'If this was not you, revoke all trusted devices in Settings -> Account Security and reset your password.'
+            'If this was not you, revoke all trusted devices in Account Security and reset your password.'
         ].join('\n')
     });
 
     return { alerted: true };
+}
+
+/**
+ * Run this function ONCE from the Google Apps Script Editor (Run -> authorizeEmailOtp)
+ * to grant MailApp.sendEmail (https://www.googleapis.com/auth/script.send_mail) permission,
+ * then re-deploy a new Web App version.
+ */
+function authorizeEmailOtp() {
+    const remaining = MailApp.getRemainingDailyQuota();
+    Logger.log('Email OTP authorized! Remaining daily email quota: ' + remaining);
+    return remaining;
 }
 /* --- CORE LOGIC ROUTER --- */
 function executeAction(action, payload, auth) {
