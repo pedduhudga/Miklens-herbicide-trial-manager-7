@@ -5,6 +5,7 @@ import { generateLocalSemanticVector, cosineSimilarity } from '../services/rag/r
 import { expandConversationalQuery, executeHybridRAGSearch } from '../services/rag/ragHybridSearch.js';
 import { initRAGIndex, retrieveRAGContext, invalidateRAGCache } from '../services/rag/ragEngine.js';
 import { findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
+import { detectAndExecuteAgronomicTool } from '../services/aiTools.js';
 
 describe('Next-Generation Agronomic RAG Engine', () => {
   const mockTrials = [
@@ -447,6 +448,53 @@ describe('Next-Generation Agronomic RAG Engine', () => {
 
       const byId = findTrialByFocusParam(slugTrials, 't-zero', 'herbicide');
       expect(byId?.ID).toBe('t-zero');
+    });
+
+    it('finds the true longest-control 25ml/L winner across 550+ trials instead of only recent trials', async () => {
+      const trials550 = Array.from({ length: 550 }, (_, idx) => ({
+        ID: `recent_${idx}`,
+        FormulationName: `RecentShort_${idx}`,
+        Category: 'herbicide',
+        Dosage: '25ml/L',
+        WeedSpecies: 'Cynodon dactylon',
+        IsCompleted: idx < 50,
+        FinalControlDuration: idx % 4 + 1,
+        EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 4, controlPct: 84 }])
+      }));
+
+      // Historical best buried at index 520 out of 551 trials
+      trials550.splice(520, 0, {
+        ID: 'historical_winner_25ml',
+        FormulationName: 'BestOldWinner',
+        Category: 'herbicide',
+        Dosage: '25ml/L',
+        WeedSpecies: 'Cynodon dactylon',
+        IsCompleted: true,
+        FinalControlDuration: 45,
+        EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 45, controlPct: 96 }])
+      });
+
+      const ragResult = await retrieveRAGContext({
+        query: 'SHOW ME BEST FORMULA WORKED AT 25ML/L AND MORE CONTROL DAYS',
+        trials: trials550,
+        formulations: [],
+        ingredients: [],
+        activeCategory: 'herbicide',
+        topK: 20
+      });
+
+      expect(ragResult.contextText).toContain('FULL-DATABASE EXACT FILTER SCAN');
+      expect(ragResult.contextText).toContain('BestOldWinner');
+      expect(ragResult.contextText).toContain('45d');
+
+      const toolCall = await detectAndExecuteAgronomicTool(
+        'SHOW ME BEST FORMULA WORKED AT 25ML/L AND MORE CONTROL DAYS',
+        { trials: trials550, formulations: [], activeCategory: 'herbicide' }
+      );
+      expect(toolCall?.toolName).toBe('query_database_aggregator');
+      expect(toolCall?.result?.success).toBe(true);
+      expect(toolCall?.result?.data?.formulationRankings?.[0]?.formulation).toBe('BestOldWinner');
+      expect(toolCall?.result?.data?.topRows?.[0]?.duration).toBe(45);
     });
   });
 });

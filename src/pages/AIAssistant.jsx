@@ -1288,7 +1288,7 @@ export default function AIAssistant({ onMenuClick }) {
           projects: state.projects || [],
           ingredients: state.ingredients || [],
           activeCategory,
-          topK: 10
+          topK: 20
         });
         if (ragResult && ragResult.contextText) {
           ragContextText = ragResult.contextText;
@@ -1347,7 +1347,7 @@ export default function AIAssistant({ onMenuClick }) {
       }
       const topRankedForms = Object.entries(formStats)
         .sort((a, b) => b[1].bestComposite - a[1].bestComposite || b[1].maxDays - a[1].maxDays || b[1].maxEff - a[1].maxEff)
-        .slice(0, 6)
+        .slice(0, 20)
         .map(([name, s]) => `${name} (${s.count} plots, peak ${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${s.maxEff}%, max ${s.maxDays > 0 ? `${s.maxDays}d sustained` : '0d single-day only'})`);
 
       const liveDbTelemetry = `
@@ -1357,7 +1357,7 @@ CURRENT LIVE DATABASE TELEMETRY FOR ${activeCategory.toUpperCase()}:
 - Top Benchmarked Formulations in Trials: ${topRankedForms.join(', ') || 'None recorded yet'}
 - Target Species Tested: ${liveTargets.slice(0, 8).join(', ') || 'General target species'}
 - Available Raw Materials Inventory: ${(state.ingredients || []).length} registered chemical/organic raw materials
-Directly leverage these verified numbers and trial metrics whenever answering.`;
+Directly leverage these verified numbers and trial metrics whenever answering. When a \`FULL-DATABASE EXACT FILTER SCAN\` or \`REAL-TIME VERIFIED AGRONOMIC TOOL EXECUTION RESULT\` is present in context, treat it as the exhaustive ranking across ALL ${liveCatTrials.length} trials (not just recent trials).`;
 
       const toolGrounding = executedTool && executedTool.result?.success
         ? `\n\nREAL-TIME VERIFIED AGRONOMIC TOOL EXECUTION RESULT:

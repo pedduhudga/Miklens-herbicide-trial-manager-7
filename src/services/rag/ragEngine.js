@@ -7,6 +7,9 @@ import { BM25Index } from './ragBM25.js';
 import { generateLocalSemanticVector, VECTOR_DIM } from './ragVector.js';
 import { executeHybridRAGSearch } from './ragHybridSearch.js';
 import { getStoredChunks, putStoredChunks, getRAGMeta, setRAGMeta } from './ragStore.js';
+import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
+import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
+import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
 
 // In-Memory Active Category Cache
 const activeIndexCache = new Map();
@@ -148,6 +151,103 @@ export function getRAGIndexStats(activeCategory = 'herbicide') {
  * Master Retrieval Function: Returns structured, citation-grounded RAG context
  * Latency: ~10-30ms
  */
+/**
+ * Performs a deterministic O(N) full-corpus scan across ALL category trials
+ * so queries with 500+ trials (e.g. "best at 25ml/L and more control days")
+ * never miss historical winners outside top-K semantic chunks.
+ */
+function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }) {
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
+  if (catTrials.length === 0) return '';
+
+  const q = String(query || '').toLowerCase();
+  const doseMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
+  const dosageFilter = doseMatch ? `${doseMatch[1]}${doseMatch[2].toLowerCase()}` : '';
+  const dosageNum = doseMatch ? doseMatch[1] : null;
+
+  const isDurationPriority = /\b(control days|more days|most days|longest|residual|duration|sustained|longevity)\b/i.test(q);
+  const isRankingOrBroad = /\b(best|top|rank|compare|which formula|all formulas|worked at|at \d+)\b/i.test(q) || Boolean(dosageFilter);
+  if (!isRankingOrBroad && !isDurationPriority) return '';
+
+  const filtered = dosageFilter
+    ? catTrials.filter(t => {
+        const rawDose = `${extractCleanDosage(t)} ${t.Dosage || ''} ${t.FormulationName || ''} ${t.Title || ''}`.toLowerCase().replace(/\s+/g, '');
+        return rawDose.includes(dosageFilter) || (dosageNum && (rawDose.includes(`${dosageNum}ml`) || rawDose.includes(`${dosageNum}g`) || rawDose.includes(`${dosageNum}l`)));
+      })
+    : catTrials;
+
+  if (filtered.length === 0) {
+    return `\n=== FULL-DATABASE SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials found matching dosage "${dosageFilter}".\n=== END FULL-DATABASE SCAN ===`;
+  }
+
+  const scored = filtered
+    .map(t => {
+      const eff = getTrialCalculatedEfficacy(t, cat);
+      const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+      const effNum = eff !== null && !isNaN(eff) ? Math.round(eff) : 0;
+      const tier = days >= 7 ? 2 : (days > 0 ? 1 : 0);
+      const score = isDurationPriority
+        ? (days * 1.5 + effNum * 0.5)
+        : (effNum * 0.65 + Math.min(days, 60) * 0.6);
+      return { t, effNum, days, tier, score };
+    })
+    .filter(item => item.effNum > 0 || item.days > 0)
+    .sort((a, b) => (b.tier - a.tier) || (b.score - a.score) || (b.days - a.days) || (b.effNum - a.effNum));
+
+  // Aggregate by formulation across ALL matching trials
+  const formAgg = new Map();
+  scored.forEach(({ t, effNum, days }) => {
+    const fname = t.FormulationName || 'Unknown';
+    if (!formAgg.has(fname)) formAgg.set(fname, { fname, plots: 0, effs: [], daysList: [], bestTrial: t, bestDays: days, bestEff: effNum });
+    const entry = formAgg.get(fname);
+    entry.plots++;
+    if (effNum > 0) entry.effs.push(effNum);
+    if (days > 0) entry.daysList.push(days);
+    if (days > entry.bestDays || (days === entry.bestDays && effNum > entry.bestEff)) {
+      entry.bestTrial = t;
+      entry.bestDays = days;
+      entry.bestEff = effNum;
+    }
+  });
+
+  const topFormLines = Array.from(formAgg.values())
+    .map(a => {
+      const avgEff = a.effs.length ? Math.round(a.effs.reduce((x, y) => x + y, 0) / a.effs.length) : 0;
+      const maxDays = a.daysList.length ? Math.max(...a.daysList) : 0;
+      const avgDays = a.daysList.length ? Math.round(a.daysList.reduce((x, y) => x + y, 0) / a.daysList.length) : 0;
+      const tier = maxDays >= 7 ? 2 : (maxDays > 0 ? 1 : 0);
+      const sortScore = isDurationPriority ? (maxDays * 1.5 + avgEff * 0.5) : (avgEff * 0.65 + Math.min(maxDays, 60) * 0.6);
+      const bestId = String(a.bestTrial.ID || a.bestTrial.id);
+      const bestDose = extractCleanDosage(a.bestTrial);
+      return {
+        tier,
+        sortScore,
+        line: `• [🧪 Formula: ${a.fname}](#/formulations?focus=${encodeURIComponent(a.fname)}): ${a.plots} plot(s), Mean ${avgEff}% (Peak ${a.bestEff}%), Max Control: ${maxDays > 0 ? `${maxDays}d (Avg ${avgDays}d)` : '0d (single-day only)'} | Best Plot: [🔬 Trial: ${a.fname} @ ${bestDose} (${bestId})](#/trials?focus=${bestId})`
+      };
+    })
+    .sort((a, b) => (b.tier - a.tier) || (b.sortScore - a.sortScore))
+    .slice(0, 12)
+    .map(x => x.line)
+    .join('\n');
+
+  const topTrialLines = scored.slice(0, 15).map(({ t, effNum, days }, i) => {
+    const tid = String(t.ID || t.id);
+    const fname = t.FormulationName || 'Unknown';
+    const dose = extractCleanDosage(t);
+    const tgt = t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Mixed';
+    const status = (t.IsCompleted || t.ControlFinalized) ? 'Finalized' : 'Active';
+    return `${i + 1}. [🔬 Trial: ${fname} @ ${dose} (${tid})](#/trials?focus=${tid}) | Target: ${tgt} | Efficacy: ${effNum}% | Control: ${days > 0 ? `${days}d` : '0d (single-day only)'} | ${status}`;
+  }).join('\n');
+
+  return `\n=== FULL-DATABASE EXACT FILTER SCAN (${filtered.length}/${catTrials.length} ${cat.toUpperCase()} TRIALS${dosageFilter ? ` MATCHING ${dosageFilter.toUpperCase()}` : ''}) ===
+TOP FORMULATIONS ACROSS ALL MATCHING TRIALS (Sorted by ${isDurationPriority ? 'Longest Sustained Control Days' : 'Sustained Control + Efficacy'}):
+${topFormLines || 'None'}
+
+TOP INDIVIDUAL PLOTS ACROSS ENTIRE DATABASE:
+${topTrialLines || 'None'}
+=== END FULL-DATABASE SCAN ===`;
+}
+
 export async function retrieveRAGContext({
   query,
   conversationHistory = [],
@@ -156,7 +256,7 @@ export async function retrieveRAGContext({
   projects = [],
   ingredients = [],
   activeCategory = 'herbicide',
-  topK = 10
+  topK = 20
 }) {
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
@@ -198,6 +298,7 @@ export async function retrieveRAGContext({
   });
 
   const retrievalDuration = Math.round(performance.now() - startTime);
+  const fullCorpusScan = buildFullCorpusQueryScan({ query, trials, cat });
 
   // Format retrieved chunks into clean markdown context for LLM
   let formattedContext = '';
@@ -208,11 +309,11 @@ export async function retrieveRAGContext({
 ${chunk.text}`;
     }).join('\n\n');
 
-    formattedContext = `=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE (HYBRID RAG 2.0: ${retrievedChunks.length} RECORDS, ${retrievalDuration}ms) ===
+    formattedContext = `${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE (HYBRID RAG 2.0: ${retrievedChunks.length} RECORDS, ${retrievalDuration}ms) ===
 ${chunkBlocks}
 === END RETRIEVED GROUND TRUTH ===`;
   } else {
-    formattedContext = `=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE ===
+    formattedContext = `${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE ===
 No specific plot trial, matrix, or formulation records matching "${query}" were found in the ${cat.toUpperCase()} database.
 === END RETRIEVED GROUND TRUTH ===`;
   }
