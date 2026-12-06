@@ -206,7 +206,7 @@ function handleSecurityRequestLoginOtp_(request, payload) {
 
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const otpKey = 'otp_code_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
-    cache.put(otpKey, JSON.stringify({ hash: sha256Hex_(code), attempts: 0 }), 600);
+    cache.put(otpKey, JSON.stringify({ hash: sha256Hex_(code), attempts: 0 }), 180);
     cache.put(rateKey, '1', 60);
     cache.put(emailCooldownKey, '1', 60);
     cache.put(emailHourKey, String(hourCount + 1), 3600);
@@ -228,7 +228,7 @@ function handleSecurityRequestLoginOtp_(request, payload) {
         '      <div style="background:#f0fdf4;border:2px dashed #10b981;border-radius:14px;padding:20px;text-align:center;margin-bottom:22px;">',
         '        <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;letter-spacing:1.4px;margin-bottom:8px;">Your 6-Digit OTP</div>',
         '        <div style="font-family:\'Courier New\',monospace;font-size:34px;font-weight:900;letter-spacing:10px;color:#064e3b;padding-left:10px;">' + safeCode + '</div>',
-        '        <div style="font-size:11px;color:#64748b;margin-top:8px;">Valid for <strong>10 minutes</strong> • Single use only</div>',
+        '        <div style="font-size:11px;color:#64748b;margin-top:8px;">Valid for <strong>3 minutes</strong> • Single use only</div>',
         '      </div>',
         '      <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">',
         '        <tr><td style="padding:10px 14px;background:#f8fafc;color:#64748b;font-weight:600;border-bottom:1px solid #e2e8f0;width:110px;">Reason</td><td style="padding:10px 14px;color:#0f172a;font-weight:600;border-bottom:1px solid #e2e8f0;">' + safeReason + '</td></tr>',
@@ -255,7 +255,7 @@ function handleSecurityRequestLoginOtp_(request, payload) {
             'Device: ' + deviceLabel,
             'Verification Code: ' + code,
             '',
-            'This code expires in 10 minutes. If you did not attempt to sign in, change your password immediately.'
+            'This code expires in 3 minutes. If you did not attempt to sign in, change your password immediately.'
         ].join('\n'),
         htmlBody: htmlBody
     });
@@ -286,7 +286,7 @@ function handleSecurityVerifyLoginOtp_(request, payload) {
 
     if (!constantTimeEqual_(sha256Hex_(otp), record.hash)) {
         record.attempts = (record.attempts || 0) + 1;
-        cache.put(otpKey, JSON.stringify(record), 600);
+        cache.put(otpKey, JSON.stringify(record), 180);
         throw new Error('Incorrect OTP code.');
     }
 
