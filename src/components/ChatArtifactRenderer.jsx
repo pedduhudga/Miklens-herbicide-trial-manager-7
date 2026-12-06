@@ -1336,18 +1336,44 @@ function InChatDataTableWidget({ data }) {
 /**
  * Main Artifact Dispatcher: Parses and renders specialized interactive in-chat widgets
  */
-function InChatExperimentProtocolWidget({ data }) {
+function InChatExperimentProtocolWidget({ data, onPromptClick }) {
+  const navigate = useNavigate();
+  const [reviewState, setReviewState] = useState(data.status || 'PENDING_RESEARCHER_APPROVAL');
+  const hasMissing = Array.isArray(data.missingInputs) && data.missingInputs.length > 0;
+
   return (
     <div className="my-4 p-4 rounded-2xl bg-slate-900 text-slate-100 border border-indigo-500/40 shadow-lg space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-            Experiment Protocol • Pending Approval
+          <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+            reviewState === 'APPROVED'
+              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+              : reviewState === 'REJECTED'
+              ? 'bg-rose-500/20 text-rose-300 border-rose-400/30'
+              : hasMissing
+              ? 'bg-amber-500/20 text-amber-300 border-amber-400/30'
+              : 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30'
+          }`}>
+            {reviewState === 'APPROVED'
+              ? 'Protocol Approved'
+              : reviewState === 'REJECTED'
+              ? 'Protocol Rejected — Needs Revision'
+              : hasMissing
+              ? 'Missing Experimental Inputs'
+              : 'Experiment Protocol • Pending Approval'}
           </span>
           <h4 className="font-bold text-sm text-white mt-1.5">{data.protocolTitle}</h4>
         </div>
         <span className="text-xs font-mono text-emerald-400 shrink-0">{data.totalPlots || 0} Plots</span>
       </div>
+
+      {hasMissing && (
+        <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-2.5 space-y-1">
+          <div className="text-[10px] font-bold uppercase text-amber-300">Required Details Before Approval</div>
+          {data.missingInputs.map((m, i) => <div key={i} className="text-xs text-amber-100">• {m}</div>)}
+        </div>
+      )}
+
       <p className="text-xs text-slate-300 leading-relaxed"><strong className="text-white">Objective:</strong> {data.objective}</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-slate-800/70 p-2.5 rounded-xl border border-slate-700/70">
         <div><span className="text-slate-400">Design:</span> <strong className="text-white">{data.design}</strong></div>
@@ -1371,6 +1397,34 @@ function InChatExperimentProtocolWidget({ data }) {
           <strong className="text-indigo-300">Stats Plan:</strong> {data.statisticalPlan}
         </p>
       )}
+      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+        <button
+          type="button"
+          disabled={hasMissing || reviewState === 'APPROVED'}
+          onClick={() => {
+            setReviewState('APPROVED');
+            try {
+              sessionStorage.setItem('approved_experiment_protocol', JSON.stringify(data));
+            } catch {}
+            navigate('/projects', { state: { approvedProtocol: data, from: 'ai-assistant' } });
+          }}
+          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white transition cursor-pointer"
+        >
+          {reviewState === 'APPROVED' ? 'Approved & Ready' : 'Approve & Launch Project'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setReviewState('REJECTED');
+            if (onPromptClick) {
+              onPromptClick(`Revise the experiment protocol "${data.protocolTitle}": adjust treatments, dosage, or replications.`);
+            }
+          }}
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-slate-200 transition cursor-pointer"
+        >
+          Reject / Revise
+        </button>
+      </div>
     </div>
   );
 }
@@ -1417,12 +1471,30 @@ function InChatCrossTrialWidget({ data }) {
       {data.poorControlTargets?.length > 0 && (
         <div className="bg-slate-800/70 p-2 rounded-lg">
           <strong className="text-rose-300">Repeatedly Poor Control (&lt;70%):</strong>{' '}
-          {data.poorControlTargets.slice(0, 4).map(t => `${t.target} (${t.meanEfficacy}% avg)`).join(', ')}
+          {data.poorControlTargets.slice(0, 4).map(t => `${t.target} (${t.meanEfficacy}% avg, n=${t.trials})`).join(', ')}
+        </div>
+      )}
+      {data.inconsistentFormulations?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg">
+          <strong className="text-orange-300">Inconsistent Stratified Cohorts (SD &gt;= 15):</strong>{' '}
+          {data.inconsistentFormulations.slice(0, 4).map(f => `${f.formulation} [${f.target} @ ${f.dosage}]: ${f.minEfficacy}–${f.maxEfficacy}% (SD ${f.stdDev})`).join('; ')}
+        </div>
+      )}
+      {data.dosageEvidence?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg">
+          <strong className="text-sky-300">Dosage Evidence (&gt;=3 trials):</strong>{' '}
+          {data.dosageEvidence.slice(0, 5).map(d => `${d.dosage}: ${d.meanEfficacy}% (n=${d.trials})`).join(', ')}
+        </div>
+      )}
+      {data.locationVariance?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg">
+          <strong className="text-purple-300">Location Response Variance:</strong>{' '}
+          {data.locationVariance.slice(0, 4).map(l => `${l.location}: ${l.meanEfficacy}% (SD ${l.stdDev}, n=${l.trials})`).join('; ')}
         </div>
       )}
       {data.poorPersistenceFormulations?.length > 0 && (
         <div className="bg-slate-800/70 p-2 rounded-lg">
-          <strong className="text-amber-300">High Peak (&gt;=80%) / Poor Persistence (&lt;10d):</strong>{' '}
+          <strong className="text-amber-300">Paired High Peak (&gt;=80%) / Short Persistence (&lt;10d):</strong>{' '}
           {data.poorPersistenceFormulations.slice(0, 4).map(f => `${f.formulation} (${f.peakEfficacy}%, ${f.avgDuration}d)`).join(', ')}
         </div>
       )}
@@ -1430,6 +1502,17 @@ function InChatCrossTrialWidget({ data }) {
         <div className="bg-slate-800/70 p-2 rounded-lg">
           <strong className="text-emerald-300">Frequent Winning Ingredients:</strong>{' '}
           {data.winningIngredients.slice(0, 5).map(i => `${i.ingredient} (${i.successfulFormulations} wins)`).join(', ')}
+        </div>
+      )}
+      {data.incompleteTrialsSample?.length > 0 && (
+        <div className="bg-slate-800/70 p-2 rounded-lg text-[11px] text-slate-300">
+          <strong className="text-slate-200">Sample Incomplete Trials:</strong>{' '}
+          {data.incompleteTrialsSample.slice(0, 4).map(t => `${t.formulation} (${t.trialId}: ${t.reason})`).join(', ')}
+        </div>
+      )}
+      {data.limitations?.length > 0 && (
+        <div className="text-[10px] text-slate-400 italic pt-1 border-t border-slate-800">
+          {data.limitations[0]}
         </div>
       )}
     </div>
@@ -1473,7 +1556,7 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
     case 'database_query':
       return <InChatDataTableWidget data={data} />;
     case 'experiment_protocol':
-      return <InChatExperimentProtocolWidget data={data} />;
+      return <InChatExperimentProtocolWidget data={data} onPromptClick={onPromptClick} />;
     case 'root_cause_diagnosis':
       return <InChatRootCauseWidget data={data} />;
     case 'cross_trial_intelligence':

@@ -119,12 +119,12 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
 
   if (!retrievedChunks || retrievedChunks.length === 0) {
     return {
-      faithfulnessScore: 90,
-      isFaithful: true,
+      faithfulnessScore: 0,
+      isFaithful: false,
       verifiedClaimsCount: 0,
       unverifiedClaimsCount: 0,
       claims: [],
-      auditBadge: 'General Agronomic Knowledge'
+      auditBadge: 'Unverified (0 Ground-Truth Records)'
     };
   }
 
@@ -152,36 +152,55 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
     let groundTruthSource = null;
     let groundTruthSourceId = null;
 
+    // Extract local sentence/line context around the claim for entity-scoped verification
+    const startBound = Math.max(0, responseText.lastIndexOf('\n', claim.index) + 1, responseText.lastIndexOf('. ', claim.index) + 2);
+    const nextNl = responseText.indexOf('\n', claim.index);
+    const nextDot = responseText.indexOf('. ', claim.index);
+    const endBound = Math.min(
+      responseText.length,
+      nextNl !== -1 ? nextNl : responseText.length,
+      nextDot !== -1 ? nextDot : responseText.length
+    );
+    const localSentence = responseText.slice(startBound, endBound).toLowerCase();
+
+    // Scope candidate chunks to the specific trial/formulation mentioned in the same sentence
+    const scopedChunks = retrievedChunks.filter(c => {
+      const m = c.metadata || {};
+      const tid = String(m.trialId || c.entityId || '').toLowerCase();
+      const fname = String(m.formulation || m.formulationName || '').toLowerCase();
+      return (tid.length >= 3 && localSentence.includes(tid)) || (fname.length >= 3 && localSentence.includes(fname));
+    });
+    const targetChunks = scopedChunks.length > 0 ? scopedChunks : retrievedChunks;
+    const scopedText = targetChunks.map(c => `${c.title || ''} ${c.text || ''}`).join(' ').toLowerCase();
+    const scopedCompact = scopedText.replace(/\s+/g, '');
+
     if (claim.type === 'trial_id') {
-      verified = groundTruthText.includes(String(claim.value).toLowerCase());
+      verified = scopedText.includes(String(claim.value).toLowerCase());
     } else if (claim.type === 'efficacy') {
-      // Look for exact percentage or ±2% rounding variation in ground truth
       const pctStr = `${claim.value}%`;
       const prevPct = `${claim.value - 1}%`;
       const nextPct = `${claim.value + 1}%`;
-      verified = groundTruthText.includes(pctStr) || groundTruthText.includes(prevPct) || groundTruthText.includes(nextPct);
+      verified = scopedText.includes(pctStr) || scopedText.includes(prevPct) || scopedText.includes(nextPct);
     } else if (claim.type === 'duration_or_daa') {
-      // Look for days representation in text
       const d1 = `${claim.value} days`;
       const d2 = `${claim.value}d`;
       const d3 = `daa ${claim.value}`;
       const d4 = `${claim.value} daa`;
-      verified = groundTruthText.includes(d1) || groundTruthText.includes(d2) || groundTruthText.includes(d3) || groundTruthText.includes(d4);
+      verified = scopedText.includes(d1) || scopedText.includes(d2) || scopedText.includes(d3) || scopedText.includes(d4);
     } else if (claim.type === 'cost') {
       const cStr = `${claim.value}`;
-      verified = groundTruthText.includes(cStr);
+      verified = scopedText.includes(cStr);
     } else if (claim.type === 'dosage') {
       const normDose = claim.value.toLowerCase();
-      verified = groundTruthText.includes(normDose) || groundTruthCompact.includes(normDose.replace(/\s+/g, ''));
+      verified = scopedText.includes(normDose) || scopedCompact.includes(normDose.replace(/\s+/g, ''));
     } else if (claim.type === 'temperature') {
-      verified = groundTruthText.includes(`${claim.value}°c`) || groundTruthText.includes(`${claim.value} °c`);
+      verified = scopedText.includes(`${claim.value}°c`) || scopedText.includes(`${claim.value} °c`);
     }
 
     if (verified) {
       verifiedCount++;
-      // Locate which chunk verified it
-      for (const chunk of retrievedChunks) {
-        const cText = (chunk.title + ' ' + (chunk.text || '')).toLowerCase();
+      for (const chunk of targetChunks) {
+        const cText = `${chunk.title || ''} ${chunk.text || ''}`.toLowerCase();
         if (cText.includes(String(claim.value).toLowerCase())) {
           groundTruthSource = chunk.title;
           groundTruthSourceId = chunk.id;

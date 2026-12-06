@@ -1248,6 +1248,7 @@ export default function AIAssistant({ onMenuClick }) {
       // Persist project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
+        projectId: activeProjectId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -1281,7 +1282,8 @@ export default function AIAssistant({ onMenuClick }) {
       };
 
       const routedQuery = routeAgronomicQuery(userMsg, toolContext);
-      const researchMemContext = formatResearchMemoryContext(activeCategory);
+      const activeProjectId = state.currentProjectId || state.selectedProjectId || 'default';
+      const researchMemContext = formatResearchMemoryContext(activeCategory, activeProjectId);
 
       let executedTool = null;
       try {
@@ -1310,6 +1312,11 @@ export default function AIAssistant({ onMenuClick }) {
 
       // === ZERO-QUOTA SEMANTIC RESPONSE CACHE CHECK ===
       const activeCatLower = (activeCategory || 'herbicide').toLowerCase();
+      const cacheModelName = (typeof window !== 'undefined' && window._activeApiModelOverride)
+        || getAppState()?.settings?.apiModel
+        || getAppState()?.settings?.selectedModel
+        || DEFAULT_GEMINI_MODEL;
+      const PROMPT_VERSION = 'v4';
       const corpusSig = computeCorpusSignature({
         trials: state.trials || [],
         formulations: state.formulations || [],
@@ -1317,7 +1324,7 @@ export default function AIAssistant({ onMenuClick }) {
         ingredients: state.ingredients || [],
         cat: activeCatLower
       });
-      const respCacheKey = `${activeCatLower}_${corpusSig}_${userMsg.toLowerCase().trim()}`;
+      const respCacheKey = `${PROMPT_VERSION}_${instantLocalMode ? 'local' : cacheModelName}_${activeCatLower}_${corpusSig}_${userMsg.toLowerCase().trim()}`;
       if (!img && !isFollowUp && AI_RESPONSE_CACHE.has(respCacheKey)) {
         const cachedEntry = AI_RESPONSE_CACHE.get(respCacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < AI_RESPONSE_CACHE_TTL_MS) {
@@ -1325,6 +1332,7 @@ export default function AIAssistant({ onMenuClick }) {
           // Persist project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
+        projectId: activeProjectId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -1756,6 +1764,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       // Persist project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
+        projectId: activeProjectId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,
@@ -1778,6 +1787,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       // Persist project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
+        projectId: activeProjectId,
         formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
         targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
         finding: executedTool?.result?.data?.querySummary || null,

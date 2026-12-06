@@ -42,21 +42,21 @@ export function routeAgronomicQuery(query = '', context = {}) {
   let intent = RESEARCH_INTENTS.GENERAL_RESEARCH;
   let requiredEvidence = ['rag_chunks'];
 
-  if (/\b(why did|perform poorly|failed in|drop in efficacy|difference between|second trial|regrowth|what went wrong|root cause|inconsistent in)\b/i.test(qLower)) {
-    intent = RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS;
-    requiredEvidence = ['linked_trials', 'weather', 'timelines', 'hypotheses'];
-  } else if (/\b(design a trial|design trial|design an experiment|protocol|experimental design|rcbd|set up a trial|plan a trial|how should i test)\b/i.test(qLower)) {
+  if (/\b(design a trial|design trial|design an experiment|protocol|experimental design|rcbd|set up a trial|plan a trial|how should i test)\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.EXPERIMENT_DESIGN;
     requiredEvidence = ['treatments', 'controls', 'replications', 'schedule', 'stats_plan'];
+  } else if (/\b(compare|versus|\bvs\b|head to head|head-to-head)\b/i.test(qLower) || /\bdifference between\b.*\band\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.COMPARISON;
+    requiredEvidence = ['head_to_head_stats', 'significance_check'];
+  } else if (/\b(why did|perform poorly|failed in|drop in efficacy|second trial|regrowth|what went wrong|root cause|inconsistent in)\b/i.test(qLower)) {
+    intent = RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS;
+    requiredEvidence = ['linked_trials', 'weather', 'timelines', 'hypotheses'];
   } else if (/\b(repeatedly|inconsistently|sufficient evidence|occur frequently|different treatment responses|incomplete observations|poor persistence|cross-trial|across all trials|which weeds.*poor|which formulations.*inconsistent|which locations|which ingredients.*successful)\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.CROSS_TRIAL_INTELLIGENCE;
     requiredEvidence = ['cross_trial_aggregation'];
   } else if (/\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|candidate|workflow|compatibility)\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.FORMULATION_INTELLIGENCE;
     requiredEvidence = ['ingredients', 'compatibility', 'historical_hits', 'predicted_disclaimer'];
-  } else if (/\b(compare|versus|\bvs\b|head to head|head-to-head)\b/i.test(qLower)) {
-    intent = RESEARCH_INTENTS.COMPARISON;
-    requiredEvidence = ['head_to_head_stats', 'significance_check'];
   } else if (/\b(anova|f-statistic|tukey|variance analysis|statistical significance)\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.ANOVA;
     requiredEvidence = ['anova_validation'];

@@ -42,8 +42,20 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
   }
 
   try {
+    // Check for a common post-treatment DAA across filtered trials so ANOVA compares like-for-like timepoints
+    const daaSets = filteredTrials.map(t => {
+      const obs = safeJsonParse(t.EfficacyDataJSON, []);
+      return new Set((Array.isArray(obs) ? obs : []).map(o => Number(o.daa ?? o.day ?? o.DAA)).filter(d => !isNaN(d) && d > 0));
+    });
+    let commonDaa = null;
+    if (daaSets.length > 0 && daaSets[0].size > 0) {
+      const shared = Array.from(daaSets[0]).filter(d => daaSets.every(s => s.has(d))).sort((a, b) => b - a);
+      if (shared.length > 0) commonDaa = shared[0];
+    }
+
     const anovaResult = performANOVA(filteredTrials, {
       metric,
+      daa: commonDaa,
       design,
       activeCategory
     });
@@ -77,6 +89,7 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
 
     const limitations = [];
     if (!hasValidReplication) limitations.push('Insufficient within-treatment replication (need >=2 replicates per treatment and dfError > 0 for valid F-test).');
+    if (commonDaa === null) limitations.push('Trials lack a single common post-treatment DAA; latest available observations were compared across differing assessment days.');
     if (missingObsCount > 0) limitations.push(`${missingObsCount} trial(s) lacked valid final efficacy observations and were excluded/imputed.`);
     if (treatments.length < 2) limitations.push('Fewer than 2 distinct treatments available.');
 
@@ -894,13 +907,17 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
     const runnerUp = winner === statA.name ? statB.name : statA.name;
     const margin = Math.abs(statA.meanEfficacy - statB.meanEfficacy);
 
-    // Run real ANOVA significance check when both formulations have >= 2 evaluated replicates
-    if (statA.evaluatedCount >= 2 && statB.evaluatedCount >= 2) {
+    // Run real ANOVA significance check only when both formulations have >= 2 replicates AND share comparable targets/dosages
+    const trialsA = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameA.toLowerCase()));
+    const trialsB = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameB.toLowerCase()));
+    const targetsA = new Set(trialsA.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').toLowerCase()).filter(Boolean));
+    const targetsB = new Set(trialsB.map(t => (t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || '').toLowerCase()).filter(Boolean));
+    const sharedTargets = Array.from(targetsA).filter(x => targetsB.has(x));
+    const isComparable = (targetsA.size === 0 && targetsB.size === 0) || sharedTargets.length > 0;
+
+    if (statA.evaluatedCount >= 2 && statB.evaluatedCount >= 2 && isComparable) {
       try {
-        const pairTrials = [
-          ...catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameA.toLowerCase())),
-          ...catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(nameB.toLowerCase()))
-        ];
+        const pairTrials = [...trialsA, ...trialsB];
         const anova = performANOVA(pairTrials, { metric: 'controlPct', activeCategory: cat });
         if (anova && anova.pValue != null && !anova.error) {
           isStatisticallyTested = true;
@@ -913,8 +930,11 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
     }
 
     if (!isStatisticallyTested) {
+      const reason = !isComparable
+        ? 'trials tested different target species/conditions (not directly comparable for inferential significance)'
+        : `sample size (nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) is insufficient for statistical significance testing`;
       verdict = margin > 0
-        ? `${winner} is numerically higher (+${margin}%) than ${runnerUp}, but sample size (nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) is insufficient for statistical significance testing.`
+        ? `${winner} is numerically higher (+${margin}%) than ${runnerUp}, but ${reason}.`
         : `${statA.name} and ${statB.name} have identical mean efficacy (${statA.meanEfficacy}%) across available trials.`;
     }
   }
@@ -1224,29 +1244,57 @@ export async function toolDiagnoseTrialVariance({ formulation = null, target = n
     .filter(x => x.efficacy !== null)
     .sort((a, b) => b.efficacy - a.efficacy);
 
-  const bestTrial = evaluated[0] || null;
-  const worstTrial = evaluated.length >= 2 ? evaluated[evaluated.length - 1] : null;
+  // Prefer like-for-like comparison (same target + same dosage) before falling back to unmatched pairs
+  let bestTrial = evaluated[0] || null;
+  let worstTrial = evaluated.length >= 2 ? evaluated[evaluated.length - 1] : null;
+  let isLikeForLike = false;
+
+  if (evaluated.length >= 2) {
+    for (let i = 0; i < evaluated.length; i++) {
+      for (let j = evaluated.length - 1; j > i; j--) {
+        if (
+          evaluated[i].target.toLowerCase() === evaluated[j].target.toLowerCase() &&
+          evaluated[i].dosage.toLowerCase() === evaluated[j].dosage.toLowerCase()
+        ) {
+          bestTrial = evaluated[i];
+          worstTrial = evaluated[j];
+          isLikeForLike = true;
+          break;
+        }
+      }
+      if (isLikeForLike) break;
+    }
+  }
+
   const confirmedFindings = [];
   const hypotheses = [];
 
   if (bestTrial && worstTrial && bestTrial.trialId !== worstTrial.trialId) {
-    confirmedFindings.push(`Efficacy spread observed: ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`);
+    confirmedFindings.push(
+      `${isLikeForLike ? '[Like-for-Like Pair]' : '[Unmatched Pair — Confounders Present]'} ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`
+    );
     if (bestTrial.dosage !== worstTrial.dosage) {
-      confirmedFindings.push(`Dosage differed: ${bestTrial.dosage} (higher efficacy) vs ${worstTrial.dosage} (lower efficacy).`);
+      confirmedFindings.push(`Confounder — Dosage differed: ${bestTrial.dosage} (higher) vs ${worstTrial.dosage} (lower).`);
+      hypotheses.push('Possible explanation: Lower active dose in the second trial reduced biological kill below threshold.');
     }
     if (bestTrial.target !== worstTrial.target) {
-      confirmedFindings.push(`Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
+      confirmedFindings.push(`Confounder — Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
+      hypotheses.push('Possible explanation: Target species susceptibility differed between plots.');
     }
-    if (worstTrial.hasWashoff || (worstTrial.rainfall && Number(worstTrial.rainfall) > 2)) {
-      confirmedFindings.push(`Post-spray precipitation/washoff risk recorded in the lower-performing trial (${worstTrial.rainfall || 'rainfastness risk flagged'}).`);
-      hypotheses.push('Hypothesis: Early rainfall before cuticular absorption reduced active retention; test organosilicone/adjuvant rainfastness.');
+    if (worstTrial.hasWashoff) {
+      confirmedFindings.push('Observed post-spray rainfastness risk flagged in observation weather telemetry.');
+      hypotheses.push('Possible explanation: Early post-spray rainfall washed off active before foliar absorption; test adjuvant rainfastness.');
+    } else if (worstTrial.rainfall && Number(worstTrial.rainfall) > 2) {
+      confirmedFindings.push(`Observed trial rainfall (${worstTrial.rainfall} mm recorded; exact spray-to-rain interval not specified).`);
+      hypotheses.push('Possible explanation: If rainfall occurred shortly after spraying, partial washoff may have reduced retention.');
     }
     if (worstTrial.temp && Number(worstTrial.temp) >= 34) {
-      confirmedFindings.push(`High application temperature (${worstTrial.temp}°C) recorded in the lower-performing trial.`);
-      hypotheses.push('Hypothesis: Rapid droplet evaporation / heat stress reduced foliar uptake.');
+      confirmedFindings.push(`Observed elevated temperature (${worstTrial.temp}°C) in the lower-performing trial.`);
+      hypotheses.push('Possible explanation: Rapid droplet evaporation / heat stress reduced foliar uptake.');
     }
     if (worstTrial.growthStage !== bestTrial.growthStage && worstTrial.growthStage !== 'Unspecified') {
-      hypotheses.push(`Hypothesis: Advanced weed/target growth stage (${worstTrial.growthStage}) reduced translocation/susceptibility.`);
+      confirmedFindings.push(`Observed growth stage difference: ${bestTrial.growthStage} vs ${worstTrial.growthStage}.`);
+      hypotheses.push(`Possible explanation: Advanced growth stage (${worstTrial.growthStage}) reduced translocation/susceptibility.`);
     }
     if (worstTrial.obsCount < bestTrial.obsCount) {
       confirmedFindings.push(`Observation timeline is shorter in the lower-performing trial (${worstTrial.obsCount} obs vs ${bestTrial.obsCount} obs).`);
@@ -1258,7 +1306,7 @@ export async function toolDiagnoseTrialVariance({ formulation = null, target = n
   }
 
   if (hypotheses.length === 0) {
-    hypotheses.push('Hypothesis: Microclimate, spray coverage/water volume, or target biotype sensitivity differences caused plot-to-plot variance.');
+    hypotheses.push('Possible explanation: Unrecorded microclimate, spray coverage/water volume, or biotype sensitivity differences.');
   }
 
   const nextExperiment = `Run a paired side-by-side RCBD trial (3 reps) comparing ${formulation || bestTrial?.formulation || 'the candidate'} at ${bestTrial?.dosage || 'standard rate'} vs +20% rate + adjuvant, logging BBCH growth stage and 24h post-spray rainfastness.`;
@@ -1426,9 +1474,11 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
     return { toolName: 'run_anova_analysis', result };
   }
 
-  // 5. Live Spray Window request
+  // 5. Live Spray Window request (extract location if specified in user query)
   if (q.includes('spray window') || q.includes('when to spray') || q.includes('can i spray') || q.includes('delta-t') || q.includes('weather window') || q.includes('spray forecast')) {
-    const result = await toolCheckSprayWindow({}, context);
+    const locMatch = userMessage.match(/\b(?:in|at|for|near)\s+([a-zA-Z][a-zA-Z\s,]{2,35})(?:\?|$|\.)/i);
+    const extractedLocation = locMatch ? locMatch[1].trim() : undefined;
+    const result = await toolCheckSprayWindow({ location: extractedLocation }, context);
     return { toolName: 'check_spray_window', result };
   }
 

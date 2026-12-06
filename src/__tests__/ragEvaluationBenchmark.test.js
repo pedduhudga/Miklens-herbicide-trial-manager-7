@@ -10,6 +10,7 @@ import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRoute
 import { designExperimentProtocol } from '../services/ai/experimentDesigner.js';
 import { analyzeCrossTrialPatterns } from '../services/ai/crossTrialIntelligence.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
+import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 
 vi.mock('../services/sprayAdvisor.js', () => ({
   analyzeSprayWindow: vi.fn(async () => ({
@@ -176,9 +177,40 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite', () => {
     expect(rExp.intent).toBe(RESEARCH_INTENTS.EXPERIMENT_DESIGN);
 
     const proto = designExperimentProtocol({ query: 'Design a trial to compare three herbicide formulations on Bermuda grass.', formulations: evalFormulations, target: 'Bermuda grass', activeCategory: 'herbicide' });
-    expect(proto.data.status).toBe('PENDING_RESEARCHER_APPROVAL');
-    expect(proto.data.treatments.some(t => t.role === 'Untreated Control')).toBe(true);
+    expect(proto.data.status).toBe('NEEDS_INPUT');
+    expect(proto.data.missingInputs.length).toBeGreaterThan(0);
     expect(proto.data.design).toContain('RCBD');
+    expect(proto.data.statisticalPlan).toContain('Two-way ANOVA');
+
+    const protoCrd = designExperimentProtocol({
+      query: 'Design a CRD pot trial for AlphaWeed and FlashKnock at 25 ml/L in 400 L/ha',
+      formulations: evalFormulations,
+      target: 'Bermuda grass',
+      dosage: '25 ml/L',
+      sprayVolume: '400 L/ha',
+      replications: 3,
+      design: 'CRD',
+      activeCategory: 'herbicide'
+    });
+    // T1 (AlphaWeed) + Positive Reference + UTC = 3 treatments, 3 reps -> CRD dfError = 3*(3-1) = 6
+    expect(protoCrd.data.dfError).toBe(protoCrd.data.treatments.length * (3 - 1));
+    expect(protoCrd.data.statisticalPlan).toContain('One-way ANOVA for CRD');
+
+    const rComp = routeAgronomicQuery('What is the difference between AlphaWeed and FlashKnock?', { trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
+    expect(rComp.intent).toBe(RESEARCH_INTENTS.COMPARISON);
+
+    const noChunkAudit = auditResponseFaithfulness('AlphaWeed achieved 92% control.', []);
+    expect(noChunkAudit.faithfulnessScore).toBe(0);
+    expect(noChunkAudit.isFaithful).toBe(false);
+
+    const scopedAudit = auditResponseFaithfulness(
+      'Trial T-001 achieved 86% control.',
+      [
+        { id: 'c1', title: 'Trial AlphaWeed (T-001)', text: 'Trial T-001 achieved 92% control.', metadata: { trialId: 'T-001', formulation: 'AlphaWeed' } },
+        { id: 'c2', title: 'Trial FlashKnock (T-004)', text: 'Trial T-004 achieved 86% control.', metadata: { trialId: 'T-004', formulation: 'FlashKnock' } }
+      ]
+    );
+    expect(scopedAudit.unverifiedClaimsCount).toBe(1); // 86% belongs to T-004, not T-001!
 
     const cross = analyzeCrossTrialPatterns({ trials: evalTrials, formulations: evalFormulations, activeCategory: 'herbicide' });
     expect(cross.poorPersistenceFormulations.some(f => f.formulation === 'FlashKnock')).toBe(true);

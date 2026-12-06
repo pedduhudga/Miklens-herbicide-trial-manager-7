@@ -18,8 +18,21 @@ const activeIndexCache = new Map();
 const queryCache = new Map();
 const MAX_QUERY_CACHE_SIZE = 60;
 
+function fnv1a64Hex(str = '') {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return ((h1 >>> 0).toString(16).padStart(8, '0')) + ((h2 >>> 0).toString(16).padStart(8, '0'));
+}
+
 /**
- * Computes a fast, content-addressed signature hash (v4) for a category's corpus.
+ * Computes a fast, collision-resistant content-addressed signature hash (v4) for a category's corpus.
  * Hashes normalized observation content (not just length), weather, formulation ingredients,
  * raw-material costs, and project metadata so any edit invalidates stale RAG caches.
  */
@@ -28,28 +41,32 @@ export function computeCorpusSignature({ trials = [], formulations = [], project
   const tSig = trials
     .filter(t => (t.Category || 'herbicide').toLowerCase() === cat)
     .map(t => {
-      const obsHash = simpleHash(String(t.EfficacyDataJSON || '').trim());
+      const obsHash = fnv1a64Hex(String(t.EfficacyDataJSON || '').trim());
       const wxSig = `${t.Temperature ?? ''},${t.Humidity ?? ''},${t.Rainfall ?? ''},${t.WindSpeed ?? ''}`;
       return `${t.ID || t.id}:${t.FormulationName || ''}:${t.Dosage || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${obsHash}:${t.FinalControlDuration || ''}:${wxSig}:${t.UpdatedAt || t.Date || ''}`;
     })
+    .sort()
     .join('|');
   const fSig = formulations
     .filter(f => (f.Category || 'herbicide').toLowerCase() === cat)
     .map(f => {
       const ingRaw = Array.isArray(f.Ingredients) ? JSON.stringify(f.Ingredients) : String(f.IngredientsJSON || '');
-      const ingHash = simpleHash(ingRaw);
+      const ingHash = fnv1a64Hex(ingRaw);
       return `${f.ID || f.id}:${f.Name || f.FormulationName || ''}:${f.Dosage || ''}:${ingHash}`;
     })
+    .sort()
     .join('|');
   const iSig = ingredients
     .filter(i => (i.Category || 'herbicide').toLowerCase() === cat || !i.Category)
     .map(i => `${i.ID || i.id || i.Name}:${i.CostPerUnit || ''}:${i.HRAC || i.ModeOfAction || ''}`)
+    .sort()
     .join('|');
   const pSig = projects
     .filter(p => (p.Category || 'herbicide').toLowerCase() === cat)
     .map(p => `${p.ID || p.id}:${p.ProjectName || p.Name || ''}:${p.Design || ''}`)
+    .sort()
     .join('|');
-  return simpleHash(`${SCHEMA_VERSION}_${VECTOR_DIM}_${cat}_${simpleHash(tSig)}_${simpleHash(fSig)}_${simpleHash(iSig)}_${simpleHash(pSig)}`);
+  return fnv1a64Hex(`${SCHEMA_VERSION}_${VECTOR_DIM}_${cat}_${fnv1a64Hex(tSig)}_${fnv1a64Hex(fSig)}_${fnv1a64Hex(iSig)}_${fnv1a64Hex(pSig)}`);
 }
 
 /**
