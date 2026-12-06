@@ -36,6 +36,7 @@ import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRoute
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
+import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
 import { 
   detectAndExecuteAgronomicTool, 
   toolAuditTrialDoctor, 
@@ -2090,49 +2091,52 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       ? `Name: ${selectedForm.Name}, Code: ${selectedForm.Code || 'N/A'}, Ingredients: ${selectedForm.IngredientsJSON || '[]'}, Notes: ${selectedForm.Notes || ''}`
       : `Custom Recipe: ${simCustomForm}`;
 
-    // Find relevant historical trials for grounding across all categories
-    const relevantTrials = categoryTrials.filter(t => {
-      const fName = (t.FormulationName || t.Product || '').toLowerCase();
-      const tgt = (t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || '').toLowerCase();
-      return (selectedForm && (String(t.FormulationID || t.formulationId) === String(selectedForm.ID) || (selectedForm.Name && fName.includes(selectedForm.Name.toLowerCase())))) ||
-        (simTarget && tgt.includes(simTarget.toLowerCase()));
+    const simCtx = buildComprehensiveSimulationContext({
+      trials: state.trials || [],
+      formulations: state.formulations || [],
+      ingredients: state.ingredients || [],
+      activeCategory,
+      selectedForm,
+      customFormName: simCustomForm,
+      target: simTarget,
+      crop: simCrop,
+      dosage: simDosage,
+      temperature: simTemp,
+      rainWindow: simRain
     });
 
-    const historySnippet = relevantTrials.slice(0, 8).map(t => {
-      const eff = getTrialCalculatedEfficacy(t, activeCategory);
-      const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
-      const tgt = t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Target';
-      const status = (t.IsCompleted || t.ControlFinalized) ? 'Finalized' : 'Active';
-      return `Trial #${t.ID || t.TrialID || t.id}: ${t.FormulationName || t.Product || 'Treatment'} @ ${t.Dosage || 'Std'} on ${tgt} -> Status: ${status}, Efficacy: ${eff !== null ? Math.round(eff) : 'N/A'}%, Duration: ${days}d`;
-    }).join('\n');
+    const attachRichSimulationFields = (base) => ({
+      ...base,
+      evidenceSummary: {
+        totalDatabaseTrials: simCtx.totalDatabaseTrials,
+        totalFormulationsScanned: simCtx.totalFormulationsScanned,
+        directTrials: simCtx.directStats.count,
+        formulaTrials: simCtx.formStats.count,
+        targetTrials: simCtx.targetStats.count,
+        costPerL: simCtx.selectedCostPerL ? `₹${simCtx.selectedCostPerL.toFixed(2)}/L` : 'N/A'
+      },
+      topBenchmarks: simCtx.topBenchmarks,
+      formulaImprovements: Array.isArray(base.formulaImprovements) && base.formulaImprovements.length > 0
+        ? base.formulaImprovements
+        : simCtx.formulaImprovements,
+      newFormulaSuggestions: Array.isArray(base.newFormulaSuggestions) && base.newFormulaSuggestions.length > 0
+        ? base.newFormulaSuggestions
+        : simCtx.newFormulaSuggestions,
+      simulatedAt: new Date().toLocaleTimeString(),
+      formulationName: formName,
+      formulationId: selectedForm?.ID || null,
+      target: simTarget,
+      crop: simCrop,
+      dosage: simDosage
+    });
 
     if (instantLocalMode) {
-      const effs = relevantTrials.map(t => getTrialCalculatedEfficacy(t, activeCategory)).filter(v => v !== null && !isNaN(v));
-      const daysList = relevantTrials.map(t => Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0)).filter(d => d > 0);
-      const avgEff = effs.length ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : 82;
-      const avgDays = daysList.length ? Math.round(daysList.reduce((a, b) => a + b, 0) / daysList.length) : 21;
-      setSimResult({
-        predictedEfficacy: avgEff,
-        residualDays: avgDays,
-        cropSafetyScore: 8.8,
-        phytotoxicityRisk: 'Low',
-        knockdownSpeed: avgEff >= 85 ? 'Fast (24-48h)' : 'Moderate (3-5d)',
-        rainfastness: 'Moderate (3-4h)',
-        scientificSummary: `Local benchmark simulation computed directly from ${relevantTrials.length} verified ${config.name} field trial(s) (0 API Quota used).`,
-        keyRiskFactors: ['Monitor application temperature if exceeding 35°C', 'Ensure uniform canopy coverage'],
-        agronomicRecommendations: ['Apply during optimal Delta-T (2-8°C)', 'Track observations at 3, 7, 14, and 28 DAA'],
-        simulatedAt: new Date().toLocaleTimeString(),
-        formulationName: formName,
-        formulationId: selectedForm?.ID || null,
-        target: simTarget,
-        crop: simCrop,
-        dosage: simDosage
-      });
+      setSimResult(attachRichSimulationFields(simCtx.empiricalPrediction));
       setIsSimulating(false);
       return;
     }
 
-    const simPrompt = `You are a Senior ${config.name} Agronomist and Research Chemist. Predict and simulate the agronomic outcome of the following trial scenario:
+    const simPrompt = `You are a Senior ${config.name} Agronomist and Research Chemist. Predict and simulate the agronomic outcome using ALL historical trial & formulation evidence below:
 Category: ${activeCategory.toUpperCase()}
 Formulation: ${formDetails}
 Target: ${simTarget}
@@ -2141,8 +2145,7 @@ Host Crop: ${simCrop || 'Standard crop'}
 Temperature: ${simTemp}
 Moisture / Rain: ${simRain}
 
-Historical context from our trial database:
-${historySnippet || 'No direct prior trials found for this exact combination; predict based on mode of action and chemical composition.'}
+${simCtx.promptContextText}
 
 Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\` with this exact schema:
 {
@@ -2152,9 +2155,10 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
   "phytotoxicityRisk": "Low" | "Moderate" | "High",
   "knockdownSpeed": "Fast (24-48h)" | "Moderate (3-5d)" | "Slow (7-14d)",
   "rainfastness": "High (1h)" | "Moderate (3-4h)" | "Low (Requires >6h dry)",
-  "scientificSummary": "2-3 concise sentences detailing chemical mode of action and predicted physiological response.",
+  "scientificSummary": "2-3 concise sentences detailing chemical mode of action, historical trial alignment, and predicted physiological response.",
   "keyRiskFactors": ["Short risk 1", "Short risk 2"],
-  "agronomicRecommendations": ["Actionable advice 1", "Actionable advice 2"]
+  "agronomicRecommendations": ["Actionable advice 1", "Actionable advice 2"],
+  "formulaImprovements": ["Specific improvement to this formula based on database benchmarks/ingredients"]
 }`;
 
     try {
@@ -2172,57 +2176,22 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
           || '';
       };
 
-      const raw = await _callGeminiApiWithRetries(geminiCall, getAppState);
+      const raw = await Promise.race([
+        _callGeminiApiWithRetries(geminiCall, getAppState),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Simulation timed out after 15s')), 15000))
+      ]);
       const match = raw.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/) || [null, raw];
       let parsed = null;
       try {
         parsed = JSON.parse(match[1]);
       } catch (e) {
-        parsed = {
-          predictedEfficacy: 82,
-          residualDays: 24,
-          cropSafetyScore: 8.8,
-          phytotoxicityRisk: 'Low',
-          knockdownSpeed: 'Moderate (3-5d)',
-          rainfastness: 'Moderate (3-4h)',
-          scientificSummary: `Simulated based on historical ${config.name} benchmarks for ${simTarget} with ${formName}.`,
-          keyRiskFactors: ['Monitor application temperature if exceeding 35°C', 'Ensure uniform canopy coverage'],
-          agronomicRecommendations: ['Apply with non-ionic surfactant for optimal leaf wetting', 'Conduct post-spray assessment at 3, 7, and 14 DAA']
-        };
+        parsed = simCtx.empiricalPrediction;
       }
 
-      setSimResult({
-        ...parsed,
-        simulatedAt: new Date().toLocaleTimeString(),
-        formulationName: formName,
-        formulationId: selectedForm?.ID || null,
-        target: simTarget,
-        crop: simCrop,
-        dosage: simDosage
-      });
+      setSimResult(attachRichSimulationFields(parsed));
     } catch (err) {
-      console.warn('Simulation AI call failed, using heuristic model:', err);
-      const effs = relevantTrials.map(t => getTrialCalculatedEfficacy(t, activeCategory)).filter(v => v !== null && !isNaN(v));
-      const baseEff = effs.length > 0
-        ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length)
-        : 84;
-      setSimResult({
-        predictedEfficacy: Math.min(96, Math.max(65, baseEff)),
-        residualDays: 21,
-        cropSafetyScore: 8.5,
-        phytotoxicityRisk: 'Low',
-        knockdownSpeed: 'Moderate (3-5d)',
-        rainfastness: 'Moderate (3-4h)',
-        scientificSummary: `Heuristic simulation based on ${relevantTrials.length} category records for ${simTarget}.`,
-        keyRiskFactors: ['Maintain optimal tank agitation during spray'],
-        agronomicRecommendations: ['Calibrate nozzle pressure to medium droplet spectrum to prevent drift'],
-        simulatedAt: new Date().toLocaleTimeString(),
-        formulationName: formName,
-        formulationId: selectedForm?.ID || null,
-        target: simTarget,
-        crop: simCrop,
-        dosage: simDosage
-      });
+      console.warn('Simulation AI call failed, using full-database empirical model:', err);
+      setSimResult(attachRichSimulationFields(simCtx.empiricalPrediction));
     } finally {
       setIsSimulating(false);
     }
@@ -4009,6 +3978,111 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             </div>
                           )}
                         </div>
+
+                        {/* Full-Database Evidence Coverage */}
+                        {simResult.evidenceSummary && (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] bg-[#F1F5F9] px-3 py-2 rounded-lg border border-[#E2E8F0] text-[#0F172A]">
+                            <span className="font-semibold text-[#059669]">Database Scanned:</span>
+                            <span>{simResult.evidenceSummary.totalDatabaseTrials} trials &amp; {simResult.evidenceSummary.totalFormulationsScanned} formulations</span>
+                            <span className="text-[#64748B]">•</span>
+                            <span>{simResult.evidenceSummary.directTrials} direct ({simResult.formulationName} + {simResult.target})</span>
+                            <span className="text-[#64748B]">•</span>
+                            <span>{simResult.evidenceSummary.formulaTrials} formula total</span>
+                            <span className="text-[#64748B]">•</span>
+                            <span>Est. Cost: <strong>{simResult.evidenceSummary.costPerL}</strong></span>
+                          </div>
+                        )}
+
+                        {/* Formula Improvement Suggestions */}
+                        {simResult.formulaImprovements?.length > 0 && (
+                          <div className="bg-blue-50/60 border border-blue-200 p-3 rounded-xl">
+                            <span className="font-bold text-xs text-blue-950 flex items-center gap-1.5 mb-1.5">
+                              <Wrench className="w-3.5 h-3.5 text-blue-600" /> Product &amp; Formula Improvement Suggestions
+                            </span>
+                            <ul className="list-disc list-inside space-y-1 text-[11px] text-blue-900">
+                              {simResult.formulaImprovements.map((imp, i) => <li key={i}>{imp}</li>)}
+                            </ul>
+                          </div>
+                        )}
+
+                        {/* New / Upgraded Formula Suggestions */}
+                        {simResult.newFormulaSuggestions?.length > 0 && (
+                          <div className="space-y-2">
+                            <span className="font-bold text-xs text-[#0F172A] flex items-center gap-1.5">
+                              <FlaskConical className="w-3.5 h-3.5 text-[#059669]" /> Suggested New / Upgraded Formulas (From Your Winners &amp; Inventory)
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                              {simResult.newFormulaSuggestions.map((nf, idx) => (
+                                <div key={idx} className="p-3 bg-[#F1F5F9]/70 border border-[#E2E8F0] rounded-xl flex flex-col justify-between space-y-2">
+                                  <div>
+                                    <div className="flex items-start justify-between gap-2">
+                                      <h5 className="font-bold text-xs text-[#0F172A]">{nf.name}</h5>
+                                      <span className="text-[10px] font-mono font-bold text-[#059669] bg-[#059669]/10 px-1.5 py-0.5 rounded shrink-0">
+                                        {nf.predictedEfficacy}% • {nf.predictedDays}d
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-[#64748B] mt-1 leading-snug">{nf.rationale}</p>
+                                    {nf.ingredients?.length > 0 && (
+                                      <div className="flex flex-wrap gap-1 mt-1.5">
+                                        {nf.ingredients.map((ing, j) => (
+                                          <span key={j} className="text-[10px] px-1.5 py-0.5 bg-white border border-[#E2E8F0] rounded text-[#0F172A]">
+                                            {ing.name} ({ing.quantity}{ing.unit})
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0] text-[10px]">
+                                    <span className="text-[#64748B] font-mono">Est: {nf.estimatedCostPerL}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setActiveTab('chat');
+                                        sendMessage(`Evaluate and refine the candidate recipe "${nf.name}" (${(nf.ingredients || []).map(x => `${x.name} ${x.quantity}${x.unit}`).join(' + ')}) for ${simResult.target}. Check Colby synergy, cost, and design an RCBD trial.`);
+                                      }}
+                                      className="font-semibold text-[#059669] hover:underline cursor-pointer"
+                                    >
+                                      Test in AI Chat →
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Top Historical Benchmarks on Target */}
+                        {simResult.topBenchmarks?.length > 0 && (
+                          <div className="border border-[#E2E8F0] rounded-xl overflow-hidden">
+                            <div className="px-3 py-2 bg-[#F1F5F9] border-b border-[#E2E8F0] text-[11px] font-bold text-[#0F172A]">
+                              Top Historical Formulas on {simResult.target || config.name} (From Your Trials)
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[11px] border-collapse">
+                                <thead className="bg-white text-[#64748B] border-b border-[#E2E8F0]">
+                                  <tr>
+                                    <th className="py-1.5 px-2.5 font-semibold">Formulation</th>
+                                    <th className="py-1.5 px-2.5 font-semibold">Trials</th>
+                                    <th className="py-1.5 px-2.5 font-semibold">Avg / Peak</th>
+                                    <th className="py-1.5 px-2.5 font-semibold">Max Control</th>
+                                    <th className="py-1.5 px-2.5 font-semibold">Best Rate</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#E2E8F0]">
+                                  {simResult.topBenchmarks.map((b, idx) => (
+                                    <tr key={idx} className="hover:bg-[#F1F5F9]/50">
+                                      <td className="py-1.5 px-2.5 font-semibold text-[#0F172A]">{b.formulation}</td>
+                                      <td className="py-1.5 px-2.5 font-mono text-[#64748B]">{b.trials}</td>
+                                      <td className="py-1.5 px-2.5 font-mono font-bold text-[#059669]">{b.avgEfficacy}% / {b.peakEfficacy}%</td>
+                                      <td className="py-1.5 px-2.5 font-mono text-[#0F172A]">{b.maxControlDays}d</td>
+                                      <td className="py-1.5 px-2.5 font-mono text-[#64748B]">{b.bestDosage}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
 
                         {/* Action Buttons */}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">

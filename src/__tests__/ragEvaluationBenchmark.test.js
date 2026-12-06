@@ -19,6 +19,7 @@ import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { loadResearchMemory, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { buildAIResponseCacheKey } from '../pages/AIAssistant.jsx';
 import { safeDecodeURIComponent } from '../utils/helpers.js';
+import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
 
 vi.mock('../services/sprayAdvisor.js', () => ({
   analyzeSprayWindow: vi.fn(async () => ({
@@ -468,5 +469,39 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     expect(chained.toolName).toBe('multi_tool_bundle');
     expect(chained.result.artifact.artifactType).toBe('multi_tool_bundle');
     expect(chained.result.artifact.steps.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('16. Outcome Simulator scans full database, excludes control plots, ranks benchmarks & suggests improvements/new formulas', () => {
+    const simTrials = [
+      { ID: 'S-1', Category: 'herbicide', FormulationID: 'F1', FormulationName: 'BaseMix', WeedSpecies: 'Cynodon dactylon', Dosage: '20 ml/L', IsCompleted: true, FinalControlDuration: 14, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 68 }]) },
+      { ID: 'S-2', Category: 'herbicide', FormulationID: 'F2', FormulationName: 'TopWinner', WeedSpecies: 'Cynodon dactylon', Dosage: '25 ml/L', IsCompleted: true, FinalControlDuration: 36, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 94 }]) },
+      { ID: 'S-CTRL', Category: 'herbicide', FormulationName: 'Untreated Control', WeedSpecies: 'Cynodon dactylon', Dosage: '0 ml/L', IsCompleted: true, FinalControlDuration: 45, EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 90 }]) }
+    ];
+    const simForms = [
+      { ID: 'F1', Name: 'BaseMix', Category: 'herbicide', IngredientsJSON: JSON.stringify([{ name: 'Active A', quantity: 20, unit: 'ml' }]) },
+      { ID: 'F2', Name: 'TopWinner', Category: 'herbicide', IngredientsJSON: JSON.stringify([{ name: 'Active A', quantity: 20, unit: 'ml' }, { name: 'BioPenetrant', quantity: 5, unit: 'ml' }]) }
+    ];
+    const simIngs = [
+      { Name: 'Active A', Category: 'herbicide', CostPerUnit: 500, Unit: 'L' },
+      { Name: 'BioPenetrant', Category: 'herbicide', CostPerUnit: 800, Unit: 'L' }
+    ];
+
+    const ctx = buildComprehensiveSimulationContext({
+      trials: simTrials,
+      formulations: simForms,
+      ingredients: simIngs,
+      activeCategory: 'herbicide',
+      selectedForm: simForms[0],
+      target: 'Cynodon dactylon',
+      dosage: '20 ml/L',
+      temperature: '28°C',
+      rainWindow: 'No Rain (Dry 24h)'
+    });
+
+    expect(ctx.totalDatabaseTrials).toBe(2); // Untreated Control excluded
+    expect(ctx.topBenchmarks[0].formulation).toBe('TopWinner');
+    expect(ctx.formulaImprovements.length).toBeGreaterThan(0);
+    expect(ctx.newFormulaSuggestions.length).toBeGreaterThan(0);
+    expect(JSON.stringify(ctx.newFormulaSuggestions)).toContain('BioPenetrant');
   });
 });
