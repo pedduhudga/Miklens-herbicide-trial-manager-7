@@ -454,17 +454,19 @@ export default function ProjectBatchObservationModal({
               <span>Both (Height + Metric)</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setEntryMode('yieldCounts')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 ${
-                entryMode === 'yieldCounts'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-              }`}
-            >
-              <span>🌸 Flower &amp; Fruit Yield</span>
-            </button>
+            {isNonHerbicide && (
+              <button
+                type="button"
+                onClick={() => setEntryMode('yieldCounts')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 ${
+                  entryMode === 'yieldCounts'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                <span>🌸 Flower &amp; Fruit Yield</span>
+              </button>
+            )}
           </div>
 
           {/* Right Controls: Earlier Dates Toggle (Hidden by default) + Sort Order Toggle */}
@@ -816,8 +818,8 @@ export default function ProjectBatchObservationModal({
                   </th>
                 )}
 
-                {/* Flower & Fruit Yield Columns */}
-                {entryMode === 'yieldCounts' && (
+                {/* Flower & Fruit Yield Columns (Non-Herbicide only) */}
+                {isNonHerbicide && entryMode === 'yieldCounts' && (
                   <>
                     <th className="py-2.5 px-2.5 w-28 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200">
                       🌸 Flower Count
@@ -944,8 +946,8 @@ export default function ProjectBatchObservationModal({
                       </td>
                     )}
 
-                    {/* Flower & Fruit Count/Weight Inputs */}
-                    {entryMode === 'yieldCounts' && (
+                    {/* Flower & Fruit Count/Weight Inputs (Non-Herbicide only) */}
+                    {isNonHerbicide && entryMode === 'yieldCounts' && (
                       <>
                         <td className="py-2 px-2.5 bg-amber-50/20">
                           <input
