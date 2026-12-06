@@ -15,7 +15,8 @@ export default function FormulationQuickPeekModal({
   ingredientsList = [],
   activeCategory = 'herbicide',
   onApplyTrialFilter,
-  onEdit
+  onEdit,
+  onDeleteDuplicate
 }) {
   const navigate = useNavigate();
   const config = getCategoryConfig(activeCategory);
@@ -224,6 +225,37 @@ export default function FormulationQuickPeekModal({
                   return null;
                 })}
               </ul>
+            </div>
+          )}
+
+          {Array.isArray(formulation._duplicates) && formulation._duplicates.length > 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  Identical Recipe Found ({formulation._duplicates.length})
+                </span>
+                {onDeleteDuplicate && stats.totalTrials === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onDeleteDuplicate(formulation);
+                    }}
+                    className="px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 text-[10px] font-bold transition"
+                  >
+                    Remove This Unused Copy
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1">
+                {formulation._duplicates.map((dup, di) => (
+                  <div key={di} className="text-[11px] bg-white/80 border border-amber-100 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 truncate">{dup.Name}</span>
+                    {dup.Code && <span className="text-[10px] text-slate-500 font-mono shrink-0">{dup.Code}</span>}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

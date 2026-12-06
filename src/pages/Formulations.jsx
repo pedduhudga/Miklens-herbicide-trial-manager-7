@@ -1261,6 +1261,58 @@ export default function Formulations({ onMenuClick }) {
     }
   };
 
+  const handleCleanupUnusedDuplicates = async () => {
+    if (isViewer) {
+      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete formulations.', type: 'error' } }));
+      return;
+    }
+
+    // Group duplicate clusters and keep the best/most-tested/oldest primary copy in each cluster
+    const keptIds = new Set();
+    const toDelete = [];
+
+    const sortedCandidates = [...formulationsWithStats].sort((a, b) => {
+      const tDiff = (b._trialsCount || 0) - (a._trialsCount || 0);
+      if (tDiff !== 0) return tDiff;
+      const aCopy = /\(copy\)/i.test(a.Name || '') ? 1 : 0;
+      const bCopy = /\(copy\)/i.test(b.Name || '') ? 1 : 0;
+      if (aCopy !== bCopy) return aCopy - bCopy;
+      return String(a.ID).localeCompare(String(b.ID));
+    });
+
+    sortedCandidates.forEach(form => {
+      if (!form._duplicates || form._duplicates.length === 0) return;
+      const anyPeerKept = form._duplicates.some(d => keptIds.has(String(d.ID || d.id)));
+      if (!anyPeerKept) {
+        keptIds.add(String(form.ID));
+      } else if ((form._trialsCount || 0) === 0 && isOwnData(form)) {
+        toDelete.push(form);
+      }
+    });
+
+    if (toDelete.length === 0) {
+      window.dispatchEvent(new CustomEvent('app:toast', {
+        detail: { msg: 'No unused duplicate formulations owned by you can be safely removed.', type: 'info' }
+      }));
+      return;
+    }
+
+    if (!window.confirm(`Remove ${toDelete.length} unused duplicate formulation(s)? Original formulas and any formula with linked trials will be preserved.`)) {
+      return;
+    }
+
+    const deleteIdSet = new Set(toDelete.map(f => String(f.ID)));
+    updateState({ formulations: (state.formulations || []).filter(f => !deleteIdSet.has(String(f.ID))) });
+    setPerformanceFilter('all');
+    window.dispatchEvent(new CustomEvent('app:toast', {
+      detail: { msg: `Cleaning up ${toDelete.length} unused duplicate(s)...`, type: 'success' }
+    }));
+
+    for (const form of toDelete) {
+      await deleteFormulation({ ID: form.ID }, getAppState).catch(() => {});
+    }
+  };
+
   // Helper to get a comparable timestamp from various date formats
   const getTimestamp = (dateValue) => {
     if (!dateValue) return 0;
@@ -1801,22 +1853,34 @@ export default function Formulations({ onMenuClick }) {
             </span>
           </button>
           {filterCounts.duplicates > 0 && (
-            <button
-              type="button"
-              onClick={() => setPerformanceFilter('duplicates')}
-              className={`px-3 py-1.5 rounded-xl font-semibold transition shrink-0 flex items-center gap-1.5 shadow-2xs ${
-                performanceFilter === 'duplicates'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-white border border-amber-300 text-amber-800 hover:bg-amber-50'
-              }`}
-            >
-              <span>⚠️ Duplicate Recipes</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                performanceFilter === 'duplicates' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-              }`}>
-                {filterCounts.duplicates}
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setPerformanceFilter('duplicates')}
+                className={`px-3 py-1.5 rounded-xl font-semibold transition shrink-0 flex items-center gap-1.5 shadow-2xs ${
+                  performanceFilter === 'duplicates'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white border border-amber-300 text-amber-800 hover:bg-amber-50'
+                }`}
+              >
+                <span>⚠️ Duplicate Recipes</span>
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                  performanceFilter === 'duplicates' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                }`}>
+                  {filterCounts.duplicates}
+                </span>
+              </button>
+              {!isViewer && performanceFilter === 'duplicates' && (
+                <button
+                  type="button"
+                  onClick={handleCleanupUnusedDuplicates}
+                  className="px-3 py-1.5 rounded-xl font-bold transition shrink-0 flex items-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
+                  title="Remove unused duplicate copies while keeping original and trial-linked formulas"
+                >
+                  <span>🧹 Clean Up Unused Duplicates</span>
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -2504,6 +2568,7 @@ export default function Formulations({ onMenuClick }) {
           setQuickPeekForm(null);
           handleOpenModal(f);
         }}
+        onDeleteDuplicate={(f) => handleDelete(f.ID)}
       />
     </div>
   );
