@@ -89,7 +89,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         reason: newDev ? 'New Device Sign-In Verification' : 'Email 2FA Login Verification',
       });
       setOtpSentTo(res.sentTo || cfg.securityAlertEmail || userEmail || 'your email');
-      setOtpCooldown(45);
+      setOtpCooldown(60);
     } catch (err) {
       setError(err.message || 'Failed to send Email OTP.');
     } finally {
@@ -155,10 +155,8 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         }
 
         setPhase('challenge');
-        if (reqEmail && !otpAutoRequestedRef.current) {
-          otpAutoRequestedRef.current = true;
-          sendEmailOtp(cfg, newDev);
-        }
+        // Never auto-send Email OTP on mount to prevent quota exhaustion / email flooding on reloads
+        // and to let Passkey / Authenticator users unlock without triggering an email.
       } catch (err) {
         if (!cancelled) {
           setError('Security check failed: ' + (err.message || 'Please retry.'));

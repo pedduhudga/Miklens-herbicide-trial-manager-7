@@ -189,15 +189,27 @@ function handleSecurityRequestLoginOtp_(request, payload) {
     const reason = String(payload.reason || 'Login Verification').slice(0, 120);
 
     const cache = CacheService.getScriptCache();
+    const emailHash = sha256Hex_(toEmail.toLowerCase()).slice(0, 24);
     const rateKey = 'otp_rate_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
-    if (cache.get(rateKey)) {
-        throw new Error('Please wait 45 seconds before requesting another OTP.');
+    const emailCooldownKey = 'otp_ecooldown_' + emailHash;
+    const emailHourKey = 'otp_ehour_' + emailHash;
+
+    if (cache.get(rateKey) || cache.get(emailCooldownKey)) {
+        throw new Error('Please wait 60 seconds before requesting another OTP.');
+    }
+
+    // Hard per-email hourly cap (max 5 OTPs/hour) regardless of deviceId rotation
+    const hourCount = Number(cache.get(emailHourKey) || '0');
+    if (hourCount >= 5) {
+        throw new Error('Hourly OTP limit reached (max 5/hour). Use your Authenticator App, Passkey, or try again later.');
     }
 
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const otpKey = 'otp_code_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
     cache.put(otpKey, JSON.stringify({ hash: sha256Hex_(code), attempts: 0 }), 600);
-    cache.put(rateKey, '1', 45);
+    cache.put(rateKey, '1', 60);
+    cache.put(emailCooldownKey, '1', 60);
+    cache.put(emailHourKey, String(hourCount + 1), 3600);
 
     const safeReason = escapeEmailHtml_(reason);
     const safeDevice = escapeEmailHtml_(deviceLabel);
