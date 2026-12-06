@@ -1,4 +1,4 @@
-﻿// src/services/aiTools.js
+// src/services/aiTools.js
 // Agentic Agronomic Tool Engine for AI Assistant
 // Provides executable functions for statistical ANOVA, spray window forecasting,
 // Colby synergy & cost calculation, trial doctor auditing, and field scouting.
@@ -1627,38 +1627,42 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
 
   // 7. Tank-mix Colby Synergy / Cost request
   if (q.includes('colby') || q.includes('synergy') || q.includes('tank mix') || (q.includes('cost') && q.includes('recipe')) || q.includes('antagonism')) {
-    let testIngredients = [];
-    if (activeCategory === 'fungicide') {
-      testIngredients = [
-        { name: 'Azoxystrobin 23% SC', quantity: 200, unit: 'ml' },
-        { name: 'Difenoconazole 25% EC', quantity: 150, unit: 'ml' }
-      ];
-    } else if (activeCategory === 'pesticide' || activeCategory === 'insecticide') {
-      testIngredients = [
-        { name: 'Chlorantraniliprole 18.5% SC', quantity: 60, unit: 'ml' },
-        { name: 'Thiamethoxam 25% WG', quantity: 100, unit: 'g' }
-      ];
-    } else if (activeCategory === 'nutrition') {
-      testIngredients = [
-        { name: 'Urea (46% N)', quantity: 200, unit: 'g' },
-        { name: 'Zinc Sulphate Heptahydrate', quantity: 50, unit: 'g' }
-      ];
-    } else if (activeCategory === 'biostimulant') {
-      testIngredients = [
-        { name: 'Seaweed Extract (Ascophyllum nodosum)', quantity: 150, unit: 'ml' },
-        { name: 'Humic Acid 12% Liquid', quantity: 100, unit: 'ml' }
-      ];
-    } else {
-      testIngredients = [
-        { name: 'Glyphosate 41% IPA', quantity: 300, unit: 'ml' },
-        { name: '2,4-D Ethyl Ester 38% EC', quantity: 100, unit: 'ml' }
-      ];
-    }
-    const result = await toolEvaluateColbyAndCost({ ingredients: testIngredients }, context);
+    const result = await toolEvaluateColbyAndCost({ ingredients: getDefaultColbyIngredients(activeCategory) }, context);
     return { toolName: 'evaluate_colby_synergy', result };
   }
 
   return null;
+}
+
+function getDefaultColbyIngredients(activeCategory) {
+  if (activeCategory === 'fungicide') {
+    return [
+      { name: 'Azoxystrobin 23% SC', quantity: 200, unit: 'ml' },
+      { name: 'Difenoconazole 25% EC', quantity: 150, unit: 'ml' }
+    ];
+  }
+  if (activeCategory === 'pesticide' || activeCategory === 'insecticide') {
+    return [
+      { name: 'Chlorantraniliprole 18.5% SC', quantity: 60, unit: 'ml' },
+      { name: 'Thiamethoxam 25% WG', quantity: 100, unit: 'g' }
+    ];
+  }
+  if (activeCategory === 'nutrition') {
+    return [
+      { name: 'Urea (46% N)', quantity: 200, unit: 'g' },
+      { name: 'Zinc Sulphate Heptahydrate', quantity: 50, unit: 'g' }
+    ];
+  }
+  if (activeCategory === 'biostimulant') {
+    return [
+      { name: 'Seaweed Extract (Ascophyllum nodosum)', quantity: 150, unit: 'ml' },
+      { name: 'Humic Acid 12% Liquid', quantity: 100, unit: 'ml' }
+    ];
+  }
+  return [
+    { name: 'Glyphosate 41% IPA', quantity: 300, unit: 'ml' },
+    { name: '2,4-D Ethyl Ester 38% EC', quantity: 100, unit: 'ml' }
+  ];
 }
 
 /**
@@ -2067,7 +2071,7 @@ export async function executeMultiStepLocalPlan(userMessage, context = {}) {
       });
     } else if (stepKey === 'colby') {
       label = 'Colby Synergy & Cost';
-      res = await toolEvaluateColbyAndCost({}, context);
+      res = await toolEvaluateColbyAndCost({ ingredients: getDefaultColbyIngredients(activeCategory) }, context);
     }
 
     if (res && res.success) {

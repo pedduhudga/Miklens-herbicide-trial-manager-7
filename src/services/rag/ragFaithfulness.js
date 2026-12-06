@@ -248,17 +248,18 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
 
     // Detect if the sentence explicitly names a Trial ID or Formulation/Title entity
     const explicitIdsInSentence = localSentence.match(/\b(17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/g) || [];
-    const explicitFormulaPhrases = [];
     const formulaLinkMatch = localSentence.match(/Formula:\s*([^\]\n)]+)/gi) || [];
-    formulaLinkMatch.forEach(m => explicitFormulaPhrases.push(m.replace(/Formula:\s*/i, '').trim().toLowerCase()));
-    const namedEntityMatch = localSentence.match(/\b([A-Z][a-zA-Z0-9-]{2,})\b/g) || [];
-    const nonEntityWords = new Set(['trial', 'trials', 'formula', 'formulation', 'control', 'efficacy', 'daa', 'days', 'dosage', 'table', 'mean', 'peak', 'average', 'achieved', 'demonstrated', 'showed', 'observed', 'the', 'and', 'for']);
-    namedEntityMatch.forEach(w => {
-      const wl = w.toLowerCase();
-      if (!nonEntityWords.has(wl)) explicitFormulaPhrases.push(wl);
-    });
+    const camelCaseEntities = localSentence.match(/\b[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9-]*\b/g) || [];
+    const codeEntities = (localSentence.match(/\b[A-Z]{2,}[A-Z0-9-]*\b/g) || [])
+      .filter(w => !new Set(['WCE', 'DAA', 'ANOVA', 'ED50', 'ED90', 'RCBD', 'CRD', 'RAG', 'AI', 'ML', 'PH', 'EC', 'SC', 'WG', 'SL', 'IPA']).has(w));
 
-    const hasExplicitEntity = explicitIdsInSentence.length > 0 || explicitFormulaPhrases.length > 0;
+    // Only treat as an explicit entity citation when a Trial ID, Formula: X link, CamelCase name, or product code is present
+    // (avoids false "Unsupported" on ordinary TitleCase sentence starters like "Maximum", "Complete", "Sustained")
+    const hasExplicitEntity =
+      explicitIdsInSentence.length > 0 ||
+      formulaLinkMatch.length > 0 ||
+      camelCaseEntities.length > 0 ||
+      codeEntities.length > 0;
 
     // Match chunks to explicitly named entities in the sentence
     const scopedChunks = retrievedChunks.filter(c => {

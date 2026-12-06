@@ -1395,12 +1395,12 @@ export default function AIAssistant({ onMenuClick }) {
           // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
-        projectId: activeProjectId,
-        userId: activeUserId,
-        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
-        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
-        finding: executedTool?.result?.data?.querySummary || null,
-        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
+        projectId: state.currentProjectId || state.selectedProjectId || 'default',
+        userId: state.auth?.user?.uid || state.auth?.user?.email || 'local',
+        formulations: [],
+        targets: [],
+        finding: null,
+        nextExperiment: null
       });
 
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
@@ -1710,6 +1710,9 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
             topRows.slice(0, 10).forEach(r => {
               md += `| [🔬 Trial: ${r.treatment} @ ${r.dosage} (${r.trialId})](#/trials?focus=${r.trialId}) | ${r.target} | ${r.dosage} | ${r.efficacy}% | ${r.duration > 0 ? `${r.duration}d` : '0d'} |\n`;
             });
+          } else if (executedTool.result.artifact) {
+            const artType = String(executedTool.result.artifact.artifactType || 'analysis').replace(/_/g, ' ');
+            md += `Completed **${artType}** locally using verified ${activeCategory} database records. Inspect the interactive card above for full details.`;
           } else {
             md += `No matching records found in ${activeCategory.toUpperCase()}.`;
           }
@@ -1820,9 +1823,41 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       const { cleanContent, suggestions: rawSuggestions } = extractSuggestions(reply);
       const suggestions = getContextualFollowUps(userMsg, cleanContent, activeCategory, rawSuggestions);
 
-      // Self-RAG Ground-Truth Faithfulness Audit: verify claims against retrieved database chunks
-      const faithfulness = ragResult?.retrievedChunks
-        ? auditResponseFaithfulness(cleanContent, ragResult.retrievedChunks)
+      // Self-RAG Ground-Truth Faithfulness Audit: include both retrieved RAG chunks AND executedTool verified rows
+      const toolVerificationChunks = [];
+      if (executedTool?.result?.success) {
+        const td = executedTool.result.data || {};
+        (td.topRows || []).slice(0, 30).forEach(r => {
+          toolVerificationChunks.push({
+            id: `tool_trial_${r.trialId}`,
+            entityId: String(r.trialId || ''),
+            title: `Trial ${r.treatment} (${r.trialId})`,
+            text: `Trial ${r.trialId} Formulation ${r.treatment} Dosage ${r.dosage} Target ${r.target} Efficacy ${r.efficacy}% Control ${r.duration} days`,
+            metadata: { trialId: String(r.trialId || ''), formulation: r.treatment, dosage: r.dosage, efficacy: r.efficacy, controlDays: r.duration }
+          });
+        });
+        (td.formulationRankings || []).slice(0, 20).forEach(r => {
+          toolVerificationChunks.push({
+            id: `tool_form_${r.formulation}`,
+            entityId: String(r.bestTrialId || r.formulation || ''),
+            title: `Formulation ${r.formulation}`,
+            text: `Formulation ${r.formulation} avg ${r.avgEfficacy}% peak ${r.maxEfficacy}% effective control ${r.effectiveControlDays ?? r.maxControlDays} days trial ${r.bestTrialId}`,
+            metadata: { trialId: String(r.bestTrialId || ''), formulation: r.formulation, dosage: r.bestDosage, efficacy: r.maxEfficacy, meanEfficacy: r.avgEfficacy, controlDays: r.effectiveControlDays ?? r.maxControlDays }
+          });
+        });
+        (td.series || []).forEach(s => {
+          toolVerificationChunks.push({
+            id: `tool_decay_${s.formulation}`,
+            entityId: s.formulation,
+            title: `Decay ${s.formulation}`,
+            text: `Formulation ${s.formulation} peak ${s.peakEfficacy}% ${s.survivalStatus}`,
+            metadata: { formulation: s.formulation, efficacy: s.peakEfficacy, controlDays: s.timeToFailureDaa ?? s.maxObservedDaa }
+          });
+        });
+      }
+      const allVerificationChunks = [...(ragResult?.retrievedChunks || []), ...toolVerificationChunks];
+      const faithfulness = allVerificationChunks.length > 0
+        ? auditResponseFaithfulness(cleanContent, allVerificationChunks)
         : null;
 
       const assistantMessageObj = {
@@ -1880,12 +1915,12 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
-        projectId: activeProjectId,
-        userId: activeUserId,
-        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
-        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
-        finding: executedTool?.result?.data?.querySummary || null,
-        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
+        projectId: state.currentProjectId || state.selectedProjectId || 'default',
+        userId: state.auth?.user?.uid || state.auth?.user?.email || 'local',
+        formulations: [],
+        targets: [],
+        finding: null,
+        nextExperiment: null
       });
 
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
@@ -1909,7 +1944,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       setThinkingPhase(0);
       setTimeout(() => inputRef.current?.focus(), 100);
     }
-  }, [isLoading, attachedImage, history, currentSessionId, allSessions, activeCategory, state.trials, state.projects, state.formulations, state.ingredients, state.auth?.user, primaryObsField, config, updateState, getAppState]);
+  }, [isLoading, instantLocalMode, attachedImage, history, currentSessionId, allSessions, activeCategory, state.trials, state.projects, state.formulations, state.ingredients, state.auth?.user, state.currentProjectId, state.selectedProjectId, primaryObsField, config, updateState, getAppState]);
 
   // Handle prefilled prompt passed via route state (e.g. from Formulations tab or Linked Trials modal)
   useEffect(() => {
