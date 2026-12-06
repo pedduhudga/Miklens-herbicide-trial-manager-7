@@ -1309,17 +1309,6 @@ export default function AIAssistant({ onMenuClick }) {
       };
       newSessions = [newSession, ...newSessions];
     } else {
-      // Persist user/project/category research memory for intelligent multi-session continuity
-      updateResearchMemory({
-        category: activeCategory,
-        projectId: activeProjectId,
-        userId: activeUserId,
-        formulations: routedQuery.entities.formulation ? [routedQuery.entities.formulation] : [],
-        targets: routedQuery.entities.target ? [routedQuery.entities.target] : [],
-        finding: executedTool?.result?.data?.querySummary || null,
-        nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
-      });
-
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
         newSessions[sessionIndex] = {
@@ -1736,16 +1725,19 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       } else {
       // === PHASE 1: REAL-TIME STREAMING CALL ===
       try {
-        reply = await callGeminiApiStream({
-          contents: sanitizedTurns,
-          config: {
-            systemInstruction: systemCtx
-          },
-          onChunk: (chunkText, fullAccumulated) => {
-            setStreamingMessage(fullAccumulated);
-          },
-          getAppState
-        });
+        reply = await Promise.race([
+          callGeminiApiStream({
+            contents: sanitizedTurns,
+            config: {
+              systemInstruction: systemCtx
+            },
+            onChunk: (chunkText, fullAccumulated) => {
+              setStreamingMessage(fullAccumulated);
+            },
+            getAppState
+          }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Streaming AI request timed out after 20s')), 20000))
+        ]);
       } catch (streamErr) {
         console.warn('[AI Assistant] Streaming call failed:', streamErr.message);
         const isQuotaOrRateLimit = /\b(429|quota|rate.?limit|resource_exhausted|exhausted|api key|no gemini)\b/i.test(streamErr.message || '');
