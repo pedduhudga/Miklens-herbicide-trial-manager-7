@@ -1,4 +1,4 @@
-// src/services/aiTools.js
+﻿// src/services/aiTools.js
 // Agentic Agronomic Tool Engine for AI Assistant
 // Provides executable functions for statistical ANOVA, spray window forecasting,
 // Colby synergy & cost calculation, trial doctor auditing, and field scouting.
@@ -125,9 +125,9 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
     if (treatments.length < 2) limitations.push('Fewer than 2 distinct treatments available.');
 
     const significanceText = !hasCommonDaa
-      ? 'Numerical comparison only — no common post-treatment DAA across trials'
+      ? 'Numerical comparison only â€” no common post-treatment DAA across trials'
       : !hasValidReplication
-      ? 'Numerical comparison only — insufficient replication for statistical significance testing'
+      ? 'Numerical comparison only â€” insufficient replication for statistical significance testing'
       : isSignificant
       ? `Statistically Significant at DAA ${commonDaa} (p = ${pVal} < 0.05)`
       : `Not Statistically Significant at DAA ${commonDaa} (p = ${pVal} >= 0.05); differences are numerical only`;
@@ -208,8 +208,8 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
       useLon = 77.5946;
       isFallbackLocation = true;
       locName = location
-        ? `${location} (Unresolved coordinates — showing Bangalore, Karnataka fallback)`
-        : 'Bangalore, Karnataka (Fallback Reference — specify your field location or enable GPS)';
+        ? `${location} (Unresolved coordinates â€” showing Bangalore, Karnataka fallback)`
+        : 'Bangalore, Karnataka (Fallback Reference â€” specify your field location or enable GPS)';
     }
   }
 
@@ -225,7 +225,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
       hour: `${w.hour}:00`,
       score: w.score,
       verdict: w.riskLevel?.label || 'Fair',
-      temp: `${Math.round(w.conditions.temperature)}°C`,
+      temp: `${Math.round(w.conditions.temperature)}Â°C`,
       wind: `${Math.round(w.conditions.windSpeed)} km/h`,
       humidity: `${Math.round(w.conditions.humidity)}%`,
       deltaT: Number(w.deltaT).toFixed(1),
@@ -234,7 +234,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
     }));
 
     const fallbackNote = isFallbackLocation
-      ? ' [Fallback location: Bangalore, Karnataka — provide your field location or GPS for local accuracy.]'
+      ? ' [Fallback location: Bangalore, Karnataka â€” provide your field location or GPS for local accuracy.]'
       : '';
 
     return {
@@ -247,7 +247,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
           hour: `${best.hour}:00`,
           score: best.score,
           label: best.riskLevel?.label || 'Good',
-          temp: `${Math.round(best.conditions.temperature)}°C`,
+          temp: `${Math.round(best.conditions.temperature)}Â°C`,
           wind: `${Math.round(best.conditions.windSpeed)} km/h`,
           humidity: `${Math.round(best.conditions.humidity)}%`,
           deltaT: Number(best.deltaT).toFixed(1)
@@ -266,7 +266,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
           hour: `${best.hour}:00`,
           score: best.score,
           label: best.riskLevel?.label || 'Good',
-          temp: `${Math.round(best.conditions.temperature)}°C`,
+          temp: `${Math.round(best.conditions.temperature)}Â°C`,
           wind: `${Math.round(best.conditions.windSpeed)} km/h`,
           deltaT: Number(best.deltaT).toFixed(1)
         } : null,
@@ -297,7 +297,7 @@ export async function toolEvaluateColbyAndCost({ ingredients, targetSpecies = ''
   // 2. Cost derivation using current inventory rates
   const costDetails = getFormulationCostDetails(rawIngs, inventory);
   const costPerLiter = costDetails.costPerUnit > 0
-    ? `₹${costDetails.costPerUnit.toFixed(2)} ${costDetails.unitLabel}`
+    ? `â‚¹${costDetails.costPerUnit.toFixed(2)} ${costDetails.unitLabel}`
     : 'N/A';
   const costSummary = costDetails.pricedCount > 0
     ? `${costDetails.pricedCount}/${costDetails.totalCount} ingredients priced (${costDetails.unitLabel})`
@@ -363,7 +363,7 @@ export async function toolEvaluateColbyAndCost({ ingredients, targetSpecies = ''
       susceptibleWeeds: targetList,
       moderateWeeds: modList,
       tolerantWeeds: tolList,
-      costPerLiter: costDetails.costPerUnit > 0 ? `₹${costDetails.costPerUnit.toFixed(2)}${costDetails.unitLabel}` : null,
+      costPerLiter: costDetails.costPerUnit > 0 ? `â‚¹${costDetails.costPerUnit.toFixed(2)}${costDetails.unitLabel}` : null,
       hasAntagonism,
       antagonismReason,
       isDuplicate: !!duplicate,
@@ -577,7 +577,7 @@ export async function toolAuditTrialDoctor(options = {}, context = {}) {
       id: 'weather-heat-stress',
       severity: 'insight',
       title: `High Heat Stress Correlation (${highTempFailures.length} Trials Failed)`,
-      description: `${highTempFailures.length} trial(s) involving [${formulas}] failed when temperature was ≥32°C at spray time. Recommend adding organosilicone penetrant or spraying early morning.`,
+      description: `${highTempFailures.length} trial(s) involving [${formulas}] failed when temperature was â‰¥32Â°C at spray time. Recommend adding organosilicone penetrant or spraying early morning.`,
       actionPrompt: 'How can we adjust carrier volume or adjuvants for high heat spraying?'
     });
     insightCount++;
@@ -588,7 +588,7 @@ export async function toolAuditTrialDoctor(options = {}, context = {}) {
       id: 'weather-low-humidity',
       severity: 'insight',
       title: `Low Humidity Evaporation Risk (${lowHumidityFailures.length} Trials Affected)`,
-      description: `${lowHumidityFailures.length} trials recorded low relative humidity (≤40%) at application, increasing droplet evaporation risk.`,
+      description: `${lowHumidityFailures.length} trials recorded low relative humidity (â‰¤40%) at application, increasing droplet evaporation risk.`,
       actionPrompt: 'What anti-evaporant adjuvants can prevent premature droplet dryout?'
     });
     insightCount++;
@@ -906,7 +906,7 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
       .map(t => Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0))
       .filter(d => d > 0);
 
-    // Strictly report null / Not tested when no empirical data exists — NEVER invent numbers!
+    // Strictly report null / Not tested when no empirical data exists â€” NEVER invent numbers!
     const meanEff = effs.length > 0 ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : null;
     const peakEff = effs.length > 0 ? Math.round(Math.max(...effs)) : null;
     const avgDur = durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null;
@@ -914,7 +914,7 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
     let costPerL = 'N/A';
     if (fObj) {
       const cost = calculateFormulationCost(fObj, ingredients);
-      if (cost) costPerL = `₹${cost.toFixed(2)}/L`;
+      if (cost) costPerL = `â‚¹${cost.toFixed(2)}/L`;
     }
 
     return {
@@ -1198,7 +1198,7 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
   const avgEff = rows.length > 0 ? Math.round(rows.reduce((a, b) => a + b.efficacy, 0) / rows.length) : 0;
   const hasEffectiveWinner = scored.some(s => s.tier >= 2);
   const thresholdPrefix = (!hasEffectiveWinner && scored.length > 0)
-    ? `No trial reached >=${effThreshold}% for these exact filters — showing Top ${rows.length} Best Available Bets. `
+    ? `No trial reached >=${effThreshold}% for these exact filters â€” showing Top ${rows.length} Best Available Bets. `
     : '';
 
   return {
@@ -1334,14 +1334,14 @@ export async function toolDiagnoseTrialVariance({ formulation = null, target = n
 
   if (bestTrial && worstTrial && bestTrial.trialId !== worstTrial.trialId) {
     confirmedFindings.push(
-      `${isLikeForLike ? '[Like-for-Like Pair]' : '[Unmatched Pair — Confounders Present]'} ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`
+      `${isLikeForLike ? '[Like-for-Like Pair]' : '[Unmatched Pair â€” Confounders Present]'} ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`
     );
     if (bestTrial.dosage !== worstTrial.dosage) {
-      confirmedFindings.push(`Confounder — Dosage differed: ${bestTrial.dosage} (higher) vs ${worstTrial.dosage} (lower).`);
+      confirmedFindings.push(`Confounder â€” Dosage differed: ${bestTrial.dosage} (higher) vs ${worstTrial.dosage} (lower).`);
       hypotheses.push('Possible explanation: Lower active dose in the second trial reduced biological kill below threshold.');
     }
     if (bestTrial.target !== worstTrial.target) {
-      confirmedFindings.push(`Confounder — Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
+      confirmedFindings.push(`Confounder â€” Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
       hypotheses.push('Possible explanation: Target species susceptibility differed between plots.');
     }
     if (worstTrial.hasWashoff) {
@@ -1352,7 +1352,7 @@ export async function toolDiagnoseTrialVariance({ formulation = null, target = n
       hypotheses.push('Possible explanation: If rainfall occurred shortly after spraying, partial washoff may have reduced retention.');
     }
     if (worstTrial.temp && Number(worstTrial.temp) >= 34) {
-      confirmedFindings.push(`Observed elevated temperature (${worstTrial.temp}°C) in the lower-performing trial.`);
+      confirmedFindings.push(`Observed elevated temperature (${worstTrial.temp}Â°C) in the lower-performing trial.`);
       hypotheses.push('Possible explanation: Rapid droplet evaporation / heat stress reduced foliar uptake.');
     }
     if (worstTrial.growthStage !== bestTrial.growthStage && worstTrial.growthStage !== 'Unspecified') {
@@ -1406,6 +1406,12 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   const q = String(userMessage || '').toLowerCase();
   const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
   const routed = routeAgronomicQuery(userMessage, context);
+
+  // 0. Zero-Quota Deterministic Multi-Step Tool Chaining (for compound queries with >= 2 intents)
+  const multiPlan = await executeMultiStepLocalPlan(userMessage, context);
+  if (multiPlan) {
+    return multiPlan;
+  }
 
   if (routed.intent === RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS) {
     const result = await toolDiagnoseTrialVariance({
@@ -1475,6 +1481,31 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
     }
     const result = await toolDoseResponseSimulator({ formulaName }, context);
     return { toolName: 'dose_response_simulator', result };
+  }
+
+  // 2.5. Regrowth & Rainfastness Survival Curves
+  if (/\b(decay curve|survival curve|kaplan|time to failure|regrowth curve|rainfastness|persistence curve|efficacy over time|daa curve|efficacy decay)\b/i.test(q)) {
+    const allForms = (context.trials || [])
+      .filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory && !isControlPlotTrial(t))
+      .map(t => t.FormulationName)
+      .filter(Boolean);
+    const mentioned = Array.from(new Set(allForms)).filter(fn => q.includes(fn.toLowerCase()));
+    const result = await toolEfficacyDecayAndRainfastness({
+      formulations: mentioned,
+      target: routed.entities.target
+    }, context);
+    return { toolName: 'efficacy_decay_curve', result };
+  }
+
+  // 2.6. Natural-Language "Ask Your Photos" Visual Diff
+  if (/\b(compare photos|photo diff|visual diff|show photos|side by side photos|side-by-side photos|ask your photos|visual comparison|photo timeline|before and after)\b/i.test(q)) {
+    const allForms = (context.trials || [])
+      .filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory && !isControlPlotTrial(t))
+      .map(t => t.FormulationName)
+      .filter(Boolean);
+    const mentioned = Array.from(new Set(allForms)).filter(fn => q.includes(fn.toLowerCase()));
+    const result = await toolPhotoVisualDiff({ formulations: mentioned }, context);
+    return { toolName: 'photo_visual_diff', result };
   }
 
   // 3. Full-Database Filtering, Ranking & Aggregation request (typo-tolerant across all categories)
@@ -1628,4 +1659,446 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   }
 
   return null;
+}
+
+/**
+ * Tool 11: Regrowth & Rainfastness Survival Curves (Kaplan-Meier / Time-to-Failure)
+ * Aggregates real DAA efficacy timelines across formulations and overlays microclimate rainfall/washoff risk.
+ */
+export async function toolEfficacyDecayAndRainfastness(params = {}, context = {}) {
+  const { trials = [], activeCategory = 'herbicide' } = context;
+  const cat = (activeCategory || 'herbicide').toLowerCase();
+  const isGrowthCat = cat === 'nutrition' || cat === 'biostimulant';
+  const thresholdPct = isGrowthCat ? 15 : 70;
+  const targetFilter = (params.target || '').toLowerCase();
+  const requestedForms = Array.isArray(params.formulations)
+    ? params.formulations.map(f => String(f).toLowerCase()).filter(Boolean)
+    : params.formulation
+    ? [String(params.formulation).toLowerCase()]
+    : [];
+
+  const catTrials = trials.filter(t => {
+    if ((t.Category || 'herbicide').toLowerCase() !== cat) return false;
+    if (isControlPlotTrial(t)) return false;
+    if (targetFilter) {
+      const tgt = `${t.WeedSpecies || ''} ${t.WeedTarget || ''} ${t.DiseaseTarget || ''} ${t.PestTarget || ''} ${t.Target || ''}`.toLowerCase();
+      if (!tgt.includes(targetFilter)) return false;
+    }
+    if (requestedForms.length > 0) {
+      const fn = (t.FormulationName || '').toLowerCase();
+      if (!requestedForms.some(rf => fn.includes(rf))) return false;
+    }
+    return true;
+  });
+
+  // Group trials with >= 2 observation points by formulation
+  const formGroups = new Map();
+  catTrials.forEach(t => {
+    const obs = safeJsonParse(t.EfficacyDataJSON, []);
+    if (!Array.isArray(obs) || obs.length < 2) return;
+    const fname = (t.FormulationName || '').trim();
+    if (!fname) return;
+    if (!formGroups.has(fname)) formGroups.set(fname, []);
+    formGroups.get(fname).push({ trial: t, obs });
+  });
+
+  // Rank formulations by observation richness + peak efficacy and take top 4
+  const rankedForms = Array.from(formGroups.entries())
+    .map(([name, items]) => {
+      const effs = items.map(x => getTrialCalculatedEfficacy(x.trial, cat)).filter(v => v !== null);
+      const meanEff = effs.length ? effs.reduce((a, b) => a + b, 0) / effs.length : 0;
+      return { name, items, count: items.length, score: items.length * 10 + meanEff };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  if (rankedForms.length === 0) {
+    return {
+      success: false,
+      error: `No multi-DAA observation timelines found in ${cat} to plot survival & regrowth curves.`
+    };
+  }
+
+  const palette = ['#059669', '#2563EB', '#D97706', '#7C3AED'];
+  const allDaaSet = new Set([0]);
+  const rainfallByDaa = new Map();
+
+  const series = rankedForms.map((fg, idx) => {
+    const daaBuckets = new Map();
+    let rainWashoffEvents = 0;
+    const wetEffs = [];
+    const dryEffs = [];
+
+    fg.items.forEach(({ trial, obs }) => {
+      let trialHasWashoff = false;
+      obs.forEach(o => {
+        const daa = Number(o.daa ?? o.day ?? o.DAA);
+        const eff = Number(o.controlPct ?? o.control ?? o.efficacy ?? o.mortality ?? o.growth ?? o.vigor);
+        if (!Number.isFinite(daa) || !Number.isFinite(eff)) return;
+        allDaaSet.add(daa);
+        if (!daaBuckets.has(daa)) daaBuckets.set(daa, { effs: [], rain24: [], cumulRain: [], temps: [] });
+        const b = daaBuckets.get(daa);
+        b.effs.push(Math.max(0, Math.min(100, eff)));
+
+        const r24 = Number(o.rainInFirst24hMm);
+        const rCum = Number(o.cumulativeRainSinceApp);
+        const temp = Number(o.weatherTemp);
+        if (Number.isFinite(r24)) b.rain24.push(r24);
+        if (Number.isFinite(rCum)) b.cumulRain.push(rCum);
+        if (Number.isFinite(temp)) b.temps.push(temp);
+
+        if (o.rainfastnessRisk === 'HIGH' || (Number.isFinite(r24) && r24 >= 5)) {
+          trialHasWashoff = true;
+        }
+        if (Number.isFinite(rCum) || Number.isFinite(r24)) {
+          if (!rainfallByDaa.has(daa)) rainfallByDaa.set(daa, { daa, rainMm: [], highRiskCount: 0, temps: [] });
+          const rm = rainfallByDaa.get(daa);
+          if (Number.isFinite(rCum)) rm.rainMm.push(rCum);
+          else if (Number.isFinite(r24)) rm.rainMm.push(r24);
+          if (o.rainfastnessRisk === 'HIGH') rm.highRiskCount++;
+          if (Number.isFinite(temp)) rm.temps.push(temp);
+        }
+      });
+
+      const tEff = getTrialCalculatedEfficacy(trial, cat);
+      if (trialHasWashoff) {
+        rainWashoffEvents++;
+        if (tEff !== null) wetEffs.push(tEff);
+      } else if (tEff !== null) {
+        dryEffs.push(tEff);
+      }
+    });
+
+    const points = Array.from(daaBuckets.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([daa, b]) => ({
+        daa,
+        meanEfficacy: Math.round(b.effs.reduce((s, v) => s + v, 0) / b.effs.length),
+        n: b.effs.length,
+        avgRainMm: b.cumulRain.length
+          ? Math.round((b.cumulRain.reduce((s, v) => s + v, 0) / b.cumulRain.length) * 10) / 10
+          : b.rain24.length
+          ? Math.round((b.rain24.reduce((s, v) => s + v, 0) / b.rain24.length) * 10) / 10
+          : null,
+        avgTempC: b.temps.length ? Math.round((b.temps.reduce((s, v) => s + v, 0) / b.temps.length) * 10) / 10 : null
+      }));
+
+    // Time-to-Failure: find peak DAA, then first subsequent DAA dropping below thresholdPct
+    let peakIdx = 0;
+    points.forEach((p, i) => {
+      if (p.meanEfficacy >= points[peakIdx].meanEfficacy) peakIdx = i;
+    });
+    const peakEfficacy = points[peakIdx]?.meanEfficacy ?? 0;
+    const maxDaa = points[points.length - 1]?.daa ?? 0;
+    let timeToFailureDaa = null;
+    for (let i = peakIdx + 1; i < points.length; i++) {
+      if (points[i].meanEfficacy < thresholdPct) {
+        timeToFailureDaa = points[i].daa;
+        break;
+      }
+    }
+
+    const wetMean = wetEffs.length ? Math.round(wetEffs.reduce((a, b) => a + b, 0) / wetEffs.length) : null;
+    const dryMean = dryEffs.length ? Math.round(dryEffs.reduce((a, b) => a + b, 0) / dryEffs.length) : null;
+
+    return {
+      formulation: fg.name,
+      color: palette[idx % palette.length],
+      trialCount: fg.count,
+      peakEfficacy,
+      maxObservedDaa: maxDaa,
+      timeToFailureDaa,
+      survivalStatus: timeToFailureDaa !== null
+        ? `Drops <${thresholdPct}% at DAA ${timeToFailureDaa}`
+        : peakEfficacy >= thresholdPct
+        ? `Sustained >=${thresholdPct}% through DAA ${maxDaa}`
+        : `Below ${thresholdPct}% threshold`,
+      rainWashoffEvents,
+      wetMean,
+      dryMean,
+      points
+    };
+  });
+
+  const daaTicks = Array.from(allDaaSet).sort((a, b) => a - b);
+  const rainfallMarkers = Array.from(rainfallByDaa.values())
+    .sort((a, b) => a.daa - b.daa)
+    .map(r => ({
+      daa: r.daa,
+      avgRainMm: r.rainMm.length ? Math.round((r.rainMm.reduce((a, b) => a + b, 0) / r.rainMm.length) * 10) / 10 : 0,
+      highRiskCount: r.highRiskCount,
+      avgTempC: r.temps.length ? Math.round((r.temps.reduce((a, b) => a + b, 0) / r.temps.length) * 10) / 10 : null
+    }));
+
+  return {
+    success: true,
+    data: {
+      category: cat,
+      thresholdPct,
+      seriesCount: series.length,
+      series,
+      rainfallMarkers
+    },
+    artifact: {
+      artifactType: 'efficacy_decay_curve',
+      title: `Regrowth & Rainfastness Survival Curves (${cat.toUpperCase()})`,
+      category: cat,
+      thresholdPct,
+      daaTicks,
+      series,
+      rainfallMarkers
+    }
+  };
+}
+
+/**
+ * Tool 12: Natural-Language "Ask Your Photos" Visual Diff & Side-by-Side Comparison
+ * Pairs treatment plot photos against Untreated Control or compares 2 formulations at matching DAA.
+ */
+export async function toolPhotoVisualDiff(params = {}, context = {}) {
+  const { trials = [], activeCategory = 'herbicide' } = context;
+  const cat = (activeCategory || 'herbicide').toLowerCase();
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
+
+  const extractTrialPhotos = (trial) => {
+    const out = [];
+    const seen = new Set();
+    const pushItem = (raw, label, daa = null, efficacy = null) => {
+      if (!raw) return;
+      const key = typeof raw === 'string' ? raw : (raw.url || raw.src || raw.fileUrl || raw.driveId || JSON.stringify(raw));
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ rawItem: raw, label, daa, efficacy });
+    };
+
+    const obs = safeJsonParse(trial.EfficacyDataJSON, []);
+    if (Array.isArray(obs)) {
+      obs.forEach(o => {
+        const daa = o.daa ?? o.day ?? o.DAA ?? null;
+        const eff = o.controlPct ?? o.control ?? o.efficacy ?? null;
+        if (o.photoUrl || o.imageUrl) pushItem(o.photoUrl || o.imageUrl, `DAA ${daa ?? '?'}`, daa, eff);
+        if (Array.isArray(o.photos)) {
+          o.photos.forEach(p => pushItem(p, `DAA ${daa ?? '?'}`, daa, eff));
+        }
+      });
+    }
+
+    const pArr = safeJsonParse(trial.PhotoURLs, []);
+    (Array.isArray(pArr) ? pArr : []).forEach((p, i) => pushItem(p, p?.label || `Plot Photo ${i + 1}`));
+    const wArr = safeJsonParse(trial.WeedPhotosJSON, []);
+    (Array.isArray(wArr) ? wArr : []).forEach((p, i) => pushItem(p, p?.label || `Baseline Weed ${i + 1}`, 0));
+    return out;
+  };
+
+  const withPhotos = catTrials
+    .map(t => ({
+      trial: t,
+      photos: extractTrialPhotos(t),
+      eff: getTrialCalculatedEfficacy(t, cat),
+      days: Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0),
+      isCtrl: isControlPlotTrial(t)
+    }))
+    .filter(x => x.photos.length > 0);
+
+  if (withPhotos.length === 0) {
+    return {
+      success: false,
+      error: `No field photos found in ${cat} trials to build a visual comparison.`
+    };
+  }
+
+  const reqForms = Array.isArray(params.formulations) ? params.formulations.filter(Boolean) : [];
+  const treatedPool = withPhotos.filter(x => !x.isCtrl);
+  const controlPool = withPhotos.filter(x => x.isCtrl);
+
+  let left = null;
+  let right = null;
+
+  if (reqForms.length >= 2) {
+    left = treatedPool.find(x => (x.trial.FormulationName || '').toLowerCase().includes(reqForms[0].toLowerCase())) || treatedPool[0];
+    right = treatedPool.find(x => x !== left && (x.trial.FormulationName || '').toLowerCase().includes(reqForms[1].toLowerCase())) || treatedPool[1] || controlPool[0];
+  } else if (reqForms.length === 1) {
+    left = treatedPool.find(x => (x.trial.FormulationName || '').toLowerCase().includes(reqForms[0].toLowerCase())) || treatedPool[0];
+    // Prefer same-project or same-location control plot for true Treatment vs Control visual diff
+    right = controlPool.find(c => (left?.trial.ProjectID && c.trial.ProjectID === left.trial.ProjectID) || (left?.trial.Location && c.trial.Location === left.trial.Location))
+      || controlPool[0]
+      || treatedPool.find(x => x !== left);
+  } else {
+    // Pick top-performing treated plot with photos vs matched control plot (or 2nd best treated)
+    const sortedTreated = [...treatedPool].sort((a, b) => ((b.eff ?? 0) + b.days * 0.5) - ((a.eff ?? 0) + a.days * 0.5));
+    left = sortedTreated[0] || withPhotos[0];
+    right = controlPool.find(c => (left?.trial.ProjectID && c.trial.ProjectID === left.trial.ProjectID) || (left?.trial.Location && c.trial.Location === left.trial.Location))
+      || controlPool[0]
+      || sortedTreated[1]
+      || withPhotos.find(x => x !== left);
+  }
+
+  const toColumn = (entry, roleLabel) => {
+    if (!entry) return null;
+    const t = entry.trial;
+    return {
+      roleLabel,
+      trialId: t.ID || t.id,
+      formulation: t.FormulationName || 'Treatment',
+      dosage: extractCleanDosage(t) || t.Dosage || 'Std Rate',
+      target: t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.Target || 'Mixed',
+      location: t.Location || 'Field Station',
+      efficacy: entry.eff !== null ? Math.round(entry.eff) : null,
+      duration: entry.days,
+      photos: entry.photos.slice(0, 6)
+    };
+  };
+
+  const leftColumn = toColumn(left, left?.isCtrl ? 'Untreated / Control' : 'Treatment A');
+  const rightColumn = toColumn(right, right?.isCtrl ? 'Untreated / Control' : 'Comparison Plot');
+
+  return {
+    success: true,
+    data: {
+      category: cat,
+      leftTrialId: leftColumn?.trialId,
+      rightTrialId: rightColumn?.trialId,
+      leftPhotoCount: leftColumn?.photos?.length || 0,
+      rightPhotoCount: rightColumn?.photos?.length || 0
+    },
+    artifact: {
+      artifactType: 'photo_visual_diff',
+      title: `Visual Plot Diff: ${leftColumn?.formulation || 'Plot A'}${rightColumn ? ` vs ${rightColumn.formulation}` : ''}`,
+      category: cat,
+      leftColumn,
+      rightColumn
+    }
+  };
+}
+
+/**
+ * Tool 13: Zero-Quota Local Query Planner (Deterministic Multi-Step Tool Chaining)
+ * Chains up to 3 local analytical tools when a compound research query contains multiple intents.
+ */
+export async function executeMultiStepLocalPlan(userMessage, context = {}) {
+  const q = String(userMessage || '').toLowerCase();
+  const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
+  const routed = routeAgronomicQuery(userMessage, context);
+
+  const explicitControlRequest = /\b(untreated\s*(?:control|check|plot)|control\s*(?:plot|check)|check\s*plot)\b/i.test(q);
+  const catTrials = (context.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory);
+  const uniqueFormNames = Array.from(new Set(
+    catTrials.map(t => t.FormulationName).filter(n => n && (explicitControlRequest || !isControlPlotTrial({ FormulationName: n })))
+  )).sort((a, b) => b.length - a.length);
+  const mentionedForms = uniqueFormNames.filter(fn => q.includes(fn.toLowerCase())).slice(0, 3);
+
+  const stepsToRun = [];
+
+  if (/\b(best formula|top formula|leaderboard|query trials|benchmark|compare|head-to-head|versus|\bvs\b)\b/i.test(q)) {
+    if (mentionedForms.length >= 2 || /\b(compare|versus|\bvs\b|head-to-head)\b/i.test(q)) {
+      stepsToRun.push('head_to_head');
+    } else {
+      stepsToRun.push('query_aggregator');
+    }
+  }
+  if (/\b(decay|survival|regrowth|rainfastness|persistence curve|over time)\b/i.test(q)) {
+    stepsToRun.push('decay_curve');
+  }
+  if (/\b(photo|visual diff|pictures|images|side by side|side-by-side)\b/i.test(q)) {
+    stepsToRun.push('photo_diff');
+  }
+  if (/\b(anova|f-statistic|p-value|statistical|significance)\b/i.test(q)) {
+    stepsToRun.push('anova');
+  }
+  if (/\b(dose-response|dose response|ed50|ed90)\b/i.test(q)) {
+    stepsToRun.push('dose_response');
+  }
+  if (/\b(trial doctor|audit|anomal|data check)\b/i.test(q)) {
+    stepsToRun.push('trial_doctor');
+  }
+  if (/\b(colby|synergy|tank mix|antagonism)\b/i.test(q)) {
+    stepsToRun.push('colby');
+  }
+  if (/\b(spray window|when to spray|delta-t|weather window)\b/i.test(q)) {
+    stepsToRun.push('spray_window');
+  }
+  if (/\b(design.*trial|design.*rcbd|rcbd|protocol|experiment design)\b/i.test(q)) {
+    stepsToRun.push('experiment_design');
+  }
+
+  // Only activate multi-step chaining when >= 2 distinct analytical intents are requested
+  if (stepsToRun.length < 2) return null;
+
+  const selectedSteps = stepsToRun.slice(0, 3);
+  const executedSteps = [];
+
+  for (let i = 0; i < selectedSteps.length; i++) {
+    const stepKey = selectedSteps[i];
+    let label = stepKey;
+    let res = null;
+
+    if (stepKey === 'query_aggregator') {
+      label = 'Database Performance Ranking';
+      res = await toolQueryDatabaseAggregator({ target: routed.entities.target, dosage: routed.entities.dosage, sortBy: 'composite' }, context);
+    } else if (stepKey === 'head_to_head') {
+      label = 'Head-to-Head Benchmark';
+      res = await toolHeadToHeadBenchmark({ formulaA: mentionedForms[0], formulaB: mentionedForms[1], target: routed.entities.target }, context);
+    } else if (stepKey === 'decay_curve') {
+      label = 'Regrowth & Rainfastness Survival Curve';
+      res = await toolEfficacyDecayAndRainfastness({ formulations: mentionedForms, target: routed.entities.target }, context);
+    } else if (stepKey === 'photo_diff') {
+      label = 'Visual Photo Diff';
+      res = await toolPhotoVisualDiff({ formulations: mentionedForms }, context);
+    } else if (stepKey === 'anova') {
+      label = 'One-Way ANOVA Variance Test';
+      res = await toolRunAnova({ target: routed.entities.target }, context);
+    } else if (stepKey === 'dose_response') {
+      label = 'Dose-Response & ED50';
+      res = await toolDoseResponseSimulator({ formulaName: mentionedForms[0] || '' }, context);
+    } else if (stepKey === 'trial_doctor') {
+      label = 'Trial Doctor Audit';
+      res = await toolAuditTrialDoctor({}, context);
+    } else if (stepKey === 'spray_window') {
+      label = 'Spray Weather Window';
+      res = await toolCheckSprayWindow({}, context);
+    } else if (stepKey === 'experiment_design') {
+      label = 'RCBD Experiment Protocol';
+      res = designExperimentProtocol({
+        query: userMessage,
+        formulations: context.formulations || [],
+        target: routed.entities.target,
+        dosage: routed.entities.dosage,
+        activeCategory
+      });
+    } else if (stepKey === 'colby') {
+      label = 'Colby Synergy & Cost';
+      res = await toolEvaluateColbyAndCost({}, context);
+    }
+
+    if (res && res.success) {
+      executedSteps.push({
+        stepNumber: executedSteps.length + 1,
+        toolName: stepKey,
+        label,
+        summary: res.data?.querySummary || res.data?.summary || `${label} completed`,
+        artifact: res.artifact || null,
+        data: res.data || null
+      });
+    }
+  }
+
+  if (executedSteps.length < 2) return null;
+
+  return {
+    toolName: 'multi_tool_bundle',
+    result: {
+      success: true,
+      data: {
+        stepCount: executedSteps.length,
+        steps: executedSteps.map(s => ({ stepNumber: s.stepNumber, toolName: s.toolName, label: s.label, summary: s.summary })),
+        querySummary: `Executed ${executedSteps.length}-step local research plan (${executedSteps.map(s => s.label).join(' â†’ ')}) with 0 API quota.`
+      },
+      artifact: {
+        artifactType: 'multi_tool_bundle',
+        title: `Zero-Quota Multi-Step Research Plan (${executedSteps.length} Tools)`,
+        category: activeCategory,
+        steps: executedSteps
+      }
+    }
+  };
 }

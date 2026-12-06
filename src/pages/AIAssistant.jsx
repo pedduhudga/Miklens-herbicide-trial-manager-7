@@ -1701,7 +1701,16 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           const topRows = data.topRows || [];
           let md = `### ⚡ Instant Local Analysis (${activeCategory.toUpperCase()} • 0 API Quota)\n\n`;
           if (data.querySummary) md += `${data.querySummary}\n\n`;
-          if (rankings.length > 0) {
+          if (Array.isArray(data.steps) && data.steps.length > 0) {
+            md += data.steps.map(s => `- **Step ${s.stepNumber} — ${s.label}:** ${s.summary}`).join('\n');
+          } else if (Array.isArray(data.series) && data.series.length > 0) {
+            md += `| Formulation | Trials | Peak | Survival / Time-to-Failure | Washoff Events |\n| --- | --- | --- | --- | --- |\n`;
+            data.series.forEach(s => {
+              md += `| ${s.formulation} | ${s.trialCount} | ${s.peakEfficacy}% | ${s.survivalStatus} | ${s.rainWashoffEvents} |\n`;
+            });
+          } else if (data.leftTrialId || data.rightTrialId) {
+            md += `Loaded visual field comparison (${data.leftPhotoCount || 0} + ${data.rightPhotoCount || 0} photos). Inspect the side-by-side cards below.`;
+          } else if (rankings.length > 0) {
             md += `| Formulation | Plots | Avg / Peak | Effective Control | Best Plot |\n| --- | --- | --- | --- | --- |\n`;
             rankings.slice(0, 8).forEach(r => {
               const effDays = r.effectiveControlDays ?? r.maxControlDays ?? 0;
@@ -3398,6 +3407,20 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             type="button"
                             onClick={() => {
                               setIsToolsDrawerOpen(false);
+                              sendMessage(`Compare photos side-by-side for our top ${config.name.toLowerCase()} treatment vs untreated control.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Photo Visual Diff</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Side-by-side plot photos</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
                               sendMessage(`Analyze category gaps and weaknesses for ${config.name.toLowerCase()}: which targets, crop conditions, or locations have underperforming control? What formulation modifications or ingredient combinations would solve these gaps?`);
                             }}
                             className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
@@ -3441,6 +3464,20 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             <div className="min-w-0">
                               <span className="block text-xs font-medium text-[#0F172A]">Dose-Response & ED50</span>
                               <span className="block text-[10px] text-[#64748B] truncate">4PL curve & optimal rate</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Show regrowth and rainfastness survival decay curves across our top ${config.name.toLowerCase()} formulations.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Activity className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Decay & Rainfastness</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Survival & regrowth curves</span>
                             </div>
                           </button>
                           <button

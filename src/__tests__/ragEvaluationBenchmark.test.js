@@ -7,7 +7,9 @@ import {
   toolDiagnoseTrialVariance,
   toolParseVoiceScout,
   toolQueryDatabaseAggregator,
-  detectAndExecuteAgronomicTool
+  detectAndExecuteAgronomicTool,
+  toolEfficacyDecayAndRainfastness,
+  toolPhotoVisualDiff
 } from '../services/aiTools.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { designExperimentProtocol, createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
@@ -411,5 +413,60 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     expect(detected?.result?.data?.formulationRankings?.map(r => r.formulation)).toEqual(['AlphaWeed']);
     expect(safeDecodeURIComponent('Quizalofop ethyl 5% strong')).toBe('Quizalofop ethyl 5% strong');
     expect(safeDecodeURIComponent('Quizalofop%20ethyl%205%25%20strong')).toBe('Quizalofop ethyl 5% strong');
+  });
+
+  it('15. Decay & rainfastness curves, photo visual diff, and zero-quota multi-step local chaining work end-to-end', async () => {
+    const richTrials = [
+      {
+        ID: 'D-1',
+        Category: 'herbicide',
+        ProjectID: 'P-10',
+        FormulationName: 'AlphaWeed',
+        WeedSpecies: 'Cynodon dactylon',
+        Dosage: '25 ml/L',
+        Location: 'Pune',
+        IsCompleted: true,
+        FinalControlDuration: 28,
+        PhotoURLs: JSON.stringify(['https://drive.google.com/file/d/abc123456789/view']),
+        EfficacyDataJSON: JSON.stringify([
+          { daa: 0, controlPct: 0, rainInFirst24hMm: 0, cumulativeRainSinceApp: 0, weatherTemp: 28 },
+          { daa: 7, controlPct: 92, rainInFirst24hMm: 0, cumulativeRainSinceApp: 4, weatherTemp: 29 },
+          { daa: 14, controlPct: 86, cumulativeRainSinceApp: 10, weatherTemp: 30 },
+          { daa: 28, controlPct: 58, cumulativeRainSinceApp: 18, weatherTemp: 31 }
+        ])
+      },
+      {
+        ID: 'D-CTRL',
+        Category: 'herbicide',
+        ProjectID: 'P-10',
+        FormulationName: 'Untreated Control',
+        WeedSpecies: 'Cynodon dactylon',
+        Dosage: '0 ml/L',
+        Location: 'Pune',
+        IsCompleted: true,
+        PhotoURLs: JSON.stringify(['https://drive.google.com/file/d/ctrl987654321/view']),
+        EfficacyDataJSON: JSON.stringify([{ daa: 0, controlPct: 0 }, { daa: 14, controlPct: 5 }])
+      }
+    ];
+
+    const decay = await toolEfficacyDecayAndRainfastness({}, { trials: richTrials, activeCategory: 'herbicide' });
+    expect(decay.success).toBe(true);
+    expect(decay.artifact.artifactType).toBe('efficacy_decay_curve');
+    expect(decay.artifact.series[0].formulation).toBe('AlphaWeed');
+    expect(decay.artifact.series[0].timeToFailureDaa).toBe(28);
+
+    const diff = await toolPhotoVisualDiff({}, { trials: richTrials, activeCategory: 'herbicide' });
+    expect(diff.success).toBe(true);
+    expect(diff.artifact.artifactType).toBe('photo_visual_diff');
+    expect(diff.artifact.leftColumn.formulation).toBe('AlphaWeed');
+    expect(diff.artifact.rightColumn.formulation).toBe('Untreated Control');
+
+    const chained = await detectAndExecuteAgronomicTool(
+      'Show decay curve and compare photos for AlphaWeed, and run Trial Doctor audit',
+      { trials: richTrials, formulations: [{ ID: 'F1', Name: 'AlphaWeed', Category: 'herbicide' }], activeCategory: 'herbicide' }
+    );
+    expect(chained.toolName).toBe('multi_tool_bundle');
+    expect(chained.result.artifact.artifactType).toBe('multi_tool_bundle');
+    expect(chained.result.artifact.steps.length).toBeGreaterThanOrEqual(2);
   });
 });

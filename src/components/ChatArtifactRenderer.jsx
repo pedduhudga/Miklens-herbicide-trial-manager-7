@@ -5,8 +5,9 @@ import {
   Rocket, Sliders, TrendingUp, BarChart2, Download, FlaskConical, Check, 
   Activity, AlertTriangle, CloudSun, Stethoscope, Mic, CheckCircle2, 
   ShieldAlert, Sparkles, ArrowRight, Thermometer, Wind, Droplets, Award,
-  Zap, Wrench
+  Zap, Wrench, Image as ImageIcon, X, Layers
 } from 'lucide-react';
+import { getPhotoThumbnailSrc, resolvePhotoSrc, getDriveFileId } from '../utils/photoUtils.js';
 
 /**
  * Renders an interactive Chart.js visualization directly inside a chat bubble.
@@ -1655,6 +1656,368 @@ function InChatCrossTrialWidget({ data }) {
   );
 }
 
+/**
+ * Superpower Widget 4.0: Regrowth & Rainfastness Survival Curves (Kaplan-Meier / Time-to-Failure)
+ */
+function InChatEfficacyDecayCurveWidget({ data }) {
+  const series = Array.isArray(data?.series) ? data.series : [];
+  const rainfallMarkers = Array.isArray(data?.rainfallMarkers) ? data.rainfallMarkers : [];
+  const thresholdPct = data?.thresholdPct ?? 70;
+  const [hiddenForms, setHiddenForms] = useState({});
+
+  if (series.length === 0) return null;
+
+  const allDaas = series.flatMap(s => (s.points || []).map(p => p.daa));
+  const maxDaa = Math.max(14, ...allDaas, 0);
+  const svgW = 560;
+  const svgH = 220;
+  const padL = 38;
+  const padR = 16;
+  const padT = 16;
+  const padB = 30;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+
+  const xForDaa = (daa) => padL + (maxDaa > 0 ? (daa / maxDaa) * plotW : 0);
+  const yForEff = (eff) => padT + plotH - (Math.max(0, Math.min(100, eff)) / 100) * plotH;
+  const threshY = yForEff(thresholdPct);
+
+  const toggleSeries = (name) => {
+    setHiddenForms(prev => ({ ...prev, [name]: !prev[name] }));
+  };
+
+  return (
+    <div className="my-3 p-4 bg-white border border-[#E2E8F0] rounded-xl shadow-xs text-xs not-prose max-w-full">
+      <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 mb-3 border-b border-[#E2E8F0]">
+        <div>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#059669] block">
+            Kaplan-Meier Persistence & Microclimate Overlay
+          </span>
+          <h4 className="font-bold text-sm text-[#0F172A] flex items-center gap-1.5">
+            <TrendingUp className="w-4 h-4 text-[#059669]" />
+            <span>{data.title || 'Regrowth & Rainfastness Survival Curves'}</span>
+          </h4>
+        </div>
+        <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0]">
+          Threshold: {thresholdPct}%
+        </span>
+      </div>
+
+      {/* Series Filter Legend */}
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {series.map(s => {
+          const isHidden = !!hiddenForms[s.formulation];
+          return (
+            <button
+              key={s.formulation}
+              type="button"
+              onClick={() => toggleSeries(s.formulation)}
+              className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                isHidden ? 'opacity-45 bg-[#F1F5F9] border-[#E2E8F0] text-[#64748B]' : 'bg-white border-[#E2E8F0] text-[#0F172A]'
+              }`}
+            >
+              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+              <span>{s.formulation}</span>
+              <span className="text-[10px] text-[#64748B] font-mono">({s.trialCount}t)</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* SVG Decay Curve */}
+      <div className="w-full overflow-x-auto">
+        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-52 min-w-[340px]">
+          {/* Horizontal grid lines */}
+          {[0, 25, 50, 75, 100].map(pct => {
+            const y = yForEff(pct);
+            return (
+              <g key={pct}>
+                <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="#E2E8F0" strokeWidth="1" />
+                <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9" fill="#64748B" fontFamily="monospace">
+                  {pct}%
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Threshold line */}
+          <line
+            x1={padL}
+            y1={threshY}
+            x2={svgW - padR}
+            y2={threshY}
+            stroke="#DC2626"
+            strokeWidth="1.2"
+            strokeDasharray="4 3"
+          />
+          <text x={svgW - padR - 4} y={threshY - 4} textAnchor="end" fontSize="9" fill="#DC2626" fontWeight="600">
+            {thresholdPct}% Survival Cutoff
+          </text>
+
+          {/* Rainfall Microclimate Markers */}
+          {rainfallMarkers.filter(r => r.avgRainMm > 0 || r.highRiskCount > 0).map(r => {
+            const rx = xForDaa(r.daa);
+            return (
+              <g key={`rain-${r.daa}`}>
+                <line x1={rx} y1={padT} x2={rx} y2={svgH - padB} stroke="#0EA5E9" strokeWidth="1" strokeDasharray="2 3" opacity="0.55" />
+                <text x={rx} y={padT + 9} textAnchor="middle" fontSize="8" fill="#0284C7" fontWeight="600">
+                  {r.avgRainMm}mm
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Formulation Curves */}
+          {series.filter(s => !hiddenForms[s.formulation]).map(s => {
+            const pts = s.points || [];
+            const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xForDaa(p.daa)} ${yForEff(p.meanEfficacy)}`).join(' ');
+            return (
+              <g key={s.formulation}>
+                {pts.length >= 2 && (
+                  <path d={pathD} fill="none" stroke={s.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                )}
+                {pts.map(p => (
+                  <g key={`${s.formulation}-${p.daa}`}>
+                    <circle cx={xForDaa(p.daa)} cy={yForEff(p.meanEfficacy)} r="3.5" fill={s.color} stroke="#FFFFFF" strokeWidth="1.2">
+                      <title>{`${s.formulation} @ DAA ${p.daa}: ${p.meanEfficacy}% (n=${p.n})${p.avgRainMm != null ? ` • Rain: ${p.avgRainMm}mm` : ''}${p.avgTempC != null ? ` • ${p.avgTempC}°C` : ''}`}</title>
+                    </circle>
+                  </g>
+                ))}
+              </g>
+            );
+          })}
+
+          {/* X-axis DAA labels */}
+          {(data.daaTicks || []).slice(0, 12).map(daa => (
+            <text
+              key={`tick-${daa}`}
+              x={xForDaa(daa)}
+              y={svgH - 8}
+              textAnchor="middle"
+              fontSize="9"
+              fill="#64748B"
+              fontFamily="monospace"
+            >
+              {daa}d
+            </text>
+          ))}
+        </svg>
+      </div>
+
+      {/* Survival & Rainfastness Summary Table */}
+      <div className="mt-3 overflow-x-auto border border-[#E2E8F0] rounded-lg">
+        <table className="w-full text-left border-collapse text-[11px]">
+          <thead className="bg-[#F1F5F9] text-[#64748B]">
+            <tr>
+              <th className="py-1.5 px-2.5 font-semibold">Formulation</th>
+              <th className="py-1.5 px-2.5 font-semibold">Peak</th>
+              <th className="py-1.5 px-2.5 font-semibold">Survival / Time-to-Failure</th>
+              <th className="py-1.5 px-2.5 font-semibold">Rainfastness</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E2E8F0]">
+            {series.map(s => (
+              <tr key={s.formulation} className="hover:bg-[#F1F5F9]/50">
+                <td className="py-1.5 px-2.5 font-semibold text-[#0F172A] flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+                  <span>{s.formulation}</span>
+                </td>
+                <td className="py-1.5 px-2.5 font-mono font-bold text-[#059669]">{s.peakEfficacy}%</td>
+                <td className="py-1.5 px-2.5 text-[#0F172A]">{s.survivalStatus}</td>
+                <td className="py-1.5 px-2.5 text-[#64748B]">
+                  {s.rainWashoffEvents > 0
+                    ? `${s.rainWashoffEvents} wet event(s)${s.wetMean != null && s.dryMean != null ? ` (${s.wetMean}% wet vs ${s.dryMean}% dry)` : ''}`
+                    : 'No washoff events logged'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Superpower Widget 4.1: Natural-Language "Ask Your Photos" Visual Diff & Side-by-Side Comparison
+ */
+function InChatPhotoVisualDiffWidget({ data }) {
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const left = data?.leftColumn;
+  const right = data?.rightColumn;
+
+  if (!left && !right) return null;
+
+  const renderPhotoThumb = (p, idx) => {
+    const raw = p?.rawItem;
+    const driveId = getDriveFileId(raw);
+    const initialSrc = getPhotoThumbnailSrc(raw, 400) || resolvePhotoSrc(raw, 400) || resolvePhotoSrc(raw);
+
+    return (
+      <div
+        key={idx}
+        onClick={() => initialSrc && setLightboxPhoto({ ...p, src: resolvePhotoSrc(raw, 1600) || initialSrc, driveId })}
+        className="relative aspect-square rounded-lg overflow-hidden bg-[#F1F5F9] border border-[#E2E8F0] cursor-pointer group"
+      >
+        {initialSrc ? (
+          <img
+            src={initialSrc}
+            alt={p.label || `Plot photo ${idx + 1}`}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            onError={(e) => {
+              const img = e.target;
+              const stage = Number(img.dataset.errStage || 0);
+              if (driveId && stage === 0) {
+                img.dataset.errStage = '1';
+                img.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`;
+              } else if (driveId && stage === 1) {
+                img.dataset.errStage = '2';
+                img.src = `https://lh3.googleusercontent.com/d/${driveId}=w600`;
+              } else {
+                img.onerror = null;
+              }
+            }}
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-[#64748B]">
+            <ImageIcon className="w-5 h-5 opacity-50" />
+          </div>
+        )}
+        <div className="absolute inset-x-0 bottom-0 bg-[#0F172A]/75 text-white px-1.5 py-1 text-[10px] flex items-center justify-between">
+          <span className="truncate font-medium">{p.label || (p.daa != null ? `DAA ${p.daa}` : 'Photo')}</span>
+          {p.efficacy != null && <span className="font-mono text-emerald-300 font-bold ml-1">{Math.round(Number(p.efficacy))}%</span>}
+        </div>
+      </div>
+    );
+  };
+
+  const renderColumn = (col) => {
+    if (!col) return null;
+    return (
+      <div className="p-3 bg-[#F1F5F9]/60 border border-[#E2E8F0] rounded-xl space-y-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#059669] block">
+              {col.roleLabel}
+            </span>
+            <h5 className="font-bold text-xs text-[#0F172A] truncate">{col.formulation}</h5>
+            <p className="text-[10px] text-[#64748B] truncate">
+              {col.dosage} • {col.target} • {col.location}
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            {col.efficacy != null && (
+              <span className="block text-xs font-bold font-mono text-[#059669]">{col.efficacy}%</span>
+            )}
+            <span className="block text-[10px] text-[#64748B] font-mono">{col.duration}d</span>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {(col.photos || []).slice(0, 4).map(renderPhotoThumb)}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="my-3 p-4 bg-white border border-[#E2E8F0] rounded-xl shadow-xs text-xs not-prose max-w-full">
+      <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-[#E2E8F0]">
+        <div>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#059669] block">
+            Side-by-Side Field Evidence
+          </span>
+          <h4 className="font-bold text-sm text-[#0F172A] flex items-center gap-1.5">
+            <ImageIcon className="w-4 h-4 text-[#059669]" />
+            <span>{data.title || 'Visual Plot Comparison'}</span>
+          </h4>
+        </div>
+      </div>
+
+      <div className={`grid grid-cols-1 ${left && right ? 'sm:grid-cols-2' : ''} gap-3`}>
+        {renderColumn(left)}
+        {renderColumn(right)}
+      </div>
+
+      {lightboxPhoto && (
+        <div
+          className="fixed inset-0 z-[10000] bg-[#0F172A]/90 p-4 flex items-center justify-center"
+          onClick={() => setLightboxPhoto(null)}
+        >
+          <div className="relative max-w-3xl max-h-[85vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setLightboxPhoto(null)}
+              className="self-end mb-2 p-1.5 rounded-lg bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <img
+              src={lightboxPhoto.src}
+              alt={lightboxPhoto.label || 'Field photo'}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[75vh] rounded-xl object-contain"
+              onError={(e) => {
+                if (lightboxPhoto.driveId) {
+                  e.target.onerror = null;
+                  e.target.src = `https://drive.google.com/thumbnail?id=${lightboxPhoto.driveId}&sz=w1600`;
+                }
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Superpower Widget 4.2: Zero-Quota Multi-Step Research Plan Bundle
+ */
+function InChatMultiToolBundleWidget({ data, onPromptClick, onSaveObservation, onApplyDataFix, onApproveProtocol, availableTrials }) {
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  if (steps.length === 0) return null;
+
+  return (
+    <div className="my-3 space-y-3 not-prose max-w-full">
+      <div className="px-3.5 py-2.5 bg-[#0F172A] text-white rounded-xl flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-2">
+          <Layers className="w-4 h-4 text-[#059669]" />
+          <span className="font-semibold text-xs">{data.title || 'Zero-Quota Multi-Step Research Plan'}</span>
+        </div>
+        <span className="text-[10px] font-mono text-emerald-300">
+          {steps.map(s => `Step ${s.stepNumber}: ${s.label}`).join(' → ')}
+        </span>
+      </div>
+
+      {steps.map(step => (
+        <div key={step.stepNumber} className="border-l-2 border-[#059669]/40 pl-3 space-y-1">
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-[#0F172A]">
+            <span className="px-1.5 py-0.5 rounded bg-[#059669]/10 text-[#059669] font-mono text-[10px]">
+              Step {step.stepNumber}
+            </span>
+            <span>{step.label}</span>
+          </div>
+          {step.artifact ? (
+            <ChatArtifactRenderer
+              artifactType={step.artifact.artifactType}
+              data={step.artifact}
+              onPromptClick={onPromptClick}
+              onSaveObservation={onSaveObservation}
+              onApplyDataFix={onApplyDataFix}
+              onApproveProtocol={onApproveProtocol}
+              availableTrials={availableTrials}
+            />
+          ) : (
+            <p className="text-xs text-[#64748B] bg-white border border-[#E2E8F0] rounded-lg p-2.5">{step.summary}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix, onApproveProtocol, availableTrials = [] }) {
   if (!artifactType || !data) return null;
 
@@ -1697,6 +2060,21 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
       return <InChatRootCauseWidget data={data} />;
     case 'cross_trial_intelligence':
       return <InChatCrossTrialWidget data={data} />;
+    case 'efficacy_decay_curve':
+      return <InChatEfficacyDecayCurveWidget data={data} />;
+    case 'photo_visual_diff':
+      return <InChatPhotoVisualDiffWidget data={data} />;
+    case 'multi_tool_bundle':
+      return (
+        <InChatMultiToolBundleWidget
+          data={data}
+          onPromptClick={onPromptClick}
+          onSaveObservation={onSaveObservation}
+          onApplyDataFix={onApplyDataFix}
+          onApproveProtocol={onApproveProtocol}
+          availableTrials={availableTrials}
+        />
+      );
     default:
       return null;
   }
