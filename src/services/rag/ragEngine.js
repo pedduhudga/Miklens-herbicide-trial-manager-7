@@ -22,7 +22,7 @@ const MAX_QUERY_CACHE_SIZE = 60;
  * Computes a fast, content-sensitive signature hash for a category's corpus
  * Detects edits (observations, finalization, formulation/ingredient updates), not just array lengths.
  */
-function computeCorpusSignature({ trials = [], formulations = [], projects = [], ingredients = [], cat = 'herbicide' }) {
+export function computeCorpusSignature({ trials = [], formulations = [], projects = [], ingredients = [], cat = 'herbicide' }) {
   const tSig = trials
     .filter(t => (t.Category || 'herbicide').toLowerCase() === cat)
     .map(t => `${t.ID || t.id}:${t.FormulationName || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${(t.EfficacyDataJSON || '').length}:${t.FinalControlDuration || ''}:${t.UpdatedAt || t.Date || ''}`)
@@ -293,12 +293,14 @@ export async function retrieveRAGContext({
   projects = [],
   ingredients = [],
   activeCategory = 'herbicide',
-  topK = 20
+  topK = 14,
+  includeFullScan = true,
+  maxContextChars = 11000
 }) {
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
   const currentHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
-  const cacheKey = `${cat}_${currentHash}_${query.toLowerCase().trim()}_${conversationHistory.length}`;
+  const cacheKey = `${cat}_${currentHash}_${topK}_${includeFullScan ? 1 : 0}_${maxContextChars}_${query.toLowerCase().trim()}_${conversationHistory.length}`;
 
   // Check query cache
   if (queryCache.has(cacheKey)) {
@@ -335,20 +337,29 @@ export async function retrieveRAGContext({
   });
 
   const retrievalDuration = Math.round(performance.now() - startTime);
-  const fullCorpusScan = buildFullCorpusQueryScan({ query, trials, cat });
+  const fullCorpusScan = includeFullScan ? buildFullCorpusQueryScan({ query, trials, cat }) : '';
 
-  // Format retrieved chunks into clean markdown context for LLM
+  // Format retrieved chunks within token/char budget so API quota is never wasted
   let formattedContext = '';
   if (retrievedChunks.length > 0) {
-    const chunkBlocks = retrievedChunks.map((chunk, idx) => {
-      const typeLabel = (chunk.metadata?.chunkType || 'record').replace(/_/g, ' ').toUpperCase();
-      return `### [VERIFIED RECORD ${idx + 1} - ${typeLabel}]: ${chunk.title}
-${chunk.text}`;
-    }).join('\n\n');
+    const scanPrefix = fullCorpusScan ? `${fullCorpusScan}\n\n` : '';
+    const header = `=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE (HYBRID RAG 2.0: ${retrievedChunks.length} RECORDS, ${retrievalDuration}ms) ===\n`;
+    const footer = `\n=== END RETRIEVED GROUND TRUTH ===`;
+    let remainingBudget = Math.max(2500, maxContextChars - scanPrefix.length - header.length - footer.length);
 
-    formattedContext = `${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE (HYBRID RAG 2.0: ${retrievedChunks.length} RECORDS, ${retrievalDuration}ms) ===
-${chunkBlocks}
-=== END RETRIEVED GROUND TRUTH ===`;
+    const includedBlocks = [];
+    for (let idx = 0; idx < retrievedChunks.length; idx++) {
+      const chunk = retrievedChunks[idx];
+      const typeLabel = (chunk.metadata?.chunkType || 'record').replace(/_/g, ' ').toUpperCase();
+      const block = `### [VERIFIED RECORD ${idx + 1} - ${typeLabel}]: ${chunk.title}\n${chunk.text}`;
+      if (includedBlocks.length > 0 && block.length + 2 > remainingBudget) {
+        break;
+      }
+      includedBlocks.push(block);
+      remainingBudget -= (block.length + 2);
+    }
+
+    formattedContext = `${scanPrefix}${header}${includedBlocks.join('\n\n')}${footer}`;
   } else {
     formattedContext = `${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE ===
 No specific plot trial, matrix, or formulation records matching "${query}" were found in the ${cat.toUpperCase()} database.
@@ -373,6 +384,7 @@ No specific plot trial, matrix, or formulation records matching "${query}" were 
     retrievalDuration,
     chunkCount: retrievedChunks.length,
     vectorDim: VECTOR_DIM,
+    corpusHash: currentHash,
     category: cat
   };
 

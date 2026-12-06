@@ -551,6 +551,23 @@ describe('Next-Generation Agronomic RAG Engine', () => {
       expect(winnerIdx).toBeGreaterThan(-1);
       expect(winnerIdx).toBeLessThan(failIdx);
     });
+
+    it('enforces maxContextChars budget and supports includeFullScan: false deduplication', async () => {
+      const ragNoScan = await retrieveRAGContext({
+        query: 'Best formula at 25ml/L',
+        trials: mockTrials,
+        formulations: mockFormulations,
+        ingredients: mockIngredients,
+        activeCategory: 'herbicide',
+        topK: 6,
+        includeFullScan: false,
+        maxContextChars: 3000
+      });
+
+      expect(ragNoScan.corpusHash).toBeDefined();
+      expect(ragNoScan.contextText).not.toContain('FULL-DATABASE EXACT FILTER SCAN');
+      expect(ragNoScan.contextText.length).toBeLessThanOrEqual(3200);
+    });
   });
 });
 

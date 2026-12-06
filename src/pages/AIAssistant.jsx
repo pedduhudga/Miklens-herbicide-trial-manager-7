@@ -26,7 +26,7 @@ import {
 } from '../utils/aiCategoryIsolation.js';
 import { buildAIMemoryContext } from '../utils/aiMemory.js';
 import { compressAIContext } from '../utils/aiContextCompressor.js';
-import { initRAGIndex, retrieveRAGContext, invalidateRAGCache } from '../services/rag/ragEngine.js';
+import { initRAGIndex, retrieveRAGContext, invalidateRAGCache, computeCorpusSignature } from '../services/rag/ragEngine.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
@@ -55,6 +55,11 @@ const THINKING_PHASES = [
   { icon: '📊', label: 'Synthesizing ground-truth field plot benchmarks...' },
   { icon: '✨', label: 'Finalizing context-aware agronomic synthesis...' }
 ];
+
+// Zero-quota in-memory AI response cache (15 min TTL, invalidated automatically when corpusHash changes)
+const AI_RESPONSE_CACHE = new Map();
+const AI_RESPONSE_CACHE_TTL_MS = 15 * 60 * 1000;
+const AI_RESPONSE_CACHE_MAX = 30;
 
 /**
  * Extracts structured follow-up suggestions from model output
@@ -1270,13 +1275,53 @@ export default function AIAssistant({ onMenuClick }) {
       }
 
       // === MULTI-TURN CONVERSATION MEMORY ASSEMBLY ===
-      // Take recent messages (excluding the last one which is the current prompt)
-      const rawPast = newHistory.slice(-11, -1);
+      // Keep only the last 6 messages (3 recent turns) to prevent unbounded token growth across long sessions
+      const rawPast = newHistory.slice(-7, -1);
       const isFollowUp = rawPast.length > 0;
       const turnCount = Math.floor(rawPast.length / 2) + 1;
 
+      // === ZERO-QUOTA SEMANTIC RESPONSE CACHE CHECK ===
+      const activeCatLower = (activeCategory || 'herbicide').toLowerCase();
+      const corpusSig = computeCorpusSignature({
+        trials: state.trials || [],
+        formulations: state.formulations || [],
+        projects: state.projects || [],
+        ingredients: state.ingredients || [],
+        cat: activeCatLower
+      });
+      const respCacheKey = `${activeCatLower}_${corpusSig}_${userMsg.toLowerCase().trim()}`;
+      if (!img && !isFollowUp && AI_RESPONSE_CACHE.has(respCacheKey)) {
+        const cachedEntry = AI_RESPONSE_CACHE.get(respCacheKey);
+        if (cachedEntry && (Date.now() - cachedEntry.ts) < AI_RESPONSE_CACHE_TTL_MS) {
+          console.log(`[AI Quota Saver] Zero-token cache hit for "${userMsg.slice(0, 40)}"`);
+          const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
+          if (sessionIndex !== -1) {
+            newSessions[sessionIndex] = {
+              ...newSessions[sessionIndex],
+              messages: [
+                ...newHistory,
+                {
+                  ...cachedEntry.message,
+                  meta: {
+                    ...cachedEntry.message.meta,
+                    duration: '0.0s (Cached • 0 API Quota)',
+                    timestamp: new Date().toLocaleTimeString()
+                  }
+                }
+              ]
+            };
+            updateState({ aiChatSessions: newSessions });
+          }
+          setIsLoading(false);
+          setStreamingMessage('');
+          return;
+        }
+        AI_RESPONSE_CACHE.delete(respCacheKey);
+      }
+
       // === NEXT-GENERATION HYBRID RAG 2.0 RETRIEVAL (BM25 + 512D DENSE VECTOR) ===
-      // 100% Client-side, 0 Firebase read/write quota, <30ms latency, botanical synonyms & multi-intent aware
+      // When an agronomic tool already computed the exhaustive DB scan, use compact RAG enrichment (topK: 6, includeFullScan: false) to avoid duplicate payload tokens.
+      const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
       let ragResult = null;
       let ragContextText = '';
       try {
@@ -1288,7 +1333,9 @@ export default function AIAssistant({ onMenuClick }) {
           projects: state.projects || [],
           ingredients: state.ingredients || [],
           activeCategory,
-          topK: 14
+          topK: hasToolGroundTruth ? 6 : 14,
+          includeFullScan: !hasToolGroundTruth,
+          maxContextChars: hasToolGroundTruth ? 5500 : 11000
         });
         if (ragResult && ragResult.contextText) {
           ragContextText = ragResult.contextText;
@@ -1366,6 +1413,30 @@ Calculated Ground Truth: ${JSON.stringify(executedTool.result.data)}
 NOTE: Do NOT echo or output raw \`\`\`artifact JSON blocks — the interactive data table/chart widget is attached automatically by the system. Directly cite and synthesize these verified calculations in a crisp, genuine scientific explanation.`
         : '';
 
+      const isRecipeDesignIntent = /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
+      const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
+
+      const feasibilityDirective = isFeasibilityIntent ? `
+FEASIBILITY & SPECTRUM PREDICTIONS ("WILL MY NEW FORMULA WORK?"):
+- Provide predicted efficacy percentage based on synergy and real trial records.
+- Categorize targets into Susceptible (85-100%), Moderate, and Tolerant.
+- Output a structured \`\`\`artifact:feasibility ... \`\`\` JSON block when evaluating candidate recipes.` : '';
+
+      const novelRecipeDirective = isRecipeDesignIntent ? `
+FORMULA DUPLICATION AVOIDANCE:
+- Check if proposed formula recipes (ingredients and quantities) match existing database formulations. If identical, flag immediately: "⚠️ Duplicate Formula: This exact recipe already exists as [🧪 Formula: Name](#/formulations?focus=ID). To avoid redundant trials, test a variant or use existing trial records."
+
+NOVEL CANDIDATE FORMULATION RECOMMENDATION DIRECTIVES:
+When the user asks to suggest novel candidate formulations based on historical trial results and inventory synergy:
+1. FULL HISTORICAL BENCHMARK GROUNDING:
+   - Cite ONLY verified top-performing ${activeCategory} formulas actually present in the database above (${topRankedForms.slice(0, 3).join('; ') || 'as retrieved from context'}). Never invent or cite formulas from another category.
+2. MOA COMPLEMENTARITY & BIOCHEMICAL SYNERGY:
+   - Pair complementary Modes of Action from our verified INGREDIENT INVENTORY & FIELD SYNERGY MATRIX with zero chemical antagonism.
+3. EXACT INGREDIENT RECIPES & PREDICTED EFFICACY:
+   - Provide exact ml/g quantities per liter (or 400 L/ha), Colby synergy estimate, and Susceptible/Moderate/Tolerant breakdown.
+4. MANDATORY 1-CLICK SAVEABLE \`\`\`formula CODE BLOCKS:
+   - Output EACH candidate formulation in a separate \`\`\`formula code block with keys: name, code, category ("${activeCategory}"), dosage, targetSpecs, predictedEfficacy, rationale, ingredients ([{name, quantity, unit}]).` : '';
+
       const systemCtx = `You are the Chief Scientific Officer & Senior Principal ${config.name} Agronomist at Miklens Bio, serving as the organization's definitive expert AI research and trial intelligence engine with direct access to this organization's complete verified ${config.name} database.
 
 ${liveDbTelemetry}
@@ -1422,56 +1493,8 @@ ANALYSIS & TERMINOLOGY GUIDELINES:
 - Target Field: ${config.targetLabel || 'Target'}
 - When analyzing failures: cite weather conditions (temp, humidity, rain${activeCategory === 'herbicide' ? ', post-spray rainfastness washoff, and daily rain flush' : ''}) at application and observation time.
 - DAA = Days After Application. Baseline is DAA=0, post-treatment is DAA>0.
-
-FORMULA DUPLICATION AVOIDANCE:
-- Check if proposed formula recipes (ingredients and quantities) match existing database formulations. If identical, flag immediately: "⚠️ Duplicate Formula: This exact recipe already exists as [🧪 Formula: Name](#/formulations?focus=ID). To avoid redundant trials, test a variant or use existing trial records."
-
-FEASIBILITY & SPECTRUM PREDICTIONS ("WILL MY NEW FORMULA WORK?"):
-- Provide predicted efficacy percentage based on synergy and real trial records.
-- Categorize targets into Susceptible (85-100%), Moderate, and Tolerant.
-- Output a structured \`\`\`artifact:feasibility ... \`\`\` JSON block when evaluating candidate recipes.
-
-NOVEL CANDIDATE FORMULATION RECOMMENDATION DIRECTIVES:
-When the user asks to suggest novel candidate formulations based on historical trial results and inventory synergy:
-1. FULL HISTORICAL BENCHMARK GROUNDING:
-   - Cite ONLY verified top-performing ${activeCategory} formulas actually present in the database above (${topRankedForms.slice(0, 3).join('; ') || 'as retrieved from context'}). Never invent or cite formulas from another category.
-   - Highlight where gaps remain (e.g. resistant Cyperus rotundus sedges, perennial rootstocks, or broad-spectrum single-pass needs).
-2. HRAC MOA COMPLEMENTARITY & BIOCHEMICAL SYNERGY:
-   - Formulate candidate recipes by pairing complementary HRAC Modes of Action from our verified INGREDIENT INVENTORY & FIELD SYNERGY MATRIX (e.g. combining an ultra-systemic broad-spectrum translocator [HRAC 9 EPSP or HRAC 1 ACCase / HRAC 2 ALS] with a rapid cell-membrane disruptor [HRAC 14 PPO or Bio-desiccants like Pelargonic acid], plus an organosilicone or bio-penetrant surfactant like Microweed to drive stomatal infiltration and cuticular wax dissolution).
-   - Ensure zero chemical antagonism (avoid unbuffered ACCase + synthetic Auxin antagonism).
-3. EXACT INGREDIENT RECIPES:
-   - Provide exact milliliter or gram quantities for each component for a standard commercial batch or tank-mix rate (e.g. in ml/L or ml in 400 L/ha water).
-   - Strictly ensure the recipes are 100% novel and do not duplicate any existing formulation recipes in the database.
-4. PREDICTED EFFICACY & WEED SPECTRUM:
-   - State the calculated Colby synergy kill rate % (e.g. 94-97%).
-   - Break down target weed sensitivity into:
-     * 🟢 Susceptible (85–100% Kill)
-     * 🟡 Moderate (60–84% Suppression)
-     * 🔴 Tolerant
-5. MANDATORY 1-CLICK SAVEABLE \`\`\`formula CODE BLOCKS:
-   - You MUST output EACH candidate formulation in a separate \`\`\`formula code block formatted like:
-   \`\`\`formula
-   {
-     "name": "Candidate Formula Name",
-     "code": "CAND-01",
-     "category": "${activeCategory}",
-     "dosage": "35 ml/L (in 400 L/ha water)",
-     "targetSpecs": "Susceptible: Bermudagrass, Cyperus rotundus, Parthenium hysterophorus",
-     "predictedEfficacy": "95%",
-     "rationale": "Detailed scientific rationale explaining the dual-site biochemical MoA synergy, stomatal flooding, and cuticle penetration.",
-     "ingredients": [
-       { "name": "Active Ingredient A", "quantity": 300, "unit": "ml" },
-       { "name": "Active Ingredient B", "quantity": 50, "unit": "ml" },
-       { "name": "Bio-Penetrant / Surfactant", "quantity": 50, "unit": "ml" }
-     ]
-   }
-   \`\`\`
-
-FOLLOW-UP SUGGESTIONS REQUIREMENT:
-At the very end of your response, provide 2 to 3 concise, highly relevant follow-up questions the user can ask next to explore deeper. Format them strictly inside a suggestions block like:
-\`\`\`suggestions
-["Follow-up question 1", "Follow-up question 2", "Follow-up question 3"]
-\`\`\`
+${feasibilityDirective}
+${novelRecipeDirective}
 
 ${toolGrounding}
 
@@ -1483,12 +1506,14 @@ ${compressedContext}`;
         if (hMsg.role === 'user') {
           conversationTurns.push({
             role: 'user',
-            parts: [{ text: hMsg.content }]
+            parts: [{ text: (hMsg.content || '').slice(0, 600) }]
           });
         } else if (hMsg.role === 'assistant') {
           const cleanHistoryText = (hMsg.content || '')
-            .replace(/```(?:suggestions?|followups?)[\s\S]*?```/gi, '')
-            .trim();
+            .replace(/```(?:artifact(?::[a-z_]+)?|suggestions?|followups?)[\s\S]*?```/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 600);
           if (cleanHistoryText) {
             conversationTurns.push({
               role: 'model',
@@ -1582,10 +1607,16 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
                 : art.artifactType === 'spray_window' ? '🌦️ Spray Weather Window Advisor'
                 : art.artifactType === 'trial_doctor' ? '🩺 Trial Doctor Diagnostic Audit'
                 : art.artifactType === 'comparison' ? '⚔️ Head-to-Head Benchmark Battle'
-                : art.artifactType === 'database_query' ? '🔍 Database Agronomic Query Results'
+                : art.artifactType === 'data_table' || art.artifactType === 'database_query' ? '🔍 Full-Database Agronomic Query Results'
                 : art.artifactType === 'dose_response' ? '📈 4-Parameter Dose-Response Simulation'
                 : '🧪 Colby Synergy & Recipe Feasibility';
-              reply = `### ${title}\n\nAnalysis executed directly against current verified database records:\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
+              reply = `### ${title}\n\n${executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Mode).'}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
+            } else if (ragResult && (ragResult.retrievedChunks?.length > 0 || ragResult.contextText)) {
+              // Zero-Quota Local RAG Fallback: synthesize structured answer directly from retrieved records
+              const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>
+                `${idx + 1}. **${s.title}** — ${s.preview}`
+              ).join('\n');
+              reply = `### ⚡ Local Zero-Quota Ground-Truth Summary (${activeCategory.toUpperCase()})\n\nAPI quota limit reached; here are the verified matching records directly from your local Hybrid RAG 2.0 database:\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
             } else {
               throw new Error(`AI analysis error: ${geminiErr.message}. (Fallback error: ${fallbackErr.message})`, { cause: geminiErr });
             }
@@ -1614,30 +1645,41 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
         ? auditResponseFaithfulness(cleanContent, ragResult.retrievedChunks)
         : null;
 
+      const assistantMessageObj = {
+        role: 'assistant',
+        content: cleanContent,
+        artifact: executedTool?.result?.artifact || null,
+        suggestions,
+        meta: {
+          duration,
+          model: activeModelName,
+          compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,
+          rag: ragResult ? {
+            chunkCount: ragResult.chunkCount,
+            retrievalDuration: ragResult.retrievalDuration,
+            sources: ragResult.sources || [],
+            faithfulness
+          } : null,
+          timestamp: new Date().toLocaleTimeString()
+        }
+      };
+
+      // Store in Zero-Quota Response Cache for non-image single/fresh queries
+      if (!img && !isFollowUp && cleanContent && !cleanContent.startsWith('⚠️')) {
+        if (AI_RESPONSE_CACHE.size >= AI_RESPONSE_CACHE_MAX) {
+          const oldestKey = AI_RESPONSE_CACHE.keys().next().value;
+          AI_RESPONSE_CACHE.delete(oldestKey);
+        }
+        AI_RESPONSE_CACHE.set(respCacheKey, { ts: Date.now(), message: assistantMessageObj });
+      }
+
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
         newSessions[sessionIndex] = {
           ...newSessions[sessionIndex],
           messages: [
             ...newHistory,
-            {
-              role: 'assistant',
-              content: cleanContent,
-              artifact: executedTool?.result?.artifact || null,
-              suggestions,
-              meta: {
-                duration,
-                model: activeModelName,
-                compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,
-                rag: ragResult ? {
-                  chunkCount: ragResult.chunkCount,
-                  retrievalDuration: ragResult.retrievalDuration,
-                  sources: ragResult.sources || [],
-                  faithfulness
-                } : null,
-                timestamp: new Date().toLocaleTimeString()
-              }
-            }
+            assistantMessageObj
           ]
         };
         updateState({ aiChatSessions: newSessions });
