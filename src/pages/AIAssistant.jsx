@@ -699,6 +699,19 @@ export default function AIAssistant({ onMenuClick }) {
     });
   }, []);
   const [isToolsDrawerOpen, setIsToolsDrawerOpen] = useState(false);
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+  const toolsPopoverRef = useRef(null);
+
+  useEffect(() => {
+    if (!isToolsDrawerOpen) return;
+    const handleClickOutside = (e) => {
+      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(e.target)) {
+        setIsToolsDrawerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isToolsDrawerOpen]);
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [quickPeekTrial, setQuickPeekTrial] = useState(null);
   const [expandedSourcesIdx, setExpandedSourcesIdx] = useState(null);
@@ -2367,99 +2380,116 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     printWin.document.close();
   }, [config.name]);
 
+  const filteredSessions = sessions.filter(s => {
+    if (!sidebarSearchQuery.trim()) return true;
+    const q = sidebarSearchQuery.toLowerCase();
+    return (s.title || 'New Conversation').toLowerCase().includes(q) ||
+      (s.messages || []).some(m => (m.content || '').toLowerCase().includes(q));
+  });
+
   return (
-    <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-900/5">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F1F5F9]">
       <TopBar title="AI Assistant" onMenuClick={onMenuClick} />
 
       <div className="flex-1 flex min-h-0 w-full overflow-hidden relative">
 
-        {/* Mobile Gemini-Style Backdrop for Chat History Drawer */}
+        {/* Mobile Backdrop for Conversation Sidebar */}
         {isSidebarOpen && (
           <div
-            className="fixed inset-0 z-30 bg-slate-950/55 backdrop-blur-xs md:hidden transition-opacity"
+            className="fixed inset-0 z-30 bg-[#0F172A]/40 backdrop-blur-xs md:hidden transition-opacity"
             onClick={() => setIsSidebarOpen(false)}
           />
         )}
 
-        {/* ─── Modern Agronomic Sidebar (Desktop Collapsible & Mobile Slide-over) ─── */}
-        <div 
+        {/* ─── A. Left Conversation Sidebar (Collapsible & Responsive) ─── */}
+        <aside
+          aria-label="AI Conversations"
           className={`
-            ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} 
-            md:translate-x-0 
-            fixed md:relative z-40 md:z-20 
-            h-full bg-slate-950 text-slate-300 border-r border-slate-800/80 
-            flex flex-col transition-all duration-300 ease-in-out
-            ${isSidebarCollapsed ? 'md:w-0 md:opacity-0 md:pointer-events-none' : 'w-72 md:w-72 md:opacity-100'}
+            ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
+            md:translate-x-0
+            fixed md:relative z-40 md:z-20
+            h-full bg-white text-[#0F172A] border-r border-[#E2E8F0]
+            flex flex-col transition-all duration-200 ease-out shrink-0
+            ${isSidebarCollapsed ? 'md:w-0 md:border-r-0 md:overflow-hidden md:opacity-0 md:pointer-events-none' : 'w-72 md:w-64 lg:w-72 md:opacity-100'}
           `}
         >
-          {/* Sidebar Header */}
-          <div className="p-4 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-slate-950/80">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div 
-                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-md font-bold text-sm text-white" 
-                style={{ backgroundColor: config.color.hex }}
+          {/* Sidebar Header + New Conversation */}
+          <div className="p-3 border-b border-[#E2E8F0] space-y-2.5 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                  <MessageSquare className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-xs text-[#0F172A] truncate">
+                    Conversations
+                  </h3>
+                  <p className="text-[11px] text-[#64748B] truncate">
+                    {config.name} • {sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(false)}
+                className="md:hidden p-1.5 text-[#64748B] hover:text-[#0F172A] rounded-lg hover:bg-[#F1F5F9]"
+                title="Close sidebar"
               >
-                <Sparkles className="w-4 h-4 text-white" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="font-bold text-xs uppercase tracking-wider text-white truncate">
-                  {config.name} AI Studio
-                </h3>
-                <p className="text-[10px] text-emerald-400 font-mono truncate">
-                  Hybrid RAG Active
-                </p>
-              </div>
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            <button 
+            <button
               type="button"
-              onClick={() => setIsSidebarOpen(false)} 
-              className="md:hidden p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
-              title="Close sidebar"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* New Chat Primary Action Button */}
-          <div className="p-3">
-            <button 
-              type="button"
-              onClick={() => { handleNewChat(); setIsSidebarOpen(false); }} 
-              className="w-full flex items-center justify-center gap-2 text-white px-3.5 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer hover:brightness-110" 
-              style={{ backgroundColor: config.color.hex }}
+              onClick={() => { handleNewChat(); setIsSidebarOpen(false); }}
+              className="w-full flex items-center justify-center gap-2 bg-[#059669] hover:bg-emerald-700 text-white px-3 py-2 rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
               title="Start a new chat session"
             >
               <PlusCircle className="w-4 h-4 shrink-0" />
               <span>New Conversation</span>
             </button>
-          </div>
 
-          {/* Sessions List Header */}
-          <div className="px-4 py-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-            <span>Recent Sessions</span>
-            <span className="px-1.5 py-0.5 rounded-full bg-slate-800 text-[10px] text-slate-300 font-mono">
-              {sessions.length}
-            </span>
+            {/* Conversation Search Filter */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={sidebarSearchQuery}
+                onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                placeholder="Filter conversations..."
+                className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder-[#64748B] outline-none focus:bg-white focus:border-[#059669]"
+              />
+              {sidebarSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                  title="Clear filter"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Sessions List */}
-          <div className="flex-1 overflow-y-auto px-2 py-1 space-y-1 custom-scrollbar">
-            {sessions.map(session => {
+          <div className="flex-1 overflow-y-auto px-2 py-2 space-y-1 custom-scrollbar">
+            {filteredSessions.map(session => {
               const isActive = currentSessionId === session.id;
               const msgCount = session.messages?.length || 0;
               return (
                 <div
                   key={session.id}
-                  className={`group relative rounded-xl transition-all duration-150 flex items-center ${
-                    isActive 
-                      ? 'bg-slate-800/90 text-white shadow-xs border-l-3 border-emerald-500' 
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
+                  className={`group relative rounded-lg transition-colors flex items-center ${
+                    isActive
+                      ? 'bg-[#059669]/10 text-[#0F172A] border border-[#059669]/25'
+                      : 'text-[#0F172A] hover:bg-[#F1F5F9] border border-transparent'
                   }`}
                 >
                   <button
                     type="button"
-                    onClick={() => { 
+                    onClick={() => {
                       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
                         window.speechSynthesis.cancel();
                       }
@@ -2470,20 +2500,20 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       setSearchQuery('');
                       setIsSearchOpen(false);
                       setActiveTab('chat');
-                      updateState({ currentAiChatSessionId: session.id }); 
+                      updateState({ currentAiChatSessionId: session.id });
                       try {
                         sessionStorage.setItem('last_ai_session_id', session.id);
                       } catch (e) {}
-                      setIsSidebarOpen(false); 
+                      setIsSidebarOpen(false);
                     }}
-                    className="flex-1 flex items-center gap-2.5 text-left px-3 py-2.5 text-xs min-w-0 cursor-pointer"
+                    className="flex-1 flex items-start gap-2 text-left px-2.5 py-2 text-xs min-w-0 cursor-pointer"
                   >
-                    <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-500'}`} />
+                    <MessageSquare className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isActive ? 'text-[#059669]' : 'text-[#64748B]'}`} />
                     <div className="truncate flex-1">
-                      <span className="block truncate font-medium">
+                      <span className={`block truncate ${isActive ? 'font-semibold text-[#0F172A]' : 'font-medium text-[#0F172A]'}`}>
                         {session.title || 'New Conversation'}
                       </span>
-                      <span className="block text-[10px] text-slate-500 font-mono">
+                      <span className="block text-[10px] text-[#64748B] mt-0.5">
                         {msgCount} {msgCount === 1 ? 'message' : 'messages'}
                       </span>
                     </div>
@@ -2494,7 +2524,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     type="button"
                     onClick={(e) => handleDeleteSession(e, session.id)}
                     title="Delete session"
-                    className="opacity-0 group-hover:opacity-100 p-1.5 mr-2 text-slate-500 hover:text-red-400 hover:bg-slate-700/60 rounded-lg transition-all shrink-0 cursor-pointer"
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 mr-1.5 text-[#64748B] hover:text-red-600 hover:bg-red-50 rounded-md transition-all shrink-0 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -2502,54 +2532,50 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
               );
             })}
 
-            {sessions.length === 0 && (
-              <div className="text-center py-8 px-4 text-xs text-slate-500">
-                <MessageSquare className="w-6 h-6 mx-auto mb-2 opacity-30" />
-                <p>No previous conversations recorded in {config.name}.</p>
+            {filteredSessions.length === 0 && (
+              <div className="text-center py-8 px-3 text-xs text-[#64748B]">
+                <MessageSquare className="w-5 h-5 mx-auto mb-2 opacity-40" />
+                <p>
+                  {sidebarSearchQuery
+                    ? `No sessions match "${sidebarSearchQuery}"`
+                    : `No previous conversations in ${config.name}.`}
+                </p>
               </div>
             )}
           </div>
 
           {/* Sidebar Footer */}
-          <div className="p-3 border-t border-slate-800/80 bg-slate-950/90 flex flex-col gap-2">
+          <div className="p-2.5 border-t border-[#E2E8F0] bg-[#F1F5F9]/60 flex flex-col gap-1.5 shrink-0">
             {sessions.length > 0 && (
-              <button 
+              <button
                 type="button"
-                onClick={handleClear} 
-                className="w-full flex items-center justify-center gap-1.5 text-xs text-slate-400 hover:text-red-400 transition-colors py-1.5 rounded-lg hover:bg-slate-900 cursor-pointer"
+                onClick={handleClear}
+                className="w-full flex items-center justify-center gap-1.5 text-xs text-[#64748B] hover:text-red-600 transition-colors py-1.5 rounded-lg hover:bg-red-50 cursor-pointer font-medium"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Clear All Sessions</span>
               </button>
             )}
-            <div className="text-[10px] text-slate-500 text-center font-mono">
-              Model: <span className="text-indigo-400">{modelName}</span>
+            <div className="text-[10px] text-[#64748B] text-center font-mono truncate">
+              Model: <span className="text-[#0F172A] font-semibold">{modelName}</span>
             </div>
           </div>
-        </div>
+        </aside>
 
-        {/* Mobile Backdrop Overlay */}
-        {isSidebarOpen && (
-          <div 
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-30 md:hidden" 
-            onClick={() => setIsSidebarOpen(false)} 
-          />
-        )}
+        {/* ─── B. Main Chat Workspace ─── */}
+        <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden relative bg-[#F1F5F9]">
 
-        {/* ─── Main Agronomic Studio Canvas ─── */}
-        <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden relative bg-slate-50/50">
-
-          {/* Studio Command Header */}
-          <div className="h-14 border-b border-slate-200/90 bg-white/95 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between shrink-0 gap-2 shadow-2xs z-10">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-              {/* Mobile Sidebar Trigger (Gemini-style History Toggle) */}
-              <button 
+          {/* Workspace Header */}
+          <header className="h-14 border-b border-[#E2E8F0] bg-white px-3 sm:px-5 flex items-center justify-between shrink-0 gap-2 z-10">
+            <div className="flex items-center gap-2 min-w-0">
+              {/* Mobile Sidebar Trigger */}
+              <button
                 type="button"
-                onClick={() => setIsSidebarOpen(prev => !prev)} 
-                className="md:hidden flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 rounded-xl bg-slate-100 hover:bg-slate-200 transition cursor-pointer"
-                title={isSidebarOpen ? "Hide chat history" : "View chat history"}
+                onClick={() => setIsSidebarOpen(prev => !prev)}
+                className="md:hidden flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-[#0F172A] rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F1F5F9] transition cursor-pointer shrink-0"
+                title={isSidebarOpen ? 'Hide chat history' : 'View chat history'}
               >
-                <History className="w-3.5 h-3.5" />
+                <History className="w-3.5 h-3.5 text-[#64748B]" />
                 <span>History</span>
               </button>
 
@@ -2557,123 +2583,117 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed(prev => !prev)}
-                className="hidden md:flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition cursor-pointer"
-                title={isSidebarCollapsed ? "Show chat history" : "Hide chat history"}
+                className="hidden md:flex items-center gap-1.5 p-1.5 text-xs font-medium text-[#64748B] hover:text-[#0F172A] rounded-lg hover:bg-[#F1F5F9] transition cursor-pointer shrink-0"
+                title={isSidebarCollapsed ? 'Show conversations sidebar' : 'Collapse conversations sidebar'}
               >
                 {isSidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-                <span className="hidden xl:inline">{isSidebarCollapsed ? 'History' : 'Hide'}</span>
               </button>
 
-              {/* Studio Emblem Badge */}
-              <div className="flex items-center gap-2">
-                <div 
-                  className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 shadow-2xs" 
-                  style={{ backgroundColor: config.color.hexLight, color: config.color.hex }}
-                >
+              {/* Workspace Title & Active Category */}
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
                   <Sparkles className="w-4 h-4" />
                 </div>
-                <div className="hidden sm:block min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-xs sm:text-sm text-slate-800 truncate">
-                      {config.name} AI Intelligence Studio
-                    </span>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200/80 flex items-center gap-1 shadow-2xs">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Hybrid RAG 2.0 (512D Vector)
-                    </span>
-                  </div>
+                <div className="hidden sm:flex items-center gap-2 min-w-0">
+                  <h1 className="font-semibold text-sm text-[#0F172A] truncate">
+                    AI Research Assistant
+                  </h1>
+                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#0F172A] border border-[#E2E8F0] shrink-0">
+                    {config.name}
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Segmented View Switcher: AI Consultant vs Outcome Lab */}
-            <div className="flex items-center bg-slate-100/90 p-1 rounded-xl border border-slate-200/80 shadow-2xs">
+            {/* Segmented Mode Switcher: AI Consultant vs Outcome Lab */}
+            <div className="flex items-center bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0] shrink-0">
               <button
                 type="button"
                 onClick={() => setActiveTab('chat')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                   activeTab === 'chat'
-                    ? 'bg-white text-slate-800 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-white text-[#0F172A] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
-                <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
+                <MessageSquare className="w-3.5 h-3.5 text-[#059669]" />
                 <span className="hidden sm:inline">AI Consultant</span>
                 <span className="sm:hidden">Chat</span>
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('simulator')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-1 rounded-md text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                   activeTab === 'simulator'
-                    ? 'bg-white text-indigo-700 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
+                    ? 'bg-white text-[#0F172A] shadow-xs'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
-                <Sliders className="w-3.5 h-3.5 text-indigo-600" />
+                <Sliders className="w-3.5 h-3.5 text-[#059669]" />
                 <span className="hidden sm:inline">Outcome Lab</span>
                 <span className="sm:hidden">Lab</span>
               </button>
             </div>
 
-            {/* Right Action Icons */}
-            <div className="flex items-center gap-1 sm:gap-2">
-              {/* Zero-API Instant Local Mode Toggle */}
+            {/* Right Controls: Gemini+RAG Status, Field Scout, Search, New Chat */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Gemini + RAG / Zero-API Local Mode Toggle */}
               <button
                 type="button"
                 onClick={toggleInstantLocalMode}
-                className={`flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl border transition cursor-pointer active:scale-95 ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition cursor-pointer ${
                   instantLocalMode
-                    ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
-                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700 shadow-2xs'
+                    ? 'bg-amber-50 text-amber-800 border-amber-300'
+                    : 'bg-white hover:bg-[#F1F5F9] border-[#E2E8F0] text-[#0F172A]'
                 }`}
-                title={instantLocalMode ? 'Instant Local Mode ON: 0 API Quota used (runs locally on RAG + Tools)' : 'Switch to Zero-API Instant Local Mode to save Gemini API quota'}
+                title={instantLocalMode ? 'Instant Local Mode ON: 0 API Quota used (runs locally on RAG + Tools)' : 'Gemini + RAG active (click to switch to Zero-API Local Mode)'}
               >
-                <Zap className={`w-3.5 h-3.5 ${instantLocalMode ? 'text-white' : 'text-amber-500'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${instantLocalMode ? 'bg-amber-500' : 'bg-[#059669]'}`} />
                 <span className="hidden md:inline">{instantLocalMode ? 'Local (0 API)' : 'Gemini + RAG'}</span>
               </button>
 
-              {/* Field Walk Scout Voice Mode Toggle */}
+              {/* Field Scout Voice Mode Action */}
               <button
                 type="button"
                 onClick={toggleFieldWalkMode}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-xl border transition cursor-pointer active:scale-95 ${
-                  isFieldWalkMode 
-                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs animate-pulse' 
-                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700 shadow-2xs'
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition cursor-pointer ${
+                  isFieldWalkMode
+                    ? 'bg-[#059669] text-white border-[#059669]'
+                    : 'bg-white hover:bg-[#F1F5F9] border-[#E2E8F0] text-[#0F172A]'
                 }`}
                 title="Continuous hands-free voice scouting in the field"
               >
-                <Mic className={`w-3.5 h-3.5 ${isFieldWalkMode ? 'text-white' : 'text-emerald-600'}`} />
+                <Mic className={`w-3.5 h-3.5 ${isFieldWalkMode ? 'text-white' : 'text-[#059669]'}`} />
                 <span className="hidden lg:inline">{isFieldWalkMode ? 'Field Scout ON' : 'Field Scout'}</span>
               </button>
 
               {/* In-chat Search Bar Toggle */}
               {isSearchOpen ? (
-                <div className="flex items-center bg-white border border-slate-300 rounded-xl overflow-hidden h-8 px-2 transition-all shadow-inner">
-                  <Search className="w-3.5 h-3.5 text-slate-400 mr-1.5" />
+                <div className="flex items-center bg-white border border-[#E2E8F0] rounded-lg overflow-hidden h-8 px-2 focus-within:border-[#059669]">
+                  <Search className="w-3.5 h-3.5 text-[#64748B] mr-1.5 shrink-0" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="Search messages..."
-                    className="text-xs outline-none bg-transparent w-28 sm:w-36 text-slate-700"
+                    placeholder="Search chat..."
+                    className="text-xs outline-none bg-transparent w-24 sm:w-32 text-[#0F172A]"
                     autoFocus
                   />
-                  <button 
-                    type="button" 
-                    onClick={() => { setIsSearchOpen(false); setSearchQuery(''); }} 
-                    className="text-slate-400 hover:text-slate-600 p-0.5"
+                  <button
+                    type="button"
+                    onClick={() => { setIsSearchOpen(false); setSearchQuery(''); }}
+                    className="text-[#64748B] hover:text-[#0F172A] p-0.5 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (
                 history.length > 0 && (
-                  <button 
-                    type="button" 
-                    onClick={() => setIsSearchOpen(true)} 
-                    title="Search conversation" 
-                    className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                  <button
+                    type="button"
+                    onClick={() => setIsSearchOpen(true)}
+                    title="Search conversation"
+                    className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg border border-transparent hover:border-[#E2E8F0] transition cursor-pointer"
                   >
                     <Search className="w-4 h-4" />
                   </button>
@@ -2684,25 +2704,25 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
               <button
                 type="button"
                 onClick={handleNewChat}
-                className="p-2 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl border border-slate-200 bg-white transition shadow-2xs cursor-pointer active:scale-95"
+                className="p-1.5 text-[#059669] hover:bg-[#059669]/10 rounded-lg border border-[#E2E8F0] bg-white transition cursor-pointer"
                 title="Start new conversation"
               >
-                <PlusCircle className="w-4 h-4 text-emerald-600" />
+                <PlusCircle className="w-4 h-4" />
               </button>
             </div>
-          </div>
+          </header>
 
           {/* Active Field Walk Mode Status Banner */}
           {isFieldWalkMode && (
-            <div className="px-4 py-2 bg-gradient-to-r from-emerald-700 to-teal-800 text-white flex items-center justify-between text-xs font-semibold shadow-md animate-pulse">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-white animate-ping" />
-                <span>Field Scout Voice Mode Active: Speak plot observations hands-free (e.g., "Plot 4, Glycyl 10ml, 90% weed kill").</span>
+            <div className="px-4 py-2 bg-[#0F172A] text-white flex items-center justify-between text-xs font-medium border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-[#059669] shrink-0" />
+                <span className="truncate">Field Scout Voice Mode Active: Speak plot observations hands-free (e.g., "Plot 4, Glycyl 10ml, 90% weed kill").</span>
               </div>
               <button
                 type="button"
                 onClick={toggleFieldWalkMode}
-                className="px-2.5 py-1 bg-emerald-950/80 hover:bg-black text-emerald-100 rounded-lg text-[11px] font-bold cursor-pointer"
+                className="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-md text-[11px] font-semibold cursor-pointer shrink-0 ml-2"
               >
                 Pause Scout
               </button>
@@ -2806,143 +2826,38 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                   }
                 }}
               >
-                {/* ─── Hero / Empty State ─── */}
+                {/* ─── Clean Welcome State ─── */}
                 {history.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-6 max-w-3xl mx-auto text-slate-600">
-                    {/* Glowing Center Emblem */}
-                    <div className="relative mb-3">
-                      <div className="w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg relative z-10" style={{ backgroundColor: config.color.hex, color: '#ffffff' }}>
-                        <Sparkles className="w-8 h-8 text-white" />
-                      </div>
-                      <div className="absolute inset-0 rounded-2xl blur-xl opacity-40 animate-pulse" style={{ backgroundColor: config.color.hex }} />
+                  <div className="flex flex-col items-center justify-center py-8 sm:py-12 max-w-4xl mx-auto">
+                    <div className="w-11 h-11 rounded-xl bg-[#059669] text-white flex items-center justify-center shadow-xs mb-3">
+                      <Sparkles className="w-5 h-5" />
                     </div>
 
-                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-800 text-center mb-1">
-                      Miklens {config.name} AI Research Studio
+                    <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] text-center">
+                      Miklens {config.name} AI Research Assistant
                     </h2>
-                    <p className="text-xs text-slate-500 text-center max-w-lg mb-3">
-                      Autonomous formulation chemistry synthesis, real-time variance diagnostics, and local zero-quota hybrid RAG.
+                    <p className="text-xs sm:text-sm text-[#64748B] text-center max-w-lg mt-1 mb-6">
+                      Grounded in {categoryTrials.length} {config.name.toLowerCase()} trials and {categoryFormulations.length} formulations via Hybrid RAG 2.0.
                     </p>
 
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-emerald-800 text-[11px] font-semibold mb-6 shadow-2xs">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <span>Sub-30ms Semantic Retrieval • 100% Grounded in Your Trials</span>
-                    </div>
-
-                    {/* ─── 3 Curated Agronomic Capability Pillars ─── */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full mb-6">
-                      {/* Pillar 1: Formulation Architecture */}
-                      <div className="p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs hover:shadow-md transition-all flex flex-col justify-between">
+                    {/* ─── 4 Compact Capability Cards ─── */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full mb-6">
+                      {/* 1. Trial Analytics */}
+                      <div className="p-3.5 bg-white border border-[#E2E8F0] rounded-xl shadow-xs hover:border-[#059669]/40 transition flex flex-col justify-between">
                         <div>
-                          <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center mb-2.5 font-bold">
-                            <FlaskConical className="w-4 h-4 text-amber-600" />
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                              <BarChart2 className="w-4 h-4" />
+                            </div>
+                            <h4 className="font-semibold text-xs text-[#0F172A]">
+                              Trial Analytics
+                            </h4>
                           </div>
-                          <h4 className="font-bold text-xs text-slate-800 mb-1">
-                            Formulation Architecture
-                          </h4>
-                          <p className="text-[11px] text-slate-500 leading-relaxed mb-3">
-                            Benchmark top formulas, rank win rates, and synthesize novel candidate recipes.
+                          <p className="text-[11px] text-[#64748B] leading-relaxed mb-2.5">
+                            Query high-performing plots and compare top formulations head-to-head.
                           </p>
                         </div>
-                        <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Benchmark our top performing ${config.name.toLowerCase()} formulations across all trials. Which ones deliver the highest efficacy and win rate? Provide a performance leaderboard.`)}
-                            className="w-full text-left text-[11px] font-semibold text-amber-800 hover:text-amber-950 p-2 rounded-lg bg-amber-50/70 hover:bg-amber-100/70 transition flex items-center justify-between"
-                          >
-                            <span>Leaderboard Rank</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Compare top 2 ${config.name.toLowerCase()} formulations head-to-head in our field trials. Provide statistical win rates, peak efficacy, control duration, and cost per liter.`)}
-                            className="w-full text-left text-[11px] font-semibold text-amber-800 hover:text-amber-950 p-2 rounded-lg bg-amber-50/70 hover:bg-amber-100/70 transition flex items-center justify-between"
-                          >
-                            <span>⚔️ Head-to-Head Battle</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Based on historical ${config.name.toLowerCase()} trial results and ingredient synergy from our inventory, suggest 2 novel high-potential candidate formulations to test with exact recipe quantities.`)}
-                            className="w-full text-left text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 p-2 rounded-lg bg-emerald-50/70 hover:bg-emerald-100/70 transition flex items-center justify-between"
-                          >
-                            <span>Suggest Novel Recipes</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Pillar 2: Trial Diagnostics & ANOVA */}
-                      <div className="p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs hover:shadow-md transition-all flex flex-col justify-between">
-                        <div>
-                          <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mb-2.5 font-bold">
-                            <Stethoscope className="w-4 h-4 text-blue-600" />
-                          </div>
-                          <h4 className="font-bold text-xs text-slate-800 mb-1">
-                            Trial Doctor & ANOVA
-                          </h4>
-                          <p className="text-[11px] text-slate-500 leading-relaxed mb-3">
-                            Audit trials for data anomalies, abnormal spikes, and compute ANOVA statistical significance.
-                          </p>
-                        </div>
-                        <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Run a comprehensive Trial Doctor diagnostic audit across all ${config.name.toLowerCase()} trials in the database. Identify data inconsistencies, abnormal efficacy spikes, and evaluate dataset integrity.`)}
-                            className="w-full text-left text-[11px] font-semibold text-blue-800 hover:text-blue-950 p-2 rounded-lg bg-blue-50/70 hover:bg-blue-100/70 transition flex items-center justify-between"
-                          >
-                            <span>Run Trial Doctor Audit</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Run a one-way ANOVA statistical variance test comparing our top formulations for ${uniqueTargets[0] || 'dominant target'}. Calculate F-statistic, p-value, and treatment means.`)}
-                            className="w-full text-left text-[11px] font-semibold text-indigo-800 hover:text-indigo-950 p-2 rounded-lg bg-indigo-50/70 hover:bg-indigo-100/70 transition flex items-center justify-between"
-                          >
-                            <span>ANOVA Statistical Test</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Simulate 4-parameter dose-response curve and calculate ED50 for our top formulation across trial dosages.`)}
-                            className="w-full text-left text-[11px] font-semibold text-purple-800 hover:text-purple-950 p-2 rounded-lg bg-purple-50/70 hover:bg-purple-100/70 transition flex items-center justify-between"
-                          >
-                            <span>📈 Dose-Response &amp; ED50</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Pillar 3: Field Operations & Microclimate */}
-                      <div className="p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs hover:shadow-md transition-all flex flex-col justify-between">
-                        <div>
-                          <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center mb-2.5 font-bold">
-                            <CloudSun className="w-4 h-4 text-teal-600" />
-                          </div>
-                          <h4 className="font-bold text-xs text-slate-800 mb-1">
-                            Spray Operations & Synergy
-                          </h4>
-                          <p className="text-[11px] text-slate-500 leading-relaxed mb-3">
-                            Evaluate live spray windows, Delta-T drift, and calculate Colby tank-mix synergy.
-                          </p>
-                        </div>
-                        <div className="space-y-1.5 pt-2 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours?`)}
-                            className="w-full text-left text-[11px] font-semibold text-teal-800 hover:text-teal-950 p-2 rounded-lg bg-teal-50/70 hover:bg-teal-100/70 transition flex items-center justify-between"
-                          >
-                            <span>Check Spray Window</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => sendMessage(`Evaluate Colby synergy and ingredient batch cost (₹/L) for combining our top systemic formulation with a bio-penetrant adjuvant.`)}
-                            className="w-full text-left text-[11px] font-semibold text-purple-800 hover:text-purple-950 p-2 rounded-lg bg-purple-50/70 hover:bg-purple-100/70 transition flex items-center justify-between"
-                          >
-                            <span>Colby 2-Way Synergy</span>
-                            <ArrowRight className="w-3 h-3 shrink-0" />
-                          </button>
+                        <div className="flex flex-col gap-1 pt-2 border-t border-[#E2E8F0]/70">
                           <button
                             type="button"
                             onClick={() => sendMessage(
@@ -2954,28 +2869,143 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                 ? `Query database: show all plot trials with mortality > 85%, listing formulation, target pest, dosage, and suppression duration.`
                                 : `Query database: show all plot trials with efficacy > 85%, listing formulation, target weed, dosage, and control days.`
                             )}
-                            className="w-full text-left text-[11px] font-semibold text-blue-800 hover:text-blue-950 p-2 rounded-lg bg-blue-50/70 hover:bg-blue-100/70 transition flex items-center justify-between"
+                            className="w-full text-left text-[11px] font-medium text-[#059669] hover:text-emerald-800 py-1 px-1.5 rounded-md hover:bg-[#059669]/5 transition flex items-center justify-between cursor-pointer"
                           >
-                            <span>🔍 Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'})</span>
+                            <span>Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'})</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Compare top 2 ${config.name.toLowerCase()} formulations head-to-head in our field trials. Provide statistical win rates, peak efficacy, control duration, and cost per liter.`)}
+                            className="w-full text-left text-[11px] font-medium text-[#0F172A] hover:text-[#059669] py-1 px-1.5 rounded-md hover:bg-[#F1F5F9] transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Head-to-Head Benchmark</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 2. Formulation Intelligence */}
+                      <div className="p-3.5 bg-white border border-[#E2E8F0] rounded-xl shadow-xs hover:border-[#059669]/40 transition flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                              <FlaskConical className="w-4 h-4" />
+                            </div>
+                            <h4 className="font-semibold text-xs text-[#0F172A]">
+                              Formulation Intelligence
+                            </h4>
+                          </div>
+                          <p className="text-[11px] text-[#64748B] leading-relaxed mb-2.5">
+                            Rank formulation win rates, Colby tank-mix synergy, and novel recipes.
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1 pt-2 border-t border-[#E2E8F0]/70">
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Benchmark our top performing ${config.name.toLowerCase()} formulations across all trials. Which ones deliver the highest efficacy and win rate? Provide a performance leaderboard.`)}
+                            className="w-full text-left text-[11px] font-medium text-[#059669] hover:text-emerald-800 py-1 px-1.5 rounded-md hover:bg-[#059669]/5 transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Leaderboard Rank</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Based on historical ${config.name.toLowerCase()} trial results and ingredient synergy from our inventory, suggest 2 novel high-potential candidate formulations to test with exact recipe quantities.`)}
+                            className="w-full text-left text-[11px] font-medium text-[#0F172A] hover:text-[#059669] py-1 px-1.5 rounded-md hover:bg-[#F1F5F9] transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Suggest Novel Recipes</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 3. Root Cause Analysis */}
+                      <div className="p-3.5 bg-white border border-[#E2E8F0] rounded-xl shadow-xs hover:border-[#059669]/40 transition flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                              <Stethoscope className="w-4 h-4" />
+                            </div>
+                            <h4 className="font-semibold text-xs text-[#0F172A]">
+                              Root Cause Analysis
+                            </h4>
+                          </div>
+                          <p className="text-[11px] text-[#64748B] leading-relaxed mb-2.5">
+                            Audit trial anomalies, run one-way ANOVA tests, and diagnose variance.
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1 pt-2 border-t border-[#E2E8F0]/70">
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Run a comprehensive Trial Doctor diagnostic audit across all ${config.name.toLowerCase()} trials in the database. Identify data inconsistencies, abnormal efficacy spikes, and evaluate dataset integrity.`)}
+                            className="w-full text-left text-[11px] font-medium text-[#059669] hover:text-emerald-800 py-1 px-1.5 rounded-md hover:bg-[#059669]/5 transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Run Trial Doctor Audit</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Run a one-way ANOVA statistical variance test comparing our top formulations for ${uniqueTargets[0] || 'dominant target'}. Calculate F-statistic, p-value, and treatment means.`)}
+                            className="w-full text-left text-[11px] font-medium text-[#0F172A] hover:text-[#059669] py-1 px-1.5 rounded-md hover:bg-[#F1F5F9] transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>ANOVA Statistical Test</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 4. Experiment Design */}
+                      <div className="p-3.5 bg-white border border-[#E2E8F0] rounded-xl shadow-xs hover:border-[#059669]/40 transition flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                              <Layers className="w-4 h-4" />
+                            </div>
+                            <h4 className="font-semibold text-xs text-[#0F172A]">
+                              Experiment Design
+                            </h4>
+                          </div>
+                          <p className="text-[11px] text-[#64748B] leading-relaxed mb-2.5">
+                            Generate RCBD field protocols, dosage curves, and spray window checks.
+                          </p>
+                        </div>
+                        <div className="flex flex-col gap-1 pt-2 border-t border-[#E2E8F0]/70">
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Design an RCBD trial to compare our top ${config.name.toLowerCase()} formulations on ${uniqueTargets[0] || 'target'} at 25 ml/L in 400 L/ha with 3 replications.`)}
+                            className="w-full text-left text-[11px] font-medium text-[#059669] hover:text-emerald-800 py-1 px-1.5 rounded-md hover:bg-[#059669]/5 transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Design RCBD Protocol</span>
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours?`)}
+                            className="w-full text-left text-[11px] font-medium text-[#0F172A] hover:text-[#059669] py-1 px-1.5 rounded-md hover:bg-[#F1F5F9] transition flex items-center justify-between cursor-pointer"
+                          >
+                            <span>Check Spray Window</span>
                             <ArrowRight className="w-3 h-3 shrink-0" />
                           </button>
                         </div>
                       </div>
                     </div>
 
-                    {/* Common Research Inquiries */}
+                    {/* Contextual Suggested Questions */}
                     <div className="w-full">
-                      <p className="font-bold text-[11px] text-slate-400 uppercase tracking-wider mb-2 text-center">
-                        Quick Suggested Inquiries
+                      <p className="font-semibold text-[11px] text-[#64748B] uppercase tracking-wider mb-2 text-center">
+                        Suggested Questions
                       </p>
-                      <div className="flex flex-wrap justify-center gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {suggestedPrompts.slice(0, 4).map((p, i) => (
-                          <button 
-                            key={i} 
+                          <button
+                            key={i}
+                            type="button"
                             onClick={() => sendMessage(p)}
-                            className="text-xs px-3 py-2 bg-white border border-slate-200/90 rounded-xl hover:bg-slate-50 transition text-slate-700 font-medium hover:border-slate-300 shadow-2xs cursor-pointer active:scale-95 text-left"
+                            className="text-xs px-3 py-2 bg-white border border-[#E2E8F0] rounded-lg hover:bg-[#F1F5F9] hover:border-[#059669]/40 transition text-[#0F172A] font-medium cursor-pointer text-left flex items-center justify-between gap-2"
                           >
-                            {p}
+                            <span className="line-clamp-1">{p}</span>
+                            <ArrowRight className="w-3 h-3 text-[#64748B] shrink-0" />
                           </button>
                         ))}
                       </div>
@@ -3293,306 +3323,277 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* ─── Quick Agronomic Tools Floating Drawer ─── */}
-              {isToolsDrawerOpen && (
-                <div className="px-4 py-3 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-lg animate-slide-up">
-                  <div className="max-w-4xl mx-auto">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1">
-                        <Sparkles className="w-3.5 h-3.5 text-emerald-600" /> Select Specialized Agronomic Tool
-                      </span>
-                      <button 
-                        type="button" 
-                        onClick={() => setIsToolsDrawerOpen(false)} 
-                        className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Compare top 2 ${config.name.toLowerCase()} formulations head-to-head in our field trials. Provide statistical win rates, peak efficacy, control duration, and cost per liter.`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-amber-300 bg-slate-50 hover:bg-amber-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">⚔️</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-amber-900 block">Head-to-Head</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Compare 2 formulas</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(
-                            activeCategory === 'nutrition' || activeCategory === 'biostimulant'
-                              ? `Query database: show all plot trials with vigor > 15%, listing formulation, target crop, dosage, and monitoring duration.`
-                              : activeCategory === 'fungicide'
-                              ? `Query database: show all plot trials with disease control > 85%, listing formulation, target disease, dosage, and protection duration.`
-                              : activeCategory === 'pesticide'
-                              ? `Query database: show all plot trials with mortality > 85%, listing formulation, target pest, dosage, and suppression duration.`
-                              : `Query database: show all plot trials with efficacy > 85%, listing formulation, target weed, dosage, and control days.`
-                          );
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-blue-300 bg-slate-50 hover:bg-blue-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🔍</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-blue-900 block">Query Trials</span>
-                        <span className="text-[10px] text-slate-500 block truncate">
-                          Filter trials {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'}
+              {/* ─── C. Message Composer (Fixed to bottom of chat workspace) ─── */}
+              <div className="px-3 sm:px-6 pt-2 pb-16 md:pb-4 bg-[#F1F5F9] border-t border-[#E2E8F0] shrink-0 relative z-20">
+                <div className="max-w-4xl mx-auto w-full relative" ref={toolsPopoverRef}>
+                  {/* Categorized Tools Popover */}
+                  {isToolsDrawerOpen && (
+                    <div className="absolute bottom-full left-0 mb-2 w-full sm:w-[540px] max-w-full bg-white border border-[#E2E8F0] rounded-xl shadow-lg p-3.5 z-30">
+                      <div className="flex items-center justify-between pb-2 mb-3 border-b border-[#E2E8F0]">
+                        <span className="text-xs font-semibold text-[#0F172A] flex items-center gap-1.5">
+                          <Wrench className="w-3.5 h-3.5 text-[#059669]" />
+                          Agronomic Research Tools
                         </span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsToolsDrawerOpen(false)}
+                          className="text-[#64748B] hover:text-[#0F172A] p-1 rounded-md hover:bg-[#F1F5F9] cursor-pointer"
+                          title="Close tools menu"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Run a comprehensive Trial Doctor diagnostic audit across all ${config.name.toLowerCase()} trials in the database. Identify data inconsistencies, abnormal efficacy spikes, and evaluate dataset integrity.`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-emerald-300 bg-slate-50 hover:bg-emerald-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🩺</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-emerald-900 block">Trial Doctor</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Audit trial anomalies</span>
-                      </button>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto custom-scrollbar pr-0.5">
+                        {/* RESEARCH */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] px-1.5">
+                            Research
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(
+                                activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                                  ? `Query database: show all plot trials with vigor > 15%, listing formulation, target crop, dosage, and monitoring duration.`
+                                  : activeCategory === 'fungicide'
+                                  ? `Query database: show all plot trials with disease control > 85%, listing formulation, target disease, dosage, and protection duration.`
+                                  : activeCategory === 'pesticide'
+                                  ? `Query database: show all plot trials with mortality > 85%, listing formulation, target pest, dosage, and suppression duration.`
+                                  : `Query database: show all plot trials with efficacy > 85%, listing formulation, target weed, dosage, and control days.`
+                              );
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Search className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Trial Query ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'})</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Filter trials by threshold</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Compare top 2 ${config.name.toLowerCase()} formulations head-to-head in our field trials. Provide statistical win rates, peak efficacy, control duration, and cost per liter.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Target className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Head-to-Head Benchmark</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Compare top 2 formulations</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Benchmark our top performing ${config.name.toLowerCase()} formulations across all trials. Which ones deliver the highest efficacy and win rate? Provide an executive summary and a compact comparison leaderboard.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Award className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Leaderboard</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Top formula win rates</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Analyze category gaps and weaknesses for ${config.name.toLowerCase()}: which targets, crop conditions, or locations have underperforming control? What formulation modifications or ingredient combinations would solve these gaps?`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Compass className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Category Gaps</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Weakness & resistance</span>
+                            </div>
+                          </button>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours with minimal drift and evaporation risk?`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-teal-300 bg-slate-50 hover:bg-teal-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🌦️</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-teal-900 block">Spray Window</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Delta-T & drift safety</span>
-                      </button>
+                        {/* STATISTICS */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] px-1.5">
+                            Statistics
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Run a one-way ANOVA statistical variance test comparing our top formulations for ${uniqueTargets[0] || 'dominant weed'}. Calculate the F-statistic, p-value (p < 0.05 significance), and treatment means table.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <BarChart2 className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">ANOVA Stats</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">F-statistic & p-value variance</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Simulate 4-parameter dose-response curve and calculate ED50 for our top formulation across trial dosages.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <TrendingUp className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Dose-Response & ED50</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">4PL curve & optimal rate</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Run a comprehensive Trial Doctor diagnostic audit across all ${config.name.toLowerCase()} trials in the database. Identify data inconsistencies, abnormal efficacy spikes, and evaluate dataset integrity.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Stethoscope className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Trial Doctor</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Audit trial anomalies</span>
+                            </div>
+                          </button>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Run a one-way ANOVA statistical variance test comparing our top formulations for ${uniqueTargets[0] || 'dominant weed'}. Calculate the F-statistic, p-value (p < 0.05 significance), and treatment means table.`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-blue-300 bg-slate-50 hover:bg-blue-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">📊</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-blue-900 block">ANOVA Stats</span>
-                        <span className="text-[10px] text-slate-500 block truncate">F-statistic variance</span>
-                      </button>
+                        {/* FORMULATION */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] px-1.5">
+                            Formulation
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Design an RCBD trial to compare our top ${config.name.toLowerCase()} formulations on ${uniqueTargets[0] || 'target'} at 25 ml/L in 400 L/ha with 3 replications.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Layers className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Experiment Design</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Generate RCBD field protocol</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Based on all historical ${config.name.toLowerCase()} trial results and ingredient synergy analysis from our inventory, suggest 2 novel, high-potential candidate formulations to test. Include exact ingredient recipes, predicted efficacy %, target spectrum, and scientific rationale.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <FlaskConical className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Novel Recipe Suggestions</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Generate candidate recipes</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Evaluate Colby synergy and ingredient batch cost (₹/L) for combining our top systemic formulation with a bio-penetrant adjuvant. Provide predicted weed sensitivity spectrum and check for chemical antagonism.`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Activity className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Colby Synergy</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">2-way mix synergy & cost</span>
+                            </div>
+                          </button>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Evaluate Colby synergy and ingredient batch cost (₹/L) for combining our top systemic herbicide with a bio-penetrant adjuvant. Provide predicted weed sensitivity spectrum and check for chemical antagonism.`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-purple-300 bg-slate-50 hover:bg-purple-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🧪</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-purple-900 block">Colby Synergy</span>
-                        <span className="text-[10px] text-slate-500 block truncate">2-way mix synergy & cost</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Benchmark our top performing ${config.name.toLowerCase()} formulations across all trials. Which ones deliver the highest efficacy and win rate? Provide an executive summary and a compact comparison leaderboard.`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-amber-300 bg-slate-50 hover:bg-amber-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🏆</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-amber-900 block">Leaderboard</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Top formula win rates</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Based on all historical ${config.name.toLowerCase()} trial results and ingredient synergy analysis from our inventory, suggest 2 novel, high-potential candidate formulations to test. Include exact ingredient recipes, predicted efficacy %, target spectrum, and scientific rationale.`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-emerald-300 bg-slate-50 hover:bg-emerald-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🔬</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-emerald-900 block">Novel Formulas</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Generate candidate recipes</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Analyze category gaps and weaknesses for ${config.name.toLowerCase()}: which targets, crop conditions, or locations have underperforming control? What formulation modifications or ingredient combinations would solve these gaps?`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-red-300 bg-slate-50 hover:bg-red-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">🎯</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-red-900 block">Category Gaps</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Weakness & resistance</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsToolsDrawerOpen(false);
-                          sendMessage(`Analyze the dosage response relationship across all ${config.name.toLowerCase()} trials. Which dosage levels achieved optimal efficacy without over-application or phytotoxicity?`);
-                        }}
-                        className="p-2.5 rounded-xl border border-slate-200 hover:border-indigo-300 bg-slate-50 hover:bg-indigo-50/50 text-left transition cursor-pointer active:scale-95 group"
-                      >
-                        <span className="text-base block mb-0.5">📈</span>
-                        <span className="font-bold text-xs text-slate-800 group-hover:text-indigo-900 block">Dose Response</span>
-                        <span className="text-[10px] text-slate-500 block truncate">Optimal rate curve</span>
-                      </button>
+                        {/* FIELD OPERATIONS */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B] px-1.5">
+                            Field Operations
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours with minimal drift and evaporation risk?`);
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <CloudSun className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">Spray Window</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Delta-T & drift safety</span>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsToolsDrawerOpen(false);
+                              toggleFieldWalkMode();
+                            }}
+                            className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
+                          >
+                            <Mic className="w-3.5 h-3.5 text-[#059669] shrink-0" />
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-[#0F172A]">
+                                {isFieldWalkMode ? 'Pause Field Scout' : 'Field Scout'}
+                              </span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Hands-free voice plot logging</span>
+                            </div>
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              )}
+                  )}
 
-              {/* ─── Floating Command Input Dock ─── */}
-              <div className="p-3 sm:p-4 bg-gradient-to-t from-white via-white/95 to-transparent backdrop-blur-xs pb-20 md:pb-4">
-                <div className="max-w-4xl mx-auto w-full">
                   {!hasKey && (
-                    <p className="text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-xl mb-2 border border-amber-200 flex items-center gap-1.5">
-                      <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
+                    <p className="text-xs text-amber-800 bg-amber-50 px-3 py-1.5 rounded-lg mb-2 border border-amber-200 flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                       <span>No Gemini API key detected — configure in Settings → AI Keys.</span>
                     </p>
                   )}
 
                   {/* Attached Image Preview Tag */}
                   {attachedImage && (
-                    <div className="flex items-center justify-between gap-2 mb-2 px-3 py-2 bg-slate-900 text-white rounded-xl text-xs shadow-md">
+                    <div className="flex items-center justify-between gap-2 mb-2 px-3 py-2 bg-[#0F172A] text-white rounded-lg text-xs shadow-xs">
                       <div className="flex items-center gap-2 min-w-0">
-                        <ImageIcon className="w-4 h-4 text-emerald-400 shrink-0" />
-                        <span className="font-semibold truncate max-w-[200px] text-slate-200">{attachedImage.name}</span>
+                        <ImageIcon className="w-4 h-4 text-[#059669] shrink-0" />
+                        <span className="font-medium truncate max-w-[200px] text-slate-200">{attachedImage.name}</span>
                         {attachedImage.pixelSensor && (
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-500/40">
-                            🟢 Green: {attachedImage.pixelSensor.greenRatio}% | 🍂 Necrotic: {attachedImage.pixelSensor.deadRatio}% | VARI: {attachedImage.pixelSensor.vari}
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-500/40">
+                            Green: {attachedImage.pixelSensor.greenRatio}% | Necrotic: {attachedImage.pixelSensor.deadRatio}% | VARI: {attachedImage.pixelSensor.vari}
                           </span>
                         )}
                       </div>
-                      <button 
+                      <button
                         type="button"
-                        onClick={() => setAttachedImage(null)} 
-                        className="text-slate-400 hover:text-red-400 p-1 rounded-lg"
+                        onClick={() => setAttachedImage(null)}
+                        className="text-slate-400 hover:text-red-400 p-1 rounded-md cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}
 
-                  {/* ─── Superpowers Fast-Action Ribbon ─── */}
-                  <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-2 pt-0.5 select-none scroll-smooth">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0 flex items-center gap-1 pl-1 pr-0.5">
-                      <Zap className="w-3 h-3 text-amber-500 animate-pulse" /> Powers:
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Compare top 2 ${config.name.toLowerCase()} formulations head-to-head in our field trials. Provide statistical win rates, peak efficacy, control duration, and cost per liter.`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-amber-50/90 hover:bg-amber-100 text-amber-900 border border-amber-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Run statistical head-to-head comparison between top formulations"
-                    >
-                      <span>⚔️</span>
-                      <span>Head-to-Head</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(
-                        activeCategory === 'nutrition' || activeCategory === 'biostimulant'
-                          ? `Query database: show all plot trials with vigor > 15%, listing formulation, target crop, dosage, and monitoring duration.`
-                          : activeCategory === 'fungicide'
-                          ? `Query database: show all plot trials with disease control > 85%, listing formulation, target disease, dosage, and protection duration.`
-                          : activeCategory === 'pesticide'
-                          ? `Query database: show all plot trials with mortality > 85%, listing formulation, target pest, dosage, and suppression duration.`
-                          : `Query database: show all plot trials with efficacy > 85%, listing formulation, target weed, dosage, and control days.`
-                      )}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-blue-50/90 hover:bg-blue-100 text-blue-900 border border-blue-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Filter and aggregate trials matching specific efficacy thresholds"
-                    >
-                      <span>🔍</span>
-                      <span>Query Trials ({activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>15%' : '>85%'})</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Simulate 4-parameter dose-response curve and calculate ED50 for our top formulation across trial dosages.`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-purple-50/90 hover:bg-purple-100 text-purple-900 border border-purple-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Simulate 4PL log-logistic dose-response curve and ED50"
-                    >
-                      <span>📈</span>
-                      <span>Dose Response &amp; ED50</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Run a one-way ANOVA statistical variance test comparing our top formulations for ${uniqueTargets[0] || 'dominant target'}. Calculate F-statistic and p-value.`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-indigo-50/90 hover:bg-indigo-100 text-indigo-900 border border-indigo-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Calculate ANOVA variance and p-value across treatments"
-                    >
-                      <span>📊</span>
-                      <span>ANOVA Stats</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Run a comprehensive Trial Doctor diagnostic audit across all ${config.name.toLowerCase()} trials in the database. Identify data inconsistencies, abnormal efficacy spikes, and evaluate dataset integrity.`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-rose-50/90 hover:bg-rose-100 text-rose-900 border border-rose-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Audit trial anomalies and resistance risks"
-                    >
-                      <span>🩺</span>
-                      <span>Trial Doctor</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours?`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-teal-50/90 hover:bg-teal-100 text-teal-900 border border-teal-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Assess weather window, Delta-T, and drift safety"
-                    >
-                      <span>🌦️</span>
-                      <span>Spray Window</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Evaluate Colby synergy and ingredient batch cost (₹/L) for combining our top systemic formulation with a bio-penetrant adjuvant.`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Calculate 2-way tank mix synergy and batch recipe cost"
-                    >
-                      <span>🧪</span>
-                      <span>Colby Synergy</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isLoading}
-                      onClick={() => sendMessage(`Based on historical ${config.name.toLowerCase()} trial results and ingredient synergy from our inventory, suggest 2 novel high-potential candidate formulations to test with exact recipe quantities.`)}
-                      className="shrink-0 text-xs px-2.5 py-1 rounded-xl bg-cyan-50/90 hover:bg-cyan-100 text-cyan-900 border border-cyan-200/80 font-semibold transition active:scale-95 flex items-center gap-1 shadow-2xs hover:shadow-xs cursor-pointer disabled:opacity-50"
-                      title="Synthesize novel candidate recipes from inventory"
-                    >
-                      <span>🔬</span>
-                      <span>Novel Recipes</span>
-                    </button>
-                  </div>
-
                   {/* Input Card */}
-                  <form 
+                  <form
                     onSubmit={handleSubmit}
-                    className="bg-white border border-slate-200/90 rounded-2xl shadow-lg hover:shadow-xl transition-shadow p-2 sm:p-2.5 focus-within:ring-2 focus-within:ring-emerald-500/20 focus-within:border-emerald-500"
+                    className="bg-white border border-[#E2E8F0] rounded-xl shadow-xs p-2 sm:p-2.5 focus-within:ring-2 focus-within:ring-[#059669]/20 focus-within:border-[#059669] transition"
                   >
-                    <input 
-                      ref={fileInputRef} 
-                      type="file" 
-                      accept="image/*" 
-                      className="hidden" 
-                      onChange={handleAttachImage} 
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleAttachImage}
                     />
 
                     {/* Multiline auto-expanding textarea */}
@@ -3607,35 +3608,37 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                           handleSubmit(e);
                         }
                       }}
-                      placeholder={`Ask about ${config.name.toLowerCase()} trials, recipe formulation, synergy, or weed control...`}
+                      placeholder={`Ask about ${config.name.toLowerCase()} trials, formulation recipes, ANOVA stats, or experiment design...`}
                       disabled={isLoading}
-                      className="w-full px-3 py-2 bg-transparent text-sm text-slate-800 placeholder-slate-400 outline-none resize-none max-h-36 custom-scrollbar leading-relaxed"
+                      className="w-full px-2.5 py-1.5 bg-transparent text-sm text-[#0F172A] placeholder-[#64748B] outline-none resize-none max-h-36 custom-scrollbar leading-relaxed disabled:opacity-60"
                     />
 
                     {/* Input Controls Bar */}
-                    <div className="flex items-center justify-between pt-1.5 border-t border-slate-100/90 mt-1">
+                    <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0]/80 mt-1">
                       <div className="flex items-center gap-1">
-                        {/* Quick Tools Drawer Trigger */}
+                        {/* Categorized Tools Popover Trigger */}
                         <button
                           type="button"
                           onClick={() => setIsToolsDrawerOpen(prev => !prev)}
-                          className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
                             isToolsDrawerOpen
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                              ? 'bg-[#059669]/10 text-[#059669]'
+                              : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9]'
                           }`}
-                          title="Open agronomic tools palette"
+                          title="Open specialized agronomic tools"
                         >
-                          <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                          <span className="hidden sm:inline">Tools</span>
+                          <Wrench className="w-3.5 h-3.5 text-[#059669]" />
+                          <span>Tools</span>
+                          <ChevronDown className={`w-3 h-3 transition-transform ${isToolsDrawerOpen ? 'rotate-180' : ''}`} />
                         </button>
 
                         {/* Attach Image */}
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
+                          disabled={isLoading}
                           title="Attach leaf/plot image for vegetation analysis"
-                          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                          className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg transition cursor-pointer disabled:opacity-40"
                         >
                           <Paperclip className="w-4 h-4" />
                         </button>
@@ -3644,28 +3647,28 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                         <button
                           type="button"
                           onClick={handleVoiceInput}
+                          disabled={isLoading}
                           title={isListening ? 'Stop listening' : 'Voice input'}
-                          className={`p-1.5 rounded-xl transition cursor-pointer ${
+                          className={`p-1.5 rounded-lg transition cursor-pointer disabled:opacity-40 ${
                             isListening
-                              ? 'bg-red-50 text-red-600 animate-pulse'
-                              : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100'
+                              ? 'bg-red-50 text-red-600'
+                              : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9]'
                           }`}
                         >
                           {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="hidden md:inline text-[11px] text-slate-400 font-medium">
-                          Enter ↵ to send • Shift+Enter ↵ for new line
+                      <div className="flex items-center gap-2.5">
+                        <span className="hidden md:inline text-[11px] text-[#64748B]">
+                          Enter to send • Shift+Enter for new line
                         </span>
                         <button
                           type="submit"
                           disabled={!input.trim() || isLoading}
-                          className="px-3.5 py-1.5 rounded-xl text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                          style={{ backgroundColor: config.color.hex }}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                         >
-                          <span>Send</span>
+                          <span>{isLoading ? 'Working...' : 'Send'}</span>
                           <SendHorizontal className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -3685,16 +3688,16 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
               <div className="max-w-5xl mx-auto space-y-6">
 
                 {/* Lab Banner */}
-                <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 sm:p-6 rounded-2xl shadow-md border border-indigo-500/20">
+                <div className="bg-white text-[#0F172A] p-5 rounded-xl shadow-xs border border-[#E2E8F0]">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0">
-                      <Sliders className="w-5 h-5 text-indigo-300" />
+                    <div className="w-10 h-10 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
+                      <Sliders className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="text-base sm:text-lg font-bold">
+                      <h3 className="text-base font-bold text-[#0F172A]">
                         Agronomic Trial Outcome Simulator
                       </h3>
-                      <p className="text-xs text-indigo-200 mt-0.5">
+                      <p className="text-xs text-[#64748B] mt-0.5">
                         Predict field efficacy, control duration, and crop safety using chemical mode-of-action models and historical {config.name} trial benchmarks.
                       </p>
                     </div>
