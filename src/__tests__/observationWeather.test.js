@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   fetchObservationWeather,
   computeObservationWeatherSummary,
+  analyzePostSprayRainfastness,
   calculateGDD,
   clearWeatherCache
 } from '../services/weather.js';
@@ -129,5 +130,93 @@ describe('Observation Weather & Microclimate Service', () => {
     expect(res2.temp).toBe(29.0);
     // 4 network requests for res1 (ambient weather, soil data, SoilGrids pedology, interval), 0 for res2 (100% cache hit)
     expect(fetchCount).toBe(4);
+  });
+
+  it('detects HIGH post-spray rainfastness washoff risk when heavy rain occurs 4-5h after spray even if next-day photo is dry', async () => {
+    const appDateTime = '2026-03-01T09:00';
+    const obsDate = '2026-03-02';
+
+    const times = [];
+    const rain = [];
+    for (let d = 1; d <= 2; d++) {
+      const dayStr = `2026-03-0${d}`;
+      for (let h = 0; h < 24; h++) {
+        times.push(`${dayStr}T${String(h).padStart(2, '0')}:00`);
+        // Dry at 09:00 spray and dry next day; heavy storm 5-6h post-spray (14:00 & 15:00 on Mar 1)
+        if (d === 1 && h === 14) rain.push(12.5);
+        else if (d === 1 && h === 15) rain.push(4.0);
+        else rain.push(0);
+      }
+    }
+
+    global.fetch = vi.fn().mockImplementation((url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('start_date=2026-03-01&end_date=2026-03-02')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            daily: {
+              time: ['2026-03-01', '2026-03-02'],
+              rain_sum: [16.5, 0],
+              temperature_2m_mean: [25, 26],
+              temperature_2m_max: [30, 31],
+              temperature_2m_min: [20, 21]
+            },
+            hourly: {
+              time: times,
+              rain
+            }
+          })
+        });
+      }
+
+      if (urlStr.includes('soil_temperature')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({
+            hourly: { soil_temperature_0_to_7cm: [23.0], soil_moisture_0_to_7cm: [0.32] }
+          })
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          daily: {
+            time: [obsDate],
+            temperature_2m_max: [31.0],
+            relative_humidity_2m_mean: [55],
+            wind_speed_10m_max: [8.0],
+            rain_sum: [0]
+          }
+        })
+      });
+    });
+
+    const result = await fetchObservationWeather(13.0827, 80.2707, obsDate, appDateTime);
+
+    expect(result).not.toBeNull();
+    expect(result.rain).toBe(0); // Observation day itself was dry & sunny
+    expect(result.rainfastnessRisk).toBe('HIGH');
+    expect(result.rainInFirst6hMm).toBe(12.5);
+    expect(result.rainInFirst12hMm).toBe(16.5);
+    expect(result.rainInFirst24hMm).toBe(16.5);
+    expect(result.peakHourlyRainMm).toBe(12.5);
+    expect(result.hoursAfterSprayToPeak).toBe(5);
+    expect(result.washoffWarning).toContain('HIGH RAINFASTNESS WASHOFF RISK');
+    expect(result.agronomicImpact).toContain('HIGH RAINFASTNESS WASHOFF RISK');
+    expect(result.intervalSummary).toContain('HIGH washoff risk');
+  });
+
+  it('reports NONE rainfastness risk when post-spray 24h window stays dry', () => {
+    const times = Array.from({ length: 24 }, (_, h) => `2026-03-01T${String(h).padStart(2, '0')}:00`);
+    const rain = Array(24).fill(0);
+    const analysis = analyzePostSprayRainfastness({ time: times, rain }, '2026-03-01', 8);
+
+    expect(analysis).not.toBeNull();
+    expect(analysis.rainfastnessRisk).toBe('NONE');
+    expect(analysis.rainInFirst6hMm).toBe(0);
+    expect(analysis.rainInFirst24hMm).toBe(0);
+    expect(analysis.washoffWarning).toBeNull();
   });
 });

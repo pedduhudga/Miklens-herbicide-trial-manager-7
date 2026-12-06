@@ -2277,9 +2277,13 @@ export default function Trials({ onMenuClick }) {
           soilTemp: wx.soilTemp ?? prev.soilTemp,
           soilMoisture: wx.soilMoisture ?? prev.soilMoisture,
           agronomicWeatherImpact: wx.agronomicImpact ?? prev.agronomicWeatherImpact,
+          rainfastnessRisk: wx.rainfastnessRisk ?? prev.rainfastnessRisk,
+          rainInFirst6hMm: wx.rainInFirst6hMm ?? prev.rainInFirst6hMm,
+          rainInFirst24hMm: wx.rainInFirst24hMm ?? prev.rainInFirst24hMm,
+          washoffWarning: wx.washoffWarning ?? prev.washoffWarning,
         }));
         const summary = wx.intervalSummary ? ` (${wx.intervalSummary})` : '';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Weather synced for ${wx.obsDate}${summary}`, type: 'success' } }));
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Weather synced for ${wx.obsDate}${summary}`, type: wx.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
       }
     } catch(e) {
       window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather fetch failed: ' + e.message, type: 'warning' } }));
@@ -2796,7 +2800,11 @@ export default function Trials({ onMenuClick }) {
       gddSinceApp: obsForm.gddSinceApp !== '' && obsForm.gddSinceApp != null ? Number(obsForm.gddSinceApp) : undefined,
       soilTemp: obsForm.soilTemp !== '' && obsForm.soilTemp != null ? Number(obsForm.soilTemp) : undefined,
       soilMoisture: obsForm.soilMoisture !== '' && obsForm.soilMoisture != null ? Number(obsForm.soilMoisture) : undefined,
-      agronomicWeatherImpact: obsForm.agronomicWeatherImpact || undefined
+      agronomicWeatherImpact: obsForm.agronomicWeatherImpact || undefined,
+      rainfastnessRisk: obsForm.rainfastnessRisk || undefined,
+      rainInFirst6hMm: obsForm.rainInFirst6hMm !== '' && obsForm.rainInFirst6hMm != null ? Number(obsForm.rainInFirst6hMm) : undefined,
+      rainInFirst24hMm: obsForm.rainInFirst24hMm !== '' && obsForm.rainInFirst24hMm != null ? Number(obsForm.rainInFirst24hMm) : undefined,
+      washoffWarning: obsForm.washoffWarning || undefined
     };
     // Remove undefined fields to keep records clean
     if (newObs.phytotoxicityPct === undefined) delete newObs.phytotoxicityPct;
@@ -2811,6 +2819,10 @@ export default function Trials({ onMenuClick }) {
     if (newObs.soilTemp === undefined) delete newObs.soilTemp;
     if (newObs.soilMoisture === undefined) delete newObs.soilMoisture;
     if (!newObs.agronomicWeatherImpact) delete newObs.agronomicWeatherImpact;
+    if (!newObs.rainfastnessRisk) delete newObs.rainfastnessRisk;
+    if (newObs.rainInFirst6hMm === undefined) delete newObs.rainInFirst6hMm;
+    if (newObs.rainInFirst24hMm === undefined) delete newObs.rainInFirst24hMm;
+    if (!newObs.washoffWarning) delete newObs.washoffWarning;
 
     catConfig.observationFields?.forEach(f => {
       const val = obsForm[f.key];
@@ -3907,6 +3919,10 @@ export default function Trials({ onMenuClick }) {
               soilTemp: photoWeather.soilTemp ?? prev.soilTemp,
               soilMoisture: photoWeather.soilMoisture ?? prev.soilMoisture,
               agronomicWeatherImpact: photoWeather.agronomicImpact ?? prev.agronomicWeatherImpact,
+              rainfastnessRisk: photoWeather.rainfastnessRisk ?? prev.rainfastnessRisk,
+              rainInFirst6hMm: photoWeather.rainInFirst6hMm ?? prev.rainInFirst6hMm,
+              rainInFirst24hMm: photoWeather.rainInFirst24hMm ?? prev.rainInFirst24hMm,
+              washoffWarning: photoWeather.washoffWarning ?? prev.washoffWarning,
             }));
           }
         } catch (we) {
@@ -3942,7 +3958,7 @@ export default function Trials({ onMenuClick }) {
         await createObservationFromAI(targetTrial, daa, result.data, photoDate, photoKeyToUpdate, photoWeather);
         await updatePhotoAiStatus(targetTrial.ID, photoKeyToUpdate, 'completed', '', result.data, photoWeather);
         const wxSummary = photoWeather?.intervalSummary ? ` [${photoWeather.intervalSummary}]` : '';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Logged ${result.data.weeds?.length || result.data.targets?.length || 0} targets at DAA ${daa}${wxSummary}`, type: 'success' } }));
+        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Logged ${result.data.weeds?.length || result.data.targets?.length || 0} targets at DAA ${daa}${wxSummary}`, type: photoWeather?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
         // Auto-run cover detection in background
         detectWeedCoverAI(dataUrl).then(coverResult => {
           if (coverResult?.cover != null) {
@@ -4459,6 +4475,10 @@ export default function Trials({ onMenuClick }) {
       cumulativeRainSinceApp: weatherData?.cumulativeRainSinceApp ?? null,
       gddSinceApp: weatherData?.gddSinceApp ?? null,
       agronomicWeatherImpact: weatherData?.agronomicImpact || null,
+      rainfastnessRisk: weatherData?.rainfastnessRisk || null,
+      rainInFirst6hMm: weatherData?.rainInFirst6hMm ?? null,
+      rainInFirst24hMm: weatherData?.rainInFirst24hMm ?? null,
+      washoffWarning: weatherData?.washoffWarning || null,
       weatherSource: weatherData?.provider || (weatherData ? 'Auto-Weather' : null),
     };
 
@@ -4512,6 +4532,10 @@ export default function Trials({ onMenuClick }) {
         cumulativeRainSinceApp: (weatherData?.cumulativeRainSinceApp !== undefined && weatherData?.cumulativeRainSinceApp !== null) ? weatherData.cumulativeRainSinceApp : existing.cumulativeRainSinceApp,
         gddSinceApp: (weatherData?.gddSinceApp !== undefined && weatherData?.gddSinceApp !== null) ? weatherData.gddSinceApp : existing.gddSinceApp,
         agronomicWeatherImpact: weatherData?.agronomicImpact || existing.agronomicWeatherImpact,
+        rainfastnessRisk: weatherData?.rainfastnessRisk || existing.rainfastnessRisk,
+        rainInFirst6hMm: (weatherData?.rainInFirst6hMm !== undefined && weatherData?.rainInFirst6hMm !== null) ? weatherData.rainInFirst6hMm : existing.rainInFirst6hMm,
+        rainInFirst24hMm: (weatherData?.rainInFirst24hMm !== undefined && weatherData?.rainInFirst24hMm !== null) ? weatherData.rainInFirst24hMm : existing.rainInFirst24hMm,
+        washoffWarning: weatherData?.washoffWarning || existing.washoffWarning,
       };
       if (primaryObsField === 'weedCover') {
         mergedObs.weedCover = Number(mergedPrimaryValue.toFixed(2));
@@ -11282,7 +11306,17 @@ If none are present, write "None".`;
                                         🌱 Soil Moisture: {obs.soilMoisture}%
                                       </span>
                                     )}
+                                    {(obs.rainfastnessRisk === 'HIGH' || obs.rainfastnessRisk === 'MODERATE') && (
+                                      <span className={`px-1.5 py-0.5 rounded border font-bold ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-300' : 'bg-amber-50 text-amber-800 border-amber-300'}`} title={obs.washoffWarning || 'Post-spray rainfall occurred within rainfastness window'}>
+                                        ⚠️ {obs.rainfastnessRisk} Washoff Risk{obs.rainInFirst24hMm != null ? ` (${obs.rainInFirst24hMm}mm/24h)` : ''}
+                                      </span>
+                                    )}
                                   </div>
+                                  {obs.washoffWarning && (
+                                    <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                                      {obs.washoffWarning}
+                                    </div>
+                                  )}
                                   {obs.agronomicWeatherImpact && (
                                     <div className="text-[10px] text-slate-600 bg-slate-50 rounded-md px-2 py-1 border border-slate-200/80 leading-relaxed">
                                       <span className="font-semibold text-slate-700">Agronomic Condition:</span> {obs.agronomicWeatherImpact}
@@ -11513,6 +11547,11 @@ If none are present, write "None".`;
                                   {photo.weather.temp != null && <span>🌡️ {photo.weather.temp}°C</span>}
                                   {photo.weather.humidity != null && <span>💧 {photo.weather.humidity}%</span>}
                                   {photo.weather.cumulativeRainSinceApp != null && <span className="text-cyan-700 font-semibold">🌧️ {photo.weather.cumulativeRainSinceApp}mm rain</span>}
+                                  {(photo.weather.rainfastnessRisk === 'HIGH' || photo.weather.rainfastnessRisk === 'MODERATE') && (
+                                    <span className={`font-bold px-1 rounded ${photo.weather.rainfastnessRisk === 'HIGH' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`} title={photo.weather.washoffWarning || 'Post-spray rainfastness risk'}>
+                                      ⚠️ {photo.weather.rainfastnessRisk} Washoff
+                                    </span>
+                                  )}
                                 </p>
                               )}
                             </div>

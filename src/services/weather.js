@@ -603,6 +603,107 @@ export function computeObservationWeatherSummary(temp, humidity, wind, rain, cum
     return parts.join(' | ') || 'Standard ambient field microclimate';
 }
 
+/**
+ * Extracts local spray hour (0-23) from a date/datetime input; defaults to 8 (08:00) when date-only.
+ */
+function extractSprayHour(d) {
+    if (!d) return { hour: 8, assumed: true };
+    if (typeof d === 'string') {
+        const m = d.match(/[T ](\d{2}):(\d{2})/);
+        if (m) {
+            const h = parseInt(m[1], 10);
+            if (!isNaN(h) && h >= 0 && h <= 23) return { hour: h, assumed: false };
+        }
+        return { hour: 8, assumed: true };
+    }
+    if (d instanceof Date && !isNaN(d.getTime())) {
+        return { hour: d.getHours(), assumed: false };
+    }
+    return { hour: 8, assumed: true };
+}
+
+/**
+ * Evaluates hourly post-spray rainfall across the 0-6h, 0-12h, and 0-24h rainfastness windows.
+ * Detects evening/overnight rain between spray and next-day observation that daily totals or obs-day weather miss.
+ */
+export function analyzePostSprayRainfastness(hourly, appDate, sprayHour = 8) {
+    const times = hourly?.time;
+    const rainSeries = Array.isArray(hourly?.rain) ? hourly.rain : hourly?.precipitation;
+    if (!Array.isArray(times) || !Array.isArray(rainSeries) || !appDate || times.length === 0) {
+        return null;
+    }
+
+    const padHour = String(Math.max(0, Math.min(23, sprayHour))).padStart(2, '0');
+    const targetPrefix = `${appDate}T${padHour}`;
+    let startIdx = times.findIndex(t => typeof t === 'string' && t.startsWith(targetPrefix));
+    if (startIdx === -1) {
+        startIdx = times.findIndex(t => typeof t === 'string' && t >= `${appDate}T00:00`);
+    }
+    if (startIdx === -1) return null;
+
+    const round1 = (v) => Math.round(v * 10) / 10;
+    const windowVal = (offset) => {
+        const idx = startIdx + offset;
+        if (idx < 0 || idx >= rainSeries.length) return 0;
+        const v = Number(rainSeries[idx]);
+        return isNaN(v) || v < 0 ? 0 : v;
+    };
+
+    let rainInFirst6hMm = 0;
+    let rainInFirst12hMm = 0;
+    let rainInFirst24hMm = 0;
+    let peakHourlyRainMm = 0;
+    let peakOffset = -1;
+
+    const maxHours = Math.min(24, rainSeries.length - startIdx);
+    for (let h = 0; h < maxHours; h++) {
+        const mm = windowVal(h);
+        if (h < 6) rainInFirst6hMm += mm;
+        if (h < 12) rainInFirst12hMm += mm;
+        rainInFirst24hMm += mm;
+        if (mm > peakHourlyRainMm) {
+            peakHourlyRainMm = mm;
+            peakOffset = h;
+        }
+    }
+
+    rainInFirst6hMm = round1(rainInFirst6hMm);
+    rainInFirst12hMm = round1(rainInFirst12hMm);
+    rainInFirst24hMm = round1(rainInFirst24hMm);
+    peakHourlyRainMm = round1(peakHourlyRainMm);
+
+    const peakRainTime = peakOffset >= 0 ? times[startIdx + peakOffset] : null;
+    const hoursAfterSprayToPeak = peakOffset >= 0 ? peakOffset : null;
+
+    let rainfastnessRisk = 'NONE';
+    if (rainInFirst6hMm >= 2.0 || (peakOffset >= 0 && peakOffset < 12 && peakHourlyRainMm >= 2.0) || rainInFirst12hMm >= 5.0) {
+        rainfastnessRisk = 'HIGH';
+    } else if (rainInFirst6hMm >= 0.5 || rainInFirst12hMm >= 1.5 || rainInFirst24hMm >= 5.0) {
+        rainfastnessRisk = 'MODERATE';
+    }
+
+    let washoffWarning = null;
+    const timingLabel = peakRainTime ? peakRainTime.replace('T', ' ') : `${appDate}`;
+    const offsetLabel = hoursAfterSprayToPeak != null ? `~${hoursAfterSprayToPeak}h post-spray` : 'post-spray';
+
+    if (rainfastnessRisk === 'HIGH') {
+        washoffWarning = `⚠️ HIGH RAINFASTNESS WASHOFF RISK: ${peakHourlyRainMm}mm/hr peak (${rainInFirst12hMm}mm within 12h, ${rainInFirst24hMm}mm within 24h) fell ${offsetLabel} (${timingLabel}). Contact herbicide foliar uptake may be severely reduced — do not misattribute rain washoff to formulation failure.`;
+    } else if (rainfastnessRisk === 'MODERATE') {
+        washoffWarning = `⚠️ MODERATE POST-SPRAY RAINFALL: ${rainInFirst12hMm}mm within 12h (${rainInFirst24hMm}mm within 24h, peak ${peakHourlyRainMm}mm/hr ${offsetLabel} at ${timingLabel}). Possible partial foliar dilution depending on rainfastness window.`;
+    }
+
+    return {
+        rainfastnessRisk,
+        rainInFirst6hMm,
+        rainInFirst12hMm,
+        rainInFirst24hMm,
+        peakHourlyRainMm,
+        peakRainTime,
+        hoursAfterSprayToPeak,
+        washoffWarning
+    };
+}
+
 // In-memory cache for observation weather (key: lat_lon_obsDate_appDate)
 const obsWeatherCache = new Map();
 
@@ -639,8 +740,9 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
         const todayStr = new Date().toISOString().split('T')[0];
         const obsDate = extractDateStr(obsDateStr) || todayStr;
         const appDate = extractDateStr(appDateStr);
+        const { hour: sprayHour } = extractSprayHour(appDateStr);
 
-        const cacheKey = `${latNum.toFixed(4)}_${lonNum.toFixed(4)}_${obsDate}_${appDate || 'none'}`;
+        const cacheKey = `${latNum.toFixed(4)}_${lonNum.toFixed(4)}_${obsDate}_${appDate || 'none'}_${sprayHour}`;
         if (obsWeatherCache.has(cacheKey)) {
             return obsWeatherCache.get(cacheKey);
         }
@@ -658,14 +760,15 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
         let minTempSinceApp = null;
         let gddSinceApp = null;
         let intervalSummary = null;
+        let postSprayRainfastness = null;
 
         // 2. Fetch interval weather if application date is valid and <= obsDate
         if (appDate && appDate <= obsDate) {
             try {
                 const isArchive = obsDate < todayStr;
                 const intervalUrl = isArchive
-                    ? `https://archive-api.open-meteo.com/v1/archive?latitude=${latNum}&longitude=${lonNum}&start_date=${appDate}&end_date=${obsDate}&daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,rain_sum&timezone=auto`
-                    : `https://api.open-meteo.com/v1/forecast?latitude=${latNum}&longitude=${lonNum}&daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,rain_sum&start_date=${appDate}&end_date=${obsDate}&timezone=auto`;
+                    ? `https://archive-api.open-meteo.com/v1/archive?latitude=${latNum}&longitude=${lonNum}&start_date=${appDate}&end_date=${obsDate}&daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,rain_sum&hourly=rain,precipitation&timezone=auto`
+                    : `https://api.open-meteo.com/v1/forecast?latitude=${latNum}&longitude=${lonNum}&daily=temperature_2m_max,temperature_2m_min,temperature_2m_mean,rain_sum&hourly=rain,precipitation&start_date=${appDate}&end_date=${obsDate}&timezone=auto`;
 
                 const intervalRes = await fetchWithRetry(intervalUrl, {}, 2, 800);
                 if (intervalRes && intervalRes.ok) {
@@ -708,6 +811,13 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
 
                         intervalSummary = `${cumulativeRainSinceApp}mm rain (${rainEventsCount} rain events) · Mean ${meanTempSinceApp ?? '—'}°C · ${gddSinceApp} GDD since spray`;
                     }
+                    if (intData?.hourly) {
+                        postSprayRainfastness = analyzePostSprayRainfastness(intData.hourly, appDate, sprayHour);
+                        if (postSprayRainfastness && (postSprayRainfastness.rainfastnessRisk === 'HIGH' || postSprayRainfastness.rainfastnessRisk === 'MODERATE')) {
+                            const washoffTag = `⚠️ ${postSprayRainfastness.rainfastnessRisk} washoff risk (${postSprayRainfastness.peakHourlyRainMm}mm/hr @ ${postSprayRainfastness.hoursAfterSprayToPeak ?? '?'}h post-spray)`;
+                            intervalSummary = intervalSummary ? `${intervalSummary} · ${washoffTag}` : washoffTag;
+                        }
+                    }
                 }
             } catch (intErr) {
                 console.warn('[Observation Weather] Interval weather query failed:', intErr.message);
@@ -740,6 +850,10 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
             }
         }
 
+        if (postSprayRainfastness?.washoffWarning) {
+            agronomicImpact = postSprayRainfastness.washoffWarning + (agronomicImpact ? ' ' + agronomicImpact : '');
+        }
+
         const result = {
             temp: currentTemp !== null ? Math.round(currentTemp * 10) / 10 : null,
             humidity: currentHumidity !== null ? Math.round(currentHumidity) : null,
@@ -755,6 +869,14 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
             minTempSinceApp,
             gddSinceApp,
             intervalSummary,
+            rainfastnessRisk: postSprayRainfastness?.rainfastnessRisk ?? null,
+            rainInFirst6hMm: postSprayRainfastness?.rainInFirst6hMm ?? null,
+            rainInFirst12hMm: postSprayRainfastness?.rainInFirst12hMm ?? null,
+            rainInFirst24hMm: postSprayRainfastness?.rainInFirst24hMm ?? null,
+            peakHourlyRainMm: postSprayRainfastness?.peakHourlyRainMm ?? null,
+            peakRainTime: postSprayRainfastness?.peakRainTime ?? null,
+            hoursAfterSprayToPeak: postSprayRainfastness?.hoursAfterSprayToPeak ?? null,
+            washoffWarning: postSprayRainfastness?.washoffWarning ?? null,
             agronomicImpact: agronomicImpact.trim() || null,
             condition: currentRain > 0 ? 'Precipitation' : (currentHumidity > 75 ? 'High Humidity' : (currentTemp > 30 ? 'Warm & Dry' : 'Moderate')),
             provider: ambientWeather?.provider || 'Open-Meteo',
