@@ -1481,9 +1481,13 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   const doseMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
   const matchedTarget = findFuzzyEntityInQuery(q, KNOWN_AGRONOMIC_TARGETS) || '';
 
+  const explicitControlRequest = /\b(untreated\s*(?:control|check|plot)|control\s*(?:plot|check)|check\s*plot|show\s*controls?|list\s*controls?)\b/i.test(q);
   const catTrialsForDetect = (context.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory);
-  const uniqueFormNames = Array.from(new Set(catTrialsForDetect.map(t => t.FormulationName).filter(Boolean)))
-    .sort((a, b) => b.length - a.length);
+  const uniqueFormNames = Array.from(new Set(
+    catTrialsForDetect
+      .map(t => t.FormulationName)
+      .filter(name => name && (explicitControlRequest || !isControlPlotTrial({ FormulationName: name })))
+  )).sort((a, b) => b.length - a.length);
   const matchedFormulation = findFuzzyEntityInQuery(q, uniqueFormNames) || '';
 
   const invMatch = q.match(/\b(?:by|investigator|researcher|shared by)\s+([a-z0-9._@-]{3,})\b/i);

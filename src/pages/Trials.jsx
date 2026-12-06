@@ -11565,8 +11565,26 @@ If none are present, write "None".`;
                               <img
                                 src={src}
                                 alt={`Photo ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
                                 className="w-full aspect-square object-cover bg-slate-200"
-                                onError={e => { e.target.onerror = null; e.target.src = rawSrc; }}
+                                onError={e => {
+                                  const img = e.target;
+                                  const driveId = getDriveFileId(photo);
+                                  const stage = Number(img.dataset.errStage || 0);
+                                  if (driveId && stage === 0) {
+                                    img.dataset.errStage = '1';
+                                    img.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`;
+                                  } else if (driveId && stage === 1) {
+                                    img.dataset.errStage = '2';
+                                    img.src = `https://lh3.googleusercontent.com/d/${driveId}=w600`;
+                                  } else if (stage < 3 && rawSrc && img.src !== rawSrc) {
+                                    img.dataset.errStage = '3';
+                                    img.src = rawSrc;
+                                  } else {
+                                    img.onerror = null;
+                                  }
+                                }}
                               />
                               {/* Status Indicators */}
                               <div className="absolute bottom-1 left-1 flex gap-1 flex-wrap">

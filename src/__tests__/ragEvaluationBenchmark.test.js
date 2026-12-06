@@ -6,7 +6,8 @@ import {
   toolCheckSprayWindow,
   toolDiagnoseTrialVariance,
   toolParseVoiceScout,
-  toolQueryDatabaseAggregator
+  toolQueryDatabaseAggregator,
+  detectAndExecuteAgronomicTool
 } from '../services/aiTools.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { designExperimentProtocol, createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
@@ -403,6 +404,11 @@ describe('Permanent AI & RAG Evaluation Benchmark Suite (Miklens AI 2.1)', () =>
     ];
     const res = await toolQueryDatabaseAggregator({ sortBy: 'composite' }, { trials: trialsWithControls, activeCategory: 'herbicide' });
     expect(res.data.formulationRankings.map(r => r.formulation)).toEqual(['AlphaWeed']);
+    const detected = await detectAndExecuteAgronomicTool(
+      'Which formula is best based on highest kill rate, longest control days, and broad-spectrum weed control?',
+      { trials: trialsWithControls, formulations: [], activeCategory: 'herbicide' }
+    );
+    expect(detected?.result?.data?.formulationRankings?.map(r => r.formulation)).toEqual(['AlphaWeed']);
     expect(safeDecodeURIComponent('Quizalofop ethyl 5% strong')).toBe('Quizalofop ethyl 5% strong');
     expect(safeDecodeURIComponent('Quizalofop%20ethyl%205%25%20strong')).toBe('Quizalofop ethyl 5% strong');
   });
