@@ -299,7 +299,8 @@ const TrialCard = memo(function TrialCard({
   const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true';
 
   // Block badge info for RCBD Pot Trials & Pot Identification
-  const isPotTrial = trial.TrialDesign === 'PotTrial' || trial.TrialDesign === 'rcbd-pot' || !!trial.PotLabel;
+  const isMisdefaultedOpenFieldPot = trial.TrialDesign === 'PotTrial' && !trial.ProjectID && !trial.PotLabel && !trial.PotRow && !trial.PotCol && (!trial.SiteType || /open field|fallow|non-crop/i.test(trial.SiteType));
+  const isPotTrial = !isMisdefaultedOpenFieldPot && (trial.TrialDesign === 'PotTrial' || trial.TrialDesign === 'rcbd-pot' || !!trial.PotLabel);
   const isRcbdPot = (project?.PotLayout === 'rcbd-pot' || trial.TrialDesign === 'rcbd-pot') && trial.TrialDesign !== 'stripe';
 
   const blockInfo = useMemo(() => {
@@ -744,7 +745,9 @@ const TrialCard = memo(function TrialCard({
                   <Share2 className="w-2.5 h-2.5" /> Shared ({trial.SharedWith.length})
                 </span>
               )}
-              {trial.TrialDesign && trial.TrialDesign !== 'RCBD' && <span className="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded font-semibold">{trial.TrialDesign}</span>}
+              {trial.TrialDesign && trial.TrialDesign !== 'RCBD' && trial.TrialDesign !== 'Standard' && !isMisdefaultedOpenFieldPot && (
+                <span className="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded font-semibold">{trial.TrialDesign}</span>
+              )}
               {project && <span className="text-xs text-emerald-600 font-medium truncate block">{project.Name}</span>}
             </div>
           </div>

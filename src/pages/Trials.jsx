@@ -1664,7 +1664,13 @@ export default function Trials({ onMenuClick }) {
         ThousandGrainWeight: trial.ThousandGrainWeight || '', HarvestDAA: trial.HarvestDAA || '',
         ApplicationTiming: trial.ApplicationTiming || '',
         WeedGrowthStage: trial.WeedGrowthStage || '',
-        TrialDesign: trial.TrialDesign || (trial.ProjectID ? 'RCBD' : 'Standard'),
+        TrialDesign: (() => {
+          const td = trial.TrialDesign;
+          if (!td) return trial.ProjectID ? 'RCBD' : 'Standard';
+          if (td === 'PotTrial' && !trial.ProjectID && !trial.PotLabel && !trial.PotRow && !trial.PotCol && (!trial.SiteType || /open field|fallow|non-crop/i.test(trial.SiteType))) return 'Standard';
+          if (td === 'RCBD' && !trial.ProjectID && !trial.BlockID && !trial.PlotNumber && !trial.Replication) return 'Standard';
+          return td;
+        })(),
         MainFactor: trial.MainFactor || '',
         SubFactor: trial.SubFactor || '',
         SubBlockID: trial.SubBlockID || '',
@@ -6482,8 +6488,9 @@ export default function Trials({ onMenuClick }) {
       
       const blockName = trial.BlockID ? (blocks?.find(b => String(b.ID) === String(trial.BlockID))?.Name || '') : '';
       const rawDesignType = trial.TrialDesign || (trial.ProjectID ? 'RCBD' : 'Standard');
-      const isOpenFieldMisdefaultedPot = rawDesignType === 'PotTrial' && !trial.ProjectID && !trial.PotRow && !trial.PotCol && !trial.PotLabel && /open field|fallow|non-crop/i.test(trial.SiteType || '');
-      const designType = isOpenFieldMisdefaultedPot ? 'Standard' : rawDesignType;
+      const isOpenFieldMisdefaultedPot = rawDesignType === 'PotTrial' && !trial.ProjectID && !trial.PotRow && !trial.PotCol && !trial.PotLabel && (!trial.SiteType || /open field|fallow|non-crop/i.test(trial.SiteType));
+      const isUngroupedMisdefaultedRcbd = rawDesignType === 'RCBD' && !trial.ProjectID && !trial.BlockID && !trial.PlotNumber && !trial.Replication;
+      const designType = (isOpenFieldMisdefaultedPot || isUngroupedMisdefaultedRcbd) ? 'Standard' : rawDesignType;
 
       // Generic design label: show project name for Pot Trials, or Individual Field / Standard Trial when ungrouped
       const trialProj = state.projects?.find(p => p.ID === trial.ProjectID);
