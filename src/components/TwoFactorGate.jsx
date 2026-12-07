@@ -16,7 +16,7 @@ import {
   saveMfaTabSession,
   clearMfaTabSession,
 } from '../services/mfaService.js';
-import { isWebAuthnSupported } from '../utils/webauthn.js';
+import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/webauthn.js';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp.js';
 
 export { clearMfaTabSession };
@@ -47,7 +47,16 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
   const [error, setError] = useState('');
   const [failCount, setFailCount] = useState(0);
   const [lockSecs, setLockSecs] = useState(0);
+  const [hasPlatformBiometric, setHasPlatformBiometric] = useState(false);
   const otpAutoRequestedRef = useRef(false);
+
+  useEffect(() => {
+    let mounted = true;
+    isPlatformAuthenticatorAvailable().then((ok) => {
+      if (mounted) setHasPlatformBiometric(Boolean(ok));
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   const uid = authUser?.uid || authUser?.ID || '';
   const userEmail = authUser?.Username || authUser?.email || '';
@@ -119,7 +128,10 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         const trusted = isDeviceTrusted(cfg, device.deviceId);
         const newDev = !trusted;
         const trustActive = trusted && !cfg.requireOtpEveryLogin;
-        const reqEmail = Boolean(cfg.emailOtpEnabled && scriptUrl && (!trustActive || cfg.requireOtpEveryLogin));
+        const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
+        // On a new/untrusted device, enforce Email OTP whenever Google Apps Script email service is configured
+        // (or if emailOtpEnabled / totpEnabled is active), so old laptops without fingerprint still verify cleanly.
+        const reqEmail = Boolean(scriptUrl && ((cfg.emailOtpEnabled && (!trustActive || cfg.requireOtpEveryLogin)) || (newDev && hadPriorDevices)));
         const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && !trustActive);
 
         setMfaConfig(cfg);
@@ -130,7 +142,6 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
 
         if (trustActive || (!reqEmail && !reqTotp)) {
           if (newDev) {
-            const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
             await trustDeviceInMfa(cfg, device, 15, uid);
             await fsRecordSecurityEvent(cfg, {
               type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
@@ -160,6 +171,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         // and to let Passkey / Authenticator users unlock without triggering an email.
       } catch (err) {
         if (!cancelled) {
+          setMfaConfig({});
           setError('Security check failed: ' + (err.message || 'Please retry.'));
           setPhase('challenge');
         }
@@ -382,18 +394,24 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
           </div>
         ) : (
           <form onSubmit={handleVerifySubmit} className="space-y-4">
-            {isWebAuthnSupported() && Array.isArray(mfaConfig?.passkeys) && mfaConfig.passkeys.length > 0 && (
+            {hasPlatformBiometric && isWebAuthnSupported() && Array.isArray(mfaConfig?.passkeys) && mfaConfig.passkeys.length > 0 && (
               <div className="space-y-2">
                 <button
                   type="button"
                   disabled={verifying}
                   onClick={handlePasskeyUnlock}
-                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold text-xs sm:text-sm transition inline-flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold text-xs sm:text-sm transition inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Fingerprint className="w-4 h-4" />
                   1-Tap Unlock with Face / Fingerprint / Passkey
                 </button>
                 <div className="text-center text-[11px] text-slate-500">or verify with code below</div>
+              </div>
+            )}
+
+            {isNewDevice && !hasPlatformBiometric && (needEmailOtp || needTotp) && (
+              <div className="text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-xl px-3 py-2">
+                New device detected without fingerprint/biometrics — verify using {needEmailOtp ? 'Email OTP' : 'Authenticator / Backup Code'} below to sign in and trust this device.
               </div>
             )}
 

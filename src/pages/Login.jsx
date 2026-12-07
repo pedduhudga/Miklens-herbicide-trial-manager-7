@@ -12,7 +12,7 @@ import {
   getBiometricLoginHint,
 } from '../services/mfaService.js';
 import { getOrCreateDeviceIdentity } from '../utils/totp.js';
-import { isWebAuthnSupported } from '../utils/webauthn.js';
+import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/webauthn.js';
 
 export default function Login() {
   const { login } = useAuth();
@@ -45,6 +45,8 @@ export default function Login() {
     const checkUser = async (fbUser) => {
       if (!fbUser || cancelled) return;
       try {
+        const hasBiometricHardware = await isPlatformAuthenticatorAvailable();
+        if (!hasBiometricHardware || cancelled) return;
         const mfaCfg = await fsGetMfaConfig(fbUser.uid);
         if (!cancelled && Array.isArray(mfaCfg?.passkeys) && mfaCfg.passkeys.length > 0) {
           setBiometricCandidate({
@@ -153,7 +155,7 @@ export default function Login() {
   };
 
   return (
-    <div className="fixed inset-0 bg-[#020617] flex z-[20000] overflow-hidden text-slate-100 font-sans">
+    <div className="fixed inset-0 bg-[#020617] flex z-[20000] overflow-y-auto overflow-x-hidden text-slate-100 font-sans">
       
       {/* Top right "Need Help" badge */}
       <div className="absolute top-6 right-6 z-30">
@@ -229,34 +231,34 @@ export default function Login() {
       </div>
 
       {/* Right Section - Login Card Container */}
-      <div className="flex-1 flex flex-col justify-between items-center p-6 lg:p-12 relative overflow-hidden">
+      <div className="flex-1 flex flex-col justify-between items-center p-4 sm:p-6 lg:p-10 relative overflow-y-auto min-h-full">
         
         {/* Background Ambient Glows */}
         <div className="absolute top-20 left-20 w-96 h-96 bg-emerald-500/10 blur-[150px] rounded-full pointer-events-none"></div>
         <div className="absolute bottom-20 right-20 w-96 h-96 bg-cyan-500/10 blur-[150px] rounded-full pointer-events-none"></div>
 
         {/* Empty spacer for alignment */}
-        <div className="hidden lg:block h-6"></div>
+        <div className="hidden lg:block h-4"></div>
 
         {/* Main Login Card */}
-        <div className="w-full max-w-lg backdrop-blur-xl bg-white/[0.03] border border-white/10 rounded-[32px] shadow-[0_0_50px_rgba(16,185,129,0.08)] p-8 lg:p-10 relative z-10 my-auto">
+        <div className="w-full max-w-lg backdrop-blur-xl bg-white/[0.03] border border-white/10 rounded-[28px] shadow-[0_0_50px_rgba(16,185,129,0.08)] p-6 sm:p-8 relative z-10 my-auto">
           
           {/* Circular Icon Header */}
-          <div className="flex justify-center mb-6">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 animate-float">
-              <Sprout className="w-10 h-10 text-[#020617]" />
+          <div className="flex justify-center mb-4">
+            <div className="w-16 h-16 rounded-full bg-gradient-to-br from-emerald-400 to-cyan-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 animate-float">
+              <Sprout className="w-8 h-8 text-[#020617]" />
             </div>
           </div>
 
-          <h2 className="text-center text-white text-4xl font-bold tracking-tight">
+          <h2 className="text-center text-white text-3xl sm:text-4xl font-bold tracking-tight">
             Welcome Back
           </h2>
 
-          <p className="text-center text-slate-400 mt-2 text-sm">
+          <p className="text-center text-slate-400 mt-1.5 text-sm">
             Sign in to manage your trials.
           </p>
 
-          <form onSubmit={handleLogin} className="mt-8 space-y-5">
+          <form onSubmit={handleLogin} className="mt-6 space-y-4">
             {biometricCandidate && (
               <div className="space-y-3">
                 <button
@@ -299,7 +301,7 @@ export default function Login() {
                   required
                   value={username}
                   onChange={e => setUsername(e.target.value)}
-                  className="w-full h-14 pl-12 pr-5 rounded-2xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all"
+                  className="w-full h-12 pl-12 pr-5 rounded-2xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all"
                   placeholder="Enter your email address"
                 />
               </div>
@@ -332,7 +334,7 @@ export default function Login() {
                   required
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  className="w-full h-14 pl-12 pr-12 rounded-2xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all"
+                  className="w-full h-12 pl-12 pr-12 rounded-2xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-500/10 outline-none transition-all"
                   placeholder="••••••••"
                 />
                 <button
@@ -350,7 +352,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full h-14 mt-2 rounded-2xl text-base font-semibold text-[#020617] bg-gradient-to-r from-emerald-400 to-cyan-400 hover:from-emerald-300 hover:to-cyan-300 hover:scale-[1.01] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="w-full h-12 mt-2 rounded-2xl text-base font-semibold text-[#020617] bg-gradient-to-r from-emerald-400 to-cyan-400 hover:from-emerald-300 hover:to-cyan-300 hover:scale-[1.01] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <span>{isLoading ? 'Signing In...' : 'Sign In'}</span>
               <ArrowRight className="w-5 h-5" />
