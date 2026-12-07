@@ -18,6 +18,7 @@ import {
 } from '../services/mfaService.js';
 import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/webauthn.js';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp.js';
+import { isFirebaseReady, getFirebaseAuth } from '../services/firebase.js';
 
 export { clearMfaTabSession };
 
@@ -58,7 +59,8 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
     return () => { mounted = false; };
   }, []);
 
-  const uid = authUser?.uid || authUser?.ID || '';
+  const liveFbUid = isFirebaseReady() ? (getFirebaseAuth().currentUser?.uid || '') : '';
+  const uid = liveFbUid || authUser?.uid || authUser?.ID || '';
   const userEmail = authUser?.Username || authUser?.email || '';
   const scriptUrl = settings?.scriptUrl || '';
   const appSecretToken = settings?.appSecretToken || '';
@@ -122,6 +124,20 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
       }
 
       try {
+        if (isFirebaseReady()) {
+          const fbAuth = getFirebaseAuth();
+          if (typeof fbAuth.authStateReady === 'function') {
+            await fbAuth.authStateReady();
+          }
+          if (cancelled) return;
+          if (!fbAuth.currentUser) {
+            if (typeof onSignOut === 'function') {
+              onSignOut();
+              return;
+            }
+            throw new Error('Firebase session expired. Please sign in again.');
+          }
+        }
         const cfg = await fsGetMfaConfig(uid);
         if (cancelled) return;
 
@@ -180,7 +196,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
 
     evaluateSecurity();
     return () => { cancelled = true; };
-  }, [uid, authUser?.authProvider, userEmail, device, scriptUrl, appSecretToken, onVerified, sendEmailOtp]);
+  }, [uid, authUser?.authProvider, userEmail, device, scriptUrl, appSecretToken, onVerified, onSignOut, sendEmailOtp]);
 
   const registerFailure = async (reason) => {
     const nextFail = failCount + 1;

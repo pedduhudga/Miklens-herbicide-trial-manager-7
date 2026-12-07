@@ -18,6 +18,7 @@ import { useAppState } from './hooks/useAppState.jsx';
 import { useSync } from './hooks/useSync.js';
 import { getAllData } from './services/dataLayer.js';
 import { getCategoryConfig } from './utils/categoryConfig.js';
+import { isFirebaseReady, getFirebaseAuth } from './services/firebase.js';
 
 function safeLazy(importFn) {
   return lazy(() => {
@@ -280,9 +281,21 @@ function AppLayout() {
     }
 
     if (!isConfigured || hasLoadedData || !hasCredentials) return;
+    if (firebaseEnabled && !mfaVerified) return;
 
     let cancelled = false;
     const loadAppData = async () => {
+      if (firebaseEnabled && isFirebaseReady()) {
+        const fbAuth = getFirebaseAuth();
+        if (typeof fbAuth.authStateReady === 'function') {
+          await fbAuth.authStateReady();
+        }
+        if (cancelled) return;
+        if (!fbAuth.currentUser) {
+          logout();
+          return;
+        }
+      }
       window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
 
       // Initialize AI Service asynchronously in background without delaying data loading
@@ -351,7 +364,7 @@ function AppLayout() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, isConfigured, hasLoadedData, hasCredentials, updateState, getAppState]);
+  }, [isAuthenticated, isConfigured, hasLoadedData, hasCredentials, firebaseEnabled, mfaVerified, logout, updateState, getAppState]);
 
   // ── Reload data when category changes ────────────────────────────────────
   const activeCategory = state.activeCategory || 'herbicide';
