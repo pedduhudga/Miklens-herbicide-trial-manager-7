@@ -93,6 +93,18 @@ export function searchDatabase({
     const loc = norm(filters.location);
     matchedTrials = matchedTrials.filter(t => norm(t.Location).includes(loc));
   }
+  if (filters.fullText) {
+    const ft = norm(filters.fullText);
+    matchedTrials = matchedTrials.filter(t =>
+      norm(`${t.FormulationName || ''} ${getTrialTarget(t)} ${t.Crop || ''} ${t.Location || ''} ${t.Notes || ''} ${t.Description || ''} ${t.EfficacyDataJSON || ''}`).includes(ft)
+    );
+  }
+  if (filters.missingObservations) {
+    matchedTrials = matchedTrials.filter(t => !hasObservations(t));
+  }
+  if (filters.conditionTree) {
+    matchedTrials = matchedTrials.filter(t => evaluateConditionTree(t, filters.conditionTree, cat));
+  }
   if (filters.status === 'completed' || filters.status === 'finalized') {
     matchedTrials = matchedTrials.filter(t => Boolean(t.IsCompleted || t.ControlFinalized));
   } else if (filters.status === 'active') {
@@ -118,7 +130,38 @@ export function searchDatabase({
 }
 
 /**
- * Schema-aware generic query planner supporting arbitrary filter + groupBy + sortBy + aggregate specs.
+ * Evaluates nested AND / OR / NOT boolean condition trees against a trial or formulation record.
+ * Example: { op: 'AND', conditions: [{ op: 'OR', conditions: [{ field: 'Location', contains: 'Bengaluru' }, { field: 'Location', contains: 'Mysuru' }] }, { field: 'Efficacy', gte: 80 }] }
+ */
+export function evaluateConditionTree(record, node, category = 'herbicide') {
+  if (!node || !record) return true;
+  if (node.op === 'AND') {
+    return (node.conditions || []).every(c => evaluateConditionTree(record, c, category));
+  }
+  if (node.op === 'OR') {
+    return (node.conditions || []).some(c => evaluateConditionTree(record, c, category));
+  }
+  if (node.op === 'NOT') {
+    return !evaluateConditionTree(record, node.condition || (node.conditions || [])[0], category);
+  }
+
+  const field = String(node.field || '');
+  let val = record[field];
+  if (field === 'Efficacy') val = getTrialCalculatedEfficacy(record, category);
+  else if (field === 'ControlDays') val = getTrialDays(record);
+  else if (field === 'IngredientsText') val = String(record.IngredientsJSON || record.IngredientNames || '');
+
+  if (node.contains != null) return norm(val).includes(norm(node.contains));
+  if (node.notContains != null) return !norm(val).includes(norm(node.notContains));
+  if (node.eq != null) return norm(val) === norm(node.eq);
+  if (node.gte != null) return val !== null && Number(val) >= Number(node.gte);
+  if (node.gt != null) return val !== null && Number(val) > Number(node.gt);
+  if (node.lte != null) return val !== null && Number(val) <= Number(node.lte);
+  return true;
+}
+
+/**
+ * Schema-aware generic query planner supporting arbitrary filter + multi-field groupBy + monthly time grouping + sortBy + aggregate specs.
  */
 export function runSchemaAwareDatabaseQuery({
   trials = [],
@@ -134,20 +177,25 @@ export function runSchemaAwareDatabaseQuery({
   const schema = getSchemaForCategory(activeCategory);
   const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
 
-  const enriched = res.trials.map(t => ({
-    id: String(t.ID || t.id),
-    formulation: t.FormulationName || 'Unknown',
-    dosage: extractCleanDosage(t),
-    target: getTrialTarget(t),
-    crop: t.Crop || 'Non-Crop',
-    location: t.Location || 'Unspecified',
-    investigator: getTrialInvestigator(t),
-    date: t.Date || t.CreatedAt || 'N/A',
-    efficacy: getTrialCalculatedEfficacy(t, schema.category),
-    controlDays: getTrialDays(t),
-    finalized: Boolean(t.IsCompleted || t.ControlFinalized),
-    rainfall: Number(t.Rainfall || 0),
-  }));
+  const enriched = res.trials.map(t => {
+    const d = parseTrialDate(t);
+    const month = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'Unknown';
+    return {
+      id: String(t.ID || t.id),
+      formulation: t.FormulationName || 'Unknown',
+      dosage: extractCleanDosage(t),
+      target: getTrialTarget(t),
+      crop: t.Crop || 'Non-Crop',
+      location: t.Location || 'Unspecified',
+      investigator: getTrialInvestigator(t),
+      date: t.Date || t.CreatedAt || 'N/A',
+      month,
+      efficacy: getTrialCalculatedEfficacy(t, schema.category),
+      controlDays: getTrialDays(t),
+      finalized: Boolean(t.IsCompleted || t.ControlFinalized),
+      rainfall: Number(t.Rainfall || 0),
+    };
+  });
 
   enriched.sort((a, b) => {
     if (sortBy === 'efficacy') return (b.efficacy ?? -1) - (a.efficacy ?? -1);
@@ -155,10 +203,11 @@ export function runSchemaAwareDatabaseQuery({
     return (parseTrialDate({ Date: b.date })?.getTime() || 0) - (parseTrialDate({ Date: a.date })?.getTime() || 0);
   });
 
-  const groups = groupBy
+  const groupFields = Array.isArray(groupBy) ? groupBy : (groupBy ? [groupBy] : null);
+  const groups = groupFields
     ? Array.from(
         enriched.reduce((acc, row) => {
-          const key = String(row[groupBy] || 'Unspecified');
+          const key = groupFields.map(f => String(row[f] || 'Unspecified')).join(' • ');
           if (!acc.has(key)) acc.set(key, { key, count: 0, effSum: 0, effCount: 0, maxDays: 0 });
           const g = acc.get(key);
           g.count++;

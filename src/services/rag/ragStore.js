@@ -229,3 +229,50 @@ export async function setRAGMeta(key, value) {
     }
   });
 }
+
+/**
+ * Bulk store or read persistent versioned vector embeddings in IndexedDB
+ */
+export async function putStoredEmbeddings(entries = []) {
+  if (!entries || entries.length === 0) return true;
+  const db = await openRAGDB();
+  if (!db) return false;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('embeddings', 'readwrite');
+      const store = tx.objectStore('embeddings');
+      for (const entry of entries) {
+        store.put({
+          id: entry.id,
+          category: entry.category || 'herbicide',
+          modelVersion: entry.modelVersion || 'concept-512@v1',
+          hash: entry.hash || '',
+          vector: Array.from(entry.vector || [])
+        });
+      }
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export async function getStoredEmbeddings(category = 'herbicide') {
+  const db = await openRAGDB();
+  if (!db) return [];
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('embeddings', 'readonly');
+      const store = tx.objectStore('embeddings');
+      const index = store.index('category');
+      const req = index.getAll(category);
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}

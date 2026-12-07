@@ -87,6 +87,50 @@ export const DATABASE_SCHEMA_REGISTRY = {
       InvestigatorName: { type: 'string', searchable: true },
     },
   },
+  blocks: {
+    collectionKey: 'blocks',
+    primaryKey: 'ID',
+    foreignKeys: { ProjectID: { references: 'projects', targetKey: 'ID' } },
+    fields: {
+      ID: { type: 'string' },
+      Category: { type: 'string', filterable: true },
+      ProjectID: { type: 'string', foreignKey: 'projects.ID' },
+      Name: { type: 'string', searchable: true },
+      ReplicateCount: { type: 'number' },
+    },
+  },
+  organisations: {
+    collectionKey: 'organisations',
+    primaryKey: 'ID',
+    fields: {
+      ID: { type: 'string' },
+      Name: { type: 'string', searchable: true },
+      Location: { type: 'string', searchable: true },
+    },
+  },
+  sprayLogs: {
+    collectionKey: 'sprayLogs',
+    primaryKey: 'ID',
+    foreignKeys: { TrialID: { references: 'trials', targetKey: 'ID' } },
+    fields: {
+      ID: { type: 'string' },
+      TrialID: { type: 'string', foreignKey: 'trials.ID' },
+      Date: { type: 'date', sortable: true },
+      Temperature: { type: 'number', unit: '°C' },
+      Humidity: { type: 'number', unit: '%' },
+      WindSpeed: { type: 'number', unit: 'km/h' },
+    },
+  },
+  analysisLogs: {
+    collectionKey: 'analysisLogs',
+    primaryKey: 'ID',
+    fields: {
+      ID: { type: 'string' },
+      Category: { type: 'string', filterable: true },
+      Type: { type: 'string', filterable: true },
+      CreatedAt: { type: 'date', sortable: true },
+    },
+  },
 };
 
 /**

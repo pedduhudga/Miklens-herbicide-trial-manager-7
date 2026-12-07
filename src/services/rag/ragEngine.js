@@ -4,7 +4,7 @@
 
 import { generateCategoryChunks, simpleHash } from './ragChunker.js';
 import { BM25Index } from './ragBM25.js';
-import { generateLocalSemanticVector, VECTOR_DIM } from './ragVector.js';
+import { generateLocalSemanticVector, VECTOR_DIM, LOCAL_VECTOR_VERSION, embedDocumentsBatch, embedQueryText } from './ragVector.js';
 import { executeHybridRAGSearch, findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './ragHybridSearch.js';
 import { getStoredChunks, putStoredChunks, clearCategoryRAG, getRAGMeta, setRAGMeta } from './ragStore.js';
 import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph, solveFactQueryLocally } from './ragGraph.js';
@@ -466,6 +466,29 @@ export function rerankChunksByOverlap(chunks = [], query = '', graphTraversal = 
   });
 }
 
+/**
+ * Pluggable Neural Cross-Encoder Reranker with automatic local fallback.
+ * If an external neural `rerankerFn(query, docs)` is provided and succeeds, uses its relevance scores;
+ * otherwise falls back deterministically to `rerankChunksByOverlap`.
+ */
+export async function rerankWithCrossEncoderOrFallback(chunks = [], query = '', graphTraversal = null, { rerankerFn = null } = {}) {
+  if (!Array.isArray(chunks) || chunks.length <= 1) return chunks;
+  if (typeof rerankerFn === 'function') {
+    try {
+      const scores = await rerankerFn(query, chunks.map(c => `${c.title || ''}\n${c.text || ''}`));
+      if (Array.isArray(scores) && scores.length === chunks.length) {
+        return chunks
+          .map((c, idx) => ({ c, s: Number(scores[idx] ?? 0) }))
+          .sort((a, b) => b.s - a.s)
+          .map(x => x.c);
+      }
+    } catch {
+      // Fall back to local overlap + graph centrality reranker
+    }
+  }
+  return rerankChunksByOverlap(chunks, query, graphTraversal);
+}
+
 export async function retrieveRAGContext({
   query,
   conversationHistory = [],
@@ -476,7 +499,8 @@ export async function retrieveRAGContext({
   activeCategory = 'herbicide',
   topK = 14,
   includeFullScan = true,
-  maxContextChars = 11000
+  maxContextChars = 11000,
+  rerankerFn = null
 }) {
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
@@ -562,13 +586,14 @@ export async function retrieveRAGContext({
     }
   }
 
-  const rankedFused = rerankChunksByOverlap(
+  const rankedFused = await rerankWithCrossEncoderOrFallback(
     Array.from(fusedScores.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([id]) => chunkById.get(id))
       .filter(c => c && !pinnedIds.has(c.id)),
     query,
-    graphTraversal
+    graphTraversal,
+    { rerankerFn }
   );
 
   // Adaptive Token-Budget Pruning: focused single-entity queries need fewer background chunks, saving 40-65% API tokens

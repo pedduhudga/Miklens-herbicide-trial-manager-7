@@ -96,9 +96,51 @@ export function verifyEvidenceBeforeAnswer({
     }
   }
 
+  // 3. Classify claims into Verified / Inferred / Unverified and detect contradictory trials
+  const classification = { verified: [], inferred: [], unverified: [] };
+  if (checkedTrialIds.length > 0 || checkedFormulations.length > 0) {
+    for (const tid of checkedTrialIds) {
+      const hasIssue = issues.some(i => i.trialId === tid);
+      if (hasIssue) classification.unverified.push(`Trial ${tid}`);
+      else classification.verified.push(`Trial ${tid}`);
+    }
+  }
+  if (/\b(average|mean|predicted|suggest|trend|inferred|likely|recommend)\b/i.test(String(responseText || ''))) {
+    classification.inferred.push('Analytical / aggregated conclusion');
+  }
+  if (issues.length > 0 && classification.unverified.length === 0) {
+    issues.forEach(i => classification.unverified.push(i.message));
+  }
+
+  // Detect contradictory records among cited trials of the same formulation
+  const citedByForm = new Map();
+  for (const tid of checkedTrialIds) {
+    const tr = trialMap.get(tid.toLowerCase());
+    if (!tr || !tr.FormulationName) continue;
+    const fn = norm(tr.FormulationName);
+    if (!citedByForm.has(fn)) citedByForm.set(fn, []);
+    citedByForm.get(fn).push(tr);
+  }
+  const contradictions = [];
+  for (const [fn, list] of citedByForm.entries()) {
+    if (list.length >= 2) {
+      const effs = list.map(t => Number(t.FinalEfficacy)).filter(n => !isNaN(n));
+      if (effs.length >= 2 && (Math.max(...effs) - Math.min(...effs)) >= 35) {
+        contradictions.push(`Formulation "${fn}" shows wide outcome variance across cited trials (${Math.min(...effs)}% vs ${Math.max(...effs)}%).`);
+      }
+    }
+  }
+
   return {
     verified: issues.length === 0,
     issues,
+    contradictions,
+    classificationSummary: {
+      verifiedCount: classification.verified.length,
+      inferredCount: classification.inferred.length,
+      unverifiedCount: classification.unverified.length,
+      classification,
+    },
     checkedTrialIds,
     checkedFormulations,
   };

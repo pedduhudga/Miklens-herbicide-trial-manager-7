@@ -208,3 +208,117 @@ export function searchVectorIndex(queryVector, vectorEntries = [], topK = 10) {
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, topK);
 }
+
+export const EMBEDDING_MODEL_VERSION = 'text-embedding-004@v1';
+export const LOCAL_VECTOR_VERSION = 'concept-512@v1';
+
+export function normalizeVector(vec) {
+  if (!vec || !vec.length) return new Float32Array(0);
+  const out = new Float32Array(vec.length);
+  let norm = 0;
+  for (let i = 0; i < vec.length; i++) norm += vec[i] * vec[i];
+  const mag = Math.sqrt(norm);
+  if (mag > 0) {
+    for (let i = 0; i < vec.length; i++) out[i] = vec[i] / mag;
+  }
+  return out;
+}
+
+/**
+ * Generates semantic embeddings for a batch of documents via Gemini Embedding API
+ * with retry + automatic fallback to local 512D concept-cluster vectors.
+ */
+export async function embedDocumentsBatch(texts = [], {
+  apiKey = '',
+  model = 'text-embedding-004',
+  taskType = 'RETRIEVAL_DOCUMENT',
+  batchSize = 20,
+  maxRetries = 2,
+  fetchFn = (typeof fetch === 'function' ? fetch : null)
+} = {}) {
+  if (!Array.isArray(texts) || texts.length === 0) {
+    return { vectors: [], modelVersion: LOCAL_VECTOR_VERSION, usedFallback: true };
+  }
+
+  if (!apiKey || !fetchFn) {
+    return {
+      vectors: texts.map(t => generateLocalSemanticVector(t)),
+      modelVersion: LOCAL_VECTOR_VERSION,
+      usedFallback: true
+    };
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`;
+  const allVectors = [];
+
+  for (let i = 0; i < texts.length; i += batchSize) {
+    const slice = texts.slice(i, i + batchSize);
+    const body = {
+      requests: slice.map(t => ({
+        model: `models/${model}`,
+        content: { parts: [{ text: String(t || '').slice(0, 8000) }] },
+        taskType
+      }))
+    };
+
+    let attempt = 0;
+    let success = false;
+    while (attempt <= maxRetries && !success) {
+      try {
+        const res = await fetchFn(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) throw new Error(`Embedding HTTP ${res.status}`);
+        const json = await res.json();
+        const embs = json?.embeddings;
+        if (!Array.isArray(embs) || embs.length !== slice.length) {
+          throw new Error('Malformed embedding batch response');
+        }
+        embs.forEach(e => allVectors.push(normalizeVector(e.values || [])));
+        success = true;
+      } catch (err) {
+        attempt++;
+        if (attempt > maxRetries) {
+          return {
+            vectors: texts.map(t => generateLocalSemanticVector(t)),
+            modelVersion: LOCAL_VECTOR_VERSION,
+            usedFallback: true,
+            error: err.message
+          };
+        }
+        await new Promise(r => setTimeout(r, 150 * attempt));
+      }
+    }
+  }
+
+  return {
+    vectors: allVectors,
+    modelVersion: `${model}@v1`,
+    usedFallback: false
+  };
+}
+
+/**
+ * Generates a query embedding compatible with embedDocumentsBatch, falling back offline.
+ */
+export async function embedQueryText(query = '', {
+  apiKey = '',
+  model = 'text-embedding-004',
+  fetchFn = (typeof fetch === 'function' ? fetch : null)
+} = {}) {
+  const res = await embedDocumentsBatch([query], {
+    apiKey,
+    model,
+    taskType: 'RETRIEVAL_QUERY',
+    batchSize: 1,
+    maxRetries: 1,
+    fetchFn
+  });
+  return {
+    vector: res.vectors[0] || generateLocalSemanticVector(query),
+    modelVersion: res.modelVersion,
+    usedFallback: res.usedFallback
+  };
+}
