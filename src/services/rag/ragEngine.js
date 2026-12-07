@@ -699,3 +699,33 @@ export function invalidateRAGCache(category = null) {
   queryCache.clear();
   console.log('[RAG Engine 2.0] Cache invalidated');
 }
+
+/**
+ * 4D. Incremental Knowledge Synchronization:
+ * Rebuilds the active category index & graph when a record is created, updated, or deleted,
+ * invalidating affected query caches while preserving unaffected categories.
+ */
+export async function syncIncrementalRecord({
+  trials = [],
+  formulations = [],
+  projects = [],
+  ingredients = [],
+  activeCategory = 'herbicide',
+} = {}) {
+  const cat = String(activeCategory || 'herbicide').toLowerCase();
+  invalidateRAGCache(cat);
+  const indexData = await initRAGIndex({
+    trials,
+    formulations,
+    projects,
+    ingredients,
+    activeCategory: cat,
+    forceReindex: true,
+  });
+  return {
+    category: cat,
+    corpusHash: indexData.corpusHash,
+    chunkCount: indexData.chunkCount,
+    syncedAt: indexData.timestamp,
+  };
+}

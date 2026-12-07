@@ -34,6 +34,7 @@ import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/form
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
+import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
@@ -1354,19 +1355,33 @@ export default function AIAssistant({ onMenuClick }) {
       const researchMemContext = formatResearchMemoryContext(activeCategory, activeProjectId, activeUserId);
 
       let executedTool = null;
+      let pendingDataFix = null;
       try {
         executedTool = await detectAndExecuteAgronomicTool(userMsg, toolContext);
-        if (executedTool?.result?.artifact?.isAutoApplied && executedTool?.result?.artifact?.repairedTrialPayload) {
-          // Autonomous 1-click execution without user intervention requested
-          handleApplyDataFix(executedTool.result.artifact.repairedTrialPayload);
+        if (executedTool?.result?.artifact?.repairedTrialPayload && executedTool?.result?.artifact?.requiresConfirmation !== false) {
+          // Never silently mutate database records: stage as a proposed fix requiring explicit user confirmation
+          pendingDataFix = {
+            type: 'single',
+            trialName: executedTool.result.artifact.trialName,
+            trialId: executedTool.result.artifact.trialId,
+            currentIssue: executedTool.result.artifact.currentIssue,
+            proposedEfficacy: executedTool.result.artifact.finalEfficacy,
+            proposedDuration: executedTool.result.artifact.controlDuration,
+            repairedTrialPayload: executedTool.result.artifact.repairedTrialPayload,
+            status: 'pending'
+          };
         }
-        if (executedTool?.result?.data?.isBatchRepaired && executedTool?.result?.data?.updatedTrialsPayload) {
-          // Autonomous batch database repair: write back to database and update state!
-          handleApplyDataFix({
+        if (executedTool?.result?.data?.updatedTrialsPayload && executedTool?.result?.data?.fixedIds) {
+          // Never silently batch-mutate database records: require explicit before/after user approval
+          const fixedIdsArr = Array.from(executedTool.result.data.fixedIds);
+          pendingDataFix = {
             type: 'batch_all',
+            fixedCount: fixedIdsArr.length,
+            highlights: executedTool.result.data.highlights || [],
             updatedTrialsPayload: executedTool.result.data.updatedTrialsPayload,
-            fixedIds: executedTool.result.data.fixedIds
-          });
+            fixedIds: fixedIdsArr,
+            status: 'pending'
+          };
         }
       } catch (toolErr) {
         console.warn('[AI Assistant] Tool intent execution error:', toolErr);
@@ -1945,17 +1960,25 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       const faithfulness = allVerificationChunks.length > 0
         ? auditResponseFaithfulness(cleanContent, allVerificationChunks)
         : null;
+      const evidenceVerification = verifyEvidenceBeforeAnswer({
+        responseText: cleanContent,
+        trials: state.trials || [],
+        formulations: state.formulations || [],
+        activeCategory
+      });
 
       const assistantMessageObj = {
         role: 'assistant',
         content: cleanContent,
         artifact: executedTool?.result?.artifact || null,
+        pendingDataFix,
         suggestions,
         meta: {
           duration,
           model: activeModelName,
           responseMode,
           provenance: responseProvenance,
+          evidenceVerification,
           userPrompt: userMsg,
           compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,
           rag: ragResult ? {
@@ -3297,6 +3320,82 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                 })}
                               </div>
 
+                              {/* Proposed Database Repair Confirmation Gate (Never auto-mutates without approval) */}
+                              {msg.pendingDataFix && msg.pendingDataFix.status === 'pending' && (
+                                <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2 not-prose">
+                                  <div className="font-bold flex items-center justify-between gap-2">
+                                    <span>🛡️ Proposed Database Fix Requires Confirmation</span>
+                                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-100 border border-amber-300">
+                                      {msg.pendingDataFix.type === 'batch_all' ? `${msg.pendingDataFix.fixedCount} trial(s)` : `Trial ${msg.pendingDataFix.trialId || ''}`}
+                                    </span>
+                                  </div>
+                                  {msg.pendingDataFix.currentIssue && (
+                                    <p className="text-[11px] text-amber-900">
+                                      <strong>Before:</strong> {msg.pendingDataFix.currentIssue} → <strong>Proposed:</strong> Efficacy {msg.pendingDataFix.proposedEfficacy}%, Control {msg.pendingDataFix.proposedDuration}d.
+                                    </p>
+                                  )}
+                                  {Array.isArray(msg.pendingDataFix.highlights) && msg.pendingDataFix.highlights.length > 0 && (
+                                    <div className="text-[11px] text-amber-900 space-y-0.5">
+                                      {msg.pendingDataFix.highlights.slice(0, 4).map((h, hIdx) => (
+                                        <div key={hIdx}>• <strong>{h.name}</strong> ({h.dosage}): → {h.efficacy}% / {h.duration}d ({h.status})</div>
+                                      ))}
+                                    </div>
+                                  )}
+                                  <div className="flex items-center gap-2 pt-1">
+                                    <button
+                                      type="button"
+                                      disabled={isViewer}
+                                      onClick={async () => {
+                                        await handleApplyDataFix(msg.pendingDataFix.type === 'batch_all' ? msg.pendingDataFix : msg.pendingDataFix.repairedTrialPayload);
+                                        const nextSessions = [...allSessions];
+                                        const sIdx = nextSessions.findIndex(s => s.id === activeSessionId);
+                                        if (sIdx !== -1 && nextSessions[sIdx].messages[originalIndex]) {
+                                          const msgsCopy = [...nextSessions[sIdx].messages];
+                                          msgsCopy[originalIndex] = {
+                                            ...msgsCopy[originalIndex],
+                                            pendingDataFix: { ...msgsCopy[originalIndex].pendingDataFix, status: 'applied' }
+                                          };
+                                          nextSessions[sIdx] = { ...nextSessions[sIdx], messages: msgsCopy };
+                                          updateState({ aiChatSessions: nextSessions });
+                                        }
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[11px] transition cursor-pointer disabled:opacity-50"
+                                    >
+                                      Approve & Apply Fixes
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextSessions = [...allSessions];
+                                        const sIdx = nextSessions.findIndex(s => s.id === activeSessionId);
+                                        if (sIdx !== -1 && nextSessions[sIdx].messages[originalIndex]) {
+                                          const msgsCopy = [...nextSessions[sIdx].messages];
+                                          msgsCopy[originalIndex] = {
+                                            ...msgsCopy[originalIndex],
+                                            pendingDataFix: { ...msgsCopy[originalIndex].pendingDataFix, status: 'discarded' }
+                                          };
+                                          nextSessions[sIdx] = { ...nextSessions[sIdx], messages: msgsCopy };
+                                          updateState({ aiChatSessions: nextSessions });
+                                        }
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-semibold text-[11px] transition cursor-pointer"
+                                    >
+                                      Discard
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                              {msg.pendingDataFix?.status === 'applied' && (
+                                <div className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 font-semibold not-prose">
+                                  ✓ Approved & saved to database.
+                                </div>
+                              )}
+                              {msg.pendingDataFix?.status === 'discarded' && (
+                                <div className="mt-2 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-600 not-prose">
+                                  Proposed database changes were discarded. No records modified.
+                                </div>
+                              )}
+
                               {/* Follow-up Suggestions Chips */}
                               {msg.suggestions && msg.suggestions.length > 0 && (
                                 <div className="mt-4 pt-3 border-t border-slate-100 not-prose">
@@ -3317,6 +3416,16 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                       </button>
                                     ))}
                                   </div>
+                                </div>
+                              )}
+
+                              {/* Evidence Verifier Alert when cited records/formulations fail DB verification */}
+                              {msg.meta?.evidenceVerification && !msg.meta.evidenceVerification.verified && (
+                                <div className="mt-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1 not-prose">
+                                  <div className="font-bold">⚠️ Evidence Verification Alert:</div>
+                                  {msg.meta.evidenceVerification.issues.slice(0, 3).map((iss, idx) => (
+                                    <div key={idx} className="text-[11px]">• {iss.message}</div>
+                                  ))}
                                 </div>
                               )}
 

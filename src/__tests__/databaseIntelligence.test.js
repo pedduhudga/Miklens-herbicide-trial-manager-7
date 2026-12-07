@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
+import { answerStructuredDatabaseQuery, runSchemaAwareDatabaseQuery } from '../services/ai/databaseIntelligence.js';
+import { getSchemaForCategory } from '../services/ai/databaseSchemaRegistry.js';
+import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
+import { toolBatchRepairDatabase } from '../services/aiTools.js';
 import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph } from '../services/rag/ragGraph.js';
-import { computeCorpusSignature, retrieveRAGContext, invalidateRAGCache } from '../services/rag/ragEngine.js';
+import { computeCorpusSignature, retrieveRAGContext, invalidateRAGCache, syncIncrementalRecord } from '../services/rag/ragEngine.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 
 describe('Database Intelligence Engine, Expanded GraphRAG & Audit Fixes', () => {
@@ -141,5 +144,40 @@ describe('Database Intelligence Engine, Expanded GraphRAG & Audit Fixes', () => 
     expect(res.totalClaims).toBe(0);
     expect(res.faithfulnessScore).toBeNull();
     expect(res.auditBadge).toBe('No numeric claims to check');
+  });
+
+  it('requires explicit user confirmation on batch repair, provides schema-aware query planning, verifies evidence links, and syncs incrementally', async () => {
+    const batchRes = await toolBatchRepairDatabase({}, { trials });
+    expect(batchRes.data.isBatchRepaired).toBe(false);
+    expect(batchRes.data.requiresConfirmation).toBe(true);
+    expect(batchRes.artifact.requiresConfirmation).toBe(true);
+
+    const schema = getSchemaForCategory('herbicide');
+    expect(schema.targetFields).toContain('WeedSpecies');
+
+    const planned = runSchemaAwareDatabaseQuery({
+      trials,
+      formulations,
+      projects,
+      activeCategory: 'herbicide',
+      filters: { crop: 'Sugarcane', status: 'completed' },
+      groupBy: 'investigator',
+    });
+    expect(planned.totalMatched).toBe(1);
+    expect(planned.groups[0].key).toBe('Dr. Rao');
+
+    const badEvidence = verifyEvidenceBeforeAnswer({
+      responseText: 'See [🔬 Trial: Wrong Name @ 25ml/L (t-1)](#/trials?focus=t-1) and [🔬 Trial: Fake (missing-id)](#/trials?focus=missing-id)',
+      trials,
+      formulations,
+      activeCategory: 'herbicide',
+    });
+    expect(badEvidence.verified).toBe(false);
+    expect(badEvidence.issues.some(i => i.type === 'formulation_mismatch')).toBe(true);
+    expect(badEvidence.issues.some(i => i.type === 'missing_trial_record')).toBe(true);
+
+    const syncRes = await syncIncrementalRecord({ trials, formulations, projects, activeCategory: 'herbicide' });
+    expect(syncRes.category).toBe('herbicide');
+    expect(syncRes.chunkCount).toBeGreaterThan(0);
   });
 });

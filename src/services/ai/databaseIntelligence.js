@@ -8,6 +8,7 @@ import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
 import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
 import { findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from '../rag/ragHybridSearch.js';
+import { getSchemaForCategory } from './databaseSchemaRegistry.js';
 
 function norm(s = '') {
   return String(s || '').trim().toLowerCase();
@@ -84,6 +85,25 @@ export function searchDatabase({
       norm(`${extractCleanDosage(t)} ${t.Dosage || ''}`).replace(/\s+/g, '').includes(dose)
     );
   }
+  if (filters.crop) {
+    const cr = norm(filters.crop);
+    matchedTrials = matchedTrials.filter(t => norm(t.Crop).includes(cr));
+  }
+  if (filters.location) {
+    const loc = norm(filters.location);
+    matchedTrials = matchedTrials.filter(t => norm(t.Location).includes(loc));
+  }
+  if (filters.status === 'completed' || filters.status === 'finalized') {
+    matchedTrials = matchedTrials.filter(t => Boolean(t.IsCompleted || t.ControlFinalized));
+  } else if (filters.status === 'active') {
+    matchedTrials = matchedTrials.filter(t => !t.IsCompleted && !t.ControlFinalized);
+  }
+  if (filters.minEfficacy != null) {
+    matchedTrials = matchedTrials.filter(t => {
+      const eff = getTrialCalculatedEfficacy(t, cat);
+      return eff !== null && eff >= Number(filters.minEfficacy);
+    });
+  }
   if (filters.rainAfterSpray) {
     matchedTrials = matchedTrials.filter(t => Number(t.Rainfall || 0) > 0 || /\brain|washoff\b/i.test(String(t.Notes || '')));
   }
@@ -94,6 +114,74 @@ export function searchDatabase({
     totalCategoryTrials: catTrials.length,
     formulations: catForms,
     projects: catProjects
+  };
+}
+
+/**
+ * Schema-aware generic query planner supporting arbitrary filter + groupBy + sortBy + aggregate specs.
+ */
+export function runSchemaAwareDatabaseQuery({
+  trials = [],
+  formulations = [],
+  projects = [],
+  activeCategory = 'herbicide',
+  filters = {},
+  groupBy = null,
+  sortBy = 'date',
+  limit = 50,
+  page = 1,
+} = {}) {
+  const schema = getSchemaForCategory(activeCategory);
+  const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
+
+  const enriched = res.trials.map(t => ({
+    id: String(t.ID || t.id),
+    formulation: t.FormulationName || 'Unknown',
+    dosage: extractCleanDosage(t),
+    target: getTrialTarget(t),
+    crop: t.Crop || 'Non-Crop',
+    location: t.Location || 'Unspecified',
+    investigator: getTrialInvestigator(t),
+    date: t.Date || t.CreatedAt || 'N/A',
+    efficacy: getTrialCalculatedEfficacy(t, schema.category),
+    controlDays: getTrialDays(t),
+    finalized: Boolean(t.IsCompleted || t.ControlFinalized),
+    rainfall: Number(t.Rainfall || 0),
+  }));
+
+  enriched.sort((a, b) => {
+    if (sortBy === 'efficacy') return (b.efficacy ?? -1) - (a.efficacy ?? -1);
+    if (sortBy === 'controlDays') return b.controlDays - a.controlDays;
+    return (parseTrialDate({ Date: b.date })?.getTime() || 0) - (parseTrialDate({ Date: a.date })?.getTime() || 0);
+  });
+
+  const groups = groupBy
+    ? Array.from(
+        enriched.reduce((acc, row) => {
+          const key = String(row[groupBy] || 'Unspecified');
+          if (!acc.has(key)) acc.set(key, { key, count: 0, effSum: 0, effCount: 0, maxDays: 0 });
+          const g = acc.get(key);
+          g.count++;
+          if (row.efficacy != null) { g.effSum += row.efficacy; g.effCount++; }
+          if (row.controlDays > g.maxDays) g.maxDays = row.controlDays;
+          return acc;
+        }, new Map()).values()
+      ).map(g => ({ ...g, avgEfficacy: g.effCount > 0 ? Math.round(g.effSum / g.effCount) : null }))
+    : null;
+
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.max(1, Number(limit) || 50);
+  const offset = (safePage - 1) * safeLimit;
+  const pagedRows = enriched.slice(offset, offset + safeLimit);
+
+  return {
+    schemaCategory: schema.category,
+    totalMatched: enriched.length,
+    showingCount: pagedRows.length,
+    hiddenCount: Math.max(0, enriched.length - (offset + pagedRows.length)),
+    page: safePage,
+    rows: pagedRows,
+    groups,
   };
 }
 
@@ -144,7 +232,12 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
   const catTrials = trials.filter(t => norm(t.Category || 'herbicide') === activeCategory);
   const catForms = formulations.filter(f => norm(f.Category || 'herbicide') === activeCategory);
   const catProjects = projects.filter(p => norm(p.Category || 'herbicide') === activeCategory);
-  const effThreshold = (activeCategory === 'nutrition' || activeCategory === 'biostimulant') ? 15 : 70;
+  const customThreshMatch = qLower.match(/(?:>=|above|over|at least)\s*(\d{1,3})\s*%/i);
+  const effThreshold = context.efficacyThreshold != null
+    ? Number(context.efficacyThreshold)
+    : customThreshMatch
+    ? Number(customThreshMatch[1])
+    : (activeCategory === 'nutrition' || activeCategory === 'biostimulant') ? 15 : 70;
 
   // 1. "How many trials since <Month>?" or "How many trials do we have?"
   const monthNames = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -180,9 +273,12 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     const byInv = new Map();
     for (const t of catTrials) {
       const inv = getTrialInvestigator(t);
-      if (!byInv.has(inv)) byInv.set(inv, { investigator: inv, total: 0, successful: 0, effSum: 0, effCount: 0 });
+      if (!byInv.has(inv)) byInv.set(inv, { investigator: inv, total: 0, completed: 0, successful: 0, effSum: 0, effCount: 0, maxDays: 0 });
       const row = byInv.get(inv);
       row.total++;
+      if (t.IsCompleted || t.ControlFinalized) row.completed++;
+      const days = getTrialDays(t);
+      if (days > row.maxDays) row.maxDays = days;
       const eff = getTrialCalculatedEfficacy(t, activeCategory);
       if (eff !== null && !isNaN(eff)) {
         row.effSum += eff;
@@ -197,16 +293,16 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
         intent: 'INVESTIGATOR_AGGREGATION',
         provenance: 'Database Intelligence',
         summary: `No ${activeCategory} trials with investigator attribution found in the database.`,
-        data: { ranked: [] }
+        data: { ranked: [], efficacyThreshold: effThreshold }
       };
     }
     const top = ranked[0];
-    let md = `**${top.investigator}** conducted the most successful ${activeCategory} trials (**${top.successful}** successful out of **${top.total}** total plots, >= ${effThreshold}% threshold).\n\n| Investigator | Successful Plots | Total Plots | Mean Efficacy |\n| --- | --- | --- | --- |\n`;
-    ranked.slice(0, 8).forEach(r => {
+    let md = `**${top.investigator}** leads with **${top.successful}** plot(s) meeting the configured **>= ${effThreshold}%** threshold (out of **${top.total}** total plots, **${top.completed}** completed).\n\n*Evaluation rule: Success threshold >= ${effThreshold}% efficacy (configurable by asking e.g. "above 80%").*\n\n| Investigator | Successful (>=${effThreshold}%) | Completed | Total Plots | Mean Efficacy | Max Duration |\n| --- | --- | --- | --- | --- | --- |\n`;
+    ranked.slice(0, 12).forEach(r => {
       const mean = r.effCount > 0 ? `${Math.round(r.effSum / r.effCount)}%` : 'N/A';
-      md += `| ${r.investigator} | ${r.successful} | ${r.total} | ${mean} |\n`;
+      md += `| ${r.investigator} | ${r.successful} | ${r.completed} | ${r.total} | ${mean} | ${r.maxDays}d |\n`;
     });
-    return { matched: true, intent: 'INVESTIGATOR_AGGREGATION', provenance: 'Database Intelligence', summary: md, data: { ranked } };
+    return { matched: true, intent: 'INVESTIGATOR_AGGREGATION', provenance: 'Database Intelligence', summary: md, data: { ranked, efficacyThreshold: effThreshold } };
   }
 
   // 3. "Which formulations have no completed observations?"
@@ -280,21 +376,29 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     };
   }
 
-  // 6. "Show the complete history of <formulation>"
+  // 6. "Show the complete history of <formulation>" (with honest pagination & hidden-record disclosure)
   if (/\bcomplete history\b|\bfull history\b|\btrial history\b/i.test(qLower)) {
     const formNames = Array.from(new Set([...catForms.map(f => f.Name), ...catTrials.map(t => t.FormulationName)].filter(Boolean)));
     const matchedForm = findFuzzyEntityInQuery(qLower, formNames);
     if (matchedForm) {
       const hist = getFormulationHistory(matchedForm, { trials, formulations, activeCategory });
+      const pageSize = Number(context.historyPageSize || 50);
+      const pageNum = Math.max(1, Number(context.historyPage || 1));
+      const startIdx = (pageNum - 1) * pageSize;
+      const pageRows = hist.trials.slice(startIdx, startIdx + pageSize);
+      const hiddenCount = Math.max(0, hist.trialCount - (startIdx + pageRows.length));
+      const rangeNote = hiddenCount > 0
+        ? `\n\n*Showing ${startIdx + 1}–${startIdx + pageRows.length} of ${hist.trialCount} records (${hiddenCount} additional record(s) not shown in this page).*`
+        : '';
       const md = hist.trialCount === 0
         ? `[🧪 Formula: ${matchedForm}](#/formulations?focus=${encodeURIComponent(matchedForm)}) has **0 recorded trials** in ${activeCategory}.`
-        : `Complete trial history for [🧪 Formula: ${matchedForm}](#/formulations?focus=${encodeURIComponent(matchedForm)}) (**${hist.trialCount} trial(s)**):\n\n| Field Plot Trial Link | Target | Date | Efficacy | Control | Status |\n| --- | --- | --- | --- | --- | --- |\n${hist.trials.slice(0, 15).map(t => `| [🔬 Trial: ${t.formulation} @ ${t.dosage} (${t.id})](#/trials?focus=${t.id}) | ${t.target} | ${t.date} | ${t.efficacy !== null ? `${Math.round(t.efficacy)}%` : 'Pending'} | ${t.controlDays}d | ${t.finalized ? 'Finalized' : 'Active'} |`).join('\n')}`;
+        : `Trial history for [🧪 Formula: ${matchedForm}](#/formulations?focus=${encodeURIComponent(matchedForm)}) (**${hist.trialCount} total trial(s)**):\n\n| Field Plot Trial Link | Target | Date | Efficacy | Control | Status |\n| --- | --- | --- | --- | --- | --- |\n${pageRows.map(t => `| [🔬 Trial: ${t.formulation} @ ${t.dosage} (${t.id})](#/trials?focus=${t.id}) | ${t.target} | ${t.date} | ${t.efficacy !== null ? `${Math.round(t.efficacy)}%` : 'Pending'} | ${t.controlDays}d | ${t.finalized ? 'Finalized' : 'Active'} |`).join('\n')}${rangeNote}`;
       return {
         matched: true,
         intent: 'FORMULATION_HISTORY',
         provenance: 'Database Intelligence',
         summary: md,
-        data: hist
+        data: { ...hist, shownCount: pageRows.length, hiddenCount, page: pageNum }
       };
     }
   }

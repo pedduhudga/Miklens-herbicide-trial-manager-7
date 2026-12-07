@@ -745,7 +745,8 @@ export async function toolReviewAndFixTrialTimeline({ trialId = null, rawQuery =
       proposedTimeline: proposedObs,
       finalEfficacy: repairedTrial.FinalEfficacy,
       controlDuration: repairedTrial.FinalControlDuration,
-      isAutoApplied: shouldAutoApply,
+      isAutoApplied: false,
+      requiresConfirmation: true,
       repairedTrialPayload: repairedTrial
     },
     artifact: {
@@ -759,7 +760,8 @@ export async function toolReviewAndFixTrialTimeline({ trialId = null, rawQuery =
       proposedTimeline: proposedObs,
       finalEfficacy: repairedTrial.FinalEfficacy,
       controlDuration: repairedTrial.FinalControlDuration,
-      isAutoApplied: shouldAutoApply,
+      isAutoApplied: false,
+      requiresConfirmation: true,
       repairedTrialPayload: repairedTrial
     }
   };
@@ -789,7 +791,8 @@ export async function toolBatchRepairDatabase(options = {}, context = {}) {
   return {
     success: true,
     data: {
-      isBatchRepaired: true,
+      isBatchRepaired: false,
+      requiresConfirmation: true,
       fixedCount,
       categoryCounts,
       highlights,
@@ -801,7 +804,8 @@ export async function toolBatchRepairDatabase(options = {}, context = {}) {
     },
     artifact: {
       artifactType: 'database_reconciliation',
-      title: 'Autonomous Database Reconciliation & Batch Auto-Repair',
+      title: 'Proposed Database Reconciliation (Requires Approval)',
+      requiresConfirmation: true,
       fixedCount,
       healthScore: 100,
       categoryCounts,
