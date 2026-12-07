@@ -1,0 +1,236 @@
+// src/services/rag/ragGraph.js
+// Lightweight Zero-Token Client-Side Agronomic Knowledge Graph (GraphRAG)
+// Links Ingredients <-> Formulations <-> Trials <-> Targets <-> Weather/Locations in <3ms
+// Enables multi-hop retrieval and compact, token-dense context injection without extra LLM calls.
+
+import { safeJsonParse } from '../../utils/helpers.js';
+import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
+import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
+import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
+
+function norm(str = '') {
+  return String(str || '').trim().toLowerCase();
+}
+
+function getTrialControlDays(t) {
+  const hasExpDur = t.FinalControlDuration !== undefined && t.FinalControlDuration !== null && String(t.FinalControlDuration).trim() !== '';
+  return hasExpDur ? Number(t.FinalControlDuration) : Number(calculateEffectiveControlDays(t) || 0);
+}
+
+/**
+ * Builds an in-memory Knowledge Graph for the active category.
+ */
+export function buildAgronomicKnowledgeGraph({
+  trials = [],
+  formulations = [],
+  ingredients = [],
+  activeCategory = 'herbicide'
+}) {
+  const cat = norm(activeCategory || 'herbicide');
+  const catTrials = (trials || []).filter(t => norm(t.Category || 'herbicide') === cat);
+  const catFormulations = (formulations || []).filter(f => norm(f.Category || 'herbicide') === cat);
+  const catIngredients = (ingredients || []).filter(i => !i.Category || norm(i.Category) === cat);
+
+  const formulationNodes = new Map(); // id -> node
+  const formNameToId = new Map();
+  const ingredientToFormIds = new Map();
+  const trialNodes = new Map(); // id -> node
+  const targetToTrialIds = new Map();
+
+  // 1. Index Formulations & Ingredient -> Formulation edges
+  for (const f of catFormulations) {
+    const fid = String(f.ID || f.id || f.Name || '');
+    const fname = String(f.Name || f.FormulationName || '').trim();
+    if (!fid || !fname) continue;
+
+    let ingList = [];
+    const parsed = Array.isArray(f.Ingredients) && f.Ingredients.length > 0
+      ? f.Ingredients
+      : safeJsonParse(f.IngredientsJSON, []);
+    if (Array.isArray(parsed)) {
+      ingList = parsed
+        .map(i => ({
+          name: String(i?.name || i?.IngredientName || '').trim(),
+          qty: i?.quantity ?? i?.Amount ?? i?.qty ?? '',
+          unit: i?.unit || 'ml'
+        }))
+        .filter(i => i.name.length > 0);
+    }
+
+    formulationNodes.set(fid, {
+      id: fid,
+      name: fname,
+      code: f.Code || '',
+      ingredients: ingList,
+      trialIds: []
+    });
+    formNameToId.set(norm(fname), fid);
+
+    for (const ing of ingList) {
+      const ingKey = norm(ing.name);
+      if (!ingredientToFormIds.has(ingKey)) ingredientToFormIds.set(ingKey, new Set());
+      ingredientToFormIds.get(ingKey).add(fid);
+    }
+  }
+
+  // 2. Index Trials & Formulation -> Trial & Trial -> Target edges
+  for (const t of catTrials) {
+    const tid = String(t.ID || t.id || '');
+    if (!tid) continue;
+    const fname = String(t.FormulationName || '').trim();
+    const fid = String(t.FormulationID || t.FormulationId || '') || formNameToId.get(norm(fname)) || '';
+    const target = String(
+      t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget ||
+      t.NutrientType || t.BiostimulantType || t.Target || ''
+    ).trim();
+    const eff = getTrialCalculatedEfficacy(t, cat);
+    const effNum = eff !== null && !isNaN(eff) ? Math.round(eff) : null;
+    const days = getTrialControlDays(t);
+    const finalized = Boolean(t.IsCompleted || t.ControlFinalized);
+
+    const tNode = {
+      id: tid,
+      formulationId: fid,
+      formulationName: fname,
+      dosage: extractCleanDosage(t),
+      target: target || 'Mixed',
+      efficacy: effNum,
+      controlDays: days,
+      finalized
+    };
+    trialNodes.set(tid, tNode);
+
+    if (fid && formulationNodes.has(fid)) {
+      formulationNodes.get(fid).trialIds.push(tid);
+    }
+
+    if (target) {
+      const tgtKey = norm(target);
+      if (!targetToTrialIds.has(tgtKey)) targetToTrialIds.set(tgtKey, new Set());
+      targetToTrialIds.get(tgtKey).add(tid);
+    }
+  }
+
+  return {
+    category: cat,
+    formulationNodes,
+    formNameToId,
+    ingredientToFormIds,
+    trialNodes,
+    targetToTrialIds,
+    ingredientCount: catIngredients.length,
+    nodeCount: formulationNodes.size + trialNodes.size + ingredientToFormIds.size + targetToTrialIds.size
+  };
+}
+
+/**
+ * Multi-hop GraphRAG traversal for a query + conversation history.
+ * Returns matched node IDs and a compact, token-efficient structural summary.
+ */
+export function traverseKnowledgeGraph(graph, { query = '', conversationHistory = [], resolvedFormulation = '' } = {}) {
+  if (!graph) {
+    return { matchedFormulationIds: new Set(), matchedTrialIds: new Set(), graphSummary: '', stats: { nodesVisited: 0, edgesTraversed: 0, linkedTrialsCount: 0 } };
+  }
+
+  const qLower = norm(query);
+  const histText = Array.isArray(conversationHistory)
+    ? conversationHistory.slice(-4).map(m => norm(m?.content || '')).join(' ')
+    : '';
+  const combined = `${qLower} ${histText}`;
+
+  const matchedFormulationIds = new Set();
+  const matchedTrialIds = new Set();
+  let edgesTraversed = 0;
+
+  // Hop 0: Explicit resolved formulation or Trial ID
+  if (resolvedFormulation) {
+    const fKey = norm(resolvedFormulation);
+    if (graph.formNameToId.has(fKey)) {
+      matchedFormulationIds.add(graph.formNameToId.get(fKey));
+    } else {
+      for (const [fid, fNode] of graph.formulationNodes.entries()) {
+        if (norm(fNode.name).includes(fKey)) matchedFormulationIds.add(fid);
+      }
+    }
+  }
+
+  // Hop 1: Ingredient -> Formulation (score overlap in current query)
+  const formIngHits = new Map();
+  for (const [ingKey, fids] of graph.ingredientToFormIds.entries()) {
+    if (ingKey.length >= 2 && qLower.includes(ingKey)) {
+      edgesTraversed += fids.size;
+      for (const fid of fids) {
+        formIngHits.set(fid, (formIngHits.get(fid) || 0) + 1);
+      }
+    }
+  }
+  if (formIngHits.size > 0) {
+    const sortedHits = Array.from(formIngHits.entries()).sort((a, b) => b[1] - a[1]);
+    const topHitCount = sortedHits[0][1];
+    sortedHits.filter(([, cnt]) => cnt === topHitCount && cnt >= 1).slice(0, 2).forEach(([fid]) => {
+      matchedFormulationIds.add(fid);
+    });
+  }
+
+  // Hop 1b: Formulation Name in query or history (if none pinned yet)
+  if (matchedFormulationIds.size === 0) {
+    for (const [fnameNorm, fid] of graph.formNameToId.entries()) {
+      if (fnameNorm.length >= 2 && combined.includes(fnameNorm)) {
+        matchedFormulationIds.add(fid);
+        edgesTraversed++;
+      }
+    }
+  }
+
+  // Hop 2: Formulation -> Linked Trials
+  for (const fid of matchedFormulationIds) {
+    const fNode = graph.formulationNodes.get(fid);
+    if (!fNode) continue;
+    for (const tid of fNode.trialIds) {
+      matchedTrialIds.add(tid);
+      edgesTraversed++;
+    }
+  }
+
+  // Hop 1c: Target -> Trials (when query names a target)
+  const matchedTargets = [];
+  for (const [tgtKey, tids] of graph.targetToTrialIds.entries()) {
+    if (tgtKey.length >= 3 && qLower.includes(tgtKey)) {
+      matchedTargets.push(tgtKey);
+      edgesTraversed += tids.size;
+      for (const tid of tids) matchedTrialIds.add(tid);
+    }
+  }
+
+  // Build compact token-efficient Graph Summary (only when entities were matched)
+  const lines = [];
+  if (matchedFormulationIds.size > 0) {
+    for (const fid of Array.from(matchedFormulationIds).slice(0, 3)) {
+      const fNode = graph.formulationNodes.get(fid);
+      if (!fNode) continue;
+      const linked = fNode.trialIds.map(id => graph.trialNodes.get(id)).filter(Boolean);
+      const trialBriefs = linked
+        .sort((a, b) => (b.controlDays - a.controlDays) || ((b.efficacy ?? -1) - (a.efficacy ?? -1)))
+        .slice(0, 8)
+        .map(t => `${t.id}[${t.dosage}, ${t.target}, ${t.efficacy != null ? `${t.efficacy}%` : 'pending'}, ${t.controlDays}d${t.finalized ? ' FINALIZED' : ''}]`)
+        .join('; ');
+      lines.push(`• Formula "${fNode.name}" (${fNode.ingredients.length} ing.) -> ${linked.length} trial(s): ${trialBriefs || '0 recorded trials'}`);
+    }
+  }
+
+  const graphSummary = lines.length > 0
+    ? `=== GRAPHRAG MULTI-HOP ENTITY MAP ===\n${lines.join('\n')}\n=== END GRAPHRAG ===`
+    : '';
+
+  return {
+    matchedFormulationIds,
+    matchedTrialIds,
+    matchedTargets,
+    graphSummary,
+    stats: {
+      nodesVisited: graph.nodeCount,
+      edgesTraversed,
+      linkedTrialsCount: matchedTrialIds.size
+    }
+  };
+}

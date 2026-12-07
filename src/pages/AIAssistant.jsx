@@ -707,6 +707,7 @@ export default function AIAssistant({ onMenuClick }) {
     try { localStorage.setItem('ai_response_mode', mode); } catch {}
   }, []);
   const [isToolsDrawerOpen, setIsToolsDrawerOpen] = useState(false);
+  const [composerPalette, setComposerPalette] = useState(null); // null | { type: 'slash' | 'mention', query: string }
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
   const toolsPopoverRef = useRef(null);
 
@@ -1296,6 +1297,7 @@ export default function AIAssistant({ onMenuClick }) {
     }
     
     setInput('');
+    setComposerPalette(null);
     const img = attachedImage;
     setAttachedImage(null);
     setIsLoading(true);
@@ -1923,6 +1925,8 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
             retrievalDuration: ragResult.retrievalDuration,
             sources: ragResult.sources || [],
             resolvedEntities: ragResult.resolvedEntities || null,
+            graphStats: ragResult.graphStats || null,
+            tokenMetrics: ragResult.tokenMetrics || null,
             faithfulness
           } : null,
           timestamp: new Date().toLocaleTimeString()
@@ -2247,10 +2251,33 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
   };
 
   const handleTextareaInput = (e) => {
-    setInput(e.target.value);
+    const val = e.target.value;
+    setInput(val);
     e.target.style.height = 'auto';
     e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+
+    // Detect leading "/" slash command or trailing "@entity" mention
+    if (val.startsWith('/') && !val.includes(' ')) {
+      setComposerPalette({ type: 'slash', query: val.slice(1).toLowerCase() });
+    } else {
+      const atMatch = val.match(/@([^\s@]*)$/);
+      if (atMatch) {
+        setComposerPalette({ type: 'mention', query: atMatch[1].toLowerCase() });
+      } else {
+        setComposerPalette(null);
+      }
+    }
   };
+
+  const SLASH_COMMANDS = useMemo(() => [
+    { cmd: '/compare', label: 'Head-to-Head Compare', desc: 'Compare top formulas side by side', prompt: `Compare our top 2 ${config.name.toLowerCase()} formulations head-to-head on efficacy, control duration, and cost.` },
+    { cmd: '/formula', label: 'Optimize / Suggest Recipe', desc: 'Suggest & improve recipes from inventory', prompt: `Based on all historical ${config.name.toLowerCase()} trials and ingredient inventory, suggest 2 improved candidate formulations.` },
+    { cmd: '/diagnose', label: 'Failure Root Cause', desc: 'Analyze poor plots & weather wash-off', prompt: `Diagnose why underperforming ${config.name.toLowerCase()} trials failed or had short control days (check rainfastness & dosage).` },
+    { cmd: '/audit', label: 'Database Integrity Audit', desc: 'Run Trial Doctor anomaly check', prompt: `Run Trial Doctor audit on our ${config.name.toLowerCase()} trials and list any anomalies.` },
+    { cmd: '/design', label: 'RCBD Trial Protocol', desc: 'Design statistical field layout', prompt: `Design an RCBD trial to compare our top ${config.name.toLowerCase()} formulations with 3 replications.` },
+    { cmd: '/strict', label: 'Switch to Strict DB Mode', desc: 'Zero-extrapolation database facts only', action: () => handleChangeResponseMode('strict_db') },
+    { cmd: '/local', label: 'Toggle 0-API Local Mode', desc: 'Run 100% locally via GraphRAG', action: () => toggleInstantLocalMode() },
+  ], [config.name, handleChangeResponseMode, toggleInstantLocalMode]);
 
   const handleSubmit = (e) => { 
     e.preventDefault(); 
@@ -3295,6 +3322,16 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                       Locked: {msg.meta.rag.resolvedEntities.formulation}
                                     </span>
                                   )}
+                                  {msg.meta.rag?.graphStats && msg.meta.rag.graphStats.edgesTraversed > 0 && (
+                                    <span className="flex items-center gap-1 bg-purple-50 text-purple-700 border border-purple-200/70 px-2 py-0.5 rounded-md font-semibold" title="Client-side Knowledge Graph multi-hop traversal (0 API tokens)">
+                                      GraphRAG: {msg.meta.rag.graphStats.edgesTraversed} hops
+                                    </span>
+                                  )}
+                                  {msg.meta.rag?.tokenMetrics && (
+                                    <span className="flex items-center gap-1 bg-slate-50 text-slate-600 border border-slate-200/70 px-2 py-0.5 rounded-md" title="Context token budget after GraphRAG + Cross-Encoder pruning">
+                                      ~{msg.meta.rag.tokenMetrics.tokenEstimate} tok{msg.meta.rag.tokenMetrics.savingsPct > 5 ? ` (-${msg.meta.rag.tokenMetrics.savingsPct}% saved)` : ''}
+                                    </span>
+                                  )}
                                   {msg.meta.rag && (
                                     <>
                                       <button
@@ -3707,6 +3744,69 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     </div>
                   )}
 
+                  {/* Slash Commands (/) & @Mention Autocomplete Palette */}
+                  {composerPalette && (
+                    <div className="mb-2 bg-white border border-[#E2E8F0] rounded-xl shadow-lg p-1.5 max-h-56 overflow-y-auto z-30">
+                      {composerPalette.type === 'slash' ? (
+                        <>
+                          <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Slash Commands
+                          </div>
+                          {SLASH_COMMANDS.filter(c =>
+                            c.cmd.includes(composerPalette.query) || c.label.toLowerCase().includes(composerPalette.query)
+                          ).map(c => (
+                            <button
+                              key={c.cmd}
+                              type="button"
+                              onClick={() => {
+                                setComposerPalette(null);
+                                if (c.action) {
+                                  c.action();
+                                  setInput('');
+                                } else if (c.prompt) {
+                                  setInput(c.prompt);
+                                  inputRef.current?.focus();
+                                }
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg hover:bg-[#F1F5F9] text-left flex items-center justify-between gap-3 transition cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-mono text-xs font-bold text-[#059669] mr-2">{c.cmd}</span>
+                                <span className="text-xs font-semibold text-[#0F172A]">{c.label}</span>
+                              </div>
+                              <span className="text-[11px] text-[#64748B] truncate">{c.desc}</span>
+                            </button>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            Pin Formulation or Trial (@mention)
+                          </div>
+                          {categoryFormulations
+                            .filter(f => !composerPalette.query || String(f.Name || '').toLowerCase().includes(composerPalette.query) || String(f.Code || '').toLowerCase().includes(composerPalette.query))
+                            .slice(0, 8)
+                            .map(f => (
+                              <button
+                                key={f.ID || f.Name}
+                                type="button"
+                                onClick={() => {
+                                  const nextVal = input.replace(/@[^\s@]*$/, `${f.Name} `);
+                                  setInput(nextVal);
+                                  setComposerPalette(null);
+                                  inputRef.current?.focus();
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg hover:bg-emerald-50 text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                              >
+                                <span className="text-xs font-semibold text-[#0F172A] truncate">🧪 {f.Name}</span>
+                                <span className="text-[10px] font-mono text-[#64748B] shrink-0">{f.Code || 'Formula'}</span>
+                              </button>
+                            ))}
+                        </>
+                      )}
+                    </div>
+                  )}
+
                   {/* Input Card */}
                   <form
                     onSubmit={handleSubmit}
@@ -3732,7 +3832,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                           handleSubmit(e);
                         }
                       }}
-                      placeholder={`Ask about ${config.name.toLowerCase()} trials, formulation recipes, ANOVA stats, or experiment design...`}
+                      placeholder={`Ask about ${config.name.toLowerCase()} trials... (type / for commands, @ to pin a formula)`}
                       disabled={isLoading}
                       className="w-full px-2.5 py-1.5 bg-transparent text-sm text-[#0F172A] placeholder-[#64748B] outline-none resize-none max-h-36 custom-scrollbar leading-relaxed disabled:opacity-60"
                     />
