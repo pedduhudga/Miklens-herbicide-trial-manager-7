@@ -24,8 +24,8 @@ export function extractFactualClaims(responseText = '') {
     }
   }
 
-  // 2. Trial ID citations
-  const idRegex = /\b(17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/g;
+  // 2. Trial ID citations (numeric, prefixed, and UUIDs)
+  const idRegex = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/gi;
   while ((match = idRegex.exec(responseText)) !== null) {
     claims.push({
       type: 'trial_id',

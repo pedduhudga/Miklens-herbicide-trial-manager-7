@@ -1495,7 +1495,8 @@ export default function AIAssistant({ onMenuClick }) {
         formStats[name].count++;
         const effVal = getTrialCalculatedEfficacy(t, activeCategory);
         const effNum = (effVal !== null && !isNaN(effVal)) ? Math.round(effVal) : 0;
-        const daysNum = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+        const hasExplicitDur = t.FinalControlDuration !== undefined && t.FinalControlDuration !== null && String(t.FinalControlDuration).trim() !== '';
+        const daysNum = hasExplicitDur ? Number(t.FinalControlDuration) : Number(calculateEffectiveControlDays(t) || 0);
         if (daysNum > 0) formStats[name].sustainedCount++;
         if (effNum > formStats[name].maxEff) formStats[name].maxEff = effNum;
         if (daysNum > formStats[name].maxDays) formStats[name].maxDays = daysNum;
@@ -1563,6 +1564,10 @@ ${liveDbTelemetry}
 
 YOUR MISSION: Deliver authoritative, PhD-level agronomic evaluations of field plot trials, formulation chemistry, ${config.targetLabel || 'target'} performance, weather interactions, control/protection longevity, and trial histories using ONLY the verified ${activeCategory.toUpperCase()} database provided below.
 ZERO HALLUCINATION POLICY: Every fact, number, trial ID, dosage, and efficacy percentage MUST come directly from the real database. Never invent data or assume trials that do not exist.
+STRICT ENTITY-SCOPED TRUTH RULE (ANTI-LIE GUARDRAIL):
+- When answering about a specific formulation or trial (including follow-ups like "how many days of control" or "check properly"), report ONLY the exact Trial IDs, Efficacy %, Control Duration days, and Status listed for THAT specific formulation in \`LINKED FIELD PLOT TRIALS FOR THIS FORMULATION\` or \`FULL-DATABASE EXACT FILTER SCAN\`.
+- NEVER borrow, blend, or copy efficacy %, control days, or Trial IDs from a different formulation!
+- If a trial records \`0 Days\` (single-day / baseline only), state \`0 days\` honestly — NEVER upgrade it to 14 days or another trial's duration.
 
 ADVANCED SCIENTIFIC & AGRONOMIC SYNTHESIS STANDARD:
 1. DECISIVE EXECUTIVE VERDICT (OPENING SENTENCE):
@@ -1633,7 +1638,7 @@ ${compressedContext}`;
             .replace(/```(?:artifact(?::[a-z_]+)?|suggestions?|followups?)[\s\S]*?```/gi, '')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 600);
+            .slice(0, 1200);
           if (cleanHistoryText) {
             conversationTurns.push({
               role: 'model',

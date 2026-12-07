@@ -130,11 +130,11 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
     });
   }
 
-  recentTurns.forEach(turn => {
+  [...recentTurns].reverse().forEach(turn => {
     const text = String(turn.content || '');
     const textLower = text.toLowerCase();
-    // Match trial IDs
-    const trialIds = text.match(/\b(17\d{8,14}|\d{7,15}|[A-Z]{2,4}-\d{2,6})\b/g) || [];
+    // Match trial IDs (numeric, prefixed, and UUIDs)
+    const trialIds = text.match(/\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|17\d{8,14}|\d{7,15}|[A-Z]{2,4}-\d{2,6})\b/gi) || [];
     trialIds.forEach(id => recentEntities.push(id));
 
     // Match dynamic corpus entities mentioned in recent turns

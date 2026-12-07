@@ -187,16 +187,17 @@ export function getRAGIndexStats(activeCategory = 'herbicide') {
  * so queries with 500+ trials (e.g. "best at 25ml/L and more control days")
  * never miss historical winners outside top-K semantic chunks.
  */
-function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }) {
+function buildFullCorpusQueryScan({ query = '', conversationHistory = [], trials = [], formulations = [], cat = 'herbicide' }) {
   const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
-  if (catTrials.length === 0) return '';
+  const catFormulations = formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === cat);
+  if (catTrials.length === 0 && catFormulations.length === 0) return '';
 
   const q = String(query || '').toLowerCase();
   const doseMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
   const dosageFilter = doseMatch ? `${doseMatch[1]}${doseMatch[2].toLowerCase()}` : '';
   const dosageNum = doseMatch ? doseMatch[1] : null;
 
-  const isDurationPriority = /\b(control days|more days|most days|longest|residual|duration|sustained|longevity)\b/i.test(q);
+  const isDurationPriority = /\b(control days|more days|most days|longest|residual|duration|sustained|longevity|how many days|days of control|finalized)\b/i.test(q);
   const isRankingOrBroad = /\b(best|top|rank|compare|which formula|all formulas|worked at|at \d+|what worked|show trials|list trials|trials by)\b/i.test(q) || Boolean(dosageFilter);
 
   const isGrowthCat = cat === 'nutrition' || cat === 'biostimulant';
@@ -206,11 +207,67 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
   // Detect optional target or formulation filter in query (typo-tolerant)
   const targetFilter = findFuzzyEntityInQuery(q, KNOWN_AGRONOMIC_TARGETS) || '';
 
-  const uniqueFormNames = Array.from(new Set(catTrials.map(t => t.FormulationName).filter(Boolean)))
-    .sort((a, b) => b.length - a.length);
-  const formulationFilter = findFuzzyEntityInQuery(q, uniqueFormNames) || '';
+  const uniqueFormNames = Array.from(new Set([
+    ...catTrials.map(t => t.FormulationName).filter(Boolean),
+    ...catFormulations.map(f => f.Name || f.FormulationName).filter(Boolean)
+  ])).sort((a, b) => b.length - a.length);
+
+  let formulationFilter = findFuzzyEntityInQuery(q, uniqueFormNames) || '';
+
+  // Also resolve formulation if query lists 2+ ingredients belonging to a saved formulation
+  if (!formulationFilter && catFormulations.length > 0) {
+    let bestIngHits = 0;
+    let bestIngFormName = '';
+    for (const f of catFormulations) {
+      const fName = f.Name || f.FormulationName || '';
+      if (!fName) continue;
+      let ingNames = [];
+      try {
+        const parsed = Array.isArray(f.Ingredients) ? f.Ingredients : JSON.parse(f.IngredientsJSON || '[]');
+        if (Array.isArray(parsed)) {
+          ingNames = parsed.map(i => String(i?.name || i?.IngredientName || '').trim().toLowerCase()).filter(n => n.length >= 2);
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+      if (ingNames.length === 0 && f.IngredientNames) {
+        ingNames = String(f.IngredientNames).split(/[,;+]/).map(s => s.trim().toLowerCase()).filter(n => n.length >= 2);
+      }
+      const hits = ingNames.filter(ing => q.includes(ing)).length;
+      if (hits >= 2 && hits > bestIngHits) {
+        bestIngHits = hits;
+        bestIngFormName = fName;
+      }
+    }
+    if (bestIngFormName) formulationFilter = bestIngFormName;
+  }
+
+  // Multi-turn follow-up resolution: lock onto the most recently discussed formulation in conversationHistory
+  if (!formulationFilter && Array.isArray(conversationHistory) && conversationHistory.length > 0) {
+    const recentReverse = conversationHistory.slice(-4).reverse();
+    for (const turn of recentReverse) {
+      const turnText = String(turn?.content || '').toLowerCase();
+      if (!turnText) continue;
+      const histMatch = findFuzzyEntityInQuery(turnText, uniqueFormNames);
+      if (histMatch) {
+        formulationFilter = histMatch;
+        break;
+      }
+    }
+  }
 
   if (!isRankingOrBroad && !isDurationPriority && !targetFilter && !formulationFilter) return '';
+
+  const matchedFormIds = new Set(
+    formulationFilter
+      ? catFormulations
+          .filter(f => {
+            const fn = String(f.Name || f.FormulationName || '').toLowerCase();
+            return fn === formulationFilter.toLowerCase() || fn.includes(formulationFilter.toLowerCase());
+          })
+          .map(f => String(f.ID || f.id))
+      : []
+  );
 
   let filtered = catTrials.filter(t => {
     if (dosageFilter) {
@@ -223,10 +280,19 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
       if (!tgt.includes(targetFilter)) return false;
     }
     if (formulationFilter) {
-      if (!(t.FormulationName || '').toLowerCase().includes(formulationFilter.toLowerCase())) return false;
+      const tFname = (t.FormulationName || '').toLowerCase();
+      const tFid = String(t.FormulationID || t.FormulationId || '');
+      if (!tFname.includes(formulationFilter.toLowerCase()) && !matchedFormIds.has(tFid)) return false;
     }
     return true;
   });
+
+  // Strict entity scoping: NEVER fall back to unrelated trials when a specific formulation was requested
+  if (formulationFilter && filtered.length === 0) {
+    return `\n=== FULL-DATABASE EXACT FILTER SCAN FOR FORMULATION "${formulationFilter}" (0/${catTrials.length} ${cat.toUpperCase()} TRIALS) ===
+No field plot trials were found in ${cat.toUpperCase()} for formulation "${formulationFilter}". Report 0 recorded trials honestly and do NOT cite efficacy or control days from other formulations.
+=== END FULL-DATABASE SCAN ===`;
+  }
 
   let fallbackNote = '';
   if (filtered.length === 0 && (dosageFilter || targetFilter)) {
@@ -235,17 +301,18 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
       ? catTrials.filter(t => `${t.WeedSpecies || ''} ${t.WeedTarget || ''} ${t.DiseaseTarget || ''} ${t.PestTarget || ''} ${t.NutrientType || ''} ${t.BiostimulantType || ''} ${t.Target || ''}`.toLowerCase().includes(targetFilter))
       : catTrials;
     if (filtered.length === 0) filtered = catTrials;
-    fallbackNote = `\nNOTE: Exact filter (${[dosageFilter, targetFilter, formulationFilter].filter(Boolean).join(', ')}) had 0 exact plots — showing BEST AVAILABLE BETS from broader ${cat.toUpperCase()} trials.`;
+    fallbackNote = `\nNOTE: Exact filter (${[dosageFilter, targetFilter].filter(Boolean).join(', ')}) had 0 exact plots — showing BEST AVAILABLE BETS from broader ${cat.toUpperCase()} trials.`;
   }
 
   if (filtered.length === 0) {
-    return `\n=== FULL-DATABASE SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials recorded in ${cat.toUpperCase()}.\n=== END FULL-DATABASE SCAN ===`;
+    return `\n=== FULL-DATABASE EXACT FILTER SCAN (${catTrials.length} ${cat.toUpperCase()} TRIALS) ===\nNo trials recorded in ${cat.toUpperCase()}.\n=== END FULL-DATABASE SCAN ===`;
   }
 
   const scored = filtered
     .map(t => {
       const eff = getTrialCalculatedEfficacy(t, cat);
-      const days = Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0);
+      const hasExpDur = t.FinalControlDuration !== undefined && t.FinalControlDuration !== null && String(t.FinalControlDuration).trim() !== '';
+      const days = hasExpDur ? Number(t.FinalControlDuration) : Number(calculateEffectiveControlDays(t) || 0);
       const effNum = eff !== null && !isNaN(eff) ? Math.round(eff) : 0;
       const tier = (effNum >= effThreshold && days >= 7) ? 3
         : (effNum >= effThreshold && days > 0) ? 2
@@ -256,7 +323,7 @@ function buildFullCorpusQueryScan({ query = '', trials = [], cat = 'herbicide' }
         : (effNum * 0.65 + Math.min(days, 60) * 0.6);
       return { t, effNum, days, tier, score };
     })
-    .filter(item => item.effNum > 0 || item.days > 0)
+    .filter(item => Boolean(formulationFilter) || item.effNum > 0 || item.days > 0)
     .sort((a, b) => (b.tier - a.tier) || (b.score - a.score) || (b.days - a.days) || (b.effNum - a.effNum));
 
   // Aggregate by formulation across ALL matching trials
@@ -379,7 +446,7 @@ export async function retrieveRAGContext({
   });
 
   const retrievalDuration = Math.round(performance.now() - startTime);
-  const fullCorpusScan = includeFullScan ? buildFullCorpusQueryScan({ query, trials, cat }) : '';
+  const fullCorpusScan = includeFullScan ? buildFullCorpusQueryScan({ query, conversationHistory, trials, formulations, cat }) : '';
 
   // Format retrieved chunks within token/char budget so API quota is never wasted
   let formattedContext = '';

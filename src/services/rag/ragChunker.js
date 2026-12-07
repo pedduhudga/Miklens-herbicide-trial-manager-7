@@ -69,7 +69,10 @@ export function generateCategoryChunks({
     // Calculate verified ground truth efficacy & control duration
     const robustEff = getTrialCalculatedEfficacy(t, cat);
     const effPct = robustEff !== null ? `${Math.round(robustEff)}%` : 'Observation in Progress';
-    const rawControlDays = Number(t.FinalControlDuration ?? calculateEffectiveControlDays(t) ?? 0);
+    const hasExplicitDur = t.FinalControlDuration !== undefined && t.FinalControlDuration !== null && String(t.FinalControlDuration).trim() !== '';
+    const rawControlDays = hasExplicitDur
+      ? Number(t.FinalControlDuration)
+      : Number(calculateEffectiveControlDays(t) || 0);
     const isFinalized = Boolean(t.IsCompleted || t.ControlFinalized);
     const controlDays = rawControlDays > 0
       ? rawControlDays
@@ -240,6 +243,33 @@ ${obsLines}`;
     const trialCount = linkedTrials.length;
     const effValues = linkedTrials.map(t => getTrialCalculatedEfficacy(t, cat)).filter(v => v !== null);
     const avgEff = effValues.length > 0 ? `${Math.round(effValues.reduce((a, b) => a + b, 0) / effValues.length)}%` : 'No Trials Yet';
+    const maxEff = effValues.length > 0 ? `${Math.round(Math.max(...effValues))}%` : 'No Trials Yet';
+    const linkedTrialLines = linkedTrials
+      .map(t => {
+        const tid = String(t.ID || t.id);
+        const tForm = t.FormulationName || formName;
+        const tDose = extractCleanDosage(t);
+        const tTarget = t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Mixed Field Targets';
+        const tEff = getTrialCalculatedEfficacy(t, cat);
+        const tEffStr = tEff !== null ? `${Math.round(tEff)}%` : 'Observation in Progress';
+        const hasExpDur = t.FinalControlDuration !== undefined && t.FinalControlDuration !== null && String(t.FinalControlDuration).trim() !== '';
+        const tDays = hasExpDur ? Number(t.FinalControlDuration) : Number(calculateEffectiveControlDays(t) || 0);
+        const tFinalized = Boolean(t.IsCompleted || t.ControlFinalized);
+        const tDaysStr = tDays > 0
+          ? `${tDays} Days (${tFinalized ? 'FINALIZED' : 'DEMONSTRATED active'})`
+          : (tFinalized ? '0 Days (Single-day / baseline only — FINALIZED)' : '0 Days (Ongoing / baseline only)');
+        const tStatus = tFinalized ? 'Finalized' : 'Active';
+        return {
+          days: tDays,
+          eff: tEff ?? -1,
+          line: `• [🔬 Trial: ${tForm} @ ${tDose} (${tid})](#/trials?focus=${tid}) | Target: ${tTarget} | Efficacy: ${tEffStr} | Control Duration: ${tDaysStr} | Status: ${tStatus}`
+        };
+      })
+      .sort((a, b) => (b.days - a.days) || (b.eff - a.eff));
+    const maxFormDays = linkedTrialLines.length > 0 ? Math.max(...linkedTrialLines.map(x => x.days)) : 0;
+    const linkedTrialsSection = linkedTrialLines.length > 0
+      ? `\nLINKED FIELD PLOT TRIALS FOR THIS FORMULATION (${linkedTrialLines.length} total — EXACT DATABASE VALUES):\n${linkedTrialLines.slice(0, 15).map(x => x.line).join('\n')}`
+      : '\nLINKED FIELD PLOT TRIALS FOR THIS FORMULATION: None recorded yet (0 trials).';
     const targetsTested = Array.from(new Set(linkedTrials.map(t => t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target).filter(Boolean))).join(', ') || 'General Field Spectrum';
 
     // Biochemical synergy & resistance analysis (category-aware)
@@ -259,7 +289,7 @@ Code: ${formCode} | Category: ${cat.toUpperCase()}
 Commercial / Batch Cost: ${costText}
 Recommended Field Dosage: ${f.Dosage || f.RecommendedDosage || '20-35 ml/L'}
 Target Spectrum: ${targetsTested}
-Historical Field Testing: ${trialCount} Field Plot Trials Conducted (Average Demonstrated Efficacy: ${avgEff})
+Historical Field Testing: ${trialCount} Field Plot Trials Conducted (Average Demonstrated Efficacy: ${avgEff}, Peak Efficacy: ${maxEff}, Max Control Duration: ${trialCount > 0 ? (maxFormDays > 0 ? `${maxFormDays} Days` : '0 Days (Single-day / baseline only)') : 'No Trials Yet'})${linkedTrialsSection}
 Biochemical Ingredients & Recipe:
 ${recipeText}${synergySection}
 Chemical Rationale / Mode of Action: ${f.Description || f.Notes || 'Engineered systemic penetrant with bio-surfactant carrier matrix.'}`;
