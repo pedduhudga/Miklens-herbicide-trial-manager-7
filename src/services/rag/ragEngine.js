@@ -187,6 +187,75 @@ export function getRAGIndexStats(activeCategory = 'herbicide') {
  * so queries with 500+ trials (e.g. "best at 25ml/L and more control days")
  * never miss historical winners outside top-K semantic chunks.
  */
+/**
+ * Resolves a formulation entity from the current query, ingredient-list overlap, or recent conversation turns.
+ */
+export function resolveFormulationFilter({ q = '', conversationHistory = [], catTrials = [], catFormulations = [] }) {
+  const qLower = String(q || '').toLowerCase();
+  const uniqueFormNames = Array.from(new Set([
+    ...catTrials.map(t => t.FormulationName).filter(Boolean),
+    ...catFormulations.map(f => f.Name || f.FormulationName).filter(Boolean)
+  ])).sort((a, b) => b.length - a.length);
+
+  let formulationFilter = findFuzzyEntityInQuery(qLower, uniqueFormNames) || '';
+
+  if (!formulationFilter && catFormulations.length > 0) {
+    let bestIngHits = 0;
+    let bestIngFormName = '';
+    for (const f of catFormulations) {
+      const fName = f.Name || f.FormulationName || '';
+      if (!fName) continue;
+      let ingNames = [];
+      try {
+        const parsed = Array.isArray(f.Ingredients) ? f.Ingredients : JSON.parse(f.IngredientsJSON || '[]');
+        if (Array.isArray(parsed)) {
+          ingNames = parsed.map(i => String(i?.name || i?.IngredientName || '').trim().toLowerCase()).filter(n => n.length >= 2);
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+      if (ingNames.length === 0 && f.IngredientNames) {
+        ingNames = String(f.IngredientNames).split(/[,;+]/).map(s => s.trim().toLowerCase()).filter(n => n.length >= 2);
+      }
+      const hits = ingNames.filter(ing => qLower.includes(ing)).length;
+      if (hits >= 2 && hits > bestIngHits) {
+        bestIngHits = hits;
+        bestIngFormName = fName;
+      }
+    }
+    if (bestIngFormName) formulationFilter = bestIngFormName;
+  }
+
+  if (!formulationFilter && Array.isArray(conversationHistory) && conversationHistory.length > 0) {
+    const recentReverse = conversationHistory.slice(-4).reverse();
+    for (const turn of recentReverse) {
+      const turnText = String(turn?.content || '').toLowerCase();
+      if (!turnText) continue;
+      const histMatch = findFuzzyEntityInQuery(turnText, uniqueFormNames);
+      if (histMatch) {
+        formulationFilter = histMatch;
+        break;
+      }
+    }
+  }
+
+  return formulationFilter;
+}
+
+/**
+ * Decomposes compound comparison or multi-part research queries into up to 3 focused sub-queries.
+ */
+export function decomposeAgronomicQuery(query = '') {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const parts = q
+    .split(/\b(?:vs\.?|versus|compared\s+to|and\s+also)\b|;/i)
+    .map(s => s.trim())
+    .filter(s => s.length >= 4);
+  if (parts.length <= 1) return [q];
+  return Array.from(new Set([q, ...parts.slice(0, 3)]));
+}
+
 function buildFullCorpusQueryScan({ query = '', conversationHistory = [], trials = [], formulations = [], cat = 'herbicide' }) {
   const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
   const catFormulations = formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === cat);
@@ -207,54 +276,8 @@ function buildFullCorpusQueryScan({ query = '', conversationHistory = [], trials
   // Detect optional target or formulation filter in query (typo-tolerant)
   const targetFilter = findFuzzyEntityInQuery(q, KNOWN_AGRONOMIC_TARGETS) || '';
 
-  const uniqueFormNames = Array.from(new Set([
-    ...catTrials.map(t => t.FormulationName).filter(Boolean),
-    ...catFormulations.map(f => f.Name || f.FormulationName).filter(Boolean)
-  ])).sort((a, b) => b.length - a.length);
-
-  let formulationFilter = findFuzzyEntityInQuery(q, uniqueFormNames) || '';
-
-  // Also resolve formulation if query lists 2+ ingredients belonging to a saved formulation
-  if (!formulationFilter && catFormulations.length > 0) {
-    let bestIngHits = 0;
-    let bestIngFormName = '';
-    for (const f of catFormulations) {
-      const fName = f.Name || f.FormulationName || '';
-      if (!fName) continue;
-      let ingNames = [];
-      try {
-        const parsed = Array.isArray(f.Ingredients) ? f.Ingredients : JSON.parse(f.IngredientsJSON || '[]');
-        if (Array.isArray(parsed)) {
-          ingNames = parsed.map(i => String(i?.name || i?.IngredientName || '').trim().toLowerCase()).filter(n => n.length >= 2);
-        }
-      } catch {
-        // ignore malformed JSON
-      }
-      if (ingNames.length === 0 && f.IngredientNames) {
-        ingNames = String(f.IngredientNames).split(/[,;+]/).map(s => s.trim().toLowerCase()).filter(n => n.length >= 2);
-      }
-      const hits = ingNames.filter(ing => q.includes(ing)).length;
-      if (hits >= 2 && hits > bestIngHits) {
-        bestIngHits = hits;
-        bestIngFormName = fName;
-      }
-    }
-    if (bestIngFormName) formulationFilter = bestIngFormName;
-  }
-
-  // Multi-turn follow-up resolution: lock onto the most recently discussed formulation in conversationHistory
-  if (!formulationFilter && Array.isArray(conversationHistory) && conversationHistory.length > 0) {
-    const recentReverse = conversationHistory.slice(-4).reverse();
-    for (const turn of recentReverse) {
-      const turnText = String(turn?.content || '').toLowerCase();
-      if (!turnText) continue;
-      const histMatch = findFuzzyEntityInQuery(turnText, uniqueFormNames);
-      if (histMatch) {
-        formulationFilter = histMatch;
-        break;
-      }
-    }
-  }
+  // Resolve formulation filter using query, ingredient overlap, or recent conversation history
+  const formulationFilter = resolveFormulationFilter({ q, conversationHistory, catTrials, catFormulations });
 
   if (!isRankingOrBroad && !isDurationPriority && !targetFilter && !formulationFilter) return '';
 
@@ -434,16 +457,55 @@ export async function retrieveRAGContext({
 
   const { chunks, bm25Index, vectorEntries } = indexData;
 
-  // Execute Hybrid RAG Search (BM25 + 512D Vector + Botanical Synonyms + RRF + MMR)
-  const retrievedChunks = executeHybridRAGSearch({
-    query,
-    conversationHistory,
-    chunks,
-    bm25Index,
-    vectorEntries,
-    activeCategory: cat,
-    topK
+  // Multi-Query Decomposition + Hybrid RAG Search + Entity-Pinned Chunk Guarantee
+  const subQueries = decomposeAgronomicQuery(query);
+  const perSubK = subQueries.length > 1 ? Math.max(6, Math.ceil(topK / subQueries.length) + 2) : topK;
+  const fusedScores = new Map();
+  const chunkById = new Map();
+
+  subQueries.forEach((sq) => {
+    const subResults = executeHybridRAGSearch({
+      query: sq,
+      conversationHistory,
+      chunks,
+      bm25Index,
+      vectorEntries,
+      activeCategory: cat,
+      topK: perSubK
+    });
+    subResults.forEach((c, rank) => {
+      chunkById.set(c.id, c);
+      fusedScores.set(c.id, (fusedScores.get(c.id) || 0) + (1 / (rank + 1)));
+    });
   });
+
+  // Pin exact formulation recipe + linked trial chunks when a formulation or Trial ID is resolved
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
+  const catFormulations = formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === cat);
+  const resolvedFormulation = resolveFormulationFilter({ q: query, conversationHistory, catTrials, catFormulations });
+  const pinnedChunks = [];
+  const pinnedIds = new Set();
+
+  if (resolvedFormulation) {
+    const formLower = resolvedFormulation.toLowerCase();
+    for (const c of chunks) {
+      const m = c.metadata || {};
+      const cForm = String(m.formulationName || m.formulation || '').toLowerCase();
+      if (cForm && (cForm === formLower || cForm.includes(formLower))) {
+        if (!pinnedIds.has(c.id)) {
+          pinnedIds.add(c.id);
+          pinnedChunks.push(c);
+        }
+      }
+    }
+  }
+
+  const rankedFused = Array.from(fusedScores.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => chunkById.get(id))
+    .filter(c => c && !pinnedIds.has(c.id));
+
+  const retrievedChunks = [...pinnedChunks, ...rankedFused].slice(0, Math.max(topK, pinnedChunks.length + 4));
 
   const retrievalDuration = Math.round(performance.now() - startTime);
   const fullCorpusScan = includeFullScan ? buildFullCorpusQueryScan({ query, conversationHistory, trials, formulations, cat }) : '';
@@ -494,7 +556,11 @@ No specific plot trial, matrix, or formulation records matching "${query}" were 
     chunkCount: retrievedChunks.length,
     vectorDim: VECTOR_DIM,
     corpusHash: currentHash,
-    category: cat
+    category: cat,
+    resolvedEntities: {
+      formulation: resolvedFormulation || null,
+      subQueries
+    }
   };
 
   // Cache result in LRU

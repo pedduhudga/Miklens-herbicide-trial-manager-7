@@ -699,6 +699,13 @@ export default function AIAssistant({ onMenuClick }) {
       return next;
     });
   }, []);
+  const [responseMode, setResponseMode] = useState(() => {
+    try { return localStorage.getItem('ai_response_mode') || 'deep'; } catch { return 'deep'; }
+  });
+  const handleChangeResponseMode = useCallback((mode) => {
+    setResponseMode(mode);
+    try { localStorage.setItem('ai_response_mode', mode); } catch {}
+  }, []);
   const [isToolsDrawerOpen, setIsToolsDrawerOpen] = useState(false);
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
   const toolsPopoverRef = useRef(null);
@@ -1372,7 +1379,7 @@ export default function AIAssistant({ onMenuClick }) {
         || getAppState()?.settings?.apiModel
         || getAppState()?.settings?.selectedModel
         || DEFAULT_GEMINI_MODEL;
-      const PROMPT_VERSION = 'v4';
+      const PROMPT_VERSION = `v5_${responseMode}`;
       const corpusSig = computeCorpusSignature({
         trials: state.trials || [],
         formulations: state.formulations || [],
@@ -1558,9 +1565,20 @@ CRITICAL: Any predicted efficacy for a novel candidate MUST be clearly labeled a
 4. MANDATORY 1-CLICK SAVEABLE \`\`\`formula CODE BLOCKS:
    - Output EACH candidate formulation in a separate \`\`\`formula code block with keys: name, code, category ("${activeCategory}"), dosage, targetSpecs, predictedEfficacy, rationale, ingredients ([{name, quantity, unit}]).` : '';
 
+      const responseModeDirective = responseMode === 'strict_db'
+        ? `\nRESPONSE MODE: STRICT DATABASE-ONLY VERIFICATION MODE
+- State ONLY verified facts, ingredients, dosages, Trial IDs, Efficacy %, and Control Days present in the retrieved database context below.
+- Do NOT extrapolate, estimate, or cite external textbook claims. If a field is missing in the database, state "Not recorded in database".`
+        : responseMode === 'concise'
+        ? `\nRESPONSE MODE: CONCISE EXECUTIVE SUMMARY
+- Keep the answer ultra-crisp (headline verdict + compact table or 3–5 bullet points). Skip long explanations unless asked.`
+        : `\nRESPONSE MODE: DEEP RESEARCH SYNTHESIS
+- Provide complete scientific synthesis across all retrieved trials, weather/rainfastness interactions, formulation chemistry, and concrete next experimental steps.`;
+
       const systemCtx = `You are the Chief Scientific Officer & Senior Principal ${config.name} Agronomist at Miklens Bio, serving as the organization's definitive expert AI research and trial intelligence engine with direct access to this organization's complete verified ${config.name} database.
 
 ${liveDbTelemetry}
+${responseModeDirective}
 
 YOUR MISSION: Deliver authoritative, PhD-level agronomic evaluations of field plot trials, formulation chemistry, ${config.targetLabel || 'target'} performance, weather interactions, control/protection longevity, and trial histories using ONLY the verified ${activeCategory.toUpperCase()} database provided below.
 ZERO HALLUCINATION POLICY: Every fact, number, trial ID, dosage, and efficacy percentage MUST come directly from the real database. Never invent data or assume trials that do not exist.
@@ -1723,11 +1741,34 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
             md += `No matching records found in ${activeCategory.toUpperCase()}.`;
           }
           reply = md;
-        } else if (ragResult && (ragResult.contextText || ragResult.sources?.length > 0)) {
-          const topSources = (ragResult.sources || []).slice(0, 8).map((s, idx) =>
-            `${idx + 1}. **${s.title}** — ${s.preview}`
-          ).join('\n');
-          reply = `### ⚡ Instant Local RAG Synthesis (${activeCategory.toUpperCase()} • 0 API Quota)\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
+        } else if (ragResult && (ragResult.retrievedChunks?.length > 0 || ragResult.contextText)) {
+          const lockBanner = ragResult.resolvedEntities?.formulation
+            ? `**Entity Scope Locked:** [🧪 Formula: ${ragResult.resolvedEntities.formulation}](#/formulations?focus=${encodeURIComponent(ragResult.resolvedEntities.formulation)})\n\n`
+            : '';
+          const trialChunks = (ragResult.retrievedChunks || []).filter(c => c.entityType === 'trial');
+          const formChunks = (ragResult.retrievedChunks || []).filter(c => c.entityType === 'formulation');
+          let md = `### ⚡ Instant Local RAG Synthesis (${activeCategory.toUpperCase()} • 0 API Quota)\n\n${lockBanner}`;
+          if (formChunks.length > 0) {
+            md += formChunks.slice(0, 2).map(fc => fc.text).join('\n\n---\n\n') + '\n\n';
+          }
+          if (trialChunks.length > 0) {
+            md += `| Trial | Formulation | Target | Efficacy | Control Duration |\n| --- | --- | --- | --- | --- |\n`;
+            trialChunks.slice(0, 10).forEach(tc => {
+              const m = tc.metadata || {};
+              const tid = m.trialId || tc.entityId;
+              const fname = m.formulation || 'Unknown';
+              const dose = m.dosage || 'Std';
+              const effStr = m.efficacy != null ? `${Math.round(Number(m.efficacy))}%` : 'Pending';
+              const daysStr = m.controlDays === 0 ? '0d (single-day / baseline)' : `${m.controlDays}d`;
+              md += `| [🔬 Trial: ${fname} @ ${dose} (${tid})](#/trials?focus=${tid}) | ${fname} | ${m.target || 'Mixed'} | ${effStr} | ${daysStr} |\n`;
+            });
+          } else if (formChunks.length === 0) {
+            const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>
+              `${idx + 1}. **${s.title}** — ${s.preview}`
+            ).join('\n');
+            md += topSources || ragResult.contextText.slice(0, 2500);
+          }
+          reply = md;
         } else {
           reply = `No matching trial or formulation data found in the ${activeCategory} database.`;
         }
@@ -1874,11 +1915,14 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
         meta: {
           duration,
           model: activeModelName,
+          responseMode,
+          userPrompt: userMsg,
           compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,
           rag: ragResult ? {
             chunkCount: ragResult.chunkCount,
             retrievalDuration: ragResult.retrievalDuration,
             sources: ragResult.sources || [],
+            resolvedEntities: ragResult.resolvedEntities || null,
             faithfulness
           } : null,
           timestamp: new Date().toLocaleTimeString()
@@ -3211,12 +3255,44 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                 </div>
                               )}
 
+                              {/* Ground-Truth Fact-Check Alert when unverified claims are detected */}
+                              {msg.meta?.rag?.faithfulness && (msg.meta.rag.faithfulness.unsupportedClaimsCount > 0 || msg.meta.rag.faithfulness.faithfulnessScore < 70) && (
+                                <div className="mt-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200/90 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 not-prose">
+                                  <div className="min-w-0">
+                                    <span className="font-bold">⚠️ Ground-Truth Audit Notice:</span>{' '}
+                                    <span>
+                                      {msg.meta.rag.faithfulness.unsupportedClaimsCount > 0
+                                        ? `${msg.meta.rag.faithfulness.unsupportedClaimsCount} claim(s) could not be matched verbatim to retrieved records.`
+                                        : `Only ${msg.meta.rag.faithfulness.faithfulnessScore}% of numeric claims matched retrieved chunks.`}
+                                    </span>
+                                  </div>
+                                  {msg.meta.userPrompt && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleChangeResponseMode('strict_db');
+                                        sendMessage(`Re-verify strictly from database records only (no assumptions): ${msg.meta.userPrompt}`);
+                                      }}
+                                      disabled={isLoading}
+                                      className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-[11px] transition cursor-pointer disabled:opacity-50"
+                                    >
+                                      Re-Verify in Strict DB Mode
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
                               {/* Telemetry Footer */}
                               {msg.meta && (
                                 <div className="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 font-mono not-prose">
                                   {msg.meta.duration && (
                                     <span className="flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200/50">
                                       <Clock className="w-3 h-3 text-slate-400" /> {msg.meta.duration}
+                                    </span>
+                                  )}
+                                  {msg.meta.rag?.resolvedEntities?.formulation && (
+                                    <span className="flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200/70 px-2 py-0.5 rounded-md font-semibold">
+                                      Locked: {msg.meta.rag.resolvedEntities.formulation}
                                     </span>
                                   )}
                                   {msg.meta.rag && (
@@ -3705,6 +3781,28 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                         >
                           {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                         </button>
+
+                        {/* LLM Reasoning & Grounding Mode Selector */}
+                        <div className="hidden sm:flex items-center bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0] ml-1" title="Choose AI reasoning depth & database strictness">
+                          {[
+                            { id: 'deep', label: 'Deep' },
+                            { id: 'concise', label: 'Concise' },
+                            { id: 'strict_db', label: 'Strict DB' }
+                          ].map(m => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleChangeResponseMode(m.id)}
+                              className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                                responseMode === m.id
+                                  ? 'bg-white text-[#059669] shadow-2xs'
+                                  : 'text-[#64748B] hover:text-[#0F172A]'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2.5">

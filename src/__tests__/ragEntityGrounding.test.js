@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { generateCategoryChunks } from '../services/rag/ragChunker.js';
-import { retrieveRAGContext, invalidateRAGCache } from '../services/rag/ragEngine.js';
+import { retrieveRAGContext, invalidateRAGCache, decomposeAgronomicQuery } from '../services/rag/ragEngine.js';
 
 describe('RAG Entity Grounding & Anti-Hallucination Regression', () => {
   const formulations = [
@@ -114,5 +114,13 @@ describe('RAG Entity Grounding & Anti-Hallucination Regression', () => {
     expect(scanSection).toContain('0d');
     expect(scanSection).not.toContain('046b2bf0-1d80-4560-8452-f4d60fcdae41');
     expect(scanSection).not.toContain('14d');
+    expect(turn2.resolvedEntities?.formulation).toBe('new 4');
+    expect(turn2.retrievedChunks.some(c => c.entityId === 'form-new-4')).toBe(true);
+  });
+
+  it('decomposes compound comparison queries into focused sub-queries', () => {
+    const subs = decomposeAgronomicQuery('Compare new 4 vs other mix on bermuda grass');
+    expect(subs.length).toBeGreaterThan(1);
+    expect(subs[0]).toContain('Compare new 4');
   });
 });

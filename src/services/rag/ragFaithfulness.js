@@ -247,7 +247,7 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
     const localLower = localSentence.toLowerCase();
 
     // Detect if the sentence explicitly names a Trial ID or Formulation/Title entity
-    const explicitIdsInSentence = localSentence.match(/\b(17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/g) || [];
+    const explicitIdsInSentence = localSentence.match(/\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|17\d{8,14}|\d{7,15}|[A-Z]{1,4}-\d{2,6})\b/gi) || [];
     const formulaLinkMatch = localSentence.match(/Formula:\s*([^\]\n)]+)/gi) || [];
     const camelCaseEntities = localSentence.match(/\b[A-Z][a-z0-9]+[A-Z][a-zA-Z0-9-]*\b/g) || [];
     const codeEntities = (localSentence.match(/\b[A-Z]{2,}[A-Z0-9-]*\b/g) || [])
