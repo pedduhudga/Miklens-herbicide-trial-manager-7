@@ -1346,6 +1346,11 @@ export default function AIAssistant({ onMenuClick }) {
         formulations: state.formulations || [],
         projects: state.projects || [],
         ingredients: state.ingredients || [],
+        blocks: state.blocks || [],
+        organisations: state.organisations || [],
+        sprayLogs: state.sprayLogs || [],
+        analysisLogs: state.analysisLogs || [],
+        userRole: state.auth?.user?.role || 'scientist',
         activeCategory
       };
 

@@ -77,9 +77,9 @@ export function verifyEvidenceBeforeAnswer({
         });
       }
     } else {
-      // Check numeric efficacy & duration near the cited trial link
-      const windowStr = String(responseText || '').slice(Math.max(0, m.index - 40), m.index + m[0].length + 80);
-      const effMatch = windowStr.match(/\b(\d{1,3})%\b/);
+      // Check numeric efficacy & control duration near the cited trial link
+      const windowStr = String(responseText || '').slice(Math.max(0, m.index - 40), m.index + m[0].length + 90);
+      const effMatch = windowStr.match(/\b(\d{1,3})%(?!\w)/);
       if (effMatch) {
         const claimedEff = Number(effMatch[1]);
         const recordedEffs = obs.map(o => Number(o.controlPct ?? o.control ?? o.efficacy ?? o.vigorImprovementPct)).filter(n => !isNaN(n));
@@ -88,6 +88,20 @@ export function verifyEvidenceBeforeAnswer({
             type: 'numeric_efficacy_mismatch',
             trialId: citedId,
             message: `Claimed ${claimedEff}% near trial "${citedId}" does not match recorded observations (${recordedEffs.join('%, ')}%).`,
+          });
+        }
+      }
+
+      const durMatch = windowStr.match(/\b(\d{1,3})\s*(?:days?|d)\b/i);
+      const hasExpDur = actualTrial.FinalControlDuration !== undefined && actualTrial.FinalControlDuration !== null && String(actualTrial.FinalControlDuration).trim() !== '';
+      if (durMatch && hasExpDur) {
+        const claimedDays = Number(durMatch[1]);
+        const recordedDays = Number(actualTrial.FinalControlDuration);
+        if (Number.isFinite(recordedDays) && Math.abs(recordedDays - claimedDays) > 1) {
+          issues.push({
+            type: 'numeric_duration_mismatch',
+            trialId: citedId,
+            message: `Claimed ${claimedDays} days near trial "${citedId}" does not match recorded ${recordedDays} days.`,
           });
         }
       }

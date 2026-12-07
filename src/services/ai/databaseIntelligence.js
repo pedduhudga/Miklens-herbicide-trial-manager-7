@@ -525,5 +525,41 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     }
   }
 
+  // 8. Multi-collection schema-aware lookup (blocks, organisations, sprayLogs, analysisLogs, ingredients)
+  const colMatch =
+    (/\bspray\s*logs?\b/i.test(qLower) && 'sprayLogs') ||
+    (/\banalysis\s*logs?\b/i.test(qLower) && 'analysisLogs') ||
+    (/\bblocks?\b/i.test(qLower) && /\b(list|show|all|find|get|count|how many)\b/i.test(qLower) && 'blocks') ||
+    (/\borganisations?\b|\borganizations?\b/i.test(qLower) && /\b(list|show|all|find|get|count|how many)\b/i.test(qLower) && 'organisations') ||
+    (/\bingredients?\b/i.test(qLower) && /\b(list|show|all|find|get|count|how many)\b/i.test(qLower) && 'ingredients') ||
+    null;
+
+  if (colMatch) {
+    const colRes = runSchemaAwareDatabaseQuery({
+      collection: colMatch,
+      trials,
+      formulations,
+      ingredients: context.ingredients || [],
+      projects,
+      blocks: context.blocks || [],
+      organisations: context.organisations || [],
+      sprayLogs: context.sprayLogs || [],
+      analysisLogs: context.analysisLogs || [],
+      activeCategory,
+      limit: 50,
+    });
+    const summary = colRes.totalMatched === 0
+      ? `No **${colMatch}** records are currently loaded or recorded for ${activeCategory}.`
+      : `Found **${colRes.totalMatched}** **${colMatch}** record(s) (showing ${colRes.showingCount}${colRes.hiddenCount > 0 ? `, ${colRes.hiddenCount} additional` : ''}):\n\n` +
+        colRes.rows.slice(0, 20).map(r => `• **${r.Name || r.ProjectName || r.Type || r.TrialID || r.id}** (ID: ${r.id})`).join('\n');
+    return {
+      matched: true,
+      intent: 'SCHEMA_COLLECTION_QUERY',
+      provenance: 'Database Intelligence',
+      summary,
+      data: colRes,
+    };
+  }
+
   return null;
 }

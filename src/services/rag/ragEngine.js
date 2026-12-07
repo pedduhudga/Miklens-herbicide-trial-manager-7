@@ -579,6 +579,10 @@ export async function retrieveRAGContext({
 }) {
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
+  const targetModelVersion = (embeddingConfig?.enabled && (embeddingConfig?.apiKey || embeddingConfig?.proxyUrl))
+    ? (embeddingConfig.model ? `${embeddingConfig.model}@v1` : EMBEDDING_MODEL_VERSION)
+    : LOCAL_VECTOR_VERSION;
+  const rerankKey = typeof rerankerFn === 'function' ? 'neural' : 'overlap';
   const currentHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
   const convSig = fnv1a64Hex(
     (Array.isArray(conversationHistory) ? conversationHistory : [])
@@ -586,7 +590,7 @@ export async function retrieveRAGContext({
       .map(m => `${m?.role || ''}:${String(m?.content || '').trim().toLowerCase().slice(0, 240)}`)
       .join('|')
   );
-  const cacheKey = `${cat}_${currentHash}_${topK}_${includeFullScan ? 1 : 0}_${maxContextChars}_${query.toLowerCase().trim()}_${convSig}`;
+  const cacheKey = `${cat}_${currentHash}_${targetModelVersion}_${rerankKey}_${topK}_${includeFullScan ? 1 : 0}_${maxContextChars}_${query.toLowerCase().trim()}_${convSig}`;
 
   // Check query cache
   if (queryCache.has(cacheKey)) {
@@ -594,10 +598,10 @@ export async function retrieveRAGContext({
     return cached;
   }
 
-  // Ensure index is ready and matches current corpus signature
+  // Ensure index is ready and matches BOTH current corpus signature AND requested embedding model version
   let indexData = activeIndexCache.get(cat);
-  if (!indexData || (trials.length + formulations.length + ingredients.length > 0 && indexData.corpusHash !== currentHash)) {
-    if (indexData && indexData.corpusHash !== currentHash) {
+  if (!indexData || indexData.vectorModelVersion !== targetModelVersion || (trials.length + formulations.length + ingredients.length > 0 && indexData.corpusHash !== currentHash)) {
+    if (indexData && (indexData.corpusHash !== currentHash || indexData.vectorModelVersion !== targetModelVersion)) {
       queryCache.clear();
     }
     indexData = await initRAGIndex({
@@ -851,16 +855,33 @@ export async function syncIncrementalRecord({
       const useCloud = existing.vectorModelVersion && existing.vectorModelVersion !== LOCAL_VECTOR_VERSION && embeddingConfig?.enabled;
       if (useCloud && newChunks.length > 0) {
         const embRes = await embedDocumentsBatch(newChunks.map(c => `${c.title || ''} ${c.text || ''}`), embeddingConfig);
-        if (!embRes.usedFallback) {
-          newVectorEntries = newChunks.map((chunk, i) => ({ id: chunk.id, vector: embRes.vectors[i], chunk }));
-          if (typeof putStoredEmbeddings === 'function') {
-            await putStoredEmbeddings(
-              newChunks.map((c, i) => ({ id: c.id, category: cat, modelVersion: embRes.modelVersion, hash: c.hash || '', vector: embRes.vectors[i] }))
-            ).catch(() => {});
-          }
+        if (embRes.usedFallback) {
+          // NEVER mix local 512D vectors into a cloud-dimensional index: rebuild category consistently in local space
+          invalidateRAGCache(cat);
+          const rebuilt = await initRAGIndex({
+            trials,
+            formulations,
+            projects,
+            ingredients,
+            activeCategory: cat,
+            forceReindex: true,
+            embeddingConfig: null,
+          });
+          return {
+            mode: 'fallback_rebuild',
+            category: cat,
+            corpusHash: rebuilt.corpusHash,
+            chunkCount: rebuilt.chunkCount,
+            syncedAt: rebuilt.timestamp,
+          };
         }
-      }
-      if (newVectorEntries.length === 0) {
+        newVectorEntries = newChunks.map((chunk, i) => ({ id: chunk.id, vector: embRes.vectors[i], chunk }));
+        if (typeof putStoredEmbeddings === 'function') {
+          await putStoredEmbeddings(
+            newChunks.map((c, i) => ({ id: c.id, category: cat, modelVersion: embRes.modelVersion, hash: c.hash || '', vector: embRes.vectors[i] }))
+          ).catch(() => {});
+        }
+      } else {
         newVectorEntries = newChunks.map(chunk => ({
           id: chunk.id,
           vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),

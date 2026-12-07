@@ -22,6 +22,25 @@ import {
 } from '../utils/categoryValidation.js';
 import { compressImage } from '../utils/photoUtils.js';
 import { hasAccess } from '../utils/categoryConfig.js';
+import { syncIncrementalRecord } from './rag/ragEngine.js';
+
+function triggerIncrementalRAGSync({ action = 'upsert', entityType = null, record = null, category = 'herbicide', getAppState }) {
+  try {
+    const st = typeof getAppState === 'function' ? (getAppState() || {}) : {};
+    syncIncrementalRecord({
+      action,
+      entityType,
+      record,
+      trials: st.trials || [],
+      formulations: st.formulations || [],
+      projects: st.projects || [],
+      ingredients: st.ingredients || [],
+      activeCategory: category,
+    }).catch(() => {});
+  } catch {
+    // non-blocking RAG sync
+  }
+}
 
 // ─── helper ──────────────────────────────────────────────────────────────────
 
@@ -402,9 +421,12 @@ export async function addTrial(payload, getAppState) {
     console.log(`[DataLayer] Adding trial to category-specific collection: ${category}`);
     const result = await fbDB.fbCatAddTrial(category, trialData, uid);
     mirror('addTrial', trialData, getAppState);
+    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: trialData, category, getAppState });
     return result;
   }
-  return sheetDB.addTrial(trialData, getAppState);
+  const sheetRes = await sheetDB.addTrial(trialData, getAppState);
+  triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: trialData, category, getAppState });
+  return sheetRes;
 }
 
 export async function updateTrial(payload, getAppState) {
@@ -421,9 +443,12 @@ export async function updateTrial(payload, getAppState) {
     }
     const result = await fbDB.fbCatUpdateTrial(category, payload);
     mirror('updateTrialRecord', payload, getAppState);
+    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: payload, category, getAppState });
     return result;
   }
-  return sheetDB.updateTrial(payload, getAppState);
+  const sheetRes = await sheetDB.updateTrial(payload, getAppState);
+  triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: payload, category, getAppState });
+  return sheetRes;
 }
 
 export async function deleteTrial(payload, getAppState, showOverlay = true) {
@@ -440,9 +465,12 @@ export async function deleteTrial(payload, getAppState, showOverlay = true) {
     }
     const result = await fbDB.fbCatDeleteTrial(category, payload.id || payload.ID);
     mirror('deleteTrialRecord', payload, getAppState);
+    triggerIncrementalRAGSync({ action: 'delete', entityType: 'trial', record: payload, category, getAppState });
     return result;
   }
-  return sheetDB.deleteTrial(payload, getAppState, showOverlay);
+  const sheetRes = await sheetDB.deleteTrial(payload, getAppState, showOverlay);
+  triggerIncrementalRAGSync({ action: 'delete', entityType: 'trial', record: payload, category, getAppState });
+  return sheetRes;
 }
 
 export async function addBatchTrials(payload, getAppState, showOverlay = true) {
@@ -456,9 +484,12 @@ export async function addBatchTrials(payload, getAppState, showOverlay = true) {
     const uid = getUserId(getAppState);
     const result = await fbDB.fbCatBatchWrite(category, 'trials', trials, uid);
     mirror('addBatchTrials', batchPayload, getAppState);
+    triggerIncrementalRAGSync({ action: 'bulk', entityType: null, record: null, category, getAppState });
     return result;
   }
-  return sheetDB.addBatchTrials(batchPayload, getAppState, showOverlay);
+  const sheetRes = await sheetDB.addBatchTrials(batchPayload, getAppState, showOverlay);
+  triggerIncrementalRAGSync({ action: 'bulk', entityType: null, record: null, category, getAppState });
+  return sheetRes;
 }
 
 export async function importAllData(payload, getAppState) {
@@ -481,6 +512,7 @@ export async function importAllData(payload, getAppState) {
     console.log(`[DataLayer] Importing all data to category: ${category} (category-specific collections)`);
     const result = await fbDB.fbCatImportAll(category, dataMap, uid);
     mirror('importAllData', dataMap, getAppState);
+    triggerIncrementalRAGSync({ action: 'bulk', entityType: null, record: null, category, getAppState });
     return result;
   }
   
@@ -555,9 +587,12 @@ export async function addFormulation(payload, getAppState) {
     const uid = getUserId(getAppState);
     const result = await fbDB.fbCatAddFormulation(category, formulationData, uid);
     mirror('addFormulation', formulationData, getAppState);
+    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: formulationData, category, getAppState });
     return result;
   }
-  return sheetDB.addFormulation(formulationData, getAppState);
+  const sheetRes = await sheetDB.addFormulation(formulationData, getAppState);
+  triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: formulationData, category, getAppState });
+  return sheetRes;
 }
 
 export async function updateFormulation(payload, getAppState) {
@@ -574,9 +609,12 @@ export async function updateFormulation(payload, getAppState) {
     }
     const result = await fbDB.fbCatUpdateFormulation(category, payload);
     mirror('updateFormulation', payload, getAppState);
+    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: payload, category, getAppState });
     return result;
   }
-  return sheetDB.apiCall('updateFormulation', payload, true, getAppState);
+  const sheetRes = await sheetDB.apiCall('updateFormulation', payload, true, getAppState);
+  triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: payload, category, getAppState });
+  return sheetRes;
 }
 
 export async function deleteFormulation(payload, getAppState) {
@@ -593,9 +631,12 @@ export async function deleteFormulation(payload, getAppState) {
     }
     const result = await fbDB.fbCatDeleteFormulation(category, payload.id || payload.ID);
     mirror('deleteFormulation', payload, getAppState);
+    triggerIncrementalRAGSync({ action: 'delete', entityType: 'formulation', record: payload, category, getAppState });
     return result;
   }
-  return sheetDB.deleteFormulation(payload, getAppState);
+  const sheetRes = await sheetDB.deleteFormulation(payload, getAppState);
+  triggerIncrementalRAGSync({ action: 'delete', entityType: 'formulation', record: payload, category, getAppState });
+  return sheetRes;
 }
 
 // ─── Ingredients ─────────────────────────────────────────────────────────────
