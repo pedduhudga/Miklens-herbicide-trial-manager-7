@@ -162,6 +162,7 @@ const TrialCard = memo(function TrialCard({
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [touchStartX, setTouchStartX] = useState(null);
   const [isCarouselHovered, setIsCarouselHovered] = useState(false);
+  const [photoFallbackSteps, setPhotoFallbackSteps] = useState({});
 
   const photos = useMemo(() => {
     const parsed = safeJsonParse(trial.PhotoURLs, []);
@@ -1086,7 +1087,7 @@ const TrialCard = memo(function TrialCard({
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
           >
-            {/* Smooth Hardware-Accelerated Sliding Track (virtualized ±1 slides, no permanent will-change VRAM hog) */}
+            {/* Smooth Hardware-Accelerated Sliding Track (keep all slides mounted with eager loading so swiping never unmounts or blanks photos) */}
             <div
               className="flex h-full w-full transition-transform duration-300 ease-[cubic-bezier(0.25,1,0.5,1)]"
               style={{
@@ -1094,40 +1095,46 @@ const TrialCard = memo(function TrialCard({
               }}
             >
               {allCardPhotos.map((p, pIdx) => {
-                const curIdx = activePhotoIdx % allCardPhotos.length;
-                const dist = Math.abs(pIdx - curIdx);
-                const isNearby = allCardPhotos.length <= 3 || dist <= 1 || (curIdx === 0 && pIdx === allCardPhotos.length - 1) || (curIdx === allCardPhotos.length - 1 && pIdx === 0);
-                const resolvedSrc = isNearby ? (p.src || getPhotoThumbnailSrc(p.rawItem, 400) || resolvePhotoSrc(p.rawItem, 400)) : null;
+                const photoKey = `${trial.ID || ''}:${p.id || pIdx}`;
+                const primarySrc = p.src || getPhotoThumbnailSrc(p.rawItem, 400) || resolvePhotoSrc(p.rawItem, 400);
+                const driveId = getDriveFileId(primarySrc) || getDriveFileId(p.rawItem);
+                const step = photoFallbackSteps[photoKey] || 0;
+
+                let resolvedSrc = primarySrc;
+                if (step === 1 && driveId) {
+                  resolvedSrc = `https://drive.google.com/thumbnail?id=${driveId}&sz=w400`;
+                } else if (step === 2 && driveId) {
+                  resolvedSrc = `https://lh3.googleusercontent.com/d/${driveId}`;
+                } else if (step === 3 && driveId) {
+                  resolvedSrc = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/thumbnail?id=${driveId}&sz=w400`)}&output=webp`;
+                } else if (step >= 4 || (step >= 1 && !driveId)) {
+                  resolvedSrc = null;
+                }
+
                 return (
-                  <div key={p.id || pIdx} className={`w-full h-full shrink-0 relative overflow-hidden ${photoFitMode === 'contain' ? 'bg-slate-900' : 'bg-slate-900/10'}`}>
+                  <div key={photoKey} className={`w-full h-full shrink-0 relative overflow-hidden ${photoFitMode === 'contain' ? 'bg-slate-900' : 'bg-slate-900/10'}`}>
                     {resolvedSrc ? (
                       <img
                         src={resolvedSrc}
                         alt={p.label || 'Trial photo'}
                         className={`relative z-1 w-full h-full ${photoFitMode === 'contain' ? 'object-contain' : 'object-cover'}`}
-                        loading="lazy"
+                        loading="eager"
                         decoding="async"
+                        referrerPolicy="no-referrer"
                         draggable={false}
-                        onError={(e) => {
-                          const driveId = getDriveFileId(resolvedSrc) || getDriveFileId(p.rawItem);
-                          if (!driveId) return;
-                          const step = e.currentTarget.dataset.fallbackStep || '0';
-                          if (step === '0') {
-                            e.currentTarget.dataset.fallbackStep = '1';
-                            e.currentTarget.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w400`;
-                          } else if (step === '1') {
-                            e.currentTarget.dataset.fallbackStep = '2';
-                            e.currentTarget.src = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/thumbnail?id=${driveId}&sz=w400`)}&output=webp`;
-                          } else if (step === '2') {
-                            e.currentTarget.dataset.fallbackStep = '3';
-                            e.currentTarget.src = `https://lh3.googleusercontent.com/d/${driveId}`;
-                          }
+                        onError={() => {
+                          setPhotoFallbackSteps(prev => {
+                            const cur = prev[photoKey] || 0;
+                            const next = driveId ? Math.min(cur + 1, 4) : 4;
+                            if (cur === next) return prev;
+                            return { ...prev, [photoKey]: next };
+                          });
                         }}
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-100">
                         <ImageIcon className="w-5 h-5 mb-1 opacity-50" />
-                        <span className="text-[10px]">Photo available</span>
+                        <span className="text-[10px]">Tap to open photo</span>
                       </div>
                     )}
                   </div>
@@ -1381,6 +1388,7 @@ const TrialCard = memo(function TrialCard({
             <img
               src={resolvePhotoSrc(lightboxPhoto?.rawItem, 1600) || lightboxPhoto?.src}
               alt={lightboxPhoto?.label || 'Full trial photo'}
+              referrerPolicy="no-referrer"
               className="max-w-full max-h-[80vh] w-auto h-auto object-contain rounded-xl shadow-2xl transition-transform allow-pinch-zoom"
               onError={(e) => {
                 const driveId = getDriveFileId(lightboxPhoto?.src) || getDriveFileId(lightboxPhoto?.rawItem);
