@@ -84,6 +84,9 @@ describe('GraphRAG Multi-Hop Traversal & Token-Budget Pruning', () => {
     expect(res.tokenMetrics.tokenEstimate).toBeGreaterThan(0);
     expect(res.tokenMetrics.savingsPct).toBeGreaterThan(30);
     expect(res.contextText).toContain('GRAPHRAG MULTI-HOP ENTITY MAP');
+    expect(res.localGraphAnswer).toContain('new 4');
+    expect(res.localGraphAnswer).toContain('0 days (single-day / baseline only)');
+    expect(res.localGraphAnswer).toContain('t-n4-1');
 
     const reranked = rerankChunksCrossEncoder(
       [

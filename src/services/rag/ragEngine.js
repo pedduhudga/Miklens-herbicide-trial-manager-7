@@ -7,7 +7,7 @@ import { BM25Index } from './ragBM25.js';
 import { generateLocalSemanticVector, VECTOR_DIM } from './ragVector.js';
 import { executeHybridRAGSearch, findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './ragHybridSearch.js';
 import { getStoredChunks, putStoredChunks, getRAGMeta, setRAGMeta } from './ragStore.js';
-import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph } from './ragGraph.js';
+import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph, solveFactQueryLocally } from './ragGraph.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
 import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
@@ -523,6 +523,9 @@ export async function retrieveRAGContext({
   const catFormulations = formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === cat);
   const resolvedFormulation = resolveFormulationFilter({ q: query, conversationHistory, catTrials, catFormulations });
   const graphTraversal = traverseKnowledgeGraph(knowledgeGraph, { query, conversationHistory, resolvedFormulation });
+  const localGraphAnswer = resolvedFormulation
+    ? solveFactQueryLocally(knowledgeGraph, { query, conversationHistory, resolvedFormulation })
+    : null;
   const pinnedChunks = [];
   const pinnedIds = new Set();
 
@@ -616,6 +619,7 @@ No specific plot trial, matrix, or formulation records matching "${query}" were 
     corpusHash: currentHash,
     category: cat,
     graphStats: graphTraversal.stats,
+    localGraphAnswer,
     tokenMetrics: {
       tokenEstimate,
       tokensSaved,

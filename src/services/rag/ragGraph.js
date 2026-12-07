@@ -234,3 +234,47 @@ export function traverseKnowledgeGraph(graph, { query = '', conversationHistory 
     }
   };
 }
+
+/**
+ * Deterministic 0-Token Fact Answer Synthesizer from the Knowledge Graph.
+ * Returns a verified markdown summary when a specific formulation is resolved, or null if open-ended.
+ */
+export function solveFactQueryLocally(graph, { query = '', conversationHistory = [], resolvedFormulation = '' } = {}) {
+  if (!graph || !resolvedFormulation) return null;
+  const traversal = traverseKnowledgeGraph(graph, { query, conversationHistory, resolvedFormulation });
+  if (traversal.matchedFormulationIds.size === 0) return null;
+
+  const fid = Array.from(traversal.matchedFormulationIds)[0];
+  const fNode = graph.formulationNodes.get(fid);
+  if (!fNode) return null;
+
+  const linked = fNode.trialIds.map(id => graph.trialNodes.get(id)).filter(Boolean)
+    .sort((a, b) => (b.controlDays - a.controlDays) || ((b.efficacy ?? -1) - (a.efficacy ?? -1)));
+
+  const maxEff = linked.reduce((mx, t) => (t.efficacy != null && t.efficacy > mx ? t.efficacy : mx), -1);
+  const maxDays = linked.reduce((mx, t) => (t.controlDays > mx ? t.controlDays : mx), 0);
+  const finalizedCount = linked.filter(t => t.finalized).length;
+
+  const ingText = fNode.ingredients.length > 0
+    ? fNode.ingredients.map(i => `${i.name}${i.qty !== '' ? ` (${i.qty} ${i.unit})` : ''}`).join(', ')
+    : 'No ingredients listed';
+
+  const summaryLine = linked.length === 0
+    ? `[🧪 Formula: ${fNode.name}](#/formulations?focus=${encodeURIComponent(fNode.name)}) has **0 recorded Field Plot Trials** in the ${graph.category.toUpperCase()} database.`
+    : `[🧪 Formula: ${fNode.name}](#/formulations?focus=${encodeURIComponent(fNode.name)}) has **${linked.length} Field Plot Trial(s)** (${finalizedCount} finalized) with peak efficacy of **${maxEff >= 0 ? `${maxEff}%` : 'Pending'}** and maximum control duration of **${maxDays > 0 ? `${maxDays} days` : '0 days (single-day / baseline only)'}**.`;
+
+  let md = `${summaryLine}\n\n- **Verified Recipe (${fNode.ingredients.length} ingredients):** ${ingText}\n`;
+
+  if (linked.length > 0) {
+    md += `\n| Field Plot Trial Link | Target | Peak Efficacy | Control Duration | Status |\n| --- | --- | --- | --- | --- |\n`;
+    linked.slice(0, 15).forEach(t => {
+      const link = `[🔬 Trial: ${fNode.name} @ ${t.dosage} (${t.id})](#/trials?focus=${t.id})`;
+      const effStr = t.efficacy != null ? `${t.efficacy}%` : 'Pending';
+      const daysStr = t.controlDays > 0 ? `${t.controlDays}d` : '0d (single-day)';
+      const stStr = t.finalized ? 'Finalized' : 'Active';
+      md += `| ${link} | ${t.target} | ${effStr} | ${daysStr} | ${stStr} |\n`;
+    });
+  }
+
+  return md;
+}

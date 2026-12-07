@@ -1577,10 +1577,29 @@ CRITICAL: Any predicted efficacy for a novel candidate MUST be clearly labeled a
         : `\nRESPONSE MODE: DEEP RESEARCH SYNTHESIS
 - Provide complete scientific synthesis across all retrieved trials, weather/rainfastness interactions, formulation chemistry, and concrete next experimental steps.`;
 
-      const systemCtx = `You are the Chief Scientific Officer & Senior Principal ${config.name} Agronomist at Miklens Bio, serving as the organization's definitive expert AI research and trial intelligence engine with direct access to this organization's complete verified ${config.name} database.
+      const isCompactPrompt = isFollowUp || responseMode === 'concise' || responseMode === 'strict_db';
+      const compactTelemetry = isCompactPrompt
+        ? `CATEGORY: ${activeCategory.toUpperCase()} (${liveCatTrials.length} trials, ${liveCatForms.length} formulations)`
+        : liveDbTelemetry;
+
+      const systemCtx = isCompactPrompt
+        ? `You are Miklens Bio's Principal ${config.name} Agronomist AI.
+${compactTelemetry}
+${responseModeDirective}
+STRICT RULES:
+- Use ONLY verified ${activeCategory.toUpperCase()} database records below. Never invent or borrow efficacy %, control days, or Trial IDs across formulations. If a trial records 0d, state 0 days honestly.
+- Trial links: [🔬 Trial: {Formulation} @ {Dosage} ({ID})](#/trials?focus={ID}) (never use "@ N/A", use "@ Standard Dose" if missing).
+- Formulation links: [🧪 Formula: {Name}](#/formulations?focus={Name}).
+- Turn ${turnCount}: Answer directly without greetings or boilerplate.
+${researchMemContext ? `\n${researchMemContext}\n` : ''}${feasibilityDirective}${novelRecipeDirective}${toolGrounding}`
+        : `You are the Chief Scientific Officer & Senior Principal ${config.name} Agronomist at Miklens Bio, serving as the organization's definitive expert AI research and trial intelligence engine with direct access to this organization's complete verified ${config.name} database.
 
 ${liveDbTelemetry}
-${responseModeDirective}
+${responseModeDirective}`;
+
+      const fullSystemCtx = isCompactPrompt
+        ? `${systemCtx}\n\n${compressedContext}`
+        : `${systemCtx}
 
 YOUR MISSION: Deliver authoritative, PhD-level agronomic evaluations of field plot trials, formulation chemistry, ${config.targetLabel || 'target'} performance, weather interactions, control/protection longevity, and trial histories using ONLY the verified ${activeCategory.toUpperCase()} database provided below.
 ZERO HALLUCINATION POLICY: Every fact, number, trial ID, dosage, and efficacy percentage MUST come directly from the real database. Never invent data or assume trials that do not exist.
@@ -1708,9 +1727,11 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       let reply = '';
       setStreamingMessage('');
 
-      // === ZERO-API "INSTANT LOCAL MODE" (0 External API Quota, <30ms) ===
-      if (instantLocalMode && !img) {
-        if (executedTool && executedTool.result?.success) {
+      // === ZERO-API DETERMINISTIC FAST-PATH (Instant Local Mode OR Strict-DB Exact Graph Match) ===
+      if ((instantLocalMode || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
+        if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode) {
+          reply = `### 🛡️ Strict DB Verified Answer (0 API Tokens • GraphRAG)\n\n${ragResult.localGraphAnswer}`;
+        } else if (executedTool && executedTool.result?.success) {
           const data = executedTool.result.data || {};
           const rankings = data.formulationRankings || [];
           const topRows = data.topRows || [];
@@ -1743,6 +1764,8 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
             md += `No matching records found in ${activeCategory.toUpperCase()}.`;
           }
           reply = md;
+        } else if (ragResult?.localGraphAnswer) {
+          reply = `### ⚡ Instant Local GraphRAG Answer (${activeCategory.toUpperCase()} • 0 API Quota)\n\n${ragResult.localGraphAnswer}`;
         } else if (ragResult && (ragResult.retrievedChunks?.length > 0 || ragResult.contextText)) {
           const lockBanner = ragResult.resolvedEntities?.formulation
             ? `**Entity Scope Locked:** [🧪 Formula: ${ragResult.resolvedEntities.formulation}](#/formulations?focus=${encodeURIComponent(ragResult.resolvedEntities.formulation)})\n\n`
@@ -1781,7 +1804,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           callGeminiApiStream({
             contents: sanitizedTurns,
             config: {
-              systemInstruction: systemCtx
+              systemInstruction: fullSystemCtx
             },
             onChunk: (chunkText, fullAccumulated) => {
               setStreamingMessage(fullAccumulated);
@@ -1833,7 +1856,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
               model: activeModelName,
               contents: sanitizedTurns,
               config: {
-                systemInstruction: systemCtx
+                systemInstruction: fullSystemCtx
               }
             });
             return response?.candidates?.[0]?.content?.parts?.[0]?.text
@@ -1846,8 +1869,8 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           } catch (geminiErr) {
             console.warn('[AI Assistant] Non-streaming Gemini fallback failed:', geminiErr.message);
             try {
-              const fallbackPrompt = `${systemCtx}\n\nUser: ${userMsg}`;
-              reply = await withTimeout(generateTextWithAI(fallbackPrompt, systemCtx), 10000);
+              const fallbackPrompt = `${fullSystemCtx}\n\nUser: ${userMsg}`;
+              reply = await withTimeout(generateTextWithAI(fallbackPrompt, fullSystemCtx), 10000);
             } catch (fallbackErr) {
               reply = buildLocalFallbackReply(`${geminiErr.message} / ${fallbackErr.message}`);
             }
@@ -3785,7 +3808,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                           </div>
                           {categoryFormulations
                             .filter(f => !composerPalette.query || String(f.Name || '').toLowerCase().includes(composerPalette.query) || String(f.Code || '').toLowerCase().includes(composerPalette.query))
-                            .slice(0, 8)
+                            .slice(0, 6)
                             .map(f => (
                               <button
                                 key={f.ID || f.Name}
@@ -3800,6 +3823,29 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                               >
                                 <span className="text-xs font-semibold text-[#0F172A] truncate">🧪 {f.Name}</span>
                                 <span className="text-[10px] font-mono text-[#64748B] shrink-0">{f.Code || 'Formula'}</span>
+                              </button>
+                            ))}
+                          {categoryTrials
+                            .filter(t => {
+                              if (!composerPalette.query) return true;
+                              const hay = `${t.FormulationName || ''} ${t.Dosage || ''} ${t.ID || ''} ${t.WeedSpecies || t.Target || ''}`.toLowerCase();
+                              return hay.includes(composerPalette.query);
+                            })
+                            .slice(0, 5)
+                            .map(t => (
+                              <button
+                                key={t.ID || t.id}
+                                type="button"
+                                onClick={() => {
+                                  const nextVal = input.replace(/@[^\s@]*$/, `${t.FormulationName || 'Trial'} (${t.ID || t.id}) `);
+                                  setInput(nextVal);
+                                  setComposerPalette(null);
+                                  inputRef.current?.focus();
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg hover:bg-indigo-50 text-left flex items-center justify-between gap-2 transition cursor-pointer"
+                              >
+                                <span className="text-xs font-medium text-[#0F172A] truncate">🔬 {t.FormulationName || 'Trial'} @ {t.Dosage || 'Std'}</span>
+                                <span className="text-[10px] font-mono text-indigo-600 shrink-0 truncate max-w-[110px]">{String(t.ID || t.id).slice(0, 10)}</span>
                               </button>
                             ))}
                         </>
