@@ -34,8 +34,24 @@ export function buildAgronomicKnowledgeGraph({
   const formulationNodes = new Map(); // id -> node
   const formNameToId = new Map();
   const ingredientToFormIds = new Map();
+  const moaToIngredientNames = new Map();
   const trialNodes = new Map(); // id -> node
   const targetToTrialIds = new Map();
+  const investigatorToTrialIds = new Map();
+  const cropToTrialIds = new Map();
+  const projectToTrialIds = new Map();
+  const rainyTrialIds = new Set();
+
+  // Index Ingredient MoA metadata
+  for (const ing of catIngredients) {
+    const ingName = String(ing.Name || ing.IngredientName || '').trim();
+    const moa = String(ing.HRAC || ing.ModeOfAction || '').trim();
+    if (ingName && moa) {
+      const mKey = norm(moa);
+      if (!moaToIngredientNames.has(mKey)) moaToIngredientNames.set(mKey, new Set());
+      moaToIngredientNames.get(mKey).add(ingName);
+    }
+  }
 
   // 1. Index Formulations & Ingredient -> Formulation edges
   for (const f of catFormulations) {
@@ -87,6 +103,13 @@ export function buildAgronomicKnowledgeGraph({
     const effNum = eff !== null && !isNaN(eff) ? Math.round(eff) : null;
     const days = getTrialControlDays(t);
     const finalized = Boolean(t.IsCompleted || t.ControlFinalized);
+    const investigator = String(t.InvestigatorName || t.InvestigatorEmail || t.SharedBy || t.CreatedBy || '').trim();
+    const crop = String(t.Crop || '').trim();
+    const projectId = String(t.ProjectID || t.ProjectId || '').trim();
+    const rainfall = Number(t.Rainfall || 0);
+    const isRainy = rainfall > 0 || /\brain|washoff|monsoon\b/i.test(String(t.Notes || ''));
+    const photoCount = (Array.isArray(safeJsonParse(t.PhotoURLs, [])) ? safeJsonParse(t.PhotoURLs, []).length : 0) +
+      (Array.isArray(safeJsonParse(t.WeedPhotosJSON, [])) ? safeJsonParse(t.WeedPhotosJSON, []).length : 0);
 
     const tNode = {
       id: tid,
@@ -94,6 +117,12 @@ export function buildAgronomicKnowledgeGraph({
       formulationName: fname,
       dosage: extractCleanDosage(t),
       target: target || 'Mixed',
+      crop: crop || 'Non-Crop',
+      investigator: investigator || 'Unassigned',
+      projectId,
+      rainfall,
+      isRainy,
+      photoCount,
       efficacy: effNum,
       controlDays: days,
       finalized
@@ -109,6 +138,23 @@ export function buildAgronomicKnowledgeGraph({
       if (!targetToTrialIds.has(tgtKey)) targetToTrialIds.set(tgtKey, new Set());
       targetToTrialIds.get(tgtKey).add(tid);
     }
+    if (investigator) {
+      const invKey = norm(investigator);
+      if (!investigatorToTrialIds.has(invKey)) investigatorToTrialIds.set(invKey, new Set());
+      investigatorToTrialIds.get(invKey).add(tid);
+    }
+    if (crop) {
+      const cropKey = norm(crop);
+      if (!cropToTrialIds.has(cropKey)) cropToTrialIds.set(cropKey, new Set());
+      cropToTrialIds.get(cropKey).add(tid);
+    }
+    if (projectId) {
+      if (!projectToTrialIds.has(projectId)) projectToTrialIds.set(projectId, new Set());
+      projectToTrialIds.get(projectId).add(tid);
+    }
+    if (isRainy) {
+      rainyTrialIds.add(tid);
+    }
   }
 
   return {
@@ -116,10 +162,15 @@ export function buildAgronomicKnowledgeGraph({
     formulationNodes,
     formNameToId,
     ingredientToFormIds,
+    moaToIngredientNames,
     trialNodes,
     targetToTrialIds,
+    investigatorToTrialIds,
+    cropToTrialIds,
+    projectToTrialIds,
+    rainyTrialIds,
     ingredientCount: catIngredients.length,
-    nodeCount: formulationNodes.size + trialNodes.size + ingredientToFormIds.size + targetToTrialIds.size
+    nodeCount: formulationNodes.size + trialNodes.size + ingredientToFormIds.size + targetToTrialIds.size + investigatorToTrialIds.size + cropToTrialIds.size + projectToTrialIds.size
   };
 }
 
@@ -192,14 +243,60 @@ export function traverseKnowledgeGraph(graph, { query = '', conversationHistory 
     }
   }
 
-  // Hop 1c: Target -> Trials (when query names a target)
+  // Hop 1c: Target / Investigator / Crop / Rainy conditions -> Trials (multi-hop intersection when combined)
   const matchedTargets = [];
+  const targetHits = new Set();
   for (const [tgtKey, tids] of graph.targetToTrialIds.entries()) {
     if (tgtKey.length >= 3 && qLower.includes(tgtKey)) {
       matchedTargets.push(tgtKey);
       edgesTraversed += tids.size;
-      for (const tid of tids) matchedTrialIds.add(tid);
+      for (const tid of tids) targetHits.add(tid);
     }
+  }
+  const invHits = new Set();
+  if (graph.investigatorToTrialIds) {
+    for (const [invKey, tids] of graph.investigatorToTrialIds.entries()) {
+      if (invKey.length >= 3 && qLower.includes(invKey)) {
+        edgesTraversed += tids.size;
+        for (const tid of tids) invHits.add(tid);
+      }
+    }
+  }
+  const cropHits = new Set();
+  if (graph.cropToTrialIds) {
+    for (const [cropKey, tids] of graph.cropToTrialIds.entries()) {
+      if (cropKey.length >= 3 && qLower.includes(cropKey)) {
+        edgesTraversed += tids.size;
+        for (const tid of tids) cropHits.add(tid);
+      }
+    }
+  }
+  const wantsRainy = /\b(rain|rainy|rainfall|monsoon|washoff|wet)\b/i.test(qLower);
+
+  // If multiple constraints are present (e.g. formulation/ingredient + investigator + target + rainy), intersect them cleanly
+  const constraintSets = [
+    matchedTrialIds.size > 0 ? matchedTrialIds : null,
+    targetHits.size > 0 ? targetHits : null,
+    invHits.size > 0 ? invHits : null,
+    cropHits.size > 0 ? cropHits : null,
+    (wantsRainy && graph.rainyTrialIds?.size > 0) ? graph.rainyTrialIds : null
+  ].filter(Boolean);
+
+  if (constraintSets.length > 1) {
+    const intersected = new Set(constraintSets[0]);
+    for (let i = 1; i < constraintSets.length; i++) {
+      for (const id of intersected) {
+        if (!constraintSets[i].has(id)) intersected.delete(id);
+      }
+    }
+    if (intersected.size > 0) {
+      matchedTrialIds.clear();
+      intersected.forEach(id => matchedTrialIds.add(id));
+    } else {
+      for (const s of constraintSets.slice(1)) s.forEach(id => matchedTrialIds.add(id));
+    }
+  } else if (constraintSets.length === 1) {
+    constraintSets[0].forEach(id => matchedTrialIds.add(id));
   }
 
   // Build compact token-efficient Graph Summary (only when entities were matched)

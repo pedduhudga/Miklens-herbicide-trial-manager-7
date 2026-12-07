@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { generateCategoryChunks } from '../services/rag/ragChunker.js';
 import { retrieveRAGContext, invalidateRAGCache, decomposeAgronomicQuery } from '../services/rag/ragEngine.js';
+import { expandConversationalQuery } from '../services/rag/ragHybridSearch.js';
 
 describe('RAG Entity Grounding & Anti-Hallucination Regression', () => {
   const formulations = [
@@ -122,5 +123,15 @@ describe('RAG Entity Grounding & Anti-Hallucination Regression', () => {
     const subs = decomposeAgronomicQuery('Compare new 4 vs other mix on bermuda grass');
     expect(subs.length).toBeGreaterThan(1);
     expect(subs[0]).toContain('Compare new 4');
+  });
+
+  it('uses whole-word matching in expandConversationalQuery so "limited" and "trust" do not add "mite" or "rust"', () => {
+    const expanded = expandConversationalQuery(
+      'nutsedge control',
+      [{ role: 'assistant', content: 'The trial was limited, trust was high' }],
+      [{ metadata: { target: 'mite', formulation: 'rust-x' } }]
+    );
+    expect(expanded.toLowerCase()).not.toMatch(/\bmite\b/);
+    expect(expanded.toLowerCase()).not.toMatch(/\brust\b/);
   });
 });

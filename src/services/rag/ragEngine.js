@@ -6,7 +6,7 @@ import { generateCategoryChunks, simpleHash } from './ragChunker.js';
 import { BM25Index } from './ragBM25.js';
 import { generateLocalSemanticVector, VECTOR_DIM } from './ragVector.js';
 import { executeHybridRAGSearch, findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './ragHybridSearch.js';
-import { getStoredChunks, putStoredChunks, getRAGMeta, setRAGMeta } from './ragStore.js';
+import { getStoredChunks, putStoredChunks, clearCategoryRAG, getRAGMeta, setRAGMeta } from './ragStore.js';
 import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph, solveFactQueryLocally } from './ragGraph.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
@@ -38,13 +38,16 @@ function fnv1a64Hex(str = '') {
  * raw-material costs, and project metadata so any edit invalidates stale RAG caches.
  */
 export function computeCorpusSignature({ trials = [], formulations = [], projects = [], ingredients = [], cat = 'herbicide' }) {
-  const SCHEMA_VERSION = 'v4';
+  const SCHEMA_VERSION = 'v5';
   const tSig = trials
     .filter(t => (t.Category || 'herbicide').toLowerCase() === cat)
     .map(t => {
       const obsHash = fnv1a64Hex(String(t.EfficacyDataJSON || '').trim());
       const wxSig = `${t.Temperature ?? ''},${t.Humidity ?? ''},${t.Rainfall ?? ''},${t.WindSpeed ?? ''}`;
-      return `${t.ID || t.id}:${t.FormulationName || ''}:${t.Dosage || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${obsHash}:${t.FinalControlDuration || ''}:${wxSig}:${t.UpdatedAt || t.Date || ''}`;
+      const targetSig = `${t.WeedSpecies || ''}|${t.WeedTarget || ''}|${t.DiseaseTarget || ''}|${t.PestTarget || ''}|${t.NutrientType || ''}|${t.BiostimulantType || ''}|${t.Target || ''}|${t.Crop || ''}`;
+      const metaSig = `${t.Location || ''}|${t.InvestigatorName || ''}|${t.ProjectID || t.ProjectId || ''}|${fnv1a64Hex(String(t.Notes || t.Description || ''))}`;
+      const photoSig = fnv1a64Hex(`${t.PhotoURLs || ''}|${t.WeedPhotosJSON || ''}`);
+      return `${t.ID || t.id}:${t.FormulationName || ''}:${t.FormulationID || ''}:${t.Dosage || ''}:${t.IsCompleted || t.ControlFinalized ? 1 : 0}:${obsHash}:${t.FinalControlDuration ?? ''}:${wxSig}:${targetSig}:${metaSig}:${photoSig}:${t.UpdatedAt || t.Date || ''}`;
     })
     .sort()
     .join('|');
@@ -53,18 +56,19 @@ export function computeCorpusSignature({ trials = [], formulations = [], project
     .map(f => {
       const ingRaw = Array.isArray(f.Ingredients) ? JSON.stringify(f.Ingredients) : String(f.IngredientsJSON || '');
       const ingHash = fnv1a64Hex(ingRaw);
-      return `${f.ID || f.id}:${f.Name || f.FormulationName || ''}:${f.Dosage || ''}:${ingHash}`;
+      const descHash = fnv1a64Hex(`${f.Notes || ''}|${f.Description || ''}`);
+      return `${f.ID || f.id}:${f.Name || f.FormulationName || ''}:${f.Code || ''}:${f.Dosage || f.RecommendedDosage || ''}:${ingHash}:${descHash}:${f.UpdatedAt || ''}`;
     })
     .sort()
     .join('|');
   const iSig = ingredients
     .filter(i => (i.Category || 'herbicide').toLowerCase() === cat || !i.Category)
-    .map(i => `${i.ID || i.id || i.Name}:${i.CostPerUnit || ''}:${i.HRAC || i.ModeOfAction || ''}`)
+    .map(i => `${i.ID || i.id || i.Name}:${i.Name || i.IngredientName || ''}:${i.Type || ''}:${i.CostPerUnit || ''}:${i.Unit || ''}:${i.Supplier || ''}:${i.HRAC || i.ModeOfAction || ''}:${i.Notes || ''}`)
     .sort()
     .join('|');
   const pSig = projects
     .filter(p => (p.Category || 'herbicide').toLowerCase() === cat)
-    .map(p => `${p.ID || p.id}:${p.ProjectName || p.Name || ''}:${p.Design || ''}`)
+    .map(p => `${p.ID || p.id}:${p.ProjectName || p.Name || ''}:${p.Design || ''}:${p.Location || ''}:${p.Crop || ''}:${p.InvestigatorName || ''}:${p.Description || ''}`)
     .sort()
     .join('|');
   return fnv1a64Hex(`${SCHEMA_VERSION}_${VECTOR_DIM}_${cat}_${fnv1a64Hex(tSig)}_${fnv1a64Hex(fSig)}_${fnv1a64Hex(iSig)}_${fnv1a64Hex(pSig)}`);
@@ -104,6 +108,11 @@ export async function initRAGIndex({
     }
   }
 
+  // Clear stale chunks/embeddings whenever the corpus signature changes or forceReindex is requested
+  if (forceReindex || (storedHash && storedHash !== corpusHash)) {
+    await clearCategoryRAG(cat).catch(() => {});
+  }
+
   // If no valid cached chunks, generate fresh chunks from in-memory data
   if (!chunks || chunks.length === 0) {
     console.log(`[RAG Engine 2.0] Building fresh multi-dimensional RAG chunks for ${cat}...`);
@@ -115,15 +124,16 @@ export async function initRAGIndex({
       activeCategory: cat
     });
 
-    // Save chunks to IndexedDB in background
-    putStoredChunks(chunks).catch(() => {});
-    setRAGMeta(`hash_v4_${cat}`, corpusHash).catch(() => {});
+    // Clear category rows before writing the new chunk set so deleted trials never persist
+    await clearCategoryRAG(cat).catch(() => {});
+    await putStoredChunks(chunks).catch(() => {});
+    await setRAGMeta(`hash_v4_${cat}`, corpusHash).catch(() => {});
   }
 
   // Build BM25 Inverted Index
   const bm25Index = new BM25Index().buildIndex(chunks);
 
-  // Build Dense Semantic Vectors (512-Dimensional)
+  // Build concept-cluster vectors (512-Dimensional hashed bag-of-concepts)
   const vectorEntries = chunks.map(chunk => ({
     id: chunk.id,
     vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
@@ -159,7 +169,7 @@ export async function initRAGIndex({
   };
 
   activeIndexCache.set(cat, indexData);
-  console.log(`[RAG Engine 2.0] Ready: ${chunks.length} chunks indexed for ${cat} (Hybrid BM25 + ${VECTOR_DIM}D Vector, 24 Agronomic Clusters)`);
+  console.log(`[RAG Engine] Ready: ${chunks.length} chunks indexed for ${cat} (BM25 + concept-cluster retrieval)`);
   return indexData;
 }
 
@@ -428,10 +438,10 @@ ${topTrialLines || 'None'}
 }
 
 /**
- * Local Cross-Encoder-style Passage Reranker (0 API tokens).
+ * Local Term-Overlap & Graph-Centrality Passage Reranker (0 API tokens).
  * Scores candidate chunks by exact phrase match, query term density, and GraphRAG hop centrality.
  */
-export function rerankChunksCrossEncoder(chunks = [], query = '', graphTraversal = null) {
+export function rerankChunksByOverlap(chunks = [], query = '', graphTraversal = null) {
   const qLower = String(query || '').toLowerCase().trim();
   const qTokens = qLower.replace(/[^\w\s-]/g, ' ').split(/\s+/).filter(t => t.length >= 2);
   const mForms = graphTraversal?.matchedFormulationIds || new Set();
@@ -471,7 +481,13 @@ export async function retrieveRAGContext({
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
   const currentHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
-  const cacheKey = `${cat}_${currentHash}_${topK}_${includeFullScan ? 1 : 0}_${maxContextChars}_${query.toLowerCase().trim()}_${conversationHistory.length}`;
+  const convSig = fnv1a64Hex(
+    (Array.isArray(conversationHistory) ? conversationHistory : [])
+      .slice(-4)
+      .map(m => `${m?.role || ''}:${String(m?.content || '').trim().toLowerCase().slice(0, 240)}`)
+      .join('|')
+  );
+  const cacheKey = `${cat}_${currentHash}_${topK}_${includeFullScan ? 1 : 0}_${maxContextChars}_${query.toLowerCase().trim()}_${convSig}`;
 
   // Check query cache
   if (queryCache.has(cacheKey)) {
@@ -546,7 +562,7 @@ export async function retrieveRAGContext({
     }
   }
 
-  const rankedFused = rerankChunksCrossEncoder(
+  const rankedFused = rerankChunksByOverlap(
     Array.from(fusedScores.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([id]) => chunkById.get(id))
@@ -563,36 +579,67 @@ export async function retrieveRAGContext({
   const retrievalDuration = Math.round(performance.now() - startTime);
   const fullCorpusScan = includeFullScan ? buildFullCorpusQueryScan({ query, conversationHistory, trials, formulations, cat }) : '';
 
-  // Format retrieved chunks within adaptive token/char budget so API quota is never wasted
+  // Format retrieved chunks within strict character budget across the full output (prefix + header + blocks + footer)
   const effectiveMaxChars = isFocusedEntityLookup ? Math.min(maxContextChars, 6200) : maxContextChars;
   const graphPrefix = graphTraversal.graphSummary ? `${graphTraversal.graphSummary}\n\n` : '';
+  let scanPrefix = `${graphPrefix}${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}`;
   let formattedContext = '';
+  let unprunedChars = 0;
+
   if (retrievedChunks.length > 0) {
-    const scanPrefix = `${graphPrefix}${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}`;
     const header = `=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE (GRAPHRAG + RERANKER: ${retrievedChunks.length} RECORDS, ${retrievalDuration}ms) ===\n`;
     const footer = `\n=== END RETRIEVED GROUND TRUTH ===`;
-    let remainingBudget = Math.max(2200, effectiveMaxChars - scanPrefix.length - header.length - footer.length);
+    const overhead = header.length + footer.length;
 
+    const candidateBlocks = [...pinnedChunks, ...rankedFused].map((chunk, idx) => {
+      const typeLabel = (chunk.metadata?.chunkType || 'record').replace(/_/g, ' ').toUpperCase();
+      return `### [VERIFIED RECORD ${idx + 1} - ${typeLabel}]: ${chunk.title}\n${chunk.text}`;
+    });
+    unprunedChars = scanPrefix.length + overhead + candidateBlocks.reduce((sum, b, i) => sum + b.length + (i > 0 ? 2 : 0), 0);
+
+    // Drop blocks first; if prefix + overhead still exceeds budget, truncate scanPrefix so total <= effectiveMaxChars
+    const minBlockAllowance = Math.min(200, Math.floor(effectiveMaxChars * 0.25));
+    const maxPrefixLen = Math.max(0, effectiveMaxChars - overhead - minBlockAllowance);
+    if (scanPrefix.length > maxPrefixLen) {
+      const truncTag = '\n...[truncated]\n\n';
+      const sliceLen = Math.max(0, maxPrefixLen - truncTag.length);
+      scanPrefix = sliceLen > 0 ? `${scanPrefix.slice(0, sliceLen)}${truncTag}` : '';
+    }
+
+    let remainingBudget = Math.max(0, effectiveMaxChars - scanPrefix.length - overhead);
     const includedBlocks = [];
     for (let idx = 0; idx < retrievedChunks.length; idx++) {
       const chunk = retrievedChunks[idx];
       const typeLabel = (chunk.metadata?.chunkType || 'record').replace(/_/g, ' ').toUpperCase();
       const block = `### [VERIFIED RECORD ${idx + 1} - ${typeLabel}]: ${chunk.title}\n${chunk.text}`;
-      if (includedBlocks.length > 0 && block.length + 2 > remainingBudget) {
+      const sep = includedBlocks.length > 0 ? 2 : 0;
+      if (block.length + sep > remainingBudget) {
+        if (includedBlocks.length === 0 && remainingBudget > 40) {
+          includedBlocks.push(`${block.slice(0, remainingBudget - 3)}...`);
+          remainingBudget = 0;
+        }
         break;
       }
       includedBlocks.push(block);
-      remainingBudget -= (block.length + 2);
+      remainingBudget -= (block.length + sep);
     }
 
     formattedContext = `${scanPrefix}${header}${includedBlocks.join('\n\n')}${footer}`;
   } else {
-    formattedContext = `${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE ===
+    const emptyBody = `=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE ===
 No specific plot trial, matrix, or formulation records matching "${query}" were found in the ${cat.toUpperCase()} database.
 === END RETRIEVED GROUND TRUTH ===`;
+    unprunedChars = scanPrefix.length + emptyBody.length;
+    const maxPrefixLen = Math.max(0, effectiveMaxChars - emptyBody.length);
+    if (scanPrefix.length > maxPrefixLen) {
+      const truncTag = '\n...[truncated]\n\n';
+      const sliceLen = Math.max(0, maxPrefixLen - truncTag.length);
+      scanPrefix = sliceLen > 0 ? `${scanPrefix.slice(0, sliceLen)}${truncTag}` : '';
+    }
+    formattedContext = `${scanPrefix}${emptyBody}`.slice(0, effectiveMaxChars);
   }
 
-  const sources = retrievedChunks.map((chunk, idx) => ({
+  const sources = retrievedChunks.map((chunk) => ({
     id: chunk.id,
     entityId: chunk.entityId,
     entityType: chunk.entityType,
@@ -603,11 +650,10 @@ No specific plot trial, matrix, or formulation records matching "${query}" were 
     preview: (chunk.text || '').slice(0, 200).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') + '...'
   }));
 
-  const baselineChars = Math.max(formattedContext.length, maxContextChars);
   const tokenEstimate = Math.ceil(formattedContext.length / 4);
-  const baselineTokens = Math.ceil(baselineChars / 4);
-  const tokensSaved = Math.max(0, baselineTokens - tokenEstimate);
-  const savingsPct = baselineTokens > 0 ? Math.round((tokensSaved / baselineTokens) * 100) : 0;
+  const unprunedTokens = Math.ceil(Math.max(unprunedChars, formattedContext.length) / 4);
+  const tokensSaved = unprunedChars > formattedContext.length ? Math.max(0, unprunedTokens - tokenEstimate) : 0;
+  const savingsPct = (tokensSaved > 0 && unprunedTokens > 0) ? Math.round((tokensSaved / unprunedTokens) * 100) : 0;
 
   const result = {
     contextText: formattedContext,

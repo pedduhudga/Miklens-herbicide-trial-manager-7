@@ -171,7 +171,18 @@ export async function clearCategoryRAG(category = 'herbicide') {
         }
       };
 
+      const embIndex = embStore.index('category');
+      const embReq = embIndex.openCursor(category);
+      embReq.onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
+        }
+      };
+
       metaStore.delete(`hash_${category}`);
+      metaStore.delete(`hash_v4_${category}`);
       metaStore.delete(`ts_${category}`);
 
       tx.oncomplete = () => resolve(true);

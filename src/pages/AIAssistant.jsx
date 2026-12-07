@@ -33,6 +33,7 @@ import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js'
 import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
+import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
@@ -55,7 +56,7 @@ import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import TrialQuickPeekModal from '../components/TrialQuickPeekModal.jsx';
 
 const THINKING_PHASES = [
-  { icon: '⚡', label: 'Executing Next-Gen Hybrid RAG 2.0 retrieval (BM25 + 512D Dense Vector)...' },
+  { icon: '⚡', label: 'Running keyword + concept-cluster retrieval...' },
   { icon: '🧬', label: 'Analyzing retrieved formulation chemistry & synergy...' },
   { icon: '📊', label: 'Synthesizing ground-truth field plot benchmarks...' },
   { icon: '✨', label: 'Finalizing context-aware agronomic synthesis...' }
@@ -322,11 +323,11 @@ function GroundTruthSourcesView({ sources = [], faithfulness = null, onAskPrompt
               title="Click to view verified factual claims directly audited against database records"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{faithfulness.faithfulnessScore}% Faithfulness</span>
+              <span>Numeric claim check: {faithfulness.verifiedClaimsCount || 0}/{faithfulness.totalClaims || 0}</span>
               <ChevronDown className={`w-3 h-3 transition-transform ${showClaims ? 'rotate-180' : ''}`} />
             </button>
           )}
-          <span className="text-[10px] text-slate-400 font-mono hidden sm:inline">0-Quota IndexedDB RAG</span>
+          <span className="text-[10px] text-slate-400 font-mono hidden sm:inline">Local IndexedDB Cache</span>
         </div>
       </div>
 
@@ -1341,11 +1342,13 @@ export default function AIAssistant({ onMenuClick }) {
       const toolContext = {
         trials: state.trials || [],
         formulations: state.formulations || [],
+        projects: state.projects || [],
         ingredients: state.ingredients || [],
         activeCategory
       };
 
       const routedQuery = routeAgronomicQuery(userMsg, toolContext);
+      const dbIntelResult = !img ? answerStructuredDatabaseQuery(userMsg, toolContext) : null;
       const activeProjectId = state.currentProjectId || state.selectedProjectId || 'default';
       const activeUserId = state.auth?.user?.uid || state.auth?.user?.email || 'local';
       const researchMemContext = formatResearchMemoryContext(activeCategory, activeProjectId, activeUserId);
@@ -1438,7 +1441,7 @@ export default function AIAssistant({ onMenuClick }) {
         AI_RESPONSE_CACHE.delete(respCacheKey);
       }
 
-      // === NEXT-GENERATION HYBRID RAG 2.0 RETRIEVAL (BM25 + 512D DENSE VECTOR) ===
+      // === KEYWORD + CONCEPT-CLUSTER RETRIEVAL ===
       // When an agronomic tool already computed the exhaustive DB scan, use compact RAG enrichment (topK: 6, includeFullScan: false) to avoid duplicate payload tokens.
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
       let ragResult = null;
@@ -1582,6 +1585,10 @@ CRITICAL: Any predicted efficacy for a novel candidate MUST be clearly labeled a
         ? `CATEGORY: ${activeCategory.toUpperCase()} (${liveCatTrials.length} trials, ${liveCatForms.length} formulations)`
         : liveDbTelemetry;
 
+      const dbIntelGrounding = dbIntelResult?.matched
+        ? `\n\nVERIFIED DATABASE INTELLIGENCE RESULT (${dbIntelResult.intent}):\n${dbIntelResult.summary}`
+        : '';
+
       const systemCtx = isCompactPrompt
         ? `You are Miklens Bio's Principal ${config.name} Agronomist AI.
 ${compactTelemetry}
@@ -1591,7 +1598,7 @@ STRICT RULES:
 - Trial links: [🔬 Trial: {Formulation} @ {Dosage} ({ID})](#/trials?focus={ID}) (never use "@ N/A", use "@ Standard Dose" if missing).
 - Formulation links: [🧪 Formula: {Name}](#/formulations?focus={Name}).
 - Turn ${turnCount}: Answer directly without greetings or boilerplate.
-${researchMemContext ? `\n${researchMemContext}\n` : ''}${feasibilityDirective}${novelRecipeDirective}${toolGrounding}`
+${researchMemContext ? `\n${researchMemContext}\n` : ''}${feasibilityDirective}${novelRecipeDirective}${toolGrounding}${dbIntelGrounding}`
         : `You are the Chief Scientific Officer & Senior Principal ${config.name} Agronomist at Miklens Bio, serving as the organization's definitive expert AI research and trial intelligence engine with direct access to this organization's complete verified ${config.name} database.
 
 ${liveDbTelemetry}
@@ -1625,12 +1632,12 @@ ADVANCED SCIENTIFIC & AGRONOMIC SYNTHESIS STANDARD:
 
 CRITICAL RULES:
 1. You are analyzing ${activeCategory.toUpperCase()} category data ONLY. Do NOT reference data from other categories (${['herbicide', 'fungicide', 'pesticide', 'nutrition', 'biostimulant'].filter(c => c !== activeCategory).join(', ')}).
-2. If something is truly not found in the database, explicitly state: "No matching trial or formulation data found in the ${activeCategory} database."
+2. If something is truly not found in the database, state exactly what data is missing in the ${activeCategory} database and suggest which new field plot trial to run to collect it.
 3. FOR EVERY TRIAL YOU MENTION: You MUST wrap it in a clickable markdown link using this EXACT format:
    [🔬 Trial: {Formulation} @ {Dosage} ({ID})](#/trials?focus={ID})
    - NEVER invent slugified trial URLs like \`#/trials?focus=formula-name\`. For \`[🔬 Trial: ...](#/trials?focus={ID})\`, ONLY use an exact Trial ID from the retrieved records (e.g. \`1783319817942\` or \`046b2bf0-...\`). If summarizing a formulation without a single trial ID, use \`[🧪 Formula: {Name}](#/formulations?focus={Name})\` instead.
    - NEVER rank a \`0d\` (0-day) control trial as the overall "Best" formulation when sustained multi-day trials (\`>= 7d\`) exist. Always rank overall winners by BOTH high efficacy AND sustained control duration (days), and explicitly flag any \`0d\` record as single-day / baseline-only with unverified residual longevity.
-   - GENUINE EFFICACY HONESTY & BEST AVAILABLE BETS: A formula ONLY "worked" if it achieved effective control (${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>= 15% positive response' : '>= 70% efficacy'}). NEVER present a 0% or <50% failed plot as a proven winner. HOWEVER, if NO trial in the matching subset reached that threshold (or exact dosage is missing), NEVER stop at a dead-end "no records found" paragraph — ALWAYS present a ranked table of the **Top Available Candidates ("Best Available Bets")** from the database with their actual % efficacy, control days, dosages, and clickable links, clearly flagged as \`Below threshold\`, plus 1–2 actionable recommendations (dosage boost, adjuvant, or partner chemistry).
+   - GENUINE EFFICACY HONESTY & BEST AVAILABLE BETS: A formula ONLY "worked" if it achieved effective control (${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '>= 15% positive response' : '>= 70% efficacy'}). NEVER present a 0% or <50% failed plot as a proven winner. If NO trial in the matching subset reached that threshold (or exact dosage is missing), state what data is missing and show a ranked table of the **Top Available Candidates ("Best Available Bets")** from the database with their actual % efficacy, control days, dosages, and clickable links, clearly flagged as \`Below threshold\`. Do not invent dosage boosts or chemical advice when data is missing; any optional next-step idea must be explicitly labelled \`suggestion, not from trial data\` and limited to suggesting a new trial to run.
    CRITICAL: NEVER output "@ N/A" in a trial link. If dosage is unspecified or missing, write "@ Standard Dose" or extract it from trial notes/details.
 4. FOR EVERY FORMULATION YOU MENTION: You MUST wrap its name in a clickable markdown link using this EXACT format:
    [🧪 Formula: {Name}](#/formulations?focus={FORM_ID_OR_NAME})
@@ -1660,7 +1667,7 @@ ANALYSIS & TERMINOLOGY GUIDELINES:
 ${researchMemContext ? `\n${researchMemContext}\n` : ''}${feasibilityDirective}
 ${novelRecipeDirective}
 
-${toolGrounding}
+${toolGrounding}${dbIntelGrounding}
 
 ${compressedContext}`;
 
@@ -1727,10 +1734,17 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       let reply = '';
       setStreamingMessage('');
 
-      // === ZERO-API DETERMINISTIC FAST-PATH (Instant Local Mode OR Strict-DB Exact Graph Match) ===
-      if ((instantLocalMode || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
-        if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode) {
+      // === ZERO-API DETERMINISTIC FAST-PATH (Database Intelligence, Instant Local Mode, or Strict-DB Exact Graph Match) ===
+      let responseProvenance = executedTool?.result?.success
+        ? 'Scientific Tool'
+        : (ragResult?.chunkCount ? 'Gemini + Database' : 'Gemini AI');
+      if ((dbIntelResult?.matched || instantLocalMode || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
+        if (dbIntelResult?.matched) {
+          reply = `### 🗄️ Database Intelligence (${activeCategory.toUpperCase()} • 0 API Tokens)\n\n${dbIntelResult.summary}`;
+          responseProvenance = 'Database Intelligence';
+        } else if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode) {
           reply = `### 🛡️ Strict DB Verified Answer (0 API Tokens • GraphRAG)\n\n${ragResult.localGraphAnswer}`;
+          responseProvenance = 'Database Intelligence';
         } else if (executedTool && executedTool.result?.success) {
           const data = executedTool.result.data || {};
           const rankings = data.formulationRankings || [];
@@ -1836,7 +1850,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
             const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>
               `${idx + 1}. **${s.title}** — ${s.preview}`
             ).join('\n');
-            return `### ⚡ Local Zero-Quota Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${isQuotaOrRateLimit ? 'API quota limit reached' : 'Live AI response timed out'}; here are the verified matching records directly from your local Hybrid RAG 2.0 database:\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
+            return `### ⚡ Local Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${isQuotaOrRateLimit ? 'API quota limit reached' : 'Live AI response timed out'}; here are the verified matching records directly from your local keyword + concept-cluster database:\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
           }
           throw new Error(`AI analysis error: ${errMsg}`, { cause: streamErr });
         };
@@ -1941,6 +1955,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           duration,
           model: activeModelName,
           responseMode,
+          provenance: responseProvenance,
           userPrompt: userMsg,
           compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,
           rag: ragResult ? {
@@ -2957,7 +2972,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       Miklens {config.name} AI Research Assistant
                     </h2>
                     <p className="text-xs sm:text-sm text-[#64748B] text-center max-w-lg mt-1 mb-6">
-                      Grounded in {categoryTrials.length} {config.name.toLowerCase()} trials and {categoryFormulations.length} formulations via Hybrid RAG 2.0.
+                      Grounded in {categoryTrials.length} {config.name.toLowerCase()} trials and {categoryFormulations.length} formulations via keyword + concept-cluster retrieval.
                     </p>
 
                     {/* ─── 4 Compact Capability Cards ─── */}
@@ -3305,11 +3320,11 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                 </div>
                               )}
 
-                              {/* Ground-Truth Fact-Check Alert when unverified claims are detected */}
-                              {msg.meta?.rag?.faithfulness && (msg.meta.rag.faithfulness.unsupportedClaimsCount > 0 || msg.meta.rag.faithfulness.faithfulnessScore < 70) && (
+                              {/* Numeric Claim Check Alert when unverified claims are detected */}
+                              {msg.meta?.rag?.faithfulness && (msg.meta.rag.faithfulness.unsupportedClaimsCount > 0 || (msg.meta.rag.faithfulness.faithfulnessScore != null && msg.meta.rag.faithfulness.faithfulnessScore < 70)) && (
                                 <div className="mt-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200/90 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2 not-prose">
                                   <div className="min-w-0">
-                                    <span className="font-bold">⚠️ Ground-Truth Audit Notice:</span>{' '}
+                                    <span className="font-bold">⚠️ Numeric Claim Check Notice:</span>{' '}
                                     <span>
                                       {msg.meta.rag.faithfulness.unsupportedClaimsCount > 0
                                         ? `${msg.meta.rag.faithfulness.unsupportedClaimsCount} claim(s) could not be matched verbatim to retrieved records.`
@@ -3340,6 +3355,11 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                       <Clock className="w-3 h-3 text-slate-400" /> {msg.meta.duration}
                                     </span>
                                   )}
+                                  {msg.meta.provenance && (
+                                    <span className="flex items-center gap-1 bg-teal-50 text-teal-800 border border-teal-200/70 px-2 py-0.5 rounded-md font-semibold">
+                                      Source: {msg.meta.provenance}
+                                    </span>
+                                  )}
                                   {msg.meta.rag?.resolvedEntities?.formulation && (
                                     <span className="flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200/70 px-2 py-0.5 rounded-md font-semibold">
                                       Locked: {msg.meta.rag.resolvedEntities.formulation}
@@ -3351,8 +3371,8 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                     </span>
                                   )}
                                   {msg.meta.rag?.tokenMetrics && (
-                                    <span className="flex items-center gap-1 bg-slate-50 text-slate-600 border border-slate-200/70 px-2 py-0.5 rounded-md" title="Context token budget after GraphRAG + Cross-Encoder pruning">
-                                      ~{msg.meta.rag.tokenMetrics.tokenEstimate} tok{msg.meta.rag.tokenMetrics.savingsPct > 5 ? ` (-${msg.meta.rag.tokenMetrics.savingsPct}% saved)` : ''}
+                                    <span className="flex items-center gap-1 bg-slate-50 text-slate-600 border border-slate-200/70 px-2 py-0.5 rounded-md" title="Estimated context tokens after pruning unused chunks">
+                                      ~{msg.meta.rag.tokenMetrics.tokenEstimate} tok{msg.meta.rag.tokenMetrics.tokensSaved > 0 && msg.meta.rag.tokenMetrics.savingsPct > 5 ? ` (-${msg.meta.rag.tokenMetrics.savingsPct}% vs unpruned)` : ''}
                                     </span>
                                   )}
                                   {msg.meta.rag && (
@@ -3364,7 +3384,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                         title="Click to inspect verified ground-truth sources retrieved for this answer"
                                       >
                                         <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
-                                        <span>Hybrid RAG 2.0 ({msg.meta.rag.chunkCount} docs • {msg.meta.rag.retrievalDuration}ms)</span>
+                                        <span>Keyword + Concept Retrieval ({msg.meta.rag.chunkCount} docs • {msg.meta.rag.retrievalDuration}ms)</span>
                                         <ChevronDown className={`w-3 h-3 text-emerald-600 transition-transform ${isSourcesExpanded ? 'rotate-180' : ''}`} />
                                       </button>
                                       {msg.meta.rag.faithfulness && (
@@ -3374,7 +3394,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                               ? 'text-emerald-700 bg-emerald-50 border border-emerald-200/80' 
                                               : 'text-amber-700 bg-amber-50 border border-amber-200/80'
                                           }`}
-                                          title={`Faithfulness score: ${msg.meta.rag.faithfulness.faithfulnessScore}%. Verified ${msg.meta.rag.faithfulness.verifiedClaimsCount} factual claims directly against database records.`}
+                                          title={`Numeric claim check: ${msg.meta.rag.faithfulness.verifiedClaimsCount}/${msg.meta.rag.faithfulness.totalClaims || 0} numeric claims matched database records (${msg.meta.rag.faithfulness.faithfulnessScore}%).`}
                                         >
                                           <ShieldCheck className="w-3 h-3 text-emerald-600" />
                                           <span>{msg.meta.rag.faithfulness.auditBadge}</span>
@@ -3468,7 +3488,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       <div className="flex items-center justify-between gap-4 text-[10px] text-slate-400 font-mono">
                         <span className="flex items-center gap-1 text-emerald-600 font-medium">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                          {instantLocalMode ? 'Instant Local RAG (0 API)' : 'Gemini + Hybrid RAG 2.0'}
+                          {instantLocalMode ? 'Instant Local RAG (0 API)' : 'Gemini + Keyword/Concept RAG'}
                         </span>
                         <span>{elapsedSeconds}s elapsed</span>
                       </div>

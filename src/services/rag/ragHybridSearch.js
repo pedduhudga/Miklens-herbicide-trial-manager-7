@@ -130,6 +130,11 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
     });
   }
 
+  const hasWholeTerm = (haystack, term) => {
+    const escaped = String(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(haystack);
+  };
+
   [...recentTurns].reverse().forEach(turn => {
     const text = String(turn.content || '');
     const textLower = text.toLowerCase();
@@ -137,14 +142,14 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
     const trialIds = text.match(/\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|17\d{8,14}|\d{7,15}|[A-Z]{2,4}-\d{2,6})\b/gi) || [];
     trialIds.forEach(id => recentEntities.push(id));
 
-    // Match dynamic corpus entities mentioned in recent turns
+    // Match dynamic corpus entities mentioned in recent turns (whole-word/phrase boundary)
     corpusEntities.forEach(ent => {
-      if (ent.length >= 2 && textLower.includes(ent)) {
+      if (ent.length >= 2 && hasWholeTerm(textLower, ent)) {
         recentEntities.push(ent);
       }
     });
 
-    // Fallback agronomic & product code tokens
+    // Fallback agronomic & product code tokens (whole-word/phrase boundary)
     const keywords = [
       'glycyl', 'bpd', 'cl-5', 'goweed', 'g-5', 'microweed', 'pelargonic', 'glyphosate',
       'cynodon', 'bermuda', 'cyperus', 'nutsedge', 'parthenium', 'echinochloa', 'broadleaf',
@@ -152,7 +157,7 @@ export function expandConversationalQuery(currentQuery = '', conversationHistory
       'mildew', 'blight', 'rust', 'aphid', 'thrips', 'whitefly', 'bollworm', 'mite'
     ];
     keywords.forEach(kw => {
-      if (textLower.includes(kw)) {
+      if (hasWholeTerm(textLower, kw)) {
         recentEntities.push(kw);
       }
     });

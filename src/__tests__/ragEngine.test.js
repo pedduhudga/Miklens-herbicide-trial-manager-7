@@ -165,7 +165,7 @@ describe('Next-Generation Agronomic RAG Engine', () => {
     });
   });
 
-  describe('Dense Semantic Vector Engine', () => {
+  describe('Concept-Cluster Vector Engine', () => {
     it('generates normalized 512D vector and assigns high cosine similarity to related concepts', () => {
       const vecA = generateLocalSemanticVector('Cynodon dactylon bermudagrass root translocation systemic kill');
       const vecB = generateLocalSemanticVector('Grass perennial rhizome suppression systemic herbicide duration');
@@ -265,7 +265,18 @@ describe('Next-Generation Agronomic RAG Engine', () => {
       expect(auditResult.faithfulnessScore).toBeGreaterThanOrEqual(80);
       expect(auditResult.isFaithful).toBe(true);
       expect(auditResult.verifiedClaimsCount).toBeGreaterThan(0);
-      expect(auditResult.auditBadge).toContain('Verified');
+      expect(auditResult.auditBadge).toContain('Numeric claim check');
+    });
+
+    it('excludes concentration percentages like "5% adjuvant concentrate" from efficacy claims', async () => {
+      const { auditResponseFaithfulness, extractFactualClaims } = await import('../services/rag/ragFaithfulness.js');
+      const claims = extractFactualClaims('Add 5% adjuvant concentrate or 2% v/v surfactant in water.');
+      expect(claims.filter(c => c.type === 'efficacy')).toHaveLength(0);
+
+      const res = auditResponseFaithfulness('Add 5% adjuvant concentrate for better wetting.', [
+        { id: 'c1', title: 'Trial 1', text: 'Trial 1 efficacy 85%', metadata: { efficacy: 85 } }
+      ]);
+      expect(res.unsupportedClaimsCount).toBe(0);
     });
   });
 

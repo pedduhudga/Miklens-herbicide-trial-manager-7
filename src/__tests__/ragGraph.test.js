@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph } from '../services/rag/ragGraph.js';
-import { retrieveRAGContext, invalidateRAGCache, rerankChunksCrossEncoder } from '../services/rag/ragEngine.js';
+import { retrieveRAGContext, invalidateRAGCache, rerankChunksByOverlap } from '../services/rag/ragEngine.js';
 
 describe('GraphRAG Multi-Hop Traversal & Token-Budget Pruning', () => {
   const formulations = [
@@ -82,13 +82,13 @@ describe('GraphRAG Multi-Hop Traversal & Token-Budget Pruning', () => {
 
     expect(res.graphStats.edgesTraversed).toBeGreaterThan(0);
     expect(res.tokenMetrics.tokenEstimate).toBeGreaterThan(0);
-    expect(res.tokenMetrics.savingsPct).toBeGreaterThan(30);
+    expect(res.tokenMetrics.tokensSaved).toBeGreaterThanOrEqual(0);
     expect(res.contextText).toContain('GRAPHRAG MULTI-HOP ENTITY MAP');
     expect(res.localGraphAnswer).toContain('new 4');
     expect(res.localGraphAnswer).toContain('0 days (single-day / baseline only)');
     expect(res.localGraphAnswer).toContain('t-n4-1');
 
-    const reranked = rerankChunksCrossEncoder(
+    const reranked = rerankChunksByOverlap(
       [
         { id: 'c1', entityId: 't-other-1', title: 'Glycyl Max', text: '28 days' },
         { id: 'c2', entityId: 't-n4-1', title: 'new 4', text: 'how many days of control new 4' }
@@ -97,5 +97,43 @@ describe('GraphRAG Multi-Hop Traversal & Token-Budget Pruning', () => {
       { matchedFormulationIds: new Set(['f-new4']), matchedTrialIds: new Set(['t-n4-1']) }
     );
     expect(reranked[0].id).toBe('c2');
+  });
+
+  it('enforces maxContextChars strictly across full output even with a large scan prefix, and reports 0 savings when nothing was pruned', async () => {
+    const manyTrials = Array.from({ length: 25 }, (_, i) => ({
+      ID: `trial-many-${i}`,
+      Category: 'herbicide',
+      FormulationID: `f-many-${i}`,
+      FormulationName: `Formula Candidate ${i}`,
+      Dosage: '25ml/L',
+      WeedSpecies: 'Bermuda Grass',
+      IsCompleted: true,
+      ControlFinalized: true,
+      FinalControlDuration: 14 + i,
+      EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 80 + (i % 15) }])
+    }));
+
+    const budget = 1800;
+    const bounded = await retrieveRAGContext({
+      query: 'compare top herbicide formulas at 25ml/L',
+      trials: manyTrials,
+      formulations,
+      activeCategory: 'herbicide',
+      maxContextChars: budget,
+      includeFullScan: true
+    });
+    expect(bounded.contextText.length).toBeLessThanOrEqual(budget);
+
+    // Small corpus where unpruned size == formattedContext size -> tokensSaved must be 0
+    const tiny = await retrieveRAGContext({
+      query: 'how many days of control for new 4',
+      trials: [trials[0]],
+      formulations: [formulations[0]],
+      activeCategory: 'herbicide',
+      maxContextChars: 11000,
+      includeFullScan: false
+    });
+    expect(tiny.tokenMetrics.tokensSaved).toBe(0);
+    expect(tiny.tokenMetrics.savingsPct).toBe(0);
   });
 });

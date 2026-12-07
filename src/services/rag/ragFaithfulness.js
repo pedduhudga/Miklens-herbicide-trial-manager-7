@@ -8,12 +8,20 @@ export function extractFactualClaims(responseText = '') {
 
   const claims = [];
 
-  // 1. Efficacy percentage claims
-  const effRegex = /\b(\d{1,3})%\s*(?:control|kill|efficacy|desiccation|suppression|reduction)?/gi;
+  // 1. Efficacy percentage claims (exclude formulation concentration % like "5% adjuvant", "w/v", "v/v", "solution")
+  const effRegex = /\b(\d{1,3})%\s*(?:w\/v|v\/v|w|control|kill|efficacy|desiccation|suppression|reduction)?/gi;
   let match;
   while ((match = effRegex.exec(responseText)) !== null) {
     const val = parseInt(match[1], 10);
     if (val >= 0 && val <= 100) {
+      const windowStart = Math.max(0, match.index - 45);
+      const windowEnd = Math.min(responseText.length, match.index + match[0].length + 45);
+      const nearby = responseText.slice(windowStart, windowEnd).toLowerCase();
+      const isConcentration = /\b(w\/v|v\/v|concentration|concentrate|adjuvant|in water|solution|surfactant|emulsifier)\b|%w/i.test(nearby);
+      const isEfficacy = /\b(efficacy|control|kill|suppression|desiccation|reduction|wce|mortality)\b/i.test(nearby);
+      if (isConcentration && !isEfficacy) {
+        continue;
+      }
       claims.push({
         type: 'efficacy',
         value: val,
@@ -218,13 +226,17 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
   const claims = extractFactualClaims(responseText);
   if (claims.length === 0) {
     return {
-      faithfulnessScore: 100,
+      faithfulnessScore: null,
+      numericAccuracyPct: null,
+      sourceCoverageCount: retrievedChunks.length,
       isFaithful: true,
       verifiedClaimsCount: 0,
       unverifiedClaimsCount: 0,
       unsupportedClaimsCount: 0,
+      totalClaims: 0,
       claims: [],
-      auditBadge: '100% Concept Grounded'
+      auditBadge: 'No numeric claims to check',
+      verifiedRecordCount: retrievedChunks.length
     };
   }
 
@@ -332,18 +344,19 @@ export function auditResponseFaithfulness(responseText = '', retrievedChunks = [
   });
 
   const total = verifiedCount + unverifiedCount;
-  const faithfulnessScore = total > 0 ? Math.round((verifiedCount / total) * 100) : 0;
-  const isFaithful = faithfulnessScore >= 75 && unsupportedCount === 0;
+  const faithfulnessScore = total > 0 ? Math.round((verifiedCount / total) * 100) : null;
+  const isFaithful = (faithfulnessScore === null || faithfulnessScore >= 75) && unsupportedCount === 0;
+  const matchedSources = new Set(auditedClaims.map(c => c.groundTruthSourceId).filter(Boolean));
 
-  let auditBadge = '100% Ground-Truth Verified';
-  if (faithfulnessScore < 70 || unsupportedCount > 0) {
-    auditBadge = `Caution: ${faithfulnessScore}% Verified (${unsupportedCount} Unsupported)`;
-  } else if (faithfulnessScore < 95) {
-    auditBadge = `${faithfulnessScore}% Grounded (${verifiedCount}/${total} Claims)`;
+  let auditBadge = `Numeric claim check: ${verifiedCount}/${total} matched records`;
+  if ((faithfulnessScore !== null && faithfulnessScore < 70) || unsupportedCount > 0) {
+    auditBadge = `Numeric claim check: ${verifiedCount}/${total} matched (${unsupportedCount} unverified)`;
   }
 
   return {
     faithfulnessScore,
+    numericAccuracyPct: faithfulnessScore,
+    sourceCoverageCount: matchedSources.size,
     isFaithful,
     verifiedClaimsCount: verifiedCount,
     unverifiedClaimsCount: unverifiedCount,
