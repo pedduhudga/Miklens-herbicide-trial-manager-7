@@ -102,7 +102,7 @@ export function generateLocalSemanticVector(text = '') {
   if (!text || typeof text !== 'string') return vector;
 
   const lower = text.toLowerCase();
-  const words = lower.replace(/[^\w\s\-\.\/%]/g, ' ').split(/\s+/).filter(w => w.length > 1);
+  const words = lower.replace(/[^\w\s\-./%]/g, ' ').split(/\s+/).filter(w => w.length > 1);
   const wordSet = new Set(words);
 
   // 1. Agronomic Concept Cluster Activation (Dimensions 0 to 191: 24 clusters * 8 dims)
@@ -209,7 +209,7 @@ export function searchVectorIndex(queryVector, vectorEntries = [], topK = 10) {
   return scored.slice(0, topK);
 }
 
-export const EMBEDDING_MODEL_VERSION = 'text-embedding-004@v1';
+export const EMBEDDING_MODEL_VERSION = 'gemini-embedding-001@v1';
 export const LOCAL_VECTOR_VERSION = 'concept-512@v1';
 
 export function normalizeVector(vec) {
@@ -230,7 +230,8 @@ export function normalizeVector(vec) {
  */
 export async function embedDocumentsBatch(texts = [], {
   apiKey = '',
-  model = 'text-embedding-004',
+  proxyUrl = '',
+  model = 'gemini-embedding-001',
   taskType = 'RETRIEVAL_DOCUMENT',
   batchSize = 20,
   maxRetries = 2,
@@ -240,7 +241,7 @@ export async function embedDocumentsBatch(texts = [], {
     return { vectors: [], modelVersion: LOCAL_VECTOR_VERSION, usedFallback: true };
   }
 
-  if (!apiKey || !fetchFn) {
+  if ((!apiKey && !proxyUrl) || !fetchFn) {
     return {
       vectors: texts.map(t => generateLocalSemanticVector(t)),
       modelVersion: LOCAL_VECTOR_VERSION,
@@ -248,7 +249,9 @@ export async function embedDocumentsBatch(texts = [], {
     };
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = proxyUrl
+    ? proxyUrl
+    : `https://generativelanguage.googleapis.com/v1beta/models/${model}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`;
   const allVectors = [];
 
   for (let i = 0; i < texts.length; i += batchSize) {
@@ -305,11 +308,13 @@ export async function embedDocumentsBatch(texts = [], {
  */
 export async function embedQueryText(query = '', {
   apiKey = '',
-  model = 'text-embedding-004',
+  proxyUrl = '',
+  model = 'gemini-embedding-001',
   fetchFn = (typeof fetch === 'function' ? fetch : null)
 } = {}) {
   const res = await embedDocumentsBatch([query], {
     apiKey,
+    proxyUrl,
     model,
     taskType: 'RETRIEVAL_QUERY',
     batchSize: 1,

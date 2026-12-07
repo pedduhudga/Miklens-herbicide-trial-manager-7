@@ -2,11 +2,11 @@
 // Master Next-Generation RAG Engine 2.0 for Miklens Trial Manager
 // Completely free, zero Firebase quota consumption, ultra-fast client-side hybrid retrieval (BM25 + 512D Vector).
 
-import { generateCategoryChunks, simpleHash } from './ragChunker.js';
+import { generateCategoryChunks } from './ragChunker.js';
 import { BM25Index } from './ragBM25.js';
-import { generateLocalSemanticVector, VECTOR_DIM, LOCAL_VECTOR_VERSION, embedDocumentsBatch, embedQueryText } from './ragVector.js';
+import { generateLocalSemanticVector, VECTOR_DIM, LOCAL_VECTOR_VERSION, EMBEDDING_MODEL_VERSION, embedDocumentsBatch, embedQueryText } from './ragVector.js';
 import { executeHybridRAGSearch, findFuzzyEntityInQuery, KNOWN_AGRONOMIC_TARGETS } from './ragHybridSearch.js';
-import { getStoredChunks, putStoredChunks, clearCategoryRAG, getRAGMeta, setRAGMeta } from './ragStore.js';
+import { getStoredChunks, putStoredChunks, clearCategoryRAG, getRAGMeta, setRAGMeta, getStoredEmbeddings, putStoredEmbeddings, deleteChunksForEntities } from './ragStore.js';
 import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph, solveFactQueryLocally } from './ragGraph.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
@@ -84,16 +84,20 @@ export async function initRAGIndex({
   projects = [],
   ingredients = [],
   activeCategory = 'herbicide',
-  forceReindex = false
+  forceReindex = false,
+  embeddingConfig = null
 }) {
   const cat = (activeCategory || 'herbicide').toLowerCase();
 
-  // Compute content-sensitive corpus signature hash (v3)
+  // Compute content-sensitive corpus signature hash (v5)
   const corpusHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
+  const targetModelVersion = (embeddingConfig?.enabled && (embeddingConfig?.apiKey || embeddingConfig?.proxyUrl))
+    ? (embeddingConfig.model ? `${embeddingConfig.model}@v1` : EMBEDDING_MODEL_VERSION)
+    : LOCAL_VECTOR_VERSION;
 
   // Check in-memory cache first
   const existing = activeIndexCache.get(cat);
-  if (!forceReindex && existing && existing.corpusHash === corpusHash) {
+  if (!forceReindex && existing && existing.corpusHash === corpusHash && existing.vectorModelVersion === targetModelVersion) {
     return existing;
   }
 
@@ -104,7 +108,7 @@ export async function initRAGIndex({
   if (!forceReindex && storedHash === corpusHash) {
     chunks = await getStoredChunks(cat);
     if (chunks && chunks.length > 0) {
-      console.log(`[RAG Engine 2.0] Loaded ${chunks.length} cached chunks from IndexedDB for ${cat} in <5ms`);
+      console.log(`[RAG Engine] Loaded ${chunks.length} cached chunks from IndexedDB for ${cat} in <5ms`);
     }
   }
 
@@ -115,7 +119,7 @@ export async function initRAGIndex({
 
   // If no valid cached chunks, generate fresh chunks from in-memory data
   if (!chunks || chunks.length === 0) {
-    console.log(`[RAG Engine 2.0] Building fresh multi-dimensional RAG chunks for ${cat}...`);
+    console.log(`[RAG Engine] Building fresh multi-dimensional RAG chunks for ${cat}...`);
     chunks = generateCategoryChunks({
       trials,
       formulations,
@@ -133,12 +137,81 @@ export async function initRAGIndex({
   // Build BM25 Inverted Index
   const bm25Index = new BM25Index().buildIndex(chunks);
 
-  // Build concept-cluster vectors (512-Dimensional hashed bag-of-concepts)
-  const vectorEntries = chunks.map(chunk => ({
-    id: chunk.id,
-    vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
-    chunk
-  }));
+  // Build / load versioned vector embeddings (never mix incompatible local and cloud vectors)
+  const storedEmbList = (typeof getStoredEmbeddings === 'function')
+    ? await getStoredEmbeddings(cat).catch(() => [])
+    : [];
+  const storedEmbMap = new Map(
+    (Array.isArray(storedEmbList) ? storedEmbList : [])
+      .filter(e => e && e.modelVersion === targetModelVersion && Array.isArray(e.vector) && e.vector.length > 0)
+      .map(e => [e.id, e])
+  );
+
+  let activeModelVersion = targetModelVersion;
+  let vectorEntries;
+  const missingChunks = [];
+  const reusableMap = new Map();
+
+  for (const c of chunks) {
+    const cachedEmb = storedEmbMap.get(c.id);
+    if (cachedEmb && (!c.hash || cachedEmb.hash === c.hash)) {
+      reusableMap.set(c.id, new Float32Array(cachedEmb.vector));
+    } else {
+      missingChunks.push(c);
+    }
+  }
+
+  if (missingChunks.length > 0 && targetModelVersion !== LOCAL_VECTOR_VERSION) {
+    const embRes = await embedDocumentsBatch(
+      missingChunks.map(c => `${c.title || ''} ${c.text || ''}`),
+      embeddingConfig
+    );
+    if (embRes.usedFallback) {
+      // Embedding call failed or rate-limited: keep all vectors in compatible local 512D space
+      activeModelVersion = LOCAL_VECTOR_VERSION;
+      vectorEntries = chunks.map(chunk => ({
+        id: chunk.id,
+        vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
+        chunk
+      }));
+    } else {
+      missingChunks.forEach((c, idx) => {
+        reusableMap.set(c.id, embRes.vectors[idx]);
+      });
+      activeModelVersion = embRes.modelVersion;
+      vectorEntries = chunks.map(chunk => ({
+        id: chunk.id,
+        vector: reusableMap.get(chunk.id) || generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
+        chunk
+      }));
+      if (typeof putStoredEmbeddings === 'function') {
+        await putStoredEmbeddings(
+          missingChunks.map((c, idx) => ({
+            id: c.id,
+            category: cat,
+            modelVersion: activeModelVersion,
+            hash: c.hash || '',
+            vector: embRes.vectors[idx]
+          }))
+        ).catch(() => {});
+      }
+    }
+  } else if (missingChunks.length === 0 && reusableMap.size === chunks.length && chunks.length > 0) {
+    vectorEntries = chunks.map(chunk => ({
+      id: chunk.id,
+      vector: reusableMap.get(chunk.id),
+      chunk
+    }));
+  } else {
+    activeModelVersion = LOCAL_VECTOR_VERSION;
+    vectorEntries = chunks.map(chunk => ({
+      id: chunk.id,
+      vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
+      chunk
+    }));
+  }
+
+  const resolvedDim = vectorEntries[0]?.vector?.length || VECTOR_DIM;
 
   // Build Knowledge Graph for zero-token multi-hop traversal
   const knowledgeGraph = buildAgronomicKnowledgeGraph({
@@ -163,13 +236,14 @@ export async function initRAGIndex({
     vectorEntries,
     knowledgeGraph,
     chunkCount: chunks.length,
-    vectorDim: VECTOR_DIM,
+    vectorDim: resolvedDim,
+    vectorModelVersion: activeModelVersion,
     typeDistribution,
     timestamp: Date.now()
   };
 
   activeIndexCache.set(cat, indexData);
-  console.log(`[RAG Engine] Ready: ${chunks.length} chunks indexed for ${cat} (BM25 + concept-cluster retrieval)`);
+  console.log(`[RAG Engine] Ready: ${chunks.length} chunks indexed for ${cat} (${activeModelVersion === LOCAL_VECTOR_VERSION ? 'BM25 + concept-cluster retrieval' : `BM25 + ${activeModelVersion}`})`);
   return indexData;
 }
 
@@ -500,7 +574,8 @@ export async function retrieveRAGContext({
   topK = 14,
   includeFullScan = true,
   maxContextChars = 11000,
-  rerankerFn = null
+  rerankerFn = null,
+  embeddingConfig = null
 }) {
   const startTime = performance.now();
   const cat = (activeCategory || 'herbicide').toLowerCase();
@@ -530,11 +605,21 @@ export async function retrieveRAGContext({
       formulations,
       projects,
       ingredients,
-      activeCategory: cat
+      activeCategory: cat,
+      embeddingConfig
     });
   }
 
-  const { chunks, bm25Index, vectorEntries, knowledgeGraph } = indexData;
+  const { chunks, bm25Index, vectorEntries, knowledgeGraph, vectorModelVersion, vectorDim } = indexData;
+
+  // Query embedding pipeline (matches index model version; never mixes incompatible vectors)
+  let customQueryVector = null;
+  if (vectorModelVersion && vectorModelVersion !== LOCAL_VECTOR_VERSION && embeddingConfig?.enabled) {
+    const qEmb = await embedQueryText(query, embeddingConfig);
+    if (!qEmb.usedFallback && qEmb.vector && qEmb.vector.length === vectorDim) {
+      customQueryVector = qEmb.vector;
+    }
+  }
 
   // Multi-Query Decomposition + Hybrid RAG Search + GraphRAG Entity-Pinned Guarantee
   const subQueries = decomposeAgronomicQuery(query);
@@ -542,7 +627,7 @@ export async function retrieveRAGContext({
   const fusedScores = new Map();
   const chunkById = new Map();
 
-  subQueries.forEach((sq) => {
+  subQueries.forEach((sq, idx) => {
     const subResults = executeHybridRAGSearch({
       query: sq,
       conversationHistory,
@@ -550,7 +635,8 @@ export async function retrieveRAGContext({
       bm25Index,
       vectorEntries,
       activeCategory: cat,
-      topK: perSubK
+      topK: perSubK,
+      customQueryVector: idx === 0 ? customQueryVector : null
     });
     subResults.forEach((c, rank) => {
       chunkById.set(c.id, c);
@@ -608,8 +694,8 @@ export async function retrieveRAGContext({
   const effectiveMaxChars = isFocusedEntityLookup ? Math.min(maxContextChars, 6200) : maxContextChars;
   const graphPrefix = graphTraversal.graphSummary ? `${graphTraversal.graphSummary}\n\n` : '';
   let scanPrefix = `${graphPrefix}${fullCorpusScan ? `${fullCorpusScan}\n\n` : ''}`;
-  let formattedContext = '';
-  let unprunedChars = 0;
+  let formattedContext;
+  let unprunedChars;
 
   if (retrievedChunks.length > 0) {
     const header = `=== RETRIEVED GROUND-TRUTH AGRONOMIC KNOWLEDGE (GRAPHRAG + RERANKER: ${retrievedChunks.length} RECORDS, ${retrievalDuration}ms) ===\n`;
@@ -641,7 +727,6 @@ export async function retrieveRAGContext({
       if (block.length + sep > remainingBudget) {
         if (includedBlocks.length === 0 && remainingBudget > 40) {
           includedBlocks.push(`${block.slice(0, remainingBudget - 3)}...`);
-          remainingBudget = 0;
         }
         break;
       }
@@ -731,13 +816,96 @@ export function invalidateRAGCache(category = null) {
  * invalidating affected query caches while preserving unaffected categories.
  */
 export async function syncIncrementalRecord({
+  action = 'upsert',
+  entityType = null,
+  record = null,
   trials = [],
   formulations = [],
   projects = [],
   ingredients = [],
   activeCategory = 'herbicide',
+  embeddingConfig = null,
 } = {}) {
   const cat = String(activeCategory || 'herbicide').toLowerCase();
+  queryCache.clear();
+
+  const existing = activeIndexCache.get(cat);
+  const targetId = record ? String(record.ID || record.id || '') : '';
+
+  // True differential path when in-memory index exists and a single record is specified
+  if (existing && targetId && entityType) {
+    const keptChunks = existing.chunks.filter(c => String(c.entityId) !== targetId);
+    const keptVectors = existing.vectorEntries.filter(v => String(v.chunk?.entityId) !== targetId);
+
+    let newChunks = [];
+    let newVectorEntries = [];
+    if (action !== 'delete') {
+      newChunks = generateCategoryChunks({
+        trials: entityType === 'trial' ? [record] : [],
+        formulations: entityType === 'formulation' ? [record] : [],
+        projects: entityType === 'project' ? [record] : projects,
+        ingredients: entityType === 'ingredient' ? [record] : [],
+        activeCategory: cat,
+      }).filter(c => String(c.entityId) === targetId);
+
+      const useCloud = existing.vectorModelVersion && existing.vectorModelVersion !== LOCAL_VECTOR_VERSION && embeddingConfig?.enabled;
+      if (useCloud && newChunks.length > 0) {
+        const embRes = await embedDocumentsBatch(newChunks.map(c => `${c.title || ''} ${c.text || ''}`), embeddingConfig);
+        if (!embRes.usedFallback) {
+          newVectorEntries = newChunks.map((chunk, i) => ({ id: chunk.id, vector: embRes.vectors[i], chunk }));
+          if (typeof putStoredEmbeddings === 'function') {
+            await putStoredEmbeddings(
+              newChunks.map((c, i) => ({ id: c.id, category: cat, modelVersion: embRes.modelVersion, hash: c.hash || '', vector: embRes.vectors[i] }))
+            ).catch(() => {});
+          }
+        }
+      }
+      if (newVectorEntries.length === 0) {
+        newVectorEntries = newChunks.map(chunk => ({
+          id: chunk.id,
+          vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
+          chunk,
+        }));
+      }
+    }
+
+    const mergedChunks = [...keptChunks, ...newChunks];
+    const mergedVectors = [...keptVectors, ...newVectorEntries];
+    const bm25Index = new BM25Index().buildIndex(mergedChunks);
+    const knowledgeGraph = buildAgronomicKnowledgeGraph({ trials, formulations, ingredients, activeCategory: cat });
+    const corpusHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
+
+    if (typeof deleteChunksForEntities === 'function') {
+      await deleteChunksForEntities([targetId]).catch(() => {});
+    }
+    if (newChunks.length > 0) {
+      await putStoredChunks(newChunks).catch(() => {});
+    }
+    await setRAGMeta(`hash_v4_${cat}`, corpusHash).catch(() => {});
+
+    activeIndexCache.set(cat, {
+      ...existing,
+      corpusHash,
+      chunks: mergedChunks,
+      bm25Index,
+      vectorEntries: mergedVectors,
+      knowledgeGraph,
+      chunkCount: mergedChunks.length,
+      timestamp: Date.now(),
+    });
+
+    return {
+      mode: 'differential',
+      category: cat,
+      corpusHash,
+      chunkCount: mergedChunks.length,
+      updatedChunksCount: newChunks.length,
+      removedEntityId: targetId,
+      syncedAt: Date.now(),
+    };
+  }
+
+  // Fallback to full category rebuild when no in-memory index exists or bulk import is performed
   invalidateRAGCache(cat);
   const indexData = await initRAGIndex({
     trials,
@@ -746,8 +914,10 @@ export async function syncIncrementalRecord({
     ingredients,
     activeCategory: cat,
     forceReindex: true,
+    embeddingConfig,
   });
   return {
+    mode: 'full_rebuild',
     category: cat,
     corpusHash: indexData.corpusHash,
     chunkCount: indexData.chunkCount,

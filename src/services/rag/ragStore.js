@@ -138,7 +138,7 @@ export async function deleteChunksForEntities(entityIds = []) {
 
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
-    } catch (e) {
+    } catch {
       resolve(false);
     }
   });
@@ -187,7 +187,7 @@ export async function clearCategoryRAG(category = 'herbicide') {
 
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
-    } catch (e) {
+    } catch {
       resolve(false);
     }
   });

@@ -161,46 +161,99 @@ export function evaluateConditionTree(record, node, category = 'herbicide') {
 }
 
 /**
- * Schema-aware generic query planner supporting arbitrary filter + multi-field groupBy + monthly time grouping + sortBy + aggregate specs.
+ * Schema-aware generic query planner supporting ALL 8 registered collections:
+ * trials, formulations, ingredients, projects, blocks, organisations, sprayLogs, analysisLogs.
  */
 export function runSchemaAwareDatabaseQuery({
+  collection = 'trials',
   trials = [],
   formulations = [],
+  ingredients = [],
   projects = [],
+  blocks = [],
+  organisations = [],
+  sprayLogs = [],
+  analysisLogs = [],
   activeCategory = 'herbicide',
   filters = {},
   groupBy = null,
   sortBy = 'date',
+  sortDir = 'desc',
   limit = 50,
   page = 1,
 } = {}) {
   const schema = getSchemaForCategory(activeCategory);
-  const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
+  const colName = String(collection || 'trials');
+  const colDef = schema.collections[colName];
+  if (!colDef) {
+    throw new Error(`Unknown collection "${colName}" in databaseSchemaRegistry`);
+  }
 
-  const enriched = res.trials.map(t => {
-    const d = parseTrialDate(t);
-    const month = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'Unknown';
-    return {
-      id: String(t.ID || t.id),
-      formulation: t.FormulationName || 'Unknown',
-      dosage: extractCleanDosage(t),
-      target: getTrialTarget(t),
-      crop: t.Crop || 'Non-Crop',
-      location: t.Location || 'Unspecified',
-      investigator: getTrialInvestigator(t),
-      date: t.Date || t.CreatedAt || 'N/A',
-      month,
-      efficacy: getTrialCalculatedEfficacy(t, schema.category),
-      controlDays: getTrialDays(t),
-      finalized: Boolean(t.IsCompleted || t.ControlFinalized),
-      rainfall: Number(t.Rainfall || 0),
+  let enriched;
+
+  if (colName === 'trials') {
+    const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
+    enriched = res.trials.map(t => {
+      const d = parseTrialDate(t);
+      const month = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'Unknown';
+      return {
+        id: String(t.ID || t.id),
+        formulation: t.FormulationName || 'Unknown',
+        dosage: extractCleanDosage(t),
+        target: getTrialTarget(t),
+        crop: t.Crop || 'Non-Crop',
+        location: t.Location || 'Unspecified',
+        investigator: getTrialInvestigator(t),
+        date: t.Date || t.CreatedAt || 'N/A',
+        month,
+        efficacy: getTrialCalculatedEfficacy(t, schema.category),
+        controlDays: getTrialDays(t),
+        finalized: Boolean(t.IsCompleted || t.ControlFinalized),
+        rainfall: Number(t.Rainfall || 0),
+      };
+    });
+  } else {
+    const sourceMap = {
+      formulations,
+      ingredients,
+      projects,
+      blocks,
+      organisations,
+      sprayLogs,
+      analysisLogs,
     };
-  });
+    const rawList = Array.isArray(sourceMap[colName]) ? sourceMap[colName] : [];
+    const catFiltered = rawList.filter(r => !r?.Category || norm(r.Category) === schema.category);
+    const filteredList = catFiltered.filter(r => {
+      if (filters.fullText) {
+        const hay = norm(JSON.stringify(r));
+        if (!hay.includes(norm(filters.fullText))) return false;
+      }
+      if (filters.conditionTree) {
+        return evaluateConditionTree(r, filters.conditionTree, schema.category);
+      }
+      return true;
+    });
+    enriched = filteredList.map(r => ({
+      ...r,
+      id: String(r.ID || r.id || r.Name || ''),
+      date: r.Date || r.CreatedAt || 'N/A',
+      efficacy: null,
+      controlDays: 0,
+    }));
+  }
 
+  const dir = sortDir === 'asc' ? 1 : -1;
   enriched.sort((a, b) => {
-    if (sortBy === 'efficacy') return (b.efficacy ?? -1) - (a.efficacy ?? -1);
-    if (sortBy === 'controlDays') return b.controlDays - a.controlDays;
-    return (parseTrialDate({ Date: b.date })?.getTime() || 0) - (parseTrialDate({ Date: a.date })?.getTime() || 0);
+    if (sortBy === 'efficacy') return dir * ((a.efficacy ?? -1) - (b.efficacy ?? -1));
+    if (sortBy === 'controlDays') return dir * (a.controlDays - b.controlDays);
+    if (sortBy === 'date') {
+      return dir * ((parseTrialDate({ Date: a.date })?.getTime() || 0) - (parseTrialDate({ Date: b.date })?.getTime() || 0));
+    }
+    const va = a[sortBy] ?? '';
+    const vb = b[sortBy] ?? '';
+    if (typeof va === 'number' && typeof vb === 'number') return dir * (va - vb);
+    return dir * String(va).localeCompare(String(vb));
   });
 
   const groupFields = Array.isArray(groupBy) ? groupBy : (groupBy ? [groupBy] : null);
@@ -224,6 +277,7 @@ export function runSchemaAwareDatabaseQuery({
   const pagedRows = enriched.slice(offset, offset + safeLimit);
 
   return {
+    collection: colName,
     schemaCategory: schema.category,
     totalMatched: enriched.length,
     showingCount: pagedRows.length,

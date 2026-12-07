@@ -31,6 +31,9 @@ vi.mock('../services/rag/ragStore.js', () => ({
     storeState.meta.set(key, val);
     return true;
   }),
+  getStoredEmbeddings: vi.fn(async () => []),
+  putStoredEmbeddings: vi.fn(async () => true),
+  deleteChunksForEntities: vi.fn(async () => true),
 }));
 
 import { initRAGIndex, invalidateRAGCache } from '../services/rag/ragEngine.js';

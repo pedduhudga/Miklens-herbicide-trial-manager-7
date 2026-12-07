@@ -190,7 +190,8 @@ export function executeHybridRAGSearch({
   bm25Index = null,
   vectorEntries = [],
   activeCategory = 'herbicide',
-  topK = 10
+  topK = 10,
+  customQueryVector = null
 }) {
   if (!chunks || chunks.length === 0) return [];
 
@@ -206,7 +207,7 @@ export function executeHybridRAGSearch({
   const vectorWeight = 1.0 - bm25Weight;
 
   // 3. Run BM25 Sparse Keyword Search
-  let bm25Results = [];
+  let bm25Results;
   if (bm25Index) {
     bm25Results = bm25Index.search(expandedQuery, topK * 4);
   } else {
@@ -214,9 +215,13 @@ export function executeHybridRAGSearch({
     bm25Results = tempBM25.search(expandedQuery, topK * 4);
   }
 
-  // 4. Run Dense Semantic Vector Search (512D)
-  const queryVector = generateLocalSemanticVector(expandedQuery);
-  const vectorResults = searchVectorIndex(queryVector, vectorEntries, topK * 4);
+  // 4. Run Vector Search (use compatible cloud semantic embedding when dimensions match, else local concept vector)
+  const expectedDim = vectorEntries[0]?.vector?.length || 0;
+  const useCustom = customQueryVector && expectedDim > 0 && customQueryVector.length === expectedDim;
+  const queryVector = useCustom ? customQueryVector : generateLocalSemanticVector(expandedQuery);
+  const vectorResults = (expectedDim > 0 && queryVector.length !== expectedDim)
+    ? []
+    : searchVectorIndex(queryVector, vectorEntries, topK * 4);
 
   // 5. Reciprocal Rank Fusion (RRF) with Intent Re-ranking
   // RRF(d) = w_bm25 / (60 + rank_bm25) + w_vec / (60 + rank_vec)
@@ -327,6 +332,7 @@ export function executeHybridRAGSearch({
  * Maximal Marginal Relevance (MMR) Selector
  * Balances relevance with information novelty/diversity across entity types and documents
  */
+// eslint-disable-next-line no-unused-vars
 export function applyMaximalMarginalRelevance(candidates = [], vectorMap = new Map(), queryVector = null, topK = 10, lambda = 0.72) {
   if (candidates.length <= topK) return candidates.map(c => c.chunk);
 

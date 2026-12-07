@@ -27,6 +27,7 @@ import {
 import { buildAIMemoryContext } from '../utils/aiMemory.js';
 import { compressAIContext } from '../utils/aiContextCompressor.js';
 import { initRAGIndex, retrieveRAGContext, invalidateRAGCache, computeCorpusSignature } from '../services/rag/ragEngine.js';
+import { createNeuralRerankerProvider } from '../services/rag/ragReranker.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
@@ -1461,6 +1462,15 @@ export default function AIAssistant({ onMenuClick }) {
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
       let ragResult = null;
       let ragContextText = '';
+      const apiKeys = typeof getAPIKeys === 'function' ? getAPIKeys() : {};
+      const geminiKey = apiKeys?.gemini || '';
+      const embeddingConfig = (state.settings?.enableSemanticEmbeddings && geminiKey)
+        ? { enabled: true, apiKey: geminiKey, model: 'gemini-embedding-001' }
+        : null;
+      const rerankerFn = (state.settings?.enableNeuralReranker && geminiKey)
+        ? createNeuralRerankerProvider({ apiKey: geminiKey, model: activeModelName })
+        : null;
+
       try {
         ragResult = await retrieveRAGContext({
           query: userMsg,
@@ -1472,7 +1482,9 @@ export default function AIAssistant({ onMenuClick }) {
           activeCategory,
           topK: hasToolGroundTruth ? 6 : 14,
           includeFullScan: !hasToolGroundTruth,
-          maxContextChars: hasToolGroundTruth ? 5500 : 11000
+          maxContextChars: hasToolGroundTruth ? 5500 : 11000,
+          embeddingConfig,
+          rerankerFn
         });
         if (ragResult && ragResult.contextText) {
           ragContextText = ragResult.contextText;

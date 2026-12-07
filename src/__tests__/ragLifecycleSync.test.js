@@ -76,10 +76,44 @@ describe('Priority 1, 2 & 5: Embeddings Fallback, Neural Reranker, and Complete 
       { ID: 't3', Category: 'herbicide', FormulationID: 'f1', FormulationName: 'Alpha Herb', Dosage: '40ml/L', WeedSpecies: 'Cyperus', EfficacyDataJSON: JSON.stringify([{ daa: 10, controlPct: 80 }]) },
     ];
     const [r1, r2] = await Promise.all([
-      syncIncrementalRecord({ trials: reassigned, formulations: baseFormulations, activeCategory: 'herbicide' }),
+      syncIncrementalRecord({ action: 'upsert', entityType: 'trial', record: reassigned[1], trials: reassigned, formulations: baseFormulations, activeCategory: 'herbicide' }),
       syncIncrementalRecord({ trials: [], formulations: [], activeCategory: 'nutrition' }),
     ]);
+    expect(r1.mode).toBe('differential');
     expect(r1.chunkCount).toBeGreaterThan(0);
     expect(r2.category).toBe('nutrition');
+
+    // 5. Real embedding pipeline + neural reranker integration through initRAGIndex & retrieveRAGContext
+    const mockFetch = vi.fn(async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      if (Array.isArray(body.requests)) {
+        return {
+          ok: true,
+          json: async () => ({
+            embeddings: body.requests.map((_, idx) => ({ values: [0.6 + idx * 0.01, 0.8, 0.1, 0.2] })),
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '[0.95, 0.2]' }] } }],
+        }),
+      };
+    });
+    const embCfg = { enabled: true, apiKey: 'test-key', model: 'gemini-embedding-001', fetchFn: mockFetch };
+    const idxRes = await initRAGIndex({ trials: baseTrials, formulations: baseFormulations, activeCategory: 'herbicide', forceReindex: true, embeddingConfig: embCfg });
+    expect(idxRes.vectorModelVersion).toBe('gemini-embedding-001@v1');
+    expect(idxRes.vectorDim).toBe(4);
+
+    const ragCloud = await retrieveRAGContext({
+      query: 'pelargonic acid trial',
+      trials: baseTrials,
+      formulations: baseFormulations,
+      activeCategory: 'herbicide',
+      embeddingConfig: embCfg,
+    });
+    expect(ragCloud.chunkCount).toBeGreaterThan(0);
+    expect(mockFetch).toHaveBeenCalled();
   });
 });

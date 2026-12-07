@@ -76,6 +76,21 @@ export function verifyEvidenceBeforeAnswer({
           message: `Trial "${citedId}" has no recorded DAA observations in the database.`,
         });
       }
+    } else {
+      // Check numeric efficacy & duration near the cited trial link
+      const windowStr = String(responseText || '').slice(Math.max(0, m.index - 40), m.index + m[0].length + 80);
+      const effMatch = windowStr.match(/\b(\d{1,3})%\b/);
+      if (effMatch) {
+        const claimedEff = Number(effMatch[1]);
+        const recordedEffs = obs.map(o => Number(o.controlPct ?? o.control ?? o.efficacy ?? o.vigorImprovementPct)).filter(n => !isNaN(n));
+        if (recordedEffs.length > 0 && !recordedEffs.some(r => Math.abs(Math.round(r) - claimedEff) <= 2)) {
+          issues.push({
+            type: 'numeric_efficacy_mismatch',
+            trialId: citedId,
+            message: `Claimed ${claimedEff}% near trial "${citedId}" does not match recorded observations (${recordedEffs.join('%, ')}%).`,
+          });
+        }
+      }
     }
   }
 
@@ -98,12 +113,15 @@ export function verifyEvidenceBeforeAnswer({
 
   // 3. Classify claims into Verified / Inferred / Unverified and detect contradictory trials
   const classification = { verified: [], inferred: [], unverified: [] };
-  if (checkedTrialIds.length > 0 || checkedFormulations.length > 0) {
-    for (const tid of checkedTrialIds) {
-      const hasIssue = issues.some(i => i.trialId === tid);
-      if (hasIssue) classification.unverified.push(`Trial ${tid}`);
-      else classification.verified.push(`Trial ${tid}`);
-    }
+  for (const tid of checkedTrialIds) {
+    const hasIssue = issues.some(i => i.trialId === tid);
+    if (hasIssue) classification.unverified.push(`Trial ${tid}`);
+    else classification.verified.push(`Trial ${tid}`);
+  }
+  for (const fname of checkedFormulations) {
+    const hasIssue = issues.some(i => i.formulation === fname);
+    if (hasIssue) classification.unverified.push(`Formula ${fname}`);
+    else classification.verified.push(`Formula ${fname}`);
   }
   if (/\b(average|mean|predicted|suggest|trend|inferred|likely|recommend)\b/i.test(String(responseText || ''))) {
     classification.inferred.push('Analytical / aggregated conclusion');
@@ -131,12 +149,25 @@ export function verifyEvidenceBeforeAnswer({
     }
   }
 
+  const verifiedEvidenceCount = classification.verified.length;
+  const status = issues.length > 0
+    ? 'Unverified'
+    : verifiedEvidenceCount > 0
+    ? 'Verified'
+    : classification.inferred.length > 0
+    ? 'Inferred'
+    : 'Unverified';
+
+  // Never mark an answer Verified unless at least one verifiable record was checked and no issues exist
+  const verified = issues.length === 0 && verifiedEvidenceCount > 0;
+
   return {
-    verified: issues.length === 0,
+    verified,
+    status,
     issues,
     contradictions,
     classificationSummary: {
-      verifiedCount: classification.verified.length,
+      verifiedCount: verifiedEvidenceCount,
       inferredCount: classification.inferred.length,
       unverifiedCount: classification.unverified.length,
       classification,
