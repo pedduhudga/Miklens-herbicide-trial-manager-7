@@ -450,16 +450,60 @@ export function getFormulationIngredientsCount(formulation) {
 }
 
 /**
- * Checks if a formulation is valid and strictly eligible to be linked to any new trial.
- * Internal rule: Formulation must exist and have at least 3 ingredients.
- * Note: Never mention the 3 ingredients requirement in user-facing UI messages!
+ * Checks if a formulation is valid and eligible to be linked to any new trial.
+ * Any saved formulation with at least 1 valid ingredient is eligible.
  *
  * @param {Object} formulation - Formulation record
- * @returns {boolean} True if strictly eligible
+ * @returns {boolean} True if eligible
  */
 export function isFormulationEligibleForTrial(formulation) {
   if (!formulation) return false;
-  return getFormulationIngredientsCount(formulation) >= 3;
+  return getFormulationIngredientsCount(formulation) >= 1;
+}
+
+/**
+ * Filters formulations for the active category (case-insensitive) and optional eligibility.
+ *
+ * @param {Array<Object>} formulations - All formulation records
+ * @param {string} activeCategory - Current category id
+ * @param {boolean} [includeIneligible=false] - When true, returns all category formulations
+ * @returns {Array<Object>} Matching formulations in their original order
+ */
+export function getCategoryFormulationsForTrial(formulations = [], activeCategory = 'herbicide', includeIneligible = false) {
+  if (!Array.isArray(formulations)) return [];
+  const normActiveCat = String(activeCategory || 'herbicide').trim().toLowerCase();
+  return formulations.filter(f => {
+    if (!f) return false;
+    const cat = String(f.Category || 'herbicide').trim().toLowerCase();
+    if (cat !== normActiveCat) return false;
+    return includeIneligible ? true : isFormulationEligibleForTrial(f);
+  });
+}
+
+/**
+ * Filters a formulation pool by user search text for the New/Edit Trial dropdown.
+ * Shows the entire pool when the query is empty or matches the already-selected formulation name.
+ *
+ * @param {Array<Object>} pool - Eligible formulations pool
+ * @param {string} query - Current input value
+ * @param {string} [selectedId=''] - Currently linked formulation ID
+ * @returns {Array<Object>} Matching formulations
+ */
+export function filterFormulationsForDropdown(pool = [], query = '', selectedId = '') {
+  if (!Array.isArray(pool)) return [];
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return pool;
+  if (selectedId) {
+    const selected = pool.find(f => String(f.ID || '') === String(selectedId));
+    if (selected && String(selected.Name || '').trim().toLowerCase() === q) {
+      return pool;
+    }
+  }
+  return pool.filter(f => {
+    const name = String(f?.Name || '').toLowerCase();
+    const code = String(f?.Code || '').toLowerCase();
+    return name.includes(q) || code.includes(q);
+  });
 }
 
 /**

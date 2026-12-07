@@ -10,7 +10,7 @@ import Modal from '../components/Modal.jsx';
 import ErrorBoundary from '../components/ErrorBoundary.jsx';
 import { addTrial, deleteTrial, updateTrial, uploadPhoto, apiCall, validateCategoryDataOperation, saveMassObservationBatch } from '../services/dataLayer.js';
 import {
-  Plus, Trash2, Edit, Copy, ChevronRight, ChevronLeft, Activity, MapPin, Calendar,
+  Plus, Trash2, Edit, Copy, ChevronRight, ChevronLeft, ChevronDown, Activity, MapPin, Calendar,
   CheckCircle, Camera, Grid, Info, Sparkles, Search, Filter, X,
   FileText, Printer, BarChart3, Eye, CloudRain, Wind, Thermometer,
   Droplets, Image as ImageIcon, FolderPlus, FlaskConical, User, Hash, SlidersHorizontal,
@@ -38,7 +38,7 @@ import { analyzePhoto, analyzePhotosBatch, identifyWeedFromPhoto as identifyWeed
 import TrialCard from '../components/TrialCard.jsx';
 import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.jsx';
 import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
-import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
+import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
@@ -235,13 +235,30 @@ export default function Trials({ onMenuClick }) {
 
   // ── DERIVED DATA (Memoized for instant re-renders) ──────────────────
   const trials = useMemo(() => (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [state.trials, activeCategory]);
-  const formulations = useMemo(() => (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [state.formulations, activeCategory]);
+  const formulations = useMemo(() => getCategoryFormulationsForTrial(state.formulations || [], activeCategory, true), [state.formulations, activeCategory]);
   const projects = useMemo(() => (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [state.projects, activeCategory]);
 
-  // Formulations strictly eligible to be linked to new trials (at least 3 ingredients)
+  // Formulations eligible to be linked to new trials (any saved formulation with >= 1 ingredient)
   const eligibleFormulations = useMemo(() => {
     return formulations.filter(isFormulationEligibleForTrial);
   }, [formulations]);
+
+  const [isFormDropdownOpen, setIsFormDropdownOpen] = useState(false);
+  const formDropdownRef = useRef(null);
+  useEffect(() => {
+    if (!isFormDropdownOpen) return;
+    const handleOutside = (e) => {
+      if (formDropdownRef.current && !formDropdownRef.current.contains(e.target)) {
+        setIsFormDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [isFormDropdownOpen]);
 
   // Memoized project lookup for TrialCard and groupings
   const projectMap = useMemo(() => {
@@ -652,7 +669,7 @@ export default function Trials({ onMenuClick }) {
       const data = location.state.newTrialWithFormulation;
       const id = data.id || data.formId;
       const name = data.name || data.formName || data.code;
-      const match = formulations.find(f => (id && f.ID === id) || (name && f.Name.trim().toLowerCase() === name.trim().toLowerCase()));
+      const match = formulations.find(f => (id && f.ID === id) || (name && String(f.Name || '').trim().toLowerCase() === name.trim().toLowerCase()));
 
       if (match && !isFormulationEligibleForTrial(match)) {
         window.dispatchEvent(new CustomEvent('app:toast', { 
@@ -1802,7 +1819,7 @@ export default function Trials({ onMenuClick }) {
     }
     const formMatch = formulations.find(f => 
       (formData.FormulationID && f.ID === formData.FormulationID) ||
-      f.Name.trim().toLowerCase() === trimmedFormName.toLowerCase()
+      String(f.Name || '').trim().toLowerCase() === trimmedFormName.toLowerCase()
     );
 
     // Strict validation for new trials: must strictly link to an eligible database formulation
@@ -9974,7 +9991,7 @@ If none are present, write "None".`;
 
       {/* ── ADD/EDIT MODAL ── */}
       <TrialDesignGuideModal isOpen={isDesignGuideOpen} onClose={() => setIsDesignGuideOpen(false)} />
-      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editingTrial ? 'Edit Trial' : 'New Trial'}>
+      <Modal isOpen={isModalOpen} onClose={() => { setIsFormDropdownOpen(false); setIsModalOpen(false); }} title={editingTrial ? 'Edit Trial' : 'New Trial'}>
         <form onSubmit={handleSave} className="space-y-5">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -9987,50 +10004,144 @@ If none are present, write "None".`;
                 placeholder="e.g. Kharif Paddy Plot 101 (default: Formulation Name)" 
               />
             </div>
-            <div>
+            <div ref={formDropdownRef} className="relative">
               <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Linked Formulation / Product *</label>
-              <input 
-                type="text" 
-                list="form-list" 
-                required 
-                value={formData.FormulationName || ''} 
-                onChange={e => {
-                  const val = e.target.value;
-                  const pool = editingTrial ? formulations : eligibleFormulations;
-                  const match = pool.find(f => f.Name.trim().toLowerCase() === val.trim().toLowerCase());
-                  setFormData(prev => ({
-                    ...prev,
-                    FormulationName: val,
-                    FormulationID: match ? match.ID : ''
-                  }));
-                }} 
-                className={`w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${
-                  !editingTrial && formData.FormulationName && !eligibleFormulations.some(f => f.Name.trim().toLowerCase() === formData.FormulationName.trim().toLowerCase())
-                    ? 'border-amber-400 focus:ring-amber-400'
-                    : 'focus:ring-emerald-400'
-                }`}
-                placeholder="Select or type formulation name..." 
-              />
-              <datalist id="form-list">
-                {(editingTrial ? formulations : eligibleFormulations).map(f => (
-                  <option key={f.ID} value={f.Name} />
-                ))}
-              </datalist>
-              {!editingTrial && (
-                formData.FormulationName && eligibleFormulations.some(f => f.Name.trim().toLowerCase() === formData.FormulationName.trim().toLowerCase()) ? (
-                  <p className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
-                    ✓ Approved formulation linked
-                  </p>
-                ) : formData.FormulationName ? (
-                  <p className="text-[11px] text-amber-600 font-medium mt-1">
-                    Please select an approved formulation from the list.
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Select an approved formulation to start this trial.
-                  </p>
-                )
-              )}
+              {(() => {
+                const pool = editingTrial ? formulations : eligibleFormulations;
+                const filteredPool = filterFormulationsForDropdown(pool, formData.FormulationName || '', formData.FormulationID || '');
+                const exactMatch = pool.find(f =>
+                  (formData.FormulationID && f.ID === formData.FormulationID) ||
+                  String(f.Name || '').trim().toLowerCase() === String(formData.FormulationName || '').trim().toLowerCase()
+                );
+                return (
+                  <>
+                    <div className="relative flex items-center">
+                      <input
+                        type="text"
+                        required
+                        autoComplete="off"
+                        role="combobox"
+                        aria-expanded={isFormDropdownOpen}
+                        aria-controls="trial-formulation-listbox"
+                        value={formData.FormulationName || ''}
+                        onFocus={() => setIsFormDropdownOpen(true)}
+                        onClick={() => setIsFormDropdownOpen(true)}
+                        onKeyDown={e => {
+                          if (e.key === 'Escape') setIsFormDropdownOpen(false);
+                        }}
+                        onChange={e => {
+                          const val = e.target.value;
+                          const match = pool.find(f => String(f.Name || '').trim().toLowerCase() === val.trim().toLowerCase());
+                          setFormData(prev => ({
+                            ...prev,
+                            FormulationName: val,
+                            FormulationID: match ? match.ID : ''
+                          }));
+                          setIsFormDropdownOpen(true);
+                        }}
+                        className={`w-full pl-3 pr-16 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${
+                          !editingTrial && formData.FormulationName && !exactMatch
+                            ? 'border-amber-400 focus:ring-amber-400'
+                            : 'focus:ring-emerald-400'
+                        }`}
+                        placeholder={`Select from ${pool.length} formulations or type to search...`}
+                      />
+                      <div className="absolute right-1.5 flex items-center gap-0.5">
+                        {formData.FormulationName && (
+                          <button
+                            type="button"
+                            aria-label="Clear formulation"
+                            onClick={() => {
+                              setFormData(prev => ({ ...prev, FormulationName: '', FormulationID: '' }));
+                              setIsFormDropdownOpen(true);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-slate-600 rounded-md"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label="Toggle formulation dropdown"
+                          onClick={() => setIsFormDropdownOpen(prev => !prev)}
+                          className="p-1.5 text-slate-500 hover:text-slate-700 rounded-md"
+                        >
+                          <ChevronDown className={`w-4 h-4 transition-transform ${isFormDropdownOpen ? 'rotate-180' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isFormDropdownOpen && (
+                      <ul
+                        id="trial-formulation-listbox"
+                        role="listbox"
+                        className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-60 overflow-y-auto overscroll-contain divide-y divide-slate-100"
+                      >
+                        {filteredPool.length > 0 ? (
+                          filteredPool.map(f => {
+                            const isSelected = (formData.FormulationID && f.ID === formData.FormulationID) ||
+                              String(f.Name || '').trim().toLowerCase() === String(formData.FormulationName || '').trim().toLowerCase();
+                            const ingCount = getFormulationIngredientsCount(f);
+                            return (
+                              <li
+                                key={f.ID || f.Name}
+                                role="option"
+                                aria-selected={isSelected}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setFormData(prev => ({
+                                    ...prev,
+                                    FormulationName: f.Name || '',
+                                    FormulationID: f.ID || ''
+                                  }));
+                                  setIsFormDropdownOpen(false);
+                                }}
+                                onClick={() => {
+                                  setFormData(prev => ({
+                                    ...prev,
+                                    FormulationName: f.Name || '',
+                                    FormulationID: f.ID || ''
+                                  }));
+                                  setIsFormDropdownOpen(false);
+                                }}
+                                className={`min-h-[44px] px-3 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-sm transition-colors ${
+                                  isSelected ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'hover:bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                <span className="truncate">{f.Name}</span>
+                                <span className="flex items-center gap-1.5 shrink-0 text-[11px] text-slate-400">
+                                  {f.Code && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">{f.Code}</span>}
+                                  <span>{ingCount} ing.</span>
+                                </span>
+                              </li>
+                            );
+                          })
+                        ) : (
+                          <li className="px-3 py-3 text-xs text-slate-500 text-center">
+                            No matching formulation found in {catConfig.label}. Save a formulation in the Formulations tab first.
+                          </li>
+                        )}
+                      </ul>
+                    )}
+
+                    {!editingTrial && (
+                      formData.FormulationName && exactMatch ? (
+                        <p className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
+                          ✓ Approved formulation linked
+                        </p>
+                      ) : formData.FormulationName ? (
+                        <p className="text-[11px] text-amber-600 font-medium mt-1">
+                          Please select an approved formulation from the list.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Tap or type to select from {pool.length} saved formulation{pool.length === 1 ? '' : 's'}.
+                        </p>
+                      )
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Project (Layout Group)</label>
