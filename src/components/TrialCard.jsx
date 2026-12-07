@@ -166,60 +166,48 @@ const TrialCard = memo(function TrialCard({
 
   const photos = useMemo(() => {
     const parsed = safeJsonParse(trial.PhotoURLs, []);
-    return Array.isArray(parsed) ? parsed.filter(p => !p.deleted) : [];
+    return Array.isArray(parsed) ? parsed.filter(p => p && !p.deleted) : [];
   }, [trial.PhotoURLs]);
 
-  // Aggregate trial photos and observation photos for seamless in-card carousel
+  const weedPhotos = useMemo(() => {
+    const parsed = safeJsonParse(trial.WeedPhotosJSON, []);
+    return Array.isArray(parsed) ? parsed.filter(p => p && !p.deleted) : [];
+  }, [trial.WeedPhotosJSON]);
+
+  // Aggregate trial photos, weed photos, and observation photos for seamless in-card carousel
   const allCardPhotos = useMemo(() => {
     const list = [];
-    photos.forEach((p, idx) => {
-      const src = getPhotoThumbnailSrc(p, 400) || resolvePhotoSrc(p, 400) || (typeof p === 'string' ? p : (p.url || p.fileData || p.dataUrl));
-      if (src) {
-        list.push({
-          id: p.id || p.tempId || `tp_${idx}`,
-          src,
-          rawItem: p,
-          label: p.label || p.name || 'Trial Photo',
-          daa: p.daa !== undefined ? p.daa : null,
-          date: p.date || ''
-        });
-      }
-    });
+    const pushPhotoItem = (p, fallbackId, defaultLabel, daaVal = null, dateVal = '') => {
+      const src = getPhotoThumbnailSrc(p, 400) || resolvePhotoSrc(p, 400) || (typeof p === 'string' ? p : (p?.url || p?.src || p?.fileUrl || p?.photoUrl || p?.fileData || p?.dataUrl));
+      if (!src || src === '[base64-removed]' || src.startsWith('local-photo-id:')) return;
+      if (list.some(x => x.src === src)) return;
+      list.push({
+        id: (typeof p === 'object' && (p.id || p.tempId)) || fallbackId,
+        src,
+        rawItem: p,
+        label: (typeof p === 'object' && (p.label || p.name)) || defaultLabel,
+        daa: (typeof p === 'object' && p.daa !== undefined) ? p.daa : daaVal,
+        date: (typeof p === 'object' && p.date) || dateVal
+      });
+    };
+
+    photos.forEach((p, idx) => pushPhotoItem(p, `tp_${idx}`, 'Trial Photo'));
+    weedPhotos.forEach((p, idx) => pushPhotoItem(p, `wp_${idx}`, 'Weed Photo'));
 
     if (Array.isArray(efficacyData)) {
       efficacyData.forEach((obs, oIdx) => {
         if (obs.photoUrl) {
-          const u = getPhotoThumbnailSrc(obs.photoUrl, 400) || resolvePhotoSrc(obs.photoUrl, 400) || obs.photoUrl;
-          if (u && !list.some(x => x.src === u)) {
-            list.push({
-              id: `obs_${oIdx}`,
-              src: u,
-              rawItem: obs.photoUrl,
-              label: `DAA ${obs.daa ?? '?'} Obs Photo`,
-              daa: obs.daa,
-              date: obs.date || ''
-            });
-          }
+          pushPhotoItem(obs.photoUrl, `obs_${oIdx}`, `DAA ${obs.daa ?? '?'} Obs Photo`, obs.daa, obs.date || '');
         }
         if (Array.isArray(obs.photos)) {
           obs.photos.forEach((op, opIdx) => {
-            const u = getPhotoThumbnailSrc(op, 400) || resolvePhotoSrc(op, 400) || (typeof op === 'string' ? op : (op.url || op.fileData || op.dataUrl));
-            if (u && !list.some(x => x.src === u)) {
-              list.push({
-                id: `obs_${oIdx}_${opIdx}`,
-                src: u,
-                rawItem: op,
-                label: `DAA ${obs.daa ?? '?'} Obs Photo`,
-                daa: obs.daa,
-                date: obs.date || ''
-              });
-            }
+            pushPhotoItem(op, `obs_${oIdx}_${opIdx}`, `DAA ${obs.daa ?? '?'} Obs Photo`, obs.daa, obs.date || '');
           });
         }
       });
     }
     return list;
-  }, [photos, efficacyData]);
+  }, [photos, weedPhotos, efficacyData]);
 
   // Gentle auto-preview ONLY when actively hovering over this card's photo gallery
   useEffect(() => {
@@ -1106,8 +1094,10 @@ const TrialCard = memo(function TrialCard({
                 } else if (step === 2 && driveId) {
                   resolvedSrc = `https://lh3.googleusercontent.com/d/${driveId}`;
                 } else if (step === 3 && driveId) {
+                  resolvedSrc = `https://drive.google.com/uc?export=view&id=${driveId}`;
+                } else if (step === 4 && driveId) {
                   resolvedSrc = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/thumbnail?id=${driveId}&sz=w400`)}&output=webp`;
-                } else if (step >= 4 || (step >= 1 && !driveId)) {
+                } else if (step >= 5 || (step >= 1 && !driveId)) {
                   resolvedSrc = null;
                 }
 
@@ -1125,7 +1115,7 @@ const TrialCard = memo(function TrialCard({
                         onError={() => {
                           setPhotoFallbackSteps(prev => {
                             const cur = prev[photoKey] || 0;
-                            const next = driveId ? Math.min(cur + 1, 4) : 4;
+                            const next = driveId ? Math.min(cur + 1, 5) : 5;
                             if (cur === next) return prev;
                             return { ...prev, [photoKey]: next };
                           });
