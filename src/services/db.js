@@ -1,5 +1,6 @@
 // src/services/db.js
 import { saveSyncQueueOffline } from './offlineStorage.js';
+import { updateBridgedAppState } from './appStateBridge.js';
 
 const OFFLINE_ACTIONS = [
     'addTrial', 'createTrialRecord', 'updateTrialRecord', 'updateTrialStatus',
@@ -55,9 +56,7 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
                     }
 
                     // Update React state (triggers reducer's IndexedDB save)
-                    if (window.updateState) {
-                        window.updateState({ syncQueue: queue });
-                    }
+                    updateBridgedAppState({ syncQueue: queue });
                 }
             } catch (e) {
                 console.error('[OfflineQueue] Failed to append to syncQueue:', e);

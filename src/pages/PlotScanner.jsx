@@ -39,6 +39,8 @@ import { analyzePhoto, generateTextWithAI } from "../services/multiProviderAI.js
 import { requestWakeLock, releaseWakeLock, triggerHaptic } from "../utils/nativeCapabilities.js";
 import { fetchObservationWeather } from "../services/weather.js";
 import { saveSyncQueueOffline } from "../services/offlineStorage.js";
+import { logger } from '../utils/logger.js';
+import { toastService } from '../services/toastService.js';
 
 const getAutomaticPotPrefix = (targetTrial, allTrials) => {
   if (!targetTrial || !allTrials) return '';
@@ -433,7 +435,7 @@ export default function PlotScanner({ onMenuClick }) {
     });
 
     if (newQueueItems.length > 0) {
-      console.log(`[DriveReconciler-PlotScanner] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
+      logger.log(`[DriveReconciler-PlotScanner] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
       const updatedQueue = [...currentQueue, ...newQueueItems];
       updateState({ syncQueue: updatedQueue });
       saveSyncQueueOffline(updatedQueue).catch(console.error);
@@ -843,12 +845,10 @@ export default function PlotScanner({ onMenuClick }) {
     };
 
     if (isInvalidImage) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.', 
           type: 'warning' 
-        } 
-      }));
+        });
     }
 
     // Save all dynamic metrics fields directly into the observation
@@ -1582,7 +1582,7 @@ Rules:
           onBurstCapture={async (burstDataUrl, count) => {
             const { trialId, mode } = cameraModal;
             if (!trialId) return;
-            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Burst #${count} captured & queued!`, type: 'info' } }));
+            toastService.show({ msg: `Burst #${count} captured & queued!`, type: 'info' });
             // Quick background upload with auto-tagged sequential timestamp
             const now = new Date().toISOString();
             handlePhotoUpload(

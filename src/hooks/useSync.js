@@ -3,6 +3,7 @@ import { useAppState } from './useAppState.jsx';
 import { processSyncQueue } from '../services/sync.js';
 import { flushMirrorQueue } from '../services/sheetMirror.js';
 import { setAppBadgeCount, triggerHaptic } from '../utils/nativeCapabilities.js';
+import { logger } from '../utils/logger.js';
 
 export function useSync() {
   const { state, dispatch, getAppState, updateState } = useAppState();
@@ -11,7 +12,7 @@ export function useSync() {
   const isSyncingRef = useRef(false);
 
   const showToast = useCallback((msg, type) => {
-    if(state.platformAdapter && state.platformAdapter.showToast) { state.platformAdapter.showToast(msg, type); } else { console.log("Toast:", type, msg); }
+    if(state.platformAdapter && state.platformAdapter.showToast) { state.platformAdapter.showToast(msg, type); } else { logger.log("Toast:", type, msg); }
   }, [state.platformAdapter]);
 
   const renderSyncStatus = useCallback(() => {
@@ -108,7 +109,7 @@ export function useSync() {
       const handleSWMessage = (event) => {
         if (event.data) {
           if (event.data.type === 'TRIGGER_SYNC') {
-            console.log('[BackgroundSync] Triggered sync from SW notification');
+            logger.log('[BackgroundSync] Triggered sync from SW notification');
             runSync();
           } else if (
             event.data.type === 'SYNC_SUCCESS' ||

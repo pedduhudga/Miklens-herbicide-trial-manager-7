@@ -7,6 +7,7 @@ import Toast from './components/Toast.jsx';
 import LoadingOverlay from './components/LoadingOverlay.jsx';
 import ConflictResolverModal from './components/ConflictResolverModal.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import { ConfirmDialogProvider } from './components/ConfirmDialogProvider.jsx';
 import PermissionGuard from './components/PermissionGuard.jsx';
 import PWAStatus from './components/PWAStatus.jsx';
 import TwoFactorGate from './components/TwoFactorGate.jsx';
@@ -19,6 +20,7 @@ import { useSync } from './hooks/useSync.js';
 import { getAllData } from './services/dataLayer.js';
 import { getCategoryConfig } from './utils/categoryConfig.js';
 import { isFirebaseReady, getFirebaseAuth } from './services/firebase.js';
+import { toastService } from './services/toastService.js';
 
 function safeLazy(importFn) {
   return lazy(() => {
@@ -150,9 +152,7 @@ function AppLayout() {
     const resetTimer = () => {
       if (timerId) clearTimeout(timerId);
       timerId = setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { msg: 'Session locked after 15 minutes of inactivity.', type: 'warn' }
-        }));
+        toastService.show({ msg: 'Session locked after 15 minutes of inactivity.', type: 'warn' });
         logout();
       }, IDLE_TIMEOUT_MS);
     };
@@ -320,9 +320,7 @@ function AppLayout() {
         if (cancelled) return;
 
         if (result && result._errType) {
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { msg: `Failed to load data: ${result.message || result._errType}`, type: 'error' }
-          }));
+          toastService.show({ msg: `Failed to load data: ${result.message || result._errType}`, type: 'error' });
           updateState({ hasLoadedInitialData: true });
           return;
         }
@@ -349,7 +347,7 @@ function AppLayout() {
       } catch (error) {
         if (!cancelled) {
           const source = firebaseEnabled ? 'Firebase' : 'Google Sheet';
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to load ${source} data: ${error?.message || 'Unknown error'}`, type: 'error' } }));
+          toastService.show({ msg: `Failed to load ${source} data: ${error?.message || 'Unknown error'}`, type: 'error' });
           updateState({ hasLoadedInitialData: true });
         }
       } finally {
@@ -488,10 +486,10 @@ function AppLayout() {
           organisations: Array.isArray(result?.organisations) ? result.organisations : [],
           blocks: Array.isArray(result?.blocks) ? result.blocks : [],
         });
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Data synced with server', type: 'success' } }));
+        toastService.show({ msg: 'Data synced with server', type: 'success' });
       }
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sync failed: ' + (err?.message || 'Offline'), type: 'error' } }));
+      toastService.show({ msg: 'Sync failed: ' + (err?.message || 'Offline'), type: 'error' });
     }
   }, [getAppState, updateState]);
 
@@ -777,7 +775,7 @@ function WebPlatformAdapter({ children }) {
     updateState({
       isOnline: navigator.onLine,
       platformAdapter: {
-        showToast: (msg, type) => window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } })),
+        showToast: (msg, type) => toastService.show({ msg, type }),
         showLoading: (show) => window.dispatchEvent(new CustomEvent('app:loading', { detail: { show } })),
         renderSyncStatus: () => window.dispatchEvent(new CustomEvent('app:sync-status-update'))
       }
@@ -791,16 +789,18 @@ function App() {
   return (
     <ErrorBoundary>
       <AppStateProvider>
-        <HashRouter>
-          <Suspense fallback={<PageLoader />}>
-            <Routes>
-              {/* Public live QR page — no auth required */}
-              <Route path="/live/:id" element={<LiveTrialPage />} />
-              {/* All authenticated app routes */}
-              <Route path="/*" element={<WebPlatformAdapter><AppLayout /></WebPlatformAdapter>} />
-            </Routes>
-          </Suspense>
-        </HashRouter>
+        <ConfirmDialogProvider>
+          <HashRouter>
+            <Suspense fallback={<PageLoader />}>
+              <Routes>
+                {/* Public live QR page — no auth required */}
+                <Route path="/live/:id" element={<LiveTrialPage />} />
+                {/* All authenticated app routes */}
+                <Route path="/*" element={<WebPlatformAdapter><AppLayout /></WebPlatformAdapter>} />
+              </Routes>
+            </Suspense>
+          </HashRouter>
+        </ConfirmDialogProvider>
       </AppStateProvider>
     </ErrorBoundary>
   );

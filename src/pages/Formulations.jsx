@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -28,6 +29,7 @@ import {
 } from '../utils/formulationTrialUtils.js';
 import { analyzeFormulationSynergy } from '../utils/hracSynergy.js';
 import { findDuplicateFormulation, detectAllDuplicateFormulations } from '../utils/formulationDuplicateUtils.js';
+import { toastService } from '../services/toastService.js';
 
 function FormulationCard({
   form,
@@ -817,6 +819,7 @@ function FormulationTableView({
 export default function Formulations({ onMenuClick }) {
   const navigate = useNavigate();
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const { isViewer, user, isAdmin } = useAuth();
   const isOwnData = (record) => {
     if (isAdmin) return true;
@@ -843,7 +846,7 @@ export default function Formulations({ onMenuClick }) {
         next.delete(formId);
       } else {
         if (next.size >= 4) {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Maximum 4 formulations can be compared simultaneously.', type: 'error' } }));
+          toastService.show({ msg: 'Maximum 4 formulations can be compared simultaneously.', type: 'error' });
           return prev;
         }
         next.add(formId);
@@ -854,9 +857,7 @@ export default function Formulations({ onMenuClick }) {
 
   const handleLaunchTrial = (form) => {
     if (!isFormulationEligibleForTrial(form)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { msg: 'This formulation cannot be linked to a trial yet. Please complete the formulation recipe first.', type: 'warning' } 
-      }));
+      toastService.show({ msg: 'This formulation cannot be linked to a trial yet. Please complete the formulation recipe first.', type: 'warning' });
       return;
     }
     navigate('/trials', {
@@ -895,9 +896,9 @@ export default function Formulations({ onMenuClick }) {
 
     try {
       await updateFormulation(updatedForm, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sharing permissions updated successfully', type: 'success' } }));
+      toastService.show({ msg: 'Sharing permissions updated successfully', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to update sharing permissions', type: 'error' } }));
+      toastService.show({ msg: 'Failed to update sharing permissions', type: 'error' });
       updateState({ formulations: state.formulations });
     }
   };
@@ -1022,12 +1023,12 @@ export default function Formulations({ onMenuClick }) {
     if (e && e.preventDefault) e.preventDefault();
     const trimmedName = quickIngName.trim();
     if (!trimmedName) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Ingredient name is required.', type: 'error' } }));
+      toastService.show({ msg: 'Ingredient name is required.', type: 'error' });
       return;
     }
     const parsedCost = parseFloat(quickIngCost);
     if (isNaN(parsedCost) || parsedCost < 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please enter a valid price (e.g. 500).', type: 'error' } }));
+      toastService.show({ msg: 'Please enter a valid price (e.g. 500).', type: 'error' });
       return;
     }
 
@@ -1076,14 +1077,10 @@ export default function Formulations({ onMenuClick }) {
     // 3. Persist to data layer / cloud database
     try {
       await addIngredient(newIngredientPayload, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Added "${trimmedName}" (${CURRENCY_SYMBOL}${parsedCost.toFixed(2)} / ${quickIngUnit}) to Ingredients Library!`, type: 'success' }
-      }));
+      toastService.show({ msg: `Added "${trimmedName}" (${CURRENCY_SYMBOL}${parsedCost.toFixed(2)} / ${quickIngUnit}) to Ingredients Library!`, type: 'success' });
     } catch (err) {
       console.error('Failed to save ingredient to library:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Ingredient linked to recipe, but failed to save permanently to library.', type: 'warning' }
-      }));
+      toastService.show({ msg: 'Ingredient linked to recipe, but failed to save permanently to library.', type: 'warning' });
     }
   };
 
@@ -1128,11 +1125,11 @@ export default function Formulations({ onMenuClick }) {
     setIngredients([...ingredients, { name: '', quantity: '', unit: 'ml' }]);
   };
 
-  const handleRemoveIngredientRow = (index) => {
+  const handleRemoveIngredientRow = async (index) => {
     if (ingredients.length > 1) {
       const ing = ingredients[index];
       const name = ing && ing.name ? `"${ing.name}"` : 'this ingredient';
-      if (!window.confirm(`Remove ${name} from formulation?`)) return;
+      if (!(await confirm(`Remove ${name} from formulation?`, { title: 'Remove Ingredient', confirmLabel: 'Remove', variant: 'danger' }))) return;
       setIngredients(ingredients.filter((_, i) => i !== index));
     }
   };
@@ -1168,19 +1165,20 @@ export default function Formulations({ onMenuClick }) {
   const handleSave = async (e) => {
     e.preventDefault();
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot modify or save formulations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot modify or save formulations.', type: 'error' });
       return;
     }
     const cleanIngs = ingredients.filter(i => i.name.trim() !== '');
     if (cleanIngs.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'At least one ingredient is required', type: 'error' } }));
+      toastService.show({ msg: 'At least one ingredient is required', type: 'error' });
       return;
     }
 
     // Flag duplicate recipe to prevent redundant field trials
     if (duplicateFormMatch) {
-      const proceed = window.confirm(
-        `⚠️ DUPLICATE FORMULA DETECTED!\n\nThis recipe has the EXACT same ingredients and quantities as existing formula "${duplicateFormMatch.Name}" (${duplicateFormMatch.Code || 'No Code'}).\n\nSaving exact duplicates leads to redundant, wasted field trials.\n\nDo you want to proceed anyway with duplicate recipe?`
+      const proceed = await confirm(
+        `⚠️ DUPLICATE FORMULA DETECTED!\n\nThis recipe has the EXACT same ingredients and quantities as existing formula "${duplicateFormMatch.Name}" (${duplicateFormMatch.Code || 'No Code'}).\n\nSaving exact duplicates leads to redundant, wasted field trials.\n\nDo you want to proceed anyway with duplicate recipe?`,
+        { title: 'Duplicate Formula Detected', confirmLabel: 'Proceed Anyway' }
       );
       if (!proceed) return;
     }
@@ -1228,42 +1226,42 @@ export default function Formulations({ onMenuClick }) {
     try {
       if (editingForm) {
         await updateFormulation(payload, getAppState);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Formulation updated successfully', type: 'success' } }));
+        toastService.show({ msg: 'Formulation updated successfully', type: 'success' });
       } else {
         await addFormulation(payload, getAppState);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Formulation saved', type: 'success' } }));
+        toastService.show({ msg: 'Formulation saved', type: 'success' });
       }
     } catch (err) {
       if (err.validationError) {
         const { showCategoryValidationToast } = await import('../components/CategoryValidationAlert.jsx');
         showCategoryValidationToast(err);
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save formulation', type: 'error' } }));
+        toastService.show({ msg: 'Failed to save formulation', type: 'error' });
       }
     }
   };
 
   const handleDelete = async (id) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete formulations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete formulations.', type: 'error' });
       return;
     }
-    if (!window.confirm('Delete this formulation?')) return;
+    if (!(await confirm('Delete this formulation?', { title: 'Delete Formulation', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     const newForms = state.formulations.filter(f => f.ID !== id);
     updateState({ formulations: newForms });
 
     try {
       await deleteFormulation({ ID: id }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Formulation deleted', type: 'success' } }));
+      toastService.show({ msg: 'Formulation deleted', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete formulation', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete formulation', type: 'error' });
     }
   };
 
   const handleCleanupUnusedDuplicates = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete formulations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete formulations.', type: 'error' });
       return;
     }
 
@@ -1291,22 +1289,18 @@ export default function Formulations({ onMenuClick }) {
     });
 
     if (toDelete.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'No unused duplicate formulations owned by you can be safely removed.', type: 'info' }
-      }));
+      toastService.show({ msg: 'No unused duplicate formulations owned by you can be safely removed.', type: 'info' });
       return;
     }
 
-    if (!window.confirm(`Remove ${toDelete.length} unused duplicate formulation(s)? Original formulas and any formula with linked trials will be preserved.`)) {
+    if (!(await confirm(`Remove ${toDelete.length} unused duplicate formulation(s)? Original formulas and any formula with linked trials will be preserved.`, { title: 'Remove Unused Duplicates', confirmLabel: 'Remove Duplicates', variant: 'danger' }))) {
       return;
     }
 
     const deleteIdSet = new Set(toDelete.map(f => String(f.ID)));
     updateState({ formulations: (state.formulations || []).filter(f => !deleteIdSet.has(String(f.ID))) });
     setPerformanceFilter('all');
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `Cleaning up ${toDelete.length} unused duplicate(s)...`, type: 'success' }
-    }));
+    toastService.show({ msg: `Cleaning up ${toDelete.length} unused duplicate(s)...`, type: 'success' });
 
     for (const form of toDelete) {
       await deleteFormulation({ ID: form.ID }, getAppState).catch(() => {});

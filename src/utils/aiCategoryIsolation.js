@@ -7,6 +7,7 @@
  */
 
 import { getCategoryConfig } from './categoryConfig.js';
+import { logger } from './logger.js';
 
 /**
  * Validates that AI analysis operations respect category boundaries
@@ -58,7 +59,7 @@ export function filterTrialsByCategory(trials, activeCategory) {
     );
   }
   
-  console.log(`[AI Category Isolation] Filtered ${filteredTrials.length}/${trials.length} trials for ${activeCategory} category`);
+  logger.log(`[AI Category Isolation] Filtered ${filteredTrials.length}/${trials.length} trials for ${activeCategory} category`);
   return filteredTrials;
 }
 
@@ -238,7 +239,7 @@ export function logCategoryIsolationMetrics(operationType, activeCategory, isola
     ? (isolationMetrics.filteredTrialCount / isolationMetrics.originalTrialCount * 100).toFixed(1)
     : '0';
   
-  console.log(
+  logger.log(
     `[AI Category Isolation] ${operationType} for ${activeCategory}: ` +
     `${isolationMetrics.filteredTrialCount}/${isolationMetrics.originalTrialCount} trials (${filteredPercentage}%), ` +
     `${isolationMetrics.filteredProjectCount}/${isolationMetrics.originalProjectCount} projects, ` +

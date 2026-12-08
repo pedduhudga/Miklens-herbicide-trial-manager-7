@@ -4,6 +4,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Modal from './Modal.jsx';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { 
   generateLegacyMigrationReport, 
   applyAutomaticMigration,
@@ -22,6 +23,7 @@ import {
   Download,
   Upload
 } from 'lucide-react';
+import { toastService } from '../services/toastService.js';
 
 export default function LegacyDataMigrationModal({ 
   isOpen, 
@@ -30,6 +32,7 @@ export default function LegacyDataMigrationModal({
   state,
   updateState 
 }) {
+  const { confirm } = useConfirm();
   const [migrationReport, setMigrationReport] = useState(null);
   const [loading, setLoading] = useState(false);
   const [selectedSuggestions, setSelectedSuggestions] = useState(new Set());
@@ -141,8 +144,9 @@ export default function LegacyDataMigrationModal({
     }
 
     if (validation.warnings.length > 0) {
-      const proceed = confirm(
-        `Warning: ${validation.warnings.length} potential conflicts detected. Proceed anyway?`
+      const proceed = await confirm(
+        `Warning: ${validation.warnings.length} potential conflicts detected. Proceed anyway?`,
+        { title: 'Migration Warnings', confirmLabel: 'Proceed Anyway' }
       );
       if (!proceed) return;
     }
@@ -190,23 +194,19 @@ export default function LegacyDataMigrationModal({
       }
 
       // Show success message
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `Successfully migrated ${finalSuggestions.length} records`,
           type: 'success'
-        }
-      }));
+        });
 
       onClose();
 
     } catch (error) {
       console.error('Error applying migration:', error);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `Migration failed: ${error.message}`,
           type: 'error'
-        }
-      }));
+        });
     } finally {
       setLoading(false);
     }
@@ -221,12 +221,10 @@ export default function LegacyDataMigrationModal({
       const autoSelected = results.details.map(d => d.recordId);
       setSelectedSuggestions(new Set([...selectedSuggestions, ...autoSelected]));
       
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `Auto-selected ${results.applied} high-confidence suggestions`,
           type: 'info'
-        }
-      }));
+        });
     }
   };
 

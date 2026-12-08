@@ -17,6 +17,8 @@ import {
   getAPIKeys,
   PROVIDERS
 } from './multiProviderAI.js';
+import { logger } from '../utils/logger.js';
+import { getBridgedAppState, updateBridgedAppState } from './appStateBridge.js';
 
 const GEMINI_MODEL_PRIORITY = GEMINI_FALLBACK_MODELS;
 
@@ -51,7 +53,7 @@ export function resetGeminiState() {
   window.geminiQuotaBackoffUntil = 0;
   window._lastAiUiErrorAt = 0;
   window._activeApiModelOverride = null;
-  console.log('[AI] Gemini block state initialized (active blocks persisted).');
+  logger.log('[AI] Gemini block state initialized (active blocks persisted).');
 }
 
 export function getActiveApiModel(getAppState) {
@@ -61,8 +63,8 @@ export function getActiveApiModel(getAppState) {
   let settings = {};
   if (getAppState) {
     settings = getAppState().settings || {};
-  } else if (typeof window !== 'undefined' && window.appState) {
-    settings = window.appState.settings || {};
+  } else if (getBridgedAppState()) {
+    settings = getBridgedAppState().settings || {};
   } else {
     try {
       const saved = localStorage.getItem('appSettings');
@@ -121,10 +123,8 @@ function rotateApiModel(getAppState) {
 
   if (typeof window !== 'undefined') {
     window._activeApiModelOverride = nextModel;
-    console.log(`[AI] Rotating model override to: ${nextModel}`);
-    if (window.updateState) {
-      window.updateState({ settings: { ...settings, apiModel: nextModel } });
-    }
+    logger.log(`[AI] Rotating model override to: ${nextModel}`);
+    updateBridgedAppState({ settings: { ...settings, apiModel: nextModel } });
   }
   return true;
 }
@@ -135,10 +135,8 @@ function rotateApiKey(getAppState) {
   if (keys.length <= 1) return false;
 
   const nextIndex = ((settings.currentApiKeyIndex || 0) + 1) % keys.length;
-  if (typeof window !== 'undefined' && window.updateState) {
-    window.updateState({ settings: { ...settings, currentApiKeyIndex: nextIndex } });
-  }
-  console.log(`[AI] Rotated to API key index: ${nextIndex}`);
+  updateBridgedAppState({ settings: { ...settings, currentApiKeyIndex: nextIndex } });
+  logger.log(`[AI] Rotated to API key index: ${nextIndex}`);
   return true;
 }
 
@@ -363,7 +361,7 @@ export async function analyzeWithCategoryContext(analysisType, data, category, g
       })
     : data;
 
-  console.log(`[AI Service] Category isolation: Processing ${Array.isArray(categoryFilteredData) ? categoryFilteredData.length : 'single'} ${category} record(s)`);
+  logger.log(`[AI Service] Category isolation: Processing ${Array.isArray(categoryFilteredData) ? categoryFilteredData.length : 'single'} ${category} record(s)`);
 
   return {
     type: analysisType,
@@ -477,7 +475,7 @@ export function shouldAutoIdentifyGeneralPhotoWeeds(trial, photoLocator = {}) {
  * Proactively analyze general photos for weeds.
  */
 export async function analyzeGeneralPhotoWeeds(trialId, photoLocator = {}, options = {}) {
-  const state = typeof window !== 'undefined' && window.appState ? window.appState : {};
+  const state = getBridgedAppState() || {};
   const trial = (state.trials || []).find(t => t.ID === trialId);
   if (!trial) return [];
 
@@ -1077,7 +1075,7 @@ ${historyPrompt}`;
           breakdown: coverResult.breakdown,
           details: coverResult.details
         };
-        console.log('[Weed Cover] Pixel analysis (multi-class):', coverResult);
+        logger.log('[Weed Cover] Pixel analysis (multi-class):', coverResult);
       } catch (error) {
         console.warn('[Weed Cover] Pixel analysis failed:', error);
       }
@@ -1201,7 +1199,7 @@ export function initAI(getAppState) {
     window._callGeminiApiWithRetries = _callGeminiApiWithRetries;
     window.callGeminiApi = callGeminiApi;
   }
-  console.log('[AI] Service initialized cleanly with vision and analysis methods bound.');
+  logger.log('[AI] Service initialized cleanly with vision and analysis methods bound.');
 }
 
 // Global browser bindings for immediate availability

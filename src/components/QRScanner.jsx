@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { X } from 'lucide-react';
+import { toastService } from '../services/toastService.js';
 
 export default function QRScanner({ isOpen, onClose, onScan, continuous = false }) {
   const videoRef = useRef(null);
@@ -31,7 +32,7 @@ export default function QRScanner({ isOpen, onClose, onScan, continuous = false 
         }
       } catch (err) {
         console.error("Camera error:", err);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Camera access denied or unavailable', type: 'error' } }));
+        toastService.show({ msg: 'Camera access denied or unavailable', type: 'error' });
         onClose();
       }
     };

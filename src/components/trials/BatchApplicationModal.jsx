@@ -13,6 +13,7 @@ import {
   getInputCategoryBadge
 } from '../../utils/agronomicInputs.js';
 import { toDatetimeLocal } from '../../utils/dateUtils.js';
+import { toastService } from '../../services/toastService.js';
 
 export default function BatchApplicationModal({
   isOpen,
@@ -103,15 +104,11 @@ export default function BatchApplicationModal({
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (selectedPlotIds.size === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Please select at least one plot or plant to apply to.', type: 'error' }
-      }));
+      toastService.show({ msg: 'Please select at least one plot or plant to apply to.', type: 'error' });
       return;
     }
     if (!appForm.productName && !appForm.targetPurpose) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Please enter a product name or purpose for this application.', type: 'error' }
-      }));
+      toastService.show({ msg: 'Please enter a product name or purpose for this application.', type: 'error' });
       return;
     }
 
@@ -130,9 +127,7 @@ export default function BatchApplicationModal({
       onClose();
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Failed to save batch application: ${err.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Failed to save batch application: ${err.message}`, type: 'error' });
     } finally {
       setIsSubmitting(false);
     }

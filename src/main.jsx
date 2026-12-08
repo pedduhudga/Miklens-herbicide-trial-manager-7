@@ -8,6 +8,7 @@ import './utils/auditUtils.js'
 // Import performance utilities
 import './utils/perfUtils.js'
 import { setupGlobalQuotaListeners } from './utils/quotaManager.js'
+import { logger } from './utils/logger.js';
 
 setupGlobalQuotaListeners();
 
@@ -108,7 +109,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
 
           checkForNewDeployment(registration);
         })
-        .catch((err) => console.log('SW registration note:', err));
+        .catch((err) => logger.log('SW registration note:', err));
     });
   } else {
     window.addEventListener('load', () => checkForNewDeployment(null));

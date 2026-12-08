@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -7,9 +8,11 @@ import { addIngredient, deleteIngredient } from '../services/dataLayer.js';
 import { hasAccess } from '../utils/categoryConfig.js';
 import { identifyMoA } from '../utils/agrochemicalMoaDatabase.js';
 import { Edit, Trash2, Plus, Search, ChevronDown, ChevronUp, FlaskConical, Share2, ShieldCheck, X, Sparkles, AlertCircle, Leaf } from 'lucide-react';
+import { toastService } from '../services/toastService.js';
 
 export default function Ingredients({ onMenuClick }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const { isViewer: authIsViewer, user, isAdmin } = useAuth();
 
   const activeCategory = state.activeCategory || 'herbicide';
@@ -49,19 +52,19 @@ export default function Ingredients({ onMenuClick }) {
 
   const handleShareLibrary = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot share ingredients.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot share ingredients.', type: 'error' });
       return;
     }
 
     const ownUid = user?.uid || user?.ID || user?.id;
     const activeCategory = state.activeCategory || 'herbicide';
 
-    if (!window.confirm(`Share all your ${activeCategory} ingredients with other scientists who have access to the ${activeCategory} tab?`)) {
+    if (!(await confirm(`Share all your ${activeCategory} ingredients with other scientists who have access to the ${activeCategory} tab?`, { title: 'Share Ingredient Library', confirmLabel: 'Share All' }))) {
       return;
     }
 
     const toast = (msg, type = 'success') =>
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+      toastService.show({ msg, type });
 
     // Show loading overlay
     window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
@@ -142,7 +145,7 @@ export default function Ingredients({ onMenuClick }) {
   const handleAutoDetectMoA = (nameOverride = null) => {
     const activeName = (nameOverride || formData.Name || '').trim();
     if (!activeName) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please enter an ingredient name first.', type: 'info' } }));
+      toastService.show({ msg: 'Please enter an ingredient name first.', type: 'info' });
       return;
     }
     const detected = identifyMoA(activeName, state.activeCategory || 'herbicide');
@@ -156,13 +159,9 @@ export default function Ingredients({ onMenuClick }) {
         ResistanceRisk: detected.resistanceRisk || prev.ResistanceRisk || '',
         MoACommittee: detected.committee || prev.MoACommittee || ''
       }));
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Matched ${detected.code}: ${detected.chemicalFamily || detected.name}`, type: 'success' }
-      }));
+      toastService.show({ msg: `Matched ${detected.code}: ${detected.chemicalFamily || detected.name}`, type: 'success' });
     } else {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `No standard committee entry found for "${activeName}". You can enter custom MoA details.`, type: 'info' }
-      }));
+      toastService.show({ msg: `No standard committee entry found for "${activeName}". You can enter custom MoA details.`, type: 'info' });
     }
   };
 
@@ -236,12 +235,12 @@ export default function Ingredients({ onMenuClick }) {
             MoACommittee: prev.MoACommittee || detected.committee || ''
           } : {})
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Scientific details retrieved from PubChem & MoA database!', type: 'success' } }));
+        toastService.show({ msg: 'Scientific details retrieved from PubChem & MoA database!', type: 'success' });
       } else {
         throw new Error('No properties found for this compound.');
       }
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: err.message || 'PubChem search failed', type: 'error' } }));
+      toastService.show({ msg: err.message || 'PubChem search failed', type: 'error' });
     } finally {
       setIsSearching(false);
     }
@@ -250,11 +249,11 @@ export default function Ingredients({ onMenuClick }) {
   const handleSave = async (e) => {
     e.preventDefault();
     if (!hasCategoryWrite) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Permission Denied: Write permission required to modify ${activeCategory} ingredients.`, type: 'error' } }));
+      toastService.show({ msg: `Permission Denied: Write permission required to modify ${activeCategory} ingredients.`, type: 'error' });
       return;
     }
     if (editingIngredient && !canEditIngredient(editingIngredient)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: "Permission Denied: You do not have permission to modify this ingredient.", type: 'error' } }));
+      toastService.show({ msg: "Permission Denied: You do not have permission to modify this ingredient.", type: 'error' });
       return;
     }
     const ownUid = user?.uid || user?.ID || user?.id || '';
@@ -280,24 +279,24 @@ export default function Ingredients({ onMenuClick }) {
 
     try {
       await addIngredient(payload, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Ingredient saved successfully', type: 'success' } }));
+      toastService.show({ msg: 'Ingredient saved successfully', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save ingredient', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save ingredient', type: 'error' });
       // Optional: rollback optimistic update
     }
   };
 
   const handleDelete = async (id) => {
     if (!hasCategoryWrite) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Permission Denied: Write permission required to delete ${activeCategory} ingredients.`, type: 'error' } }));
+      toastService.show({ msg: `Permission Denied: Write permission required to delete ${activeCategory} ingredients.`, type: 'error' });
       return;
     }
     const ingToDelete = state.ingredients?.find(i => i.ID === id);
     if (ingToDelete && !canEditIngredient(ingToDelete)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: "Permission Denied: You do not have permission to delete this ingredient.", type: 'error' } }));
+      toastService.show({ msg: "Permission Denied: You do not have permission to delete this ingredient.", type: 'error' });
       return;
     }
-    if (!window.confirm('Are you sure you want to delete this ingredient?')) return;
+    if (!(await confirm('Are you sure you want to delete this ingredient?', { title: 'Delete Ingredient', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     // Optimistic UI Update
     const newIngredients = state.ingredients.filter(i => i.ID !== id);
@@ -305,9 +304,9 @@ export default function Ingredients({ onMenuClick }) {
 
     try {
       await deleteIngredient({ ID: id }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Ingredient deleted', type: 'success' } }));
+      toastService.show({ msg: 'Ingredient deleted', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete ingredient', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete ingredient', type: 'error' });
       // Optional: rollback optimistic update
     }
   };

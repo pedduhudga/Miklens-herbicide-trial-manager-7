@@ -12,6 +12,7 @@ import {
   TrendingDown, Sprout, Clock, MapPin, ChevronRight,
   X, Bell, Filter
 } from 'lucide-react';
+import { toastService } from '../services/toastService.js';
 
 export default function SmartAlerts({ onViewTrial, compact = false }) {
   const { state, getAppState } = useAppState();
@@ -73,7 +74,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
   // Dismiss alert
   const handleDismiss = useCallback((alertId) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot dismiss smart alerts.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot dismiss smart alerts.', type: 'error' });
       return;
     }
     setDismissed(prev => new Set([...prev, alertId]));

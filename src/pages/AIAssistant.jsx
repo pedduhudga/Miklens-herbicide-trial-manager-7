@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { 
   Sparkles, SendHorizontal, Trash2, Copy, Check, Paperclip, X, Mic, MicOff, 
@@ -56,6 +57,8 @@ import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import { repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';
 import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import TrialQuickPeekModal from '../components/TrialQuickPeekModal.jsx';
+import { logger } from '../utils/logger.js';
+import { toastService } from '../services/toastService.js';
 
 const THINKING_PHASES = [
   { icon: '⚡', label: 'Running keyword + concept-cluster retrieval...' },
@@ -675,6 +678,7 @@ function validateAIAnalysisCategory_Legacy(category, functionName = 'AI analysis
 
 export default function AIAssistant({ onMenuClick }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
   const [input, setInput] = useState('');
@@ -978,7 +982,7 @@ export default function AIAssistant({ onMenuClick }) {
 
   const handleVoiceInput = () => {
     if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Voice input not supported in this browser', type: 'error' } }));
+      toastService.show({ msg: 'Voice input not supported in this browser', type: 'error' });
       return;
     }
     if (isListening) {
@@ -1008,19 +1012,19 @@ export default function AIAssistant({ onMenuClick }) {
 
   const toggleFieldWalkMode = () => {
     if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Voice recognition not supported in this browser', type: 'error' } }));
+      toastService.show({ msg: 'Voice recognition not supported in this browser', type: 'error' });
       return;
     }
 
     if (isFieldWalkMode) {
       setIsFieldWalkMode(false);
       recognitionRef.current?.stop();
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Field Walk Mode paused', type: 'info' } }));
+      toastService.show({ msg: 'Field Walk Mode paused', type: 'info' });
       return;
     }
 
     setIsFieldWalkMode(true);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: '🎙️ Field Walk Mode Active: Speak plot observations hands-free', type: 'success' } }));
+    toastService.show({ msg: '🎙️ Field Walk Mode Active: Speak plot observations hands-free', type: 'success' });
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const recognition = new SR();
@@ -1034,7 +1038,7 @@ export default function AIAssistant({ onMenuClick }) {
       const transcript = ev.results[lastResultIndex][0]?.transcript?.trim();
       if (!transcript) return;
 
-      console.log('[Field Walk] Captured voice scout utterance:', transcript);
+      logger.log('[Field Walk] Captured voice scout utterance:', transcript);
 
       const scoutData = toolParseVoiceScout({ transcript }, { trials: state.trials || [] });
       if (scoutData && scoutData.success) {
@@ -1109,7 +1113,7 @@ export default function AIAssistant({ onMenuClick }) {
   const handleSaveVoiceObservation = async (obsData) => {
     if (isViewer) {
       const msg = 'Viewer role cannot save trial observations.';
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      toastService.show({ msg, type: 'error' });
       throw new Error(msg);
     }
 
@@ -1117,19 +1121,19 @@ export default function AIAssistant({ onMenuClick }) {
     const effNum = Number(obsData.efficacy);
     if (obsData.daa === null || obsData.daa === undefined || isNaN(daaNum) || daaNum < 0 || daaNum > 365) {
       const msg = 'DAA must be a valid number between 0 and 365 before saving.';
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      toastService.show({ msg, type: 'error' });
       throw new Error(msg);
     }
     if (obsData.efficacy === null || obsData.efficacy === undefined || isNaN(effNum) || effNum < 0 || effNum > 100) {
       const msg = 'Efficacy (%) must be a valid number between 0 and 100 before saving.';
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      toastService.show({ msg, type: 'error' });
       throw new Error(msg);
     }
     if (obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && obsData.phytotoxicityPct !== '') {
       const phytoNum = Number(obsData.phytotoxicityPct);
       if (isNaN(phytoNum) || phytoNum < 0 || phytoNum > 100) {
         const msg = 'Phytotoxicity (%) must be between 0 and 100.';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+        toastService.show({ msg, type: 'error' });
         throw new Error(msg);
       }
     }
@@ -1144,14 +1148,14 @@ export default function AIAssistant({ onMenuClick }) {
         targetTrial = formMatches[0];
       } else if (formMatches.length > 1) {
         const msg = `Multiple trials match "${obsData.formulation}". Please select the exact target trial.`;
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+        toastService.show({ msg, type: 'error' });
         throw new Error(msg);
       }
     }
 
     if (!targetTrial) {
       const msg = 'No matching trial selected. Please select the exact target trial before saving.';
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'error' } }));
+      toastService.show({ msg, type: 'error' });
       throw new Error(msg);
     }
 
@@ -1180,16 +1184,14 @@ export default function AIAssistant({ onMenuClick }) {
       const updatedTrials = (state.trials || []).map(t => t.ID === targetTrial.ID ? updatedTrial : t);
       updateState({ trials: updatedTrials });
 
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `✓ Observation successfully saved to trial ${targetTrial.FormulationName || targetTrial.ID}${obsData.plot ? ` (${obsData.plot})` : ''}!`,
           type: 'success'
-        }
-      }));
+        });
       return { success: true, trialId: targetTrial.ID };
     } catch (err) {
       console.error('[AI Assistant] Failed to save observation:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to save: ${err.message}`, type: 'error' } }));
+      toastService.show({ msg: `Failed to save: ${err.message}`, type: 'error' });
       throw err;
     }
   };
@@ -1200,7 +1202,7 @@ export default function AIAssistant({ onMenuClick }) {
    */
   const handleApplyDataFix = async (fixTarget) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot modify trial database records.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot modify trial database records.', type: 'error' });
       return;
     }
 
@@ -1231,12 +1233,10 @@ export default function AIAssistant({ onMenuClick }) {
             await Promise.all(chunk.map(t => updateTrial(t, getAppState).catch(e => console.warn('[Batch Fix Sync]', e))));
           }
 
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: {
+          toastService.show({
               msg: `✓ 1-Click Auto-Repair Complete: Successfully repaired ${fixedCount} trial database discrepancies! 100% audit compliant.`,
               type: 'success'
-            }
-          }));
+            });
         }
         return;
       }
@@ -1258,18 +1258,14 @@ export default function AIAssistant({ onMenuClick }) {
         await updateTrial(payload, getAppState);
         const updatedTrials = (state.trials || []).map(t => String(t.ID || t.id) === String(payload.ID) ? payload : t);
         updateState({ trials: updatedTrials });
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: {
+        toastService.show({
             msg: `✓ 1-Click Fix Applied: Trial ${payload.FormulationName || payload.ID} observation timeline & EWRS compliance successfully updated in database!`,
             type: 'success'
-          }
-        }));
+          });
       }
     } catch (err) {
       console.error('[AI Assistant] Failed to apply data fix:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Failed to apply fix: ${err.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Failed to apply fix: ${err.message}`, type: 'error' });
     }
   };
 
@@ -1280,7 +1276,7 @@ export default function AIAssistant({ onMenuClick }) {
     // Check viewer permissions first
     const isViewer = state.auth?.user?.role === 'viewer';
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot send messages to AI Assistant.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot send messages to AI Assistant.', type: 'error' });
       return;
     }
     
@@ -1290,12 +1286,10 @@ export default function AIAssistant({ onMenuClick }) {
     // Validate user has access to this category
     const userCategoryAccess = state.auth?.user?.categoryAccess || [];
     if (userCategoryAccess.length > 0 && !userCategoryAccess.includes(activeCategory)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `Access denied: You do not have permission to use AI analysis for ${activeCategory} category.`, 
           type: 'error' 
-        } 
-      }));
+        });
       return;
     }
     
@@ -1425,7 +1419,7 @@ export default function AIAssistant({ onMenuClick }) {
       if (!img && !isFollowUp && AI_RESPONSE_CACHE.has(respCacheKey)) {
         const cachedEntry = AI_RESPONSE_CACHE.get(respCacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < AI_RESPONSE_CACHE_TTL_MS) {
-          console.log(`[AI Quota Saver] Zero-token cache hit for "${userMsg.slice(0, 40)}"`);
+          logger.log(`[AI Quota Saver] Zero-token cache hit for "${userMsg.slice(0, 40)}"`);
           // Persist user/project/category research memory for intelligent multi-session continuity
       updateResearchMemory({
         category: activeCategory,
@@ -1493,7 +1487,7 @@ export default function AIAssistant({ onMenuClick }) {
         });
         if (ragResult && ragResult.contextText) {
           ragContextText = ragResult.contextText;
-          console.log(`[Next-Gen RAG] Retrieved ${ragResult.chunkCount} chunks in ${ragResult.retrievalDuration}ms for "${userMsg.slice(0, 40)}" (0 Firebase reads)`);
+          logger.log(`[Next-Gen RAG] Retrieved ${ragResult.chunkCount} chunks in ${ragResult.retrievalDuration}ms for "${userMsg.slice(0, 40)}" (0 Firebase reads)`);
         }
       } catch (ragErr) {
         console.warn('[Next-Gen RAG] Hybrid retrieval fallback:', ragErr);
@@ -2090,7 +2084,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
   // Direct 1-click formulation creation from AI candidate suggestion
   const handleSaveAiFormula = async (formula) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot modify or save formulations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot modify or save formulations.', type: 'error' });
       return;
     }
 
@@ -2102,7 +2096,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
     })).filter(i => i.name !== '');
 
     if (cleanIngs.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Formula must contain at least one valid ingredient.', type: 'error' } }));
+      toastService.show({ msg: 'Formula must contain at least one valid ingredient.', type: 'error' });
       return;
     }
 
@@ -2114,8 +2108,9 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
     );
 
     if (existingDuplicate) {
-      const proceed = window.confirm(
-        `⚠️ DUPLICATE FORMULA DETECTED!\n\nThis candidate has the EXACT same recipe and ingredient quantities as existing formulation "${existingDuplicate.Name}" (${existingDuplicate.Code || 'No Code'}).\n\nSaving duplicates leads to redundant, wasted field trials.\n\nDo you still wish to save this duplicate?`
+      const proceed = await confirm(
+        `⚠️ DUPLICATE FORMULA DETECTED!\n\nThis candidate has the EXACT same recipe and ingredient quantities as existing formulation "${existingDuplicate.Name}" (${existingDuplicate.Code || 'No Code'}).\n\nSaving duplicates leads to redundant, wasted field trials.\n\nDo you still wish to save this duplicate?`,
+        { title: 'Duplicate Formula Detected', confirmLabel: 'Save Anyway' }
       );
       if (!proceed) return;
     }
@@ -2157,22 +2152,20 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       await addFormulation(payload, getAppState);
       invalidateRAGCache(activeCategory);
       setSavedFormulas(prev => ({ ...prev, [formula.Code || formula.Name]: true }));
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { msg: `Saved novel formulation "${payload.Name}" (${payload.Code})!`, type: 'success' } 
-      }));
+      toastService.show({ msg: `Saved novel formulation "${payload.Name}" (${payload.Code})!`, type: 'success' });
     } catch (err) {
       if (err.validationError) {
         const { showCategoryValidationToast } = await import('../components/CategoryValidationAlert.jsx');
         showCategoryValidationToast(err);
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save formulation', type: 'error' } }));
+        toastService.show({ msg: 'Failed to save formulation', type: 'error' });
       }
     }
   };
 
   const handleToggleSpeak = (text, idx) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Audio voice playback is not supported in this browser.', type: 'info' } }));
+      toastService.show({ msg: 'Audio voice playback is not supported in this browser.', type: 'info' });
       return;
     }
 
@@ -2207,11 +2200,11 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
     const selectedForm = categoryFormulations.find(f => String(f.ID || f.id) === String(simFormId));
     const formName = selectedForm ? selectedForm.Name : simCustomForm.trim();
     if (!formName) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select or enter a formulation to simulate.', type: 'error' } }));
+      toastService.show({ msg: 'Please select or enter a formulation to simulate.', type: 'error' });
       return;
     }
     if (!simTarget.trim()) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please specify a target pest, weed, or disease.', type: 'error' } }));
+      toastService.show({ msg: 'Please specify a target pest, weed, or disease.', type: 'error' });
       return;
     }
 
@@ -2368,7 +2361,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
   const handleDeleteSession = async (e, sessionId) => {
     e.stopPropagation();
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete chat sessions.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete chat sessions.', type: 'error' });
       return;
     }
     const sessionToDelete = allSessions.find(s => s.id === sessionId);
@@ -2381,7 +2374,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     try {
       localStorage.setItem('aiChatSessions', JSON.stringify(remaining.filter(s => (s.category || 'herbicide') === activeCategory)));
       await deleteAiChatSession({ id: sessionId }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Chat session deleted', type: 'info' } }));
+      toastService.show({ msg: 'Chat session deleted', type: 'info' });
     } catch (err) {
       console.warn('Failed to delete session:', err);
     }
@@ -2396,10 +2389,10 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
   const handleClear = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot clear chat sessions.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot clear chat sessions.', type: 'error' });
       return;
     }
-    if (window.confirm(`Clear all ${activeCategory} chat sessions?`)) {
+    if (await confirm(`Clear all ${activeCategory} chat sessions?`, { title: 'Clear Chat Sessions', confirmLabel: 'Clear All', variant: 'danger' })) {
       const sessionsToDelete = [...sessions];
       const remainingSessions = allSessions.filter(s => (s.category || 'herbicide') !== activeCategory);
       updateState({ aiChatSessions: remainingSessions, currentAiChatSessionId: null });
@@ -2415,12 +2408,12 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     }
   };
 
-  const handleDeleteMessage = (idx) => {
+  const handleDeleteMessage = async (idx) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete messages.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete messages.', type: 'error' });
       return;
     }
-    if (window.confirm('Delete this message?')) {
+    if (await confirm('Delete this message?', { title: 'Delete Message', confirmLabel: 'Delete', variant: 'danger' })) {
       const newHistory = [...history];
       newHistory.splice(idx, 1);
 
@@ -2511,9 +2504,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
         userId: activeUserId,
         approvedDecision: `Launched Project ${result.projectId}: ${protocol.protocolTitle} (${result.createdPlotsCount} plots)`
       });
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Project "${protocol.protocolTitle}" created (${result.createdPlotsCount} plots)!`, type: 'success' }
-      }));
+      toastService.show({ msg: `Project "${protocol.protocolTitle}" created (${result.createdPlotsCount} plots)!`, type: 'success' });
     }
     return result;
   }, [isViewer, state.currentProjectId, state.selectedProjectId, state.auth?.user, state.projects, state.trials, getAppState, activeCategory, updateState]);

@@ -9,6 +9,7 @@
 import { apiCall } from './db.js';
 import { stripPhotoArrayForMirror } from '../utils/photoUtils.js';
 import { db } from './dexieDB.js';
+import { logger } from '../utils/logger.js';
 
 const MIRROR_QUEUE_KEY = 'sheetMirrorQueue';
 const MAX_CELL_CHARS = 45000; // safety margin below Sheets' 50K limit
@@ -226,13 +227,13 @@ export async function flushMirrorQueue(getAppState) {
           const isNotFoundError = String(result.message || '').toLowerCase().includes('not found');
           const isDeleteAction = String(item.action).toLowerCase().includes('delete');
           if (isDeleteAction && isNotFoundError) {
-            console.log('[SheetMirror] Delete target not found in Sheet, dequeuing as already deleted.');
+            logger.log('[SheetMirror] Delete target not found in Sheet, dequeuing as already deleted.');
           } else {
             throw new Error(result.message);
           }
         }
         dequeue(item.id);
-        console.log('[SheetMirror] Mirrored:', item.action);
+        logger.log('[SheetMirror] Mirrored:', item.action);
       } catch (err) {
         const isCellLimit = String(err.message || '').includes('50000 characters');
         if (isCellLimit && item.attempts === 0) {

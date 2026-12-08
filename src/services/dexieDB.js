@@ -1,5 +1,6 @@
 // src/services/dexieDB.js
 import Dexie from 'dexie';
+import { logger } from '../utils/logger.js';
 
 export const db = new Dexie('MiklensTrialManagerDexieDB');
 
@@ -56,7 +57,7 @@ async function migrateFromLegacyStore(legacyDbName, storeName, targetTable) {
         getAllRequest.onsuccess = async () => {
           const items = getAllRequest.result || [];
           if (items.length > 0) {
-            console.log(`[DexieMigration] Migrating ${items.length} items from ${legacyDbName}.${storeName} to Dexie...`);
+            logger.log(`[DexieMigration] Migrating ${items.length} items from ${legacyDbName}.${storeName} to Dexie...`);
             
             // Normalize IDs to make sure they match keyPath requirements
             const normalizedItems = items.map(item => {
@@ -93,7 +94,7 @@ export async function migrateLegacyDataIfNeeded() {
     return;
   }
 
-  console.log('[DexieMigration] Starting check for legacy databases...');
+  logger.log('[DexieMigration] Starting check for legacy databases...');
 
   try {
     // 1. Migrate from MiklensTrialManagerDB (version 2)
@@ -127,14 +128,14 @@ export async function migrateLegacyDataIfNeeded() {
 
     // Mark migration as successful
     localStorage.setItem(migrationDoneKey, 'true');
-    console.log('[DexieMigration] Migration successfully completed.');
+    logger.log('[DexieMigration] Migration successfully completed.');
     
     // Optional: Trigger delete request for old databases after safety delay
     setTimeout(() => {
       try {
         indexedDB.deleteDatabase('MiklensTrialManagerDB');
         indexedDB.deleteDatabase('HerbicideTrialsDB');
-        console.log('[DexieMigration] Cleaned up legacy databases.');
+        logger.log('[DexieMigration] Cleaned up legacy databases.');
       } catch (e) {
         console.warn('[DexieMigration] Cleanup of legacy databases skipped:', e);
       }

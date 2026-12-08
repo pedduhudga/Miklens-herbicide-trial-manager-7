@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import TopBar from '../components/TopBar.jsx';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { Users, ShieldAlert, CheckCircle, XCircle, Plus, Pencil, Trash2, X, UserCog, Leaf, Shield, Bug, Beaker, Sprout, Eye, EyeOff, RefreshCw, Link as LinkIcon } from 'lucide-react';
 import { CATEGORIES, DEFAULT_CATEGORY_ACCESS, ADMIN_CATEGORY_ACCESS } from '../utils/categoryConfig.js';
 import { fbGetAllUsers, fbUpdateUserProfile, fbRegisterUser, fbAdminUpdateUserPassword, fbResetPassword, fbReclaimOrphanedUserData } from '../services/firebaseAuth.js';
+import { toastService } from '../services/toastService.js';
 
 const ICON_MAP = { Leaf, Shield, Bug, Beaker, Sprout };
 
@@ -37,6 +39,7 @@ const emptyForm = { username: '', password: '', role: 'user', disabled: false, c
 export default function UserManagement({ onMenuClick }) {
   const { isAdmin, user: currentUser } = useAuth();
   const { state, updateState } = useAppState();
+  const { confirm, prompt } = useConfirm();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -85,7 +88,7 @@ export default function UserManagement({ onMenuClick }) {
   };
 
   const toast = (msg, type = 'success') =>
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+    toastService.show({ msg, type });
 
   const loadFbUsers = async () => {
     if (!firebaseEnabled) return;
@@ -307,7 +310,7 @@ export default function UserManagement({ onMenuClick }) {
     if (currentUser && (currentUser.id === id || currentUser.username === userToDel?.username)) {
       toast('Cannot delete your own account', 'error'); return;
     }
-    if (!window.confirm('Deactivate and remove all permissions for this user?')) return;
+    if (!(await confirm('Deactivate and remove all permissions for this user?', { title: 'Deactivate User', confirmLabel: 'Deactivate', variant: 'danger' }))) return;
 
     // Build deactivated categories mapping (all permissions false)
     const deactivatedAccess = Object.keys(CATEGORIES).reduce((acc, catId) => {
@@ -661,7 +664,7 @@ export default function UserManagement({ onMenuClick }) {
             {editingUser && firebaseEnabled && (
                 <div className="mt-4 pt-3 border-t">
                     <button type="button" onClick={async () => {
-                        const email = prompt("Enter the user's email to send a password reset link:");
+                        const email = await prompt("Enter the user's email to send a password reset link:", { title: 'Send Password Reset Link', inputType: 'email', placeholder: 'user@example.com', confirmLabel: 'Send Link', required: true });
                         if (email) {
                             try {
                                 // fbResetPassword is statically imported at the top

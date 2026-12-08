@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { analyzePlantPhenotype } from '../utils/phenotyping.js';
 import { getPhotoThumbnailSrc, resolvePhotoSrc } from '../utils/photoUtils.js';
+import { toastService } from '../services/toastService.js';
 
 /**
  * High-Definition Professional Field Photo Progression & Comparison Suite.
@@ -226,9 +227,7 @@ export default function PhotoComparisonModal({
   // Weed Canopy & Desiccation Phenotyping Diagnostic
   const runComparisonAnalysis = async () => {
     if (!beforeUrl || !afterUrl) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Please ensure both Photo A (Baseline) and Photo B (Treated) are selected.', type: 'error' }
-      }));
+      toastService.show({ msg: 'Please ensure both Photo A (Baseline) and Photo B (Treated) are selected.', type: 'error' });
       return;
     }
 
@@ -278,9 +277,7 @@ export default function PhotoComparisonModal({
       });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Comparison analysis failed: ' + err.message, type: 'error' }
-      }));
+      toastService.show({ msg: 'Comparison analysis failed: ' + err.message, type: 'error' });
     } finally {
       setAnalyzing(false);
     }

@@ -11,6 +11,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { updateTrial } from '../services/dataLayer.js';
 import { generateScientificReport } from '../services/trialReports.js';
+import { toastService } from '../services/toastService.js';
 
 const RESULT_BADGE = {
   Excellent: 'bg-emerald-100 text-emerald-700',
@@ -352,7 +353,7 @@ export default function CompareTrials({ onMenuClick }) {
 
   const handleGenerateSummary = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot generate AI reports.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot generate AI reports.', type: 'error' });
       return;
     }
     if (categoryFilteredTrials.length < 2) return;
@@ -466,7 +467,7 @@ ${contextData}`;
 
   const handleExportCsv = () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     exportComparisonCsv(trialSeries, allDaa, activeCategory);
@@ -474,7 +475,7 @@ ${contextData}`;
 
   const handleExportHtml = () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     exportComparisonHtml(trialSeries, allDaa, aiSummary, activeCategory);
@@ -482,7 +483,7 @@ ${contextData}`;
 
   const handleExportPdf = () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     const canvas = canvasRef.current;
@@ -676,7 +677,7 @@ ${contextData}`;
                     <button
                       onClick={() => {
                         if (!canDownload) {
-                          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+                          toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
                           return;
                         }
                         const saved = safeJsonParse(trial.AISummariesJSON, {});

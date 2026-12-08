@@ -4,6 +4,7 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
+import { toastService } from './toastService.js';
 
 let _app = null;
 let _db = null;
@@ -49,7 +50,7 @@ export function initFirebase(config) {
         const message = err.code === 'unimplemented'
           ? 'Offline persistence not supported by this browser.'
           : 'Failed to enable offline data caching.';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: message, type: 'warn' } }));
+        toastService.show({ msg: message, type: 'warn' });
       }
       _db = getFirestore(_app);
     }

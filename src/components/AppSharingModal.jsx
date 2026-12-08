@@ -4,6 +4,7 @@ import { useAppState } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import Modal from './Modal.jsx';
 import { Share2, Shield, Eye, Edit3, Loader } from 'lucide-react';
+import { toastService } from '../services/toastService.js';
 
 export default function AppSharingModal({ isOpen, onClose, initialSharedWith = [], initialSharedWithEdit = [], onSave }) {
   const { getAppState } = useAppState();
@@ -29,7 +30,7 @@ export default function AppSharingModal({ isOpen, onClose, initialSharedWith = [
         });
         setUsers(filtered);
       } catch (e) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to load users for sharing', type: 'error' } }));
+        toastService.show({ msg: 'Failed to load users for sharing', type: 'error' });
       } finally {
         setLoading(false);
       }

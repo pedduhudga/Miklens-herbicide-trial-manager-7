@@ -4,6 +4,8 @@ import {
   X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw 
 } from 'lucide-react';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
+import { toastService } from '../services/toastService.js';
 
 /**
  * Ultra-High-Definition Agronomic Camera Capture.
@@ -25,6 +27,7 @@ export default function CameraCapture({
   onSelectTrial = null
 }) {
   const videoRef = useRef(null);
+  const { confirm } = useConfirm();
   const canvasRef = useRef(null);
   const previewParentRef = useRef(null);
   
@@ -264,9 +267,7 @@ export default function CameraCapture({
         } else if (constraints?.video !== true) {
           await startCamera({ video: true });
         } else {
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { msg: 'Camera access denied or unavailable.', type: 'error' }
-          }));
+          toastService.show({ msg: 'Camera access denied or unavailable.', type: 'error' });
           if (onCloseRef.current) onCloseRef.current();
         }
       }
@@ -397,16 +398,12 @@ export default function CameraCapture({
         await track.applyConstraints({ advanced: [{ focusMode: focusConstraint }] });
         setFocusMode('locked');
         triggerHaptic('medium');
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { msg: 'Focus locked onto current distance 🔒', type: 'info' } 
-        }));
+        toastService.show({ msg: 'Focus locked onto current distance 🔒', type: 'info' });
       } else {
         await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
         setFocusMode('continuous');
         triggerHaptic('light');
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { msg: 'Continuous Auto Focus active 🟢', type: 'success' } 
-        }));
+        toastService.show({ msg: 'Continuous Auto Focus active 🟢', type: 'success' });
       }
     } catch (err) {
       console.warn('[CameraCapture] Focus toggle error:', err);
@@ -435,9 +432,7 @@ export default function CameraCapture({
       }, 350);
       setTimeout(() => setTapReticle(null), 1400);
 
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { msg: 'Lens calibrated on crop canopy 🎯', type: 'info' } 
-      }));
+      toastService.show({ msg: 'Lens calibrated on crop canopy 🎯', type: 'info' });
     } catch (_) {}
   };
 
@@ -490,7 +485,7 @@ export default function CameraCapture({
       setExposureEV(nextEv);
       triggerHaptic('light');
       const label = nextEv === 0 ? 'Normal EV (0)' : nextEv > 0 ? `+${nextEv} EV (Brightened)` : `${nextEv} EV (Reduced Glare)`;
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Exposure: ${label}`, type: 'info' } }));
+      toastService.show({ msg: `Exposure: ${label}`, type: 'info' });
     } catch (_) {}
   };
 
@@ -734,9 +729,7 @@ export default function CameraCapture({
     const capturedDataUrl = await captureSingleFrame();
     if (!capturedDataUrl) {
       setIsCapturing(false);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Camera frame not ready yet — please tap shutter again.', type: 'warn', duration: 2000 }
-      }));
+      toastService.show({ msg: 'Camera frame not ready yet — please tap shutter again.', type: 'warn', duration: 2000 });
       return;
     }
 
@@ -795,13 +788,11 @@ export default function CameraCapture({
     if (captureMode === 'multi') {
       // Stage locally in sessionCaptures - DO NOT save immediately.
       // User will review, crop, adjust dates & tags on 'Done'.
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `📸 Pot ${captureMeta.potLabel} captured! (${newCount})`, 
           type: 'info',
           duration: 1800
-        } 
-      }));
+        });
 
       if (autoAdvancePot && trials && trials.length > 1) {
         handleNextPot();
@@ -953,9 +944,9 @@ export default function CameraCapture({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 if (sessionCaptures.length > 0) {
-                  if (window.confirm(`Discard ${sessionCaptures.length} captured photo(s) and close camera?`)) {
+                  if (await confirm(`Discard ${sessionCaptures.length} captured photo(s) and close camera?`, { title: 'Discard Captures', confirmLabel: 'Discard', variant: 'danger' })) {
                     setSessionCaptures([]);
                     onClose();
                   }

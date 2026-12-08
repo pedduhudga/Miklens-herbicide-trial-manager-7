@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -7,9 +8,11 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { addOrganisation, deleteOrganisation } from '../services/dataLayer.js';
 import { Trash2, Plus, Edit, Search, Building2, Activity, X, ChevronDown, ChevronUp, Share2 } from 'lucide-react';
 import { formatDateTime } from '../utils/dateUtils.js';
+import { toastService } from '../services/toastService.js';
 
 export default function Organisations({ onMenuClick }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const { isViewer, user, isAdmin } = useAuth();
   const isOwnData = (record) => {
     if (isAdmin) return true;
@@ -51,11 +54,11 @@ export default function Organisations({ onMenuClick }) {
   const handleSave = async (e) => {
     e.preventDefault();
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot modify or save organisations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot modify or save organisations.', type: 'error' });
       return;
     }
     if (editingOrg && !isOwnData(editingOrg)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: "Permission Denied: You cannot modify another user's organisation.", type: 'error' } }));
+      toastService.show({ msg: "Permission Denied: You cannot modify another user's organisation.", type: 'error' });
       return;
     }
     const isEdit = !!editingOrg;
@@ -68,29 +71,29 @@ export default function Organisations({ onMenuClick }) {
     setIsModalOpen(false);
     try {
       await addOrganisation(payload, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Organisation ${isEdit ? 'updated' : 'created'}`, type: 'success' } }));
+      toastService.show({ msg: `Organisation ${isEdit ? 'updated' : 'created'}`, type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save organisation', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save organisation', type: 'error' });
     }
   };
 
   const handleDelete = async (id) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete organisations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete organisations.', type: 'error' });
       return;
     }
     const orgToDelete = orgs.find(o => o.ID === id);
     if (orgToDelete && !isOwnData(orgToDelete)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: "Permission Denied: You cannot delete another user's organisation.", type: 'error' } }));
+      toastService.show({ msg: "Permission Denied: You cannot delete another user's organisation.", type: 'error' });
       return;
     }
-    if (!window.confirm('Delete this organisation?')) return;
+    if (!(await confirm('Delete this organisation?', { title: 'Delete Organisation', confirmLabel: 'Delete', variant: 'danger' }))) return;
     updateState({ organisations: orgs.filter(o => o.ID !== id) });
     try {
       await deleteOrganisation({ ID: id }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Organisation deleted', type: 'success' } }));
+      toastService.show({ msg: 'Organisation deleted', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete', type: 'error' });
     }
   };
 

@@ -5,6 +5,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { 
   BACKUP_PROVIDERS, 
   BACKUP_TYPES,
@@ -41,6 +42,7 @@ import {
 
 export default function CloudBackup({ onClose }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const isConfiguredDrive = isConfiguredDriveAvailable(state);
 
   const [activeTab, setActiveTab] = useState('backup'); // backup, restore, settings
@@ -173,7 +175,7 @@ export default function CloudBackup({ onClose }) {
   };
 
   const handleRestore = async (backup) => {
-    if (!window.confirm('This will merge the backup data with your current data. Continue?')) {
+    if (!(await confirm('This will merge the backup data with your current data. Continue?', { title: 'Restore Backup', confirmLabel: 'Restore' }))) {
       return;
     }
     
@@ -201,7 +203,7 @@ export default function CloudBackup({ onClose }) {
   };
 
   const handleDelete = async (backup) => {
-    if (!window.confirm('Delete this backup? This cannot be undone.')) {
+    if (!(await confirm('Delete this backup? This cannot be undone.', { title: 'Delete Backup', confirmLabel: 'Delete', variant: 'danger' }))) {
       return;
     }
     

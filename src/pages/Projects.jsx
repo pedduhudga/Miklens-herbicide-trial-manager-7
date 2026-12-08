@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -29,6 +30,10 @@ import ProjectAgronomicInputModal from '../components/projects/ProjectAgronomicI
 import ProjectBatchHarvestModal from '../components/projects/ProjectBatchHarvestModal.jsx';
 import ProjectBatchObservationModal from '../components/trials/ProjectBatchObservationModal.jsx';
 import ProjectDataHealthModal from '../components/projects/ProjectDataHealthModal.jsx';
+import ProjectFormModal from '../components/projects/ProjectFormModal.jsx';
+import ProjectRandomizeModal from '../components/projects/ProjectRandomizeModal.jsx';
+import ProjectProtocolModal from '../components/projects/ProjectProtocolModal.jsx';
+import ProjectReportColumnsModal from '../components/projects/ProjectReportColumnsModal.jsx';
 import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
@@ -49,6 +54,8 @@ import {
   aggregateProjectHarvest,
   exportHarvestCSV
 } from '../utils/harvestUtils.js';
+import { logger } from '../utils/logger.js';
+import { toastService } from '../services/toastService.js';
 
 // ── helpers ────────────────────────────────────────────────────────────────
 export function getThemeClasses(accentColor = 'emerald') {
@@ -133,7 +140,7 @@ export function getThemeClasses(accentColor = 'emerald') {
 }
 
 const toast = (msg, type = 'success') =>
-  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+  toastService.show({ msg, type });
 
 function MiniBar({ value, max, color = 'bg-slate-400' }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
@@ -504,6 +511,7 @@ function BlockCard({ block, trials, activeCategory, onPlotClick, onDeleteBlock, 
 // ── Main component ─────────────────────────────────────────────────────────
 export default function Projects({ onMenuClick }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const { isViewer, isAdmin, user } = useAuth();
   const navigate = useNavigate();
 
@@ -546,9 +554,9 @@ export default function Projects({ onMenuClick }) {
 
     try {
       await updateProject(updatedProject, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sharing permissions updated successfully', type: 'success' } }));
+      toastService.show({ msg: 'Sharing permissions updated successfully', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to update sharing permissions', type: 'error' } }));
+      toastService.show({ msg: 'Failed to update sharing permissions', type: 'error' });
       updateState({ projects: state.projects });
     }
   }, [sharingProject, state.projects, updateState, getAppState]);
@@ -1662,7 +1670,7 @@ export default function Projects({ onMenuClick }) {
 
   const handleDeleteProjApp = async (idx) => {
     if (!activeProject || isEffectiveLocked) return;
-    if (!window.confirm('Are you sure you want to delete this agronomic input record?')) return;
+    if (!(await confirm('Are you sure you want to delete this agronomic input record?', { title: 'Delete Agronomic Input', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     const currentApps = parseAgronomicInputLog(activeProject.ApplicationLogJSON || activeProject.AgronomicInputsJSON);
     const deletedItem = currentApps[idx];
@@ -2949,7 +2957,7 @@ export default function Projects({ onMenuClick }) {
     const confirmMsg = blockTrials.length > 0
       ? `Delete block "${blockName}" and its ${blockTrials.length} plot(s)? This cannot be undone.`
       : `Delete block "${blockName}"? This cannot be undone.`;
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await confirm(confirmMsg, { title: 'Delete Block', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     // Remove block and its trials from state
     const updatedBlocks = (state.blocks || []).filter(b => String(b.ID) !== String(blockId));
@@ -3261,9 +3269,9 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
               const original = value;
               value = convertAllColorsInValue(value);
               convertedCount++;
-              console.log('Element with unsupported color:', src.tagName + (src.id ? '#' + src.id : ''), 'Property:', prop);
-              console.log('Original value:', original);
-              console.log('Converted value:', value);
+              logger.log('Element with unsupported color:', src.tagName + (src.id ? '#' + src.id : ''), 'Property:', prop);
+              logger.log('Original value:', original);
+              logger.log('Converted value:', value);
             }
 
             dest.style[prop] = value;
@@ -3306,16 +3314,16 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
 
 
       // ── Copy computed styles from original → clone ──────────────────────
-      console.log('[PDF Export] Starting computed style copy...');
+      logger.log('[PDF Export] Starting computed style copy...');
       copySelectedComputedStyles(element, clone);
-      console.log(`[PDF Export] Converted ${convertedCount} oklch/oklab color values to RGB.`);
+      logger.log(`[PDF Export] Converted ${convertedCount} oklch/oklab color values to RGB.`);
 
       // ── Strip ALL class attributes so html2canvas never resolves Tailwind CSS ─
       clone.removeAttribute('class');
       clone.querySelectorAll('*').forEach(el => {
         el.removeAttribute('class');
       });
-      console.log('[PDF Export] Stripped all class attributes from clone.');
+      logger.log('[PDF Export] Stripped all class attributes from clone.');
 
       // ── Remove Unwanted Sections AFTER style copy (preserving indices during copy) ──
       // Remove Spatial Heatmap Overlay section from clone
@@ -3358,44 +3366,46 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
       grid.style.gap = '20px';
       grid.style.marginBottom = '20px';
 
+      const createMetaField = (labelText, valueText, withMarginBottom = false) => {
+        const wrapper = document.createElement('div');
+        if (withMarginBottom) wrapper.style.marginBottom = '12px';
+
+        const labelEl = document.createElement('div');
+        labelEl.style.color = '#64748b';
+        labelEl.style.fontSize = '10px';
+        labelEl.style.fontWeight = '700';
+        labelEl.style.letterSpacing = '0.05em';
+        labelEl.style.textTransform = 'uppercase';
+        labelEl.textContent = labelText;
+
+        const valueEl = document.createElement('div');
+        valueEl.style.fontSize = '14px';
+        valueEl.style.color = '#1e293b';
+        valueEl.style.fontWeight = '600';
+        valueEl.style.marginTop = '2px';
+        valueEl.textContent = valueText;
+
+        wrapper.appendChild(labelEl);
+        wrapper.appendChild(valueEl);
+        return wrapper;
+      };
+
       // Col 1: Investigator & Location
       const col1 = document.createElement('div');
-      col1.innerHTML = `
-        <div style="margin-bottom: 12px;">
-          <div style="color: #64748b; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;">Investigator</div>
-          <div style="font-size: 14px; color: #1e293b; font-weight: 600; margin-top: 2px;">${activeProject?.Investigator || 'N/A'}</div>
-        </div>
-        <div>
-          <div style="color: #64748b; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;">Location</div>
-          <div style="font-size: 14px; color: #1e293b; font-weight: 600; margin-top: 2px;">${activeProject?.Location || 'N/A'}</div>
-        </div>
-      `;
+      col1.appendChild(createMetaField('Investigator', activeProject?.Investigator || 'N/A', true));
+      col1.appendChild(createMetaField('Location', activeProject?.Location || 'N/A'));
       grid.appendChild(col1);
 
       // Col 2: Crop
       const col2 = document.createElement('div');
-      col2.innerHTML = `
-        <div>
-          <div style="color: #64748b; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;">Crop</div>
-          <div style="font-size: 14px; color: #1e293b; font-weight: 600; margin-top: 2px;">${activeProject?.Crop || 'N/A'}</div>
-        </div>
-      `;
+      col2.appendChild(createMetaField('Crop', activeProject?.Crop || 'N/A'));
       grid.appendChild(col2);
 
       // Col 3: Design & Metric
       const col3 = document.createElement('div');
-      col3.innerHTML = `
-        <div style="margin-bottom: 12px;">
-          <div style="color: #64748b; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;">Design / Layout</div>
-          <div style="font-size: 14px; color: #1e293b; font-weight: 600; margin-top: 2px;">
-            ${activeProject?.Design === 'PotTrial' ? 'Pot Trial' : 'RCBD Pot Trial'} (${projectBlocks?.length || 0} Blocks)
-          </div>
-        </div>
-        <div>
-          <div style="color: #64748b; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;">Evaluation Metric</div>
-          <div style="font-size: 14px; color: #1e293b; font-weight: 600; margin-top: 2px;">${activeProject?.Metric || 'Weed Control Efficiency'}</div>
-        </div>
-      `;
+      const designLabel = `${activeProject?.Design === 'PotTrial' ? 'Pot Trial' : 'RCBD Pot Trial'} (${projectBlocks?.length || 0} Blocks)`;
+      col3.appendChild(createMetaField('Design / Layout', designLabel, true));
+      col3.appendChild(createMetaField('Evaluation Metric', activeProject?.Metric || 'Weed Control Efficiency'));
       grid.appendChild(col3);
 
       headerDiv.appendChild(grid);
@@ -3679,7 +3689,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         container.style.maxHeight = 'none';
         container.style.height = container.scrollHeight + 'px';
 
-        console.log('[PDF Export] Rendering page container with scroll height:', container.scrollHeight);
+        logger.log('[PDF Export] Rendering page container with scroll height:', container.scrollHeight);
 
         const canvas = await html2canvas(container, {
           scale: 2,
@@ -4192,7 +4202,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     
     const controls = trtList.filter(t => t.role === 'control');
     if (controls.length === 0) {
-      if (!window.confirm("You have not selected an Untreated Control. Do you want to proceed with generating the layout anyway?")) {
+      if (!(await confirm("You have not selected an Untreated Control. Do you want to proceed with generating the layout anyway?", { title: 'No Untreated Control Selected', confirmLabel: 'Proceed Anyway' }))) {
         return;
       }
     }
@@ -4643,7 +4653,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
           }
         } else {
           const rowsPerBlock = Math.floor(potRows / blocksCount) || 1;
-          console.log('Randomization parameters:', {
+          logger.log('Randomization parameters:', {
             potLayout,
             potObsMode,
             potStripeDirection,
@@ -5805,7 +5815,7 @@ ${photosHtml}
       return;
     }
     const projectName = proj ? proj.Name : 'this project';
-    if (!window.confirm(`Are you sure you want to delete "${projectName}"? This will permanently delete the project and all its associated blocks and plots/trials. This cannot be undone.`)) return;
+    if (!(await confirm(`Are you sure you want to delete "${projectName}"? This will permanently delete the project and all its associated blocks and plots/trials. This cannot be undone.`, { title: 'Delete Project', confirmLabel: 'Delete Project', variant: 'danger' }))) return;
     
     // Find all blocks and trials associated with this project
     const projectBlocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(id));
@@ -7752,51 +7762,51 @@ ${photosHtml}
                 <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
                   <h3 className="font-bold text-slate-800 mb-3 text-sm">Actions</h3>
                   <div className="space-y-1">
-                    <button onClick={() => { console.log('Run Analysis clicked, postHocMethod:', postHocMethod); runAnalysis(postHocMethod); }}
+                    <button onClick={() => { logger.log('Run Analysis clicked, postHocMethod:', postHocMethod); runAnalysis(postHocMethod); }}
                       className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition ${theme.textDark} hover:${theme.bgLight}`}>
                       <BarChart2 className="w-4 h-4 shrink-0" /> {isLocked ? 'Refresh Report' : 'Run Analysis'}
                     </button>
-                    <button onClick={(e) => { console.log('Recalc DAA clicked'); handleRecalcDAA(e); }}
+                    <button onClick={(e) => { logger.log('Recalc DAA clicked'); handleRecalcDAA(e); }}
                       className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition text-amber-700 hover:bg-amber-50">
                       <RefreshCw className="w-4 h-4 shrink-0" /> Recalculate DAA
                     </button>
-                    <button onClick={(e) => { console.log('Randomize Layout clicked, isLocked:', isLocked); handleRandomizeLayout(e); }} disabled={isEffectiveLocked}
+                    <button onClick={(e) => { logger.log('Randomize Layout clicked, isLocked:', isLocked); handleRandomizeLayout(e); }} disabled={isEffectiveLocked}
                       className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition ${theme.textDark} hover:${theme.bgLight} ${isEffectiveLocked ? 'opacity-40 cursor-not-allowed' : ''}`}>
                       <Shuffle className="w-4 h-4 shrink-0" /> Randomize Layout
                     </button>
-                    <button onClick={(e) => { console.log('Protocol Settings clicked, isLocked:', isLocked); openProtocolSettings(e); }} disabled={isEffectiveLocked}
+                    <button onClick={(e) => { logger.log('Protocol Settings clicked, isLocked:', isLocked); openProtocolSettings(e); }} disabled={isEffectiveLocked}
                       className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition text-blue-700 hover:bg-blue-50 ${isEffectiveLocked ? 'opacity-40 cursor-not-allowed' : ''}`}>
                       <ClipboardList className="w-4 h-4 shrink-0" /> Protocol Settings
                     </button>
                     {!isViewer && (
                       <>
                         <hr className="my-2 border-slate-100" />
-                        <button onClick={() => { console.log('Export to R clicked'); triggerExportWithCustomisation(handleExportR); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-blue-700 hover:bg-blue-50 transition">
+                        <button onClick={() => { logger.log('Export to R clicked'); triggerExportWithCustomisation(handleExportR); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-blue-700 hover:bg-blue-50 transition">
                           <Download className="w-4 h-4" /> Export to R (CSV)
                         </button>
-                        <button onClick={() => { console.log('Export to SAS clicked'); triggerExportWithCustomisation(handleExportSAS); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-green-700 hover:bg-green-50 transition">
+                        <button onClick={() => { logger.log('Export to SAS clicked'); triggerExportWithCustomisation(handleExportSAS); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-green-700 hover:bg-green-50 transition">
                           <Download className="w-4 h-4" /> Export to SAS
                         </button>
-                        <button onClick={() => { console.log('Export Analysis Bundle clicked'); triggerExportWithCustomisation(handleExportBundle); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 transition">
+                        <button onClick={() => { logger.log('Export Analysis Bundle clicked'); triggerExportWithCustomisation(handleExportBundle); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50 transition">
                           <Package className="w-4 h-4" /> Export Analysis Bundle
                         </button>
-                        <button onClick={() => { console.log('Scientific Report clicked'); triggerExportWithCustomisation(handleScientificReport); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-cyan-700 hover:bg-cyan-50 transition">
+                        <button onClick={() => { logger.log('Scientific Report clicked'); triggerExportWithCustomisation(handleScientificReport); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-cyan-700 hover:bg-cyan-50 transition">
                           <FileText className="w-4 h-4" /> Scientific Report
                         </button>
-                        <button onClick={() => { console.log('Split-viewer clicked'); setViewMode('split-viewer'); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-amber-700 hover:bg-amber-50 transition">
+                        <button onClick={() => { logger.log('Split-viewer clicked'); setViewMode('split-viewer'); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-amber-700 hover:bg-amber-50 transition">
                           <LayoutGrid className="w-4 h-4" /> Side-by-Side Plot Viewer
                         </button>
-                        <button onClick={() => { console.log('Regulatory Report PDF clicked'); triggerExportWithCustomisation(handleRegulatoryPDF); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-purple-700 hover:bg-purple-50 transition">
+                        <button onClick={() => { logger.log('Regulatory Report PDF clicked'); triggerExportWithCustomisation(handleRegulatoryPDF); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-purple-700 hover:bg-purple-50 transition">
                           <Printer className="w-4 h-4" /> Regulatory Report (PDF)
                         </button>
-                        <button onClick={() => { console.log('Export Advanced Excel clicked'); triggerExportWithCustomisation(handleExportAdvancedExcel); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-teal-700 hover:bg-teal-50 transition">
+                        <button onClick={() => { logger.log('Export Advanced Excel clicked'); triggerExportWithCustomisation(handleExportAdvancedExcel); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-teal-700 hover:bg-teal-50 transition">
                           <FileText className="w-4 h-4" /> Export Advanced Excel (11-Sheet)
                         </button>
-                        <button onClick={() => { console.log('Export DOCX clicked'); triggerExportWithCustomisation(handleRegulatoryDOCX); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-fuchsia-700 hover:bg-fuchsia-50 transition">
+                        <button onClick={() => { logger.log('Export DOCX clicked'); triggerExportWithCustomisation(handleRegulatoryDOCX); }} className="w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium text-fuchsia-700 hover:bg-fuchsia-50 transition">
                           <FileText className="w-4 h-4" /> Export DOCX
                         </button>
                         <hr className="my-2 border-slate-100" />
-                        <button onClick={() => { console.log('Lock toggle clicked'); handleLockToggle(); }}
+                        <button onClick={() => { logger.log('Lock toggle clicked'); handleLockToggle(); }}
                           className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition ${isLocked ? 'text-amber-700 hover:bg-amber-50' : 'text-red-700 hover:bg-red-50'}`}>
                           {isLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
                           {isLocked ? 'Unlock Project' : 'Lock Project'}
@@ -7978,853 +7988,69 @@ ${photosHtml}
       return (
         <>
         {/* ── Create Project Modal ── */}
-      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editingProject ? "Edit Trial Project" : "New Trial Project"}>
-        <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Project Name *</label>
-            <input required value={formData.Name} onChange={e => setFormData(v => ({ ...v, Name: e.target.value }))} className={INPUT} placeholder="e.g., Inhouse Pot Screening - Formulation Efficacy" />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="block text-sm font-semibold text-slate-700">Location / Bench</label>
-                <button
-                  type="button"
-                  onClick={handleAutofetchLocationAndWeather}
-                  disabled={isFetchingGeo}
-                  className={`text-xs ${theme.text} hover:${theme.textDark} font-medium flex items-center gap-1 disabled:opacity-50`}
-                >
-                  {isFetchingGeo ? (
-                    <>
-                      <Loader2 className="w-3 h-3 animate-spin" /> Fetching...
-                    </>
-                  ) : (
-                    <>
-                      <MapPin className="w-3 h-3" /> Auto-fetch
-                    </>
-                  )}
-                </button>
-              </div>
-              <input value={formData.Location} onChange={e => setFormData(v => ({ ...v, Location: e.target.value }))} className={INPUT} placeholder="e.g. Greenhouse Bay 2, Bench 4 or North Field" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Crop</label>
-              <input value={formData.Crop} onChange={e => setFormData(v => ({ ...v, Crop: e.target.value }))} className={INPUT} placeholder="e.g., Corn" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Investigator</label>
-              <input value={formData.Investigator} onChange={e => setFormData(v => ({ ...v, Investigator: e.target.value }))} className={INPUT} placeholder="Lead researcher name" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Start Date</label>
-              <input type="datetime-local" value={toDatetimeLocal(formData.StartDate)} onChange={e => setFormData(v => ({ ...v, StartDate: e.target.value }))} className={INPUT} />
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Target {config.targetLabel}</label>
-            <input value={formData.TargetWeed} onChange={e => setFormData(v => ({ ...v, TargetWeed: e.target.value }))} className={INPUT} placeholder={`e.g. Target ${config.targetLabel}`} />
-          </div>
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Primary Metric</label>
-            <select value={formData.Metric} onChange={e => setFormData(v => ({ ...v, Metric: e.target.value }))} className={INPUT}>
-              {activeCategory === 'herbicide' && (
-                <>
-                  <option value="Weed Control Efficiency">Weed Control Efficiency (%)</option>
-                  <option value="Crop Injury">Crop Injury / Phytotoxicity (%)</option>
-                  <option value="Yield (g/pot)">Yield (g/pot - Pot Trial)</option>
-                  <option value="Yield (g/plant)">Yield (g/plant - Plant Harvest)</option>
-                  <option value="Yield">Yield (kg/ha - Field)</option>
-                  <option value="Biomass Reduction">Biomass Reduction (%)</option>
-                </>
-              )}
-              {activeCategory === 'fungicide' && (
-                <>
-                  <option value="Disease Control Efficiency">Disease Control Efficiency (%)</option>
-                  <option value="Crop Injury">Crop Injury / Phytotoxicity (%)</option>
-                  <option value="Yield (g/pot)">Yield (g/pot - Pot Trial)</option>
-                  <option value="Yield (g/plant)">Yield (g/plant - Plant Harvest)</option>
-                  <option value="Yield">Yield (kg/ha - Field)</option>
-                  <option value="Green Leaf Area">Green Leaf Area (%)</option>
-                </>
-              )}
-              {activeCategory === 'pesticide' && (
-                <>
-                  <option value="Pest Reduction Efficiency">Pest Reduction Efficiency (%)</option>
-                  <option value="Crop Injury">Crop Injury / Phytotoxicity (%)</option>
-                  <option value="Yield (g/pot)">Yield (g/pot - Pot Trial)</option>
-                  <option value="Yield (g/plant)">Yield (g/plant - Plant Harvest)</option>
-                  <option value="Yield">Yield (kg/ha - Field)</option>
-                  <option value="Damage Rating">Damage Rating (0-9)</option>
-                </>
-              )}
-              {activeCategory === 'nutrition' && (
-                <>
-                  <option value="Yield Improvement">Yield Improvement (%)</option>
-                  <option value="Yield (g/pot)">Yield (g/pot - Pot Trial)</option>
-                  <option value="Yield (g/plant)">Yield (g/plant - Plant Harvest)</option>
-                  <option value="Chlorophyll Index">Chlorophyll Index (SPAD)</option>
-                  <option value="Biomass Weight">Biomass Weight (g/m² or g/pot)</option>
-                  <option value="Plant Height">Plant Height (cm)</option>
-                </>
-              )}
-              {activeCategory === 'biostimulant' && (
-                <>
-                  <option value="Growth Enhancement Index">Growth Enhancement Index</option>
-                  <option value="Yield (g/pot)">Yield (g/pot - Pot Trial)</option>
-                  <option value="Yield (g/plant)">Yield (g/plant - Plant Harvest)</option>
-                  <option value="Root Biomass">Root Biomass (g)</option>
-                  <option value="Shoot Biomass">Shoot Biomass (g)</option>
-                  <option value="Chlorophyll Index">Chlorophyll Index (SPAD)</option>
-                </>
-              )}
-            </select>
-          </div>
-          <div className="pt-4 flex justify-end gap-3 border-t">
-            <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium">Cancel</button>
-            <button type="submit" style={{ backgroundColor: config.color.hex }} className="text-white px-5 py-2 rounded-lg text-sm font-bold hover:opacity-90">
-              {editingProject ? "Save Changes" : "Create Project"}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <ProjectFormModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        activeCategory={activeCategory}
+        config={config}
+        editingProject={editingProject}
+        formData={formData}
+        setFormData={setFormData}
+        handleAutofetchLocationAndWeather={handleAutofetchLocationAndWeather}
+        handleSave={handleSave}
+        isFetchingGeo={isFetchingGeo}
+        INPUT={INPUT}
+        theme={theme}
+      />
 
       {/* ── Randomize Layout Modal ── */}
       <TrialDesignGuideModal isOpen={isDesignGuideOpen} onClose={() => setIsDesignGuideOpen(false)} />
-      <Modal isOpen={isRandomizeModalOpen} onClose={() => setIsRandomizeModalOpen(false)} title="Randomize & Generate Layout" maxWidth="max-w-4xl">
-        <form onSubmit={applyRandomization} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-          <div className={`${theme.bgLight} border ${theme.borderLight} rounded-lg p-3`}>
-            <p className={`text-xs font-bold ${theme.text} uppercase`}>Target Project</p>
-            <p className={`text-base font-bold text-${config.color.primary.split('-')[0]}-900`}>{activeProject?.Name}</p>
-          </div>
-          <p className="text-xs text-slate-500">Configure treatment rows to distribute across all blocks. You can map multiple rows to the same active formulation (e.g. testing different rates) and leave the formulation blank for untreated control treatments.</p>
-          
-        {/* Default Plot Info Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 bg-slate-50 p-4 rounded-xl border">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-[10px] font-bold text-slate-500 uppercase">Trial Design Type</label>
-              <button
-                type="button"
-                onClick={() => setIsDesignGuideOpen(true)}
-                className="text-slate-400 hover:text-emerald-600 transition-colors flex items-center gap-0.5 text-[8px] font-bold"
-                title="View Design Guide"
-              >
-                <Info className="w-2.5 h-2.5" /> Guide
-              </button>
-            </div>
-            <select 
-              value={randomizeForm.trialDesign} 
-              onChange={e => setRandomizeForm(p => ({ ...p, trialDesign: e.target.value }))} 
-              className={INPUT}
-            >
-              <optgroup label="🏠 Inhouse & Greenhouse Designs (Primary)">
-                <option value="PotTrial">🌿 Pot Trial / Greenhouse Grid (Rows × Pots/Benches)</option>
-                <option value="CRD">🧪 CRD — Completely Randomized (Growth Chamber / Pots / Lab)</option>
-                <option value="RCBD">🪴 RCBD Pot / Bench Trial (Grouped by Bench)</option>
-              </optgroup>
-              <optgroup label="🌾 Commercial Field Designs (Secondary)">
-                <option value="RCBD">RCBD Field Trial (Randomized Complete Block)</option>
-                <option value="Split-Plot">Split-Plot (Main × Sub-factor)</option>
-                <option value="Factorial">Factorial Multi-Factor</option>
-                <option value="Lattice">Alpha-Lattice</option>
-                <option value="Strip-Plot">Strip-Plot</option>
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Replications (Blocks)</label>
-              <select 
-                value={randomizeForm.replications} 
-                onChange={e => {
-                  const val = e.target.value;
-                  setRandomizeForm(p => ({ ...p, replications: val, potBlocks: val }));
-                }}
-                className={INPUT}
-              >
-                {[2, 3, 4, 5, 6, 7, 8].map(n => (
-                  <option key={n} value={String(n)}>{n} Replications</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Investigator</label>
-              <input 
-                type="text" 
-                placeholder="Investigator" 
-                value={randomizeForm.investigatorName} 
-                onChange={e => setRandomizeForm(p => ({ ...p, investigatorName: e.target.value }))} 
-                className={INPUT} 
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Default Dosage</label>
-              <input 
-                type="text" 
-                placeholder="e.g. 100 mL/ha" 
-                value={randomizeForm.dosage} 
-                onChange={e => setRandomizeForm(p => ({ ...p, dosage: e.target.value }))} 
-                className={INPUT} 
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Target {config.targetLabel}</label>
-              <input 
-                type="text" 
-                placeholder={`Target ${config.targetLabel}`} 
-                value={randomizeForm.weedSpecies} 
-                onChange={e => setRandomizeForm(p => ({ ...p, weedSpecies: e.target.value }))} 
-                className={INPUT} 
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Start Date</label>
-              <input 
-                type="date" 
-                value={randomizeForm.date} 
-                onChange={e => setRandomizeForm(p => ({ ...p, date: e.target.value }))} 
-                className={INPUT} 
-              />
-            </div>
-          </div>
-
-        {/* Pot Trial Layout Config */}
-        {randomizeForm.trialDesign === 'PotTrial' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-emerald-50 p-4 rounded-xl border border-emerald-200">
-            <div>
-              <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Greenhouse Rows</label>
-              <input 
-                type="number"
-                min="1"
-                max="100"
-                value={randomizeForm.potRows}
-                onChange={e => setRandomizeForm(p => ({ ...p, potRows: e.target.value }))}
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Greenhouse Columns</label>
-              <input 
-                type="number"
-                min="1"
-                max="100"
-                value={randomizeForm.potCols}
-                onChange={e => setRandomizeForm(p => ({ ...p, potCols: e.target.value }))}
-                className={INPUT}
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Layout Option</label>
-              <select
-                value={randomizeForm.potLayout}
-                onChange={e => {
-                  const layout = e.target.value;
-                  setRandomizeForm(p => ({
-                    ...p,
-                    potLayout: layout,
-                    ...(layout === 'rcbd-pot' ? {
-                      potObsMode: 'column-wise',
-                      replications: 'column',
-                      potStripeDirection: 'Vertical Columns',
-                      potBlocks: p.potBlocks || '3'
-                    } : {})
-                  }));
-                }}
-                className={INPUT}
-              >
-                <option value="stripe">Stripe Layout (Sequential)</option>
-                <option value="randomized-row">Randomized Row Layout</option>
-                <option value="balanced-pot">Balanced Pot Randomization</option>
-                <option value="rcbd-pot">RCBD Pot Trial (Stripe Columns by Block)</option>
-              </select>
-            </div>
-            {(randomizeForm.potLayout === 'stripe' || randomizeForm.potLayout === 'randomized-row' || randomizeForm.potLayout === 'rcbd-pot') && (
-              <div>
-                <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Stripe Direction</label>
-                <select
-                  value={randomizeForm.potStripeDirection}
-                  onChange={e => {
-                    const dir = e.target.value;
-                    const isHoriz = dir.toLowerCase().includes('horizontal');
-                    setRandomizeForm(p => ({
-                      ...p,
-                      potStripeDirection: dir,
-                      ...(p.potLayout === 'rcbd-pot' ? {
-                        potObsMode: isHoriz ? 'row-wise' : 'column-wise',
-                        replications: isHoriz ? 'row' : 'column'
-                      } : {})
-                    }));
-                  }}
-                  className={INPUT}
-                >
-                  <option value="Horizontal Rows">Horizontal Rows</option>
-                  <option value="Vertical Columns">Vertical Columns</option>
-                </select>
-              </div>
-            )}
-            {randomizeForm.potLayout === 'rcbd-pot' && (
-              <div>
-                <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Number of Blocks (Replications)</label>
-                <input
-                  type="number"
-                  min="1"
-                  max={parseInt(randomizeForm.potRows) === 1 ? randomizeForm.potCols : randomizeForm.potRows}
-                  value={randomizeForm.potBlocks || '3'}
-                  onChange={e => {
-                    const val = e.target.value;
-                    setRandomizeForm(p => ({ ...p, potBlocks: val, replications: val }));
-                  }}
-                  className={INPUT}
-                />
-                {((parseInt(randomizeForm.potRows) === 1)
-                  ? (parseInt(randomizeForm.potCols) % (parseInt(randomizeForm.potBlocks) || 1) !== 0)
-                  : (parseInt(randomizeForm.potRows) % (parseInt(randomizeForm.potBlocks) || 1) !== 0)) && (
-                  <p className="text-[10px] text-red-600 mt-1 font-semibold">
-                    ⚠️ {parseInt(randomizeForm.potRows) === 1 ? 'Columns' : 'Rows'} ({parseInt(randomizeForm.potRows) === 1 ? randomizeForm.potCols : randomizeForm.potRows}) must be a multiple of Blocks ({randomizeForm.potBlocks || 1})!
-                  </p>
-                )}
-              </div>
-            )}
-            {randomizeForm.potLayout === 'rcbd-pot' && parseInt(randomizeForm.potRows) === 1 && (
-              <div>
-                <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Treatment Placement</label>
-                <select
-                  value={randomizeForm.potAllocationMode || 'randomly'}
-                  onChange={e => setRandomizeForm(p => ({ ...p, potAllocationMode: e.target.value }))}
-                  className={INPUT}
-                >
-                  <option value="randomly">Randomly</option>
-                  <option value="beside">Beside</option>
-                </select>
-              </div>
-            )}
-            {/* Preview moved outside */}
-             <div>
-              <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Observation Mode</label>
-              <select
-                value={randomizeForm.potObsMode}
-                onChange={e => {
-                  const mode = e.target.value;
-                  setRandomizeForm(p => ({ 
-                    ...p, 
-                    potObsMode: mode,
-                    replications: mode === 'row-wise' ? 'row' : (mode === 'column-wise' ? 'column' : 'pot')
-                  }));
-                }}
-                className={INPUT}
-              >
-                {randomizeForm.potLayout === 'rcbd-pot' ? (
-                  <>
-                    {String(randomizeForm.potStripeDirection).toLowerCase().includes('horizontal') ? (
-                      <option value="row-wise">Treatment Row-Wise ({blocksCount * rowsPerBlock} Units - Recommended)</option>
-                    ) : (
-                      <option value="column-wise">Treatment Column-Wise ({blocksCount * potCols} Units - Recommended)</option>
-                    )}
-                    <option value="plant-wise">Plant-Wise ({potRows * potCols} Pots - Research Grade)</option>
-                  </>
-                ) : (
-                  <>
-                    <option value="row-wise">Row-Wise Data Entry</option>
-                    <option value="plant-wise">Plant-Wise Data Entry</option>
-                  </>
-                )}
-              </select>
-              {randomizeForm.potLayout === 'rcbd-pot' && randomizeForm.potObsMode === 'column-wise' && (
-                <p className="text-[9px] text-emerald-600 mt-1 font-semibold">ℹ️ Recommended: Simplifies observations into 12 units (Block × Treatment).</p>
-              )}
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Experimental Unit (Locked)</label>
-              <input 
-                type="text"
-                readOnly
-                value={randomizeForm.potObsMode === 'row-wise' ? 'Row' : (randomizeForm.potObsMode === 'column-wise' ? 'Treatment Column' : 'Pot')}
-                className={`${INPUT} bg-slate-100 cursor-not-allowed font-semibold text-slate-700`}
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Pot Identifier Format</label>
-              <select
-                value={randomizeForm.potIdentifierFormat || 'row-col'}
-                onChange={e => setRandomizeForm(p => ({ ...p, potIdentifierFormat: e.target.value }))}
-                className={INPUT}
-              >
-                <option value="row-col">Row-Column Style (R1C1, R1C2...)</option>
-                <option value="sequential">Sequential Style (P001, P002...)</option>
-              </select>
-            </div>
-            {randomizeForm.potObsMode === 'row-wise' && (
-              <div>
-                <label className="block text-[10px] font-bold text-emerald-800 uppercase mb-1">Row Aggregation Method</label>
-                <select
-                  value={randomizeForm.potDataMethod}
-                  onChange={e => setRandomizeForm(p => ({ ...p, potDataMethod: e.target.value }))}
-                  className={INPUT}
-                >
-                  <option value="total">Sum (Total) of Row Pots</option>
-                  <option value="average">Mean (Average) of Row Pots</option>
-                </select>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Factorial / Split-Plot combinations generator */}
-        {(randomizeForm.trialDesign === 'Split-Plot' || randomizeForm.trialDesign === 'Factorial' || randomizeForm.trialDesign === 'Strip-Plot') && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-amber-50 p-4 rounded-xl border border-amber-200">
-            <div>
-              <label className="block text-[10px] font-bold text-amber-700 uppercase mb-1">Factor A Levels (comma-separated)</label>
-              <input 
-                type="text" 
-                placeholder="e.g. Irrigated, Dry" 
-                value={randomizeForm.mainFactorLevels} 
-                onChange={e => setRandomizeForm(p => ({ ...p, mainFactorLevels: e.target.value }))} 
-                className={INPUT} 
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold text-amber-700 uppercase mb-1">Factor B Levels (comma-separated)</label>
-              <input 
-                type="text" 
-                placeholder="e.g. 0 N, 50 N, 100 N" 
-                value={randomizeForm.subFactorLevels} 
-                onChange={e => setRandomizeForm(p => ({ ...p, subFactorLevels: e.target.value }))} 
-                className={INPUT} 
-              />
-            </div>
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={generateFactorialCombinations}
-                className="w-full py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition"
-              >
-                Generate Combinations
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Replication Warning Alert */}
-        {randomizeForm.trialDesign === 'PotTrial' && randomizeForm.potObsMode === 'row-wise' && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs flex items-start gap-2">
-            <span className="font-bold text-base mt-0.5">⚠️</span>
-            <div>
-              <p className="font-bold">Row-Wise Mode Reduces Replications</p>
-              <p>You have selected Row-Wise observation. This treats each entire Row as the experimental unit. The replication count is reduced to the number of rows ({randomizeForm.potRows || 9}) instead of the total number of pots ({parseInt(randomizeForm.potRows || 9) * parseInt(randomizeForm.potCols || 4)}). This reduces statistical resolution but simplifies field workload.</p>
-            </div>
-          </div>
-        )}
-
-        {/* Tabular Treatments Setup */}
-        <div className="space-y-3 bg-white p-3.5 rounded-xl border border-slate-200">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-2">
-              <label className="block text-sm font-bold text-slate-800">Treatments Setup</label>
-              <span className="text-[11px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-bold">
-                {randomizeTreatments.length} {randomizeTreatments.length === 1 ? 'Treatment' : 'Treatments'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={addTreatmentRow}
-              className={`flex items-center gap-1.5 text-xs ${theme.bg} text-white px-3 py-1.5 rounded-lg font-bold transition shadow-xs`}
-            >
-              <Plus className="w-3.5 h-3.5" /> Add Treatment Row
-            </button>
-          </div>
-          
-          <div className="overflow-x-auto border rounded-xl bg-slate-50">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 text-slate-600 font-bold uppercase border-b border-slate-200">
-                <tr>
-                  <th className="p-3">Treatment Name *</th>
-                  <th className="p-3">Active Formulation</th>
-                  <th className="p-3">Dosage / Rate</th>
-                  <th className="p-3">Role</th>
-                  {randomizeForm.trialDesign === 'PotTrial' && (
-                    <th className="p-3">
-                      {String(randomizeForm.potStripeDirection).toLowerCase().includes('horizontal') ? 'Assigned Rows' : 'Assigned Column'}
-                    </th>
-                  )}
-                  <th className="p-3 text-center">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {randomizeTreatments.map((t) => {
-                  const assignedCols = customColumnOrder
-                    .map((colId, cIdx) => (colId === t.id ? cIdx + 1 : null))
-                    .filter(Boolean);
-
-                  return (
-                    <tr key={t.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="p-2">
-                        <input
-                          required
-                          type="text"
-                          placeholder="Treatment Name (e.g. UTC, T1, T2)"
-                          value={t.name}
-                          onChange={e => updateTreatmentRow(t.id, 'name', e.target.value)}
-                          className={`w-full px-2 py-1.5 border rounded-lg focus:outline-none focus:ring-1 ${theme.ringFocus} bg-white`}
-                        />
-                      </td>
-                      <td className="p-2">
-                        <select
-                          value={t.formulationId}
-                          onChange={e => updateTreatmentRow(t.id, 'formulationId', e.target.value)}
-                          className={`w-full px-2 py-1.5 border rounded-lg focus:outline-none focus:ring-1 ${theme.ringFocus} bg-white`}
-                        >
-                          <option value="">None (Untreated Control)</option>
-                          {activeFormulations.map(f => (
-                            <option key={f.ID} value={f.ID}>{f.Name}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-2">
-                        <input
-                          type="text"
-                          placeholder="e.g. 100 mL/ha"
-                          value={t.dosage}
-                          onChange={e => updateTreatmentRow(t.id, 'dosage', e.target.value)}
-                          className={`w-full px-2 py-1.5 border rounded-lg focus:outline-none focus:ring-1 ${theme.ringFocus} bg-white`}
-                        />
-                      </td>
-                      <td className="p-2">
-                        <select
-                          value={t.role}
-                          onChange={e => updateTreatmentRow(t.id, 'role', e.target.value)}
-                          className={`w-full px-2 py-1.5 border rounded-lg focus:outline-none focus:ring-1 ${theme.ringFocus} bg-white`}
-                        >
-                          <option value="experimental">Experimental</option>
-                          <option value="standard">Standard Check</option>
-                          <option value="control">Untreated Control</option>
-                        </select>
-                      </td>
-                      {randomizeForm.trialDesign === 'PotTrial' && (
-                        <td className="p-2 whitespace-nowrap">
-                          {String(randomizeForm.potStripeDirection).toLowerCase().includes('horizontal') ? (
-                            (() => {
-                              const rowAssignments = getPotRowAssignments(parseInt(randomizeForm.potRows) || 9, randomizeTreatments);
-                              const assignedRows = Object.entries(rowAssignments)
-                                .filter(([, trtId]) => trtId === t.id)
-                                .map(([r]) => parseInt(r));
-                              return assignedRows.length > 0 ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md">
-                                  {formatRowRanges(assignedRows)}
-                                </span>
-                              ) : (
-                                <span className="text-[10px] text-slate-400 italic">Unassigned</span>
-                              );
-                            })()
-                          ) : (
-                            assignedCols.length > 0 ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-md">
-                                Col {assignedCols.join(', ')}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-slate-400 italic">Unassigned</span>
-                            )
-                          )}
-                        </td>
-                      )}
-                      <td className="p-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => deleteTreatmentRow(t.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
-                          title="Delete row"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {randomizeTreatments.length === 0 && (
-                  <tr>
-                    <td colSpan={randomizeForm.trialDesign === 'PotTrial' ? 6 : 5} className="text-center py-6 text-slate-400 italic bg-white animate-pulse">
-                      No treatments added yet. Click "+ Add Treatment Row" to begin.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Layout Preview for all designs */}
-        <div className="mt-4">
-          {renderLayoutPreview()}
-        </div>
-
-        {/* Treatment Allocation Preview */}
-        {allocationPreview && (
-          <div className="bg-emerald-50/50 border border-emerald-100 rounded-xl p-4 space-y-2">
-            <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">Treatment Allocation Preview</h4>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-xs text-left">
-                  <thead>
-                    <tr className="border-b border-emerald-200 text-emerald-800 font-bold">
-                      <th className="py-1.5 pr-4">Treatment</th>
-                      {allocationPreview.potLayout === 'stripe' && allocationPreview.potStripeDirection === 'Horizontal Rows' ? (
-                        <>
-                          <th className="py-1.5 text-right pr-4">Rows</th>
-                          <th className="py-1.5 text-right">Pots</th>
-                        </>
-                      ) : (
-                        <th className="py-1.5 text-right">Pots</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-emerald-100">
-                    {allocationPreview.allocations.map(item => (
-                      <tr key={item.name} className="text-slate-700">
-                        <td className="py-1.5 pr-4 font-medium">{item.name}</td>
-                        {allocationPreview.potLayout === 'stripe' && allocationPreview.potStripeDirection === 'Horizontal Rows' ? (
-                          <>
-                            <td className="py-1.5 text-right pr-4 font-semibold">{item.rows}</td>
-                            <td className="py-1.5 text-right font-semibold">{item.pots}</td>
-                          </>
-                        ) : (
-                          <td className="py-1.5 text-right font-semibold">{item.pots}</td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="space-y-2 flex flex-col justify-center">
-                {allocationPreview.potLayout === 'rcbd-pot' ? (
-                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs space-y-1 text-slate-700">
-                    <h5 className="font-bold text-slate-800 uppercase tracking-wider text-[10px]">Expected Design Summary</h5>
-                    <div className="grid grid-cols-1 gap-y-0.5 font-medium">
-                      <div>Design: <span className="font-bold text-emerald-700">RCBD Pot Trial</span></div>
-                      <div>Replications: <span className="font-bold text-emerald-700">{allocationPreview.potBlocks} Blocks</span></div>
-                      <div>Experimental Unit: <span className="font-bold text-emerald-700">{allocationPreview.potObsMode === 'column-wise' ? 'Treatment Column' : 'Pot'}</span></div>
-                      <div>Total Pots: <span className="font-bold text-emerald-700">{allocationPreview.potRows * allocationPreview.potCols}</span></div>
-                      {allocationPreview.potObsMode === 'column-wise' && (
-                        <div>Observation Units: <span className="font-bold text-emerald-700">{allocationPreview.potBlocks * allocationPreview.potCols}</span></div>
-                      )}
-                      <div>Pots per Treatment: <span className="font-bold text-emerald-700">{allocationPreview.potRows}</span></div>
-                      <div>Pots per Block: <span className="font-bold text-emerald-700">{allocationPreview.potRows === 1 ? Math.floor(allocationPreview.potCols / allocationPreview.potBlocks) : (Math.floor(allocationPreview.potRows / allocationPreview.potBlocks) * allocationPreview.potCols)}</span></div>
-                      <div>Analysis Method: <span className="font-bold text-slate-700">RCBD ANOVA</span></div>
-                    </div>
-                  </div>
-                ) : allocationPreview.isBalanced ? (
-                  <div className="bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg p-2.5 text-xs font-medium">
-                    ✓ <strong>Perfectly Balanced Layout</strong> {allocationPreview.potLayout === 'stripe' && allocationPreview.potStripeDirection === 'Vertical Columns' ? `(each treatment receives exactly ${allocationPreview.allocations[0]?.pots || 0} pots)` : '(each treatment has equal replicates)'}
-                  </div>
-                ) : (
-                  <div className="bg-amber-100 border border-amber-200 text-amber-800 rounded-lg p-2.5 text-xs font-medium">
-                    ⚠️ <strong>Near Balanced Layout:</strong> Treatment replication is unequal.
-                  </div>
-                )}
-              </div>
-              {allocationPreview.potLayout === 'stripe' && (
-                <div className="mt-3 md:col-span-2 p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-2 text-xs text-blue-900">
-                  <h5 className="font-bold uppercase tracking-wider text-[10px] text-blue-800">Layout Recommendations</h5>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <span className="inline-block bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded font-bold text-[9px] uppercase mb-1">Scientific Recommendation</span>
-                      <p className="font-bold text-slate-800">Vertical Columns</p>
-                      <p className="text-slate-600 text-[11px] mt-0.5">
-                        Each treatment receives exactly {allocationPreview.potRows} independent pots. Perfect treatment balance. Stronger statistical comparison.
-                      </p>
-                    </div>
-                    <div>
-                      <span className="inline-block bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold text-[9px] uppercase mb-1">Operational Recommendation</span>
-                      <p className="font-bold text-slate-800">Horizontal Rows</p>
-                      <p className="text-slate-600 text-[11px] mt-0.5">
-                        Easier spraying and treatment application. Suitable for farmer demonstrations and routine product evaluation.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Custom Pot Observation Fields Setup */}
-        {randomizeForm.trialDesign === 'PotTrial' && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Pot Observation Fields Setup</h4>
-            <p className="text-[11px] text-slate-500">Configure the variables recorded for each experimental unit (e.g. height, flowers, yield). These will appear as observation columns in the data entry sheets.</p>
-            
-            <div className="flex flex-wrap gap-2 items-center bg-white p-2.5 rounded-lg border">
-              {(randomizeForm.potFields || []).map((field, idx) => (
-                <span key={field} className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-1 rounded text-xs font-medium">
-                  {field}
-                  <div className="flex items-center gap-0.5 border-l border-emerald-200 pl-1.5 ml-1">
-                    <button type="button" onClick={() => handleMovePotField(idx, 'up')} disabled={idx === 0} className="hover:text-emerald-900 disabled:opacity-30">▲</button>
-                    <button type="button" onClick={() => handleMovePotField(idx, 'down')} disabled={idx === (randomizeForm.potFields || []).length - 1} className="hover:text-emerald-900 disabled:opacity-30">▼</button>
-                    <button type="button" onClick={() => handleRemovePotField(field)} className="text-red-600 hover:text-red-900 ml-1">×</button>
-                  </div>
-                </span>
-              ))}
-            </div>
-
-            <div className="flex gap-2">
-              <input 
-                type="text" 
-                id="new_pot_field_input_2" 
-                placeholder="Add Custom Field (e.g., Shoot weight)" 
-                className={`${INPUT} max-w-xs`} 
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddPotField(e.target.value);
-                    e.target.value = '';
-                  }
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const input = document.getElementById('new_pot_field_input_2');
-                  if (input) {
-                    handleAddPotField(input.value);
-                    input.value = '';
-                  }
-                }}
-                className="bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold px-3 py-1.5 rounded-lg"
-              >
-                Add Field
-              </button>
-            </div>
-          </div>
-        )}
-          
-          <div className="bg-amber-50 border border-amber-100 rounded-lg p-3 text-xs text-amber-800">
-            <strong>Warning:</strong> Generating a new randomized layout will replace any existing plots/trials for this project.
-          </div>
-          <div className="pt-4 flex justify-end gap-3 border-t">
-            <button type="button" onClick={() => setIsRandomizeModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium">Cancel</button>
-            <button type="submit" className={`${theme.bg} text-white px-5 py-2 rounded-lg text-sm font-bold flex items-center gap-2`}>
-              <Shuffle className="w-4 h-4" /> Generate & Randomize
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <ProjectRandomizeModal
+        isOpen={isRandomizeModalOpen}
+        onClose={() => setIsRandomizeModalOpen(false)}
+        activeFormulations={activeFormulations}
+        activeProject={activeProject}
+        addTreatmentRow={addTreatmentRow}
+        allocationPreview={allocationPreview}
+        applyRandomization={applyRandomization}
+        blocksCount={blocksCount}
+        config={config}
+        customColumnOrder={customColumnOrder}
+        deleteTreatmentRow={deleteTreatmentRow}
+        formatRowRanges={formatRowRanges}
+        generateFactorialCombinations={generateFactorialCombinations}
+        getPotRowAssignments={getPotRowAssignments}
+        handleAddPotField={handleAddPotField}
+        handleMovePotField={handleMovePotField}
+        handleRemovePotField={handleRemovePotField}
+        potCols={potCols}
+        potRows={potRows}
+        randomizeForm={randomizeForm}
+        setRandomizeForm={setRandomizeForm}
+        randomizeTreatments={randomizeTreatments}
+        renderLayoutPreview={renderLayoutPreview}
+        rowsPerBlock={rowsPerBlock}
+        setIsDesignGuideOpen={setIsDesignGuideOpen}
+        updateTreatmentRow={updateTreatmentRow}
+        INPUT={INPUT}
+        theme={theme}
+      />
 
       {/* ── Protocol Settings Modal ── */}
-      <Modal isOpen={isProtocolModalOpen} onClose={() => setIsProtocolModalOpen(false)} title="Protocol Settings">
-        <form onSubmit={(e) => { e.preventDefault(); saveProtocolSettings(); }} className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Project Name *</label>
-              <input required value={protocolForm.Name} onChange={e => setProtocolForm(v => ({ ...v, Name: e.target.value }))} className={INPUT} placeholder="e.g., Study Name" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Investigator</label>
-              <input value={protocolForm.Investigator} onChange={e => setProtocolForm(v => ({ ...v, Investigator: e.target.value }))} className={INPUT} placeholder="Lead researcher" />
-            </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="block text-sm font-semibold text-slate-700">Location</label>
-                <button
-                  type="button"
-                  onClick={handleAutofetchLocationAndWeatherForProtocol}
-                  disabled={isFetchingGeoProtocol}
-                  className={`text-xs ${theme.text} hover:${theme.textDark} font-medium flex items-center gap-1 disabled:opacity-50`}
-                >
-                  {isFetchingGeoProtocol ? (
-                    <>
-                      <Loader2 className="w-3 h-3 animate-spin" /> Fetching...
-                    </>
-                  ) : (
-                    <>
-                      <MapPin className="w-3 h-3" /> Auto-fetch
-                    </>
-                  )}
-                </button>
-              </div>
-              <input value={protocolForm.Location} onChange={e => setProtocolForm(v => ({ ...v, Location: e.target.value }))} className={INPUT} placeholder="e.g., North Field" />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Target {getCategoryConfig(activeProject?.Category || activeCategory).targetLabel}</label>
-              <input value={protocolForm.TargetWeed} onChange={e => setProtocolForm(v => ({ ...v, TargetWeed: e.target.value }))} className={INPUT} placeholder={`e.g., Target ${getCategoryConfig(activeProject?.Category || activeCategory).targetLabel}`} />
-            </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Crop</label>
-              <input value={protocolForm.Crop} onChange={e => setProtocolForm(v => ({ ...v, Crop: e.target.value }))} className={INPUT} placeholder="e.g., Rice (Oryza sativa)" />
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Primary Metric</label>
-            <select value={protocolForm.Metric} onChange={e => setProtocolForm(v => ({ ...v, Metric: e.target.value }))} className={INPUT}>
-              {(activeProject?.Category || activeCategory) === 'herbicide' && (
-                <>
-                  <option value="Weed Control Efficiency">Weed Control Efficiency (%)</option>
-                  <option value="Crop Injury">Crop Injury / Phytotoxicity (%)</option>
-                  <option value="Yield">Yield (kg/ha)</option>
-                  <option value="Biomass Reduction">Biomass Reduction (%)</option>
-                </>
-              )}
-              {(activeProject?.Category || activeCategory) === 'fungicide' && (
-                <>
-                  <option value="Disease Control Efficiency">Disease Control Efficiency (%)</option>
-                  <option value="Crop Injury">Crop Injury / Phytotoxicity (%)</option>
-                  <option value="Yield">Yield (kg/ha)</option>
-                  <option value="Green Leaf Area">Green Leaf Area (%)</option>
-                </>
-              )}
-              {(activeProject?.Category || activeCategory) === 'pesticide' && (
-                <>
-                  <option value="Pest Reduction Efficiency">Pest Reduction Efficiency (%)</option>
-                  <option value="Crop Injury">Crop Injury / Phytotoxicity (%)</option>
-                  <option value="Yield">Yield (kg/ha)</option>
-                  <option value="Damage Rating">Damage Rating (0-9)</option>
-                </>
-              )}
-              {(activeProject?.Category || activeCategory) === 'nutrition' && (
-                <>
-                  <option value="Yield Improvement">Yield Improvement (%)</option>
-                  <option value="Chlorophyll Index">Chlorophyll Index (SPAD)</option>
-                  <option value="Biomass Weight">Biomass Weight (g/m²)</option>
-                  <option value="Plant Height">Plant Height (cm)</option>
-                </>
-              )}
-              {(activeProject?.Category || activeCategory) === 'biostimulant' && (
-                <>
-                  <option value="Growth Enhancement Index">Growth Enhancement Index</option>
-                  <option value="Root Biomass">Root Biomass (g)</option>
-                  <option value="Shoot Biomass">Shoot Biomass (g)</option>
-                  <option value="Chlorophyll Index">Chlorophyll Index (SPAD)</option>
-                </>
-              )}
-            </select>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Application Timing</label>
-              <select value={protocolForm.ApplicationTiming} onChange={e => setProtocolForm(v => ({ ...v, ApplicationTiming: e.target.value }))} className={INPUT}>
-                <option value="">Select timing...</option>
-                {config.applicationTimings?.map(t => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Spray Volume (L/ha)</label>
-              <input type="number" min="0" step="10" value={protocolForm.SprayVolume} onChange={e => setProtocolForm(v => ({ ...v, SprayVolume: e.target.value }))} className={INPUT} placeholder="e.g., 200" />
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Protocol Notes</label>
-            <textarea rows={4} value={protocolForm.Notes} onChange={e => setProtocolForm(v => ({ ...v, Notes: e.target.value }))} className={`${INPUT} resize-y`} placeholder="Additional protocol details, application methods, timing constraints..." />
-          </div>
-          <div className="pt-4 flex justify-end gap-3 border-t">
-            <button type="button" onClick={() => setIsProtocolModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium">Cancel</button>
-            <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-bold flex items-center gap-2">
-              <Save className="w-4 h-4" /> Save Protocol Settings
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <ProjectProtocolModal
+        isOpen={isProtocolModalOpen}
+        onClose={() => setIsProtocolModalOpen(false)}
+        activeCategory={activeCategory}
+        activeProject={activeProject}
+        config={config}
+        handleAutofetchLocationAndWeatherForProtocol={handleAutofetchLocationAndWeatherForProtocol}
+        isFetchingGeoProtocol={isFetchingGeoProtocol}
+        protocolForm={protocolForm}
+        setProtocolForm={setProtocolForm}
+        saveProtocolSettings={saveProtocolSettings}
+        INPUT={INPUT}
+        theme={theme}
+      />
 
       {/* Plot Map Modal */}
       {showMap && activeProject && (
@@ -8834,91 +8060,15 @@ ${photosHtml}
         />
       )}
       {/* ── Customise Report Columns Modal ── */}
-      <Modal isOpen={customiseReportModalOpen} onClose={() => setCustomiseReportModalOpen(false)} title="Customise Report Columns">
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-slate-500">
-              Select the observation variables/columns you want to include in the generated report:
-            </p>
-            <div className="flex items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  const isPotTrial = activeProject?.Design === 'PotTrial';
-                  const fields = isPotTrial
-                    ? (activeProject.PotFields || ['Plant Height', 'Branches', 'Flowers', 'Fruit Count', 'Yield']).map(f => ({ key: f, label: f }))
-                    : (getCategoryConfig(activeProject?.Category || activeCategory).observationFields || []);
-                  const allOn = {};
-                  fields.forEach(f => { allOn[f.key] = true; });
-                  setReportFieldSelection(allOn);
-                }}
-                className="px-2.5 py-1 text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-md font-medium transition"
-              >
-                Select All
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const isPotTrial = activeProject?.Design === 'PotTrial';
-                  const fields = isPotTrial
-                    ? (activeProject.PotFields || ['Plant Height', 'Branches', 'Flowers', 'Fruit Count', 'Yield']).map(f => ({ key: f, label: f }))
-                    : (getCategoryConfig(activeProject?.Category || activeCategory).observationFields || []);
-                  const allOff = {};
-                  fields.forEach(f => { allOff[f.key] = false; });
-                  setReportFieldSelection(allOff);
-                }}
-                className="px-2.5 py-1 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md font-medium transition"
-              >
-                Clear All
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-[50vh] overflow-y-auto pr-1">
-            {(() => {
-              const isPotTrial = activeProject?.Design === 'PotTrial';
-              const fields = isPotTrial
-                ? (activeProject.PotFields || ['Plant Height', 'Branches', 'Flowers', 'Fruit Count', 'Yield']).map(f => ({ key: f, label: f }))
-                : (getCategoryConfig(activeProject?.Category || activeCategory).observationFields || []);
-              return fields.map(f => (
-                <label key={f.key} className="flex items-center gap-2.5 p-2 rounded-lg hover:bg-slate-50 cursor-pointer transition">
-                  <input
-                    type="checkbox"
-                    checked={reportFieldSelection[f.key] !== false}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setReportFieldSelection(prev => ({ ...prev, [f.key]: checked }));
-                    }}
-                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                  />
-                  <span className="text-sm font-medium text-slate-700">{f.label}</span>
-                </label>
-              ));
-            })()}
-          </div>
-          <div className="flex justify-end gap-2 pt-4 border-t border-slate-100">
-            <button
-              onClick={() => setCustomiseReportModalOpen(false)}
-              className="px-4 py-2 text-sm font-semibold text-slate-500 hover:text-slate-700 transition"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={() => {
-                if (pendingReportExport) {
-                  const projectCategory = activeProject?.Category || activeCategory;
-                  if (!window.activeReportFields) window.activeReportFields = {};
-                  window.activeReportFields[projectCategory] = reportFieldSelection;
-                  pendingReportExport();
-                }
-                setCustomiseReportModalOpen(false);
-              }}
-              className="px-4 py-2 text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg transition"
-            >
-              Generate Report
-            </button>
-          </div>
-        </div>
-      </Modal>
+      <ProjectReportColumnsModal
+        isOpen={customiseReportModalOpen}
+        onClose={() => setCustomiseReportModalOpen(false)}
+        activeCategory={activeCategory}
+        activeProject={activeProject}
+        pendingReportExport={pendingReportExport}
+        reportFieldSelection={reportFieldSelection}
+        setReportFieldSelection={setReportFieldSelection}
+      />
 
       {/* ── Project Agronomic Input Modal ── */}
       <ProjectAgronomicInputModal

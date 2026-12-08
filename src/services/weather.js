@@ -1,4 +1,5 @@
 import { db } from './dexieDB.js';
+import { logger } from '../utils/logger.js';
 
 /**
  * Offline Geocache Helpers
@@ -246,7 +247,7 @@ export async function fetchWeather(lat, lon, date = null, getAppState) {
         const data = await res.json();
 
         if (data.daily && data.daily.time && data.daily.time.length > 0) {
-            console.log('Weather API Response Dates:', data.daily.time, 'Looking for:', dateStr);
+            logger.log('Weather API Response Dates:', data.daily.time, 'Looking for:', dateStr);
 
             // Find the index that matches our requested date
             const index = data.daily.time.findIndex(t => t === dateStr);

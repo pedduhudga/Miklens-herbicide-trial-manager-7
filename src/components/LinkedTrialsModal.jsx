@@ -15,6 +15,7 @@ import {
   getTrialTargetSpecies,
   isFormulationEligibleForTrial 
 } from '../utils/formulationTrialUtils.js';
+import { toastService } from '../services/toastService.js';
 
 export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTrials = [], allProjects = [], allIngredients = [], activeCategory = 'herbicide' }) {
   const navigate = useNavigate();
@@ -163,9 +164,7 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
             <button
               onClick={() => {
                 if (!isFormulationEligibleForTrial(formulation)) {
-                  window.dispatchEvent(new CustomEvent('app:toast', { 
-                    detail: { msg: 'This formulation cannot be linked to a trial yet. Please complete the formulation recipe first.', type: 'warning' } 
-                  }));
+                  toastService.show({ msg: 'This formulation cannot be linked to a trial yet. Please complete the formulation recipe first.', type: 'warning' });
                   return;
                 }
                 onClose();
@@ -190,9 +189,7 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
             <button
               onClick={() => {
                 if (!isFormulationEligibleForTrial(formulation)) {
-                  window.dispatchEvent(new CustomEvent('app:toast', {
-                    detail: { msg: 'This formulation cannot be linked to a field study yet. Please complete the formulation recipe first.', type: 'warning' }
-                  }));
+                  toastService.show({ msg: 'This formulation cannot be linked to a field study yet. Please complete the formulation recipe first.', type: 'warning' });
                   return;
                 }
                 onClose();

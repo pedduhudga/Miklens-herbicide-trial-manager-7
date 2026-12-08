@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Mic, MicOff } from 'lucide-react';
 import { startVoiceDictation } from '../utils/voiceUtils.js';
+import { toastService } from '../services/toastService.js';
 
 export default function VoiceInput({ value, onChange, placeholder, className, ...props }) {
   const [isListening, setIsListening] = useState(false);
@@ -30,20 +31,20 @@ export default function VoiceInput({ value, onChange, placeholder, className, ..
         setInterimText(interimTranscript);
       },
       (err) => {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: err, type: 'error' } }));
+        toastService.show({ msg: err, type: 'error' });
         setIsListening(false);
       },
       () => {
         setIsListening(false);
         setInterimText('');
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Dictation complete', type: 'success' } }));
+        toastService.show({ msg: 'Dictation complete', type: 'success' });
       }
     );
 
     if (rec) {
       setRecognition(rec);
       setIsListening(true);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Microphone active. Start speaking.', type: 'info' } }));
+      toastService.show({ msg: 'Microphone active. Start speaking.', type: 'info' });
     }
   };
 

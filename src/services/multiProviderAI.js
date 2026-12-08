@@ -3,6 +3,7 @@ import { resolvePhotoSrc } from '../utils/photoUtils.js';
 import { DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 import { validateAIAnalysisCategory } from '../utils/aiCategoryIsolation.js';
 import { apiCall } from './db.js';
+import { logger } from '../utils/logger.js';
 
 // Provider order = fallback priority (first = tried first).
 // Free tier limits per Google AI Studio / Groq free plan.
@@ -1065,7 +1066,7 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
   // Validate category isolation if category is provided in context
   if (context.category) {
     validateAIAnalysisCategory(context.category, 'multiProvider photo analysis');
-    console.log(`[MultiProvider AI] Category isolation enforced: analyzing ${context.category} photo`);
+    logger.log(`[MultiProvider AI] Category isolation enforced: analyzing ${context.category} photo`);
   }
 
   // Pre-convert image to base64 ONCE — all providers reuse this in-memory copy
@@ -1091,7 +1092,7 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
 
   for (const provider of orderedProviders) {
     if (providerBlockedUntil[provider.id] && Date.now() < providerBlockedUntil[provider.id]) {
-      console.log(`[AI] Skipping ${provider.name} (cooling down from recent 503/high demand outage)`);
+      logger.log(`[AI] Skipping ${provider.name} (cooling down from recent 503/high demand outage)`);
       continue;
     }
 
@@ -1118,7 +1119,7 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
           usage = incrementUsage(provider, ki, usage);
           activeKeyIndex[provider.id] = ki;
           if (providersAttempted > 1) {
-            console.log(`[AI] Succeeded with ${provider.name} (Key ${ki + 1}/${keys.length})`);
+            logger.log(`[AI] Succeeded with ${provider.name} (Key ${ki + 1}/${keys.length})`);
           }
           return { success: true, provider: provider.name, data: result };
         } catch (err) {

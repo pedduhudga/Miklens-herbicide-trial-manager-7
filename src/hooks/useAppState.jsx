@@ -3,6 +3,8 @@ import { initFirebase } from '../services/firebase.js';
 import { saveOfflineData, loadOfflineData, saveOfflinePhoto, loadOfflinePhoto, saveSyncQueueOffline, loadSyncQueueOffline } from '../services/offlineStorage.js';
 import { fbGetUserSettings } from '../services/firebaseDB.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
+import { logger } from '../utils/logger.js';
+import { registerAppStateBridge } from '../services/appStateBridge.js';
 
 function safeJsonParse(val, fallback = []) {
   if (!val) return fallback;
@@ -370,6 +372,62 @@ export function useAppCore() {
   return context;
 }
 
+// Stable action methods (never triggers re-renders on data or UI state changes)
+export function useAppActions() {
+  return useAppCore();
+}
+
+// High-frequency UI / filter / navigation / sync status state (isolated from heavy domain datasets)
+export function useAppUI() {
+  const filterState = useContext(FilterStateContext);
+  const activeCategory = useContext(CategoryContext);
+  const currentPage = useContext(PageContext);
+  const hasLoadedInitialData = useContext(LoadedContext);
+  const syncQueue = useContext(SyncQueueContext);
+  const aiChat = useContext(AIChatContext);
+  const core = useContext(AppCoreContext);
+
+  if (core === undefined) {
+    throw new Error('useAppUI must be used within AppStateProvider');
+  }
+
+  return useMemo(() => ({
+    filterState,
+    activeCategory,
+    currentPage,
+    hasLoadedInitialData,
+    syncQueue,
+    aiChatSessions: aiChat ? aiChat.sessions : [],
+    currentAiChatSessionId: aiChat ? aiChat.currentSessionId : null,
+  }), [filterState, activeCategory, currentPage, hasLoadedInitialData, syncQueue, aiChat]);
+}
+
+// Core domain datasets (isolated from high-frequency UI/filter state)
+export function useAppData() {
+  const auth = useContext(AuthContext);
+  const trials = useContext(TrialsContext);
+  const projects = useContext(ProjectsContext);
+  const formulations = useContext(FormulationsContext);
+  const ingredients = useContext(IngredientsContext);
+  const blocks = useContext(BlocksContext);
+  const settings = useContext(SettingsContext);
+  const core = useContext(AppCoreContext);
+
+  if (core === undefined) {
+    throw new Error('useAppData must be used within AppStateProvider');
+  }
+
+  return useMemo(() => ({
+    auth,
+    trials,
+    projects,
+    formulations,
+    ingredients,
+    blocks,
+    settings,
+  }), [auth, trials, projects, formulations, ingredients, blocks, settings]);
+}
+
 // Legacy hook - provides full state and methods (for backward compatibility)
 // NOTE: Components using this will re-render on ANY state change
 // Prefer using individual hooks above for better performance
@@ -475,7 +533,7 @@ export function AppStateProvider({ children }) {
         if (parsed.firebaseEnabled && parsed.firebaseConfig?.apiKey && parsed.firebaseConfig?.projectId) {
           try {
             initFirebase(parsed.firebaseConfig);
-            console.log('[Firebase] Auto-initialized from saved settings.');
+            logger.log('[Firebase] Auto-initialized from saved settings.');
           } catch (fbErr) {
             console.error('[Firebase] Auto-init failed:', fbErr.message);
           }
@@ -503,7 +561,7 @@ export function AppStateProvider({ children }) {
           dispatch({ type: 'SET_STATE', payload: { settings: defaultSettings } });
           try {
             initFirebase(defaultSettings.firebaseConfig);
-            console.log('[Firebase] Auto-initialized from Environment Variables.');
+            logger.log('[Firebase] Auto-initialized from Environment Variables.');
           } catch (fbErr) {
             console.error('[Firebase] Auto-init from Env failed:', fbErr.message);
           }
@@ -677,7 +735,7 @@ export function AppStateProvider({ children }) {
                 firebaseConfig: state.auth?.firebaseConfig || savedSettings?.firebaseConfig || state.settings?.firebaseConfig
               } 
             });
-            console.log('[Firestore] User settings synchronized successfully.');
+            logger.log('[Firestore] User settings synchronized successfully.');
           }
         } catch (err) {
           console.warn('[Firestore] Failed to synchronize settings:', err.message);
@@ -688,10 +746,10 @@ export function AppStateProvider({ children }) {
   }, [state.auth?.uid, state.auth?.authProvider]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.getAppState = wrappedGetAppState;
-      window.updateState = wrappedUpdateState;
-    }
+    return registerAppStateBridge({
+      getAppState: wrappedGetAppState,
+      updateState: wrappedUpdateState,
+    });
   }, [wrappedGetAppState, wrappedUpdateState]);
 
   return (

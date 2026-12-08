@@ -19,6 +19,7 @@ import {
 } from '../utils/quotaManager.js';
 import { getDoc, doc } from 'firebase/firestore';
 import { getFirebaseDB, isFirebaseReady } from '../services/firebase.js';
+import { toastService } from '../services/toastService.js';
 
 export function QuotaExceededModal() {
   const [state, setState] = useState(getQuotaState);
@@ -47,7 +48,7 @@ export function QuotaExceededModal() {
   }, [state.isOpen]);
 
   const notify = (msg, type = 'info') => {
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+    toastService.show({ msg, type });
   };
 
   const handleTestConnection = async () => {

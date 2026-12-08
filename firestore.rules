@@ -149,10 +149,14 @@ service cloud.firestore {
     }
 
     match /settings/{settingId} {
-      // Only globalQR (display config, no secrets) is readable for public live QR view.
-      // Global settings (API keys, appSecretToken) require Admin or authorized user read (never unauthenticated).
-      allow read: if settingId == 'globalQR' || isAuthorized();
-      allow write: if isAdmin();
+      // globalQR is public for live QR views; adminKeys is readable by all authorized users;
+      // per-user settings docs are readable/writable only by the owning user or an admin.
+      allow read: if settingId == 'globalQR'
+        || (settingId == 'adminKeys' && isAuthorized())
+        || isAdmin()
+        || (isAuthorized() && request.auth.uid == settingId);
+      allow write: if isAdmin()
+        || (isAuthorized() && settingId != 'globalQR' && settingId != 'adminKeys' && request.auth.uid == settingId);
     }
 
     // ═══ SHARED COLLECTIONS ══════════════════════════════════════════════════

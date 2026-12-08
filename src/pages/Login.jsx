@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth.js';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Lock, User, Key, Eye, EyeOff, AlertCircle, ShieldCheck, Mail, X, Sprout, ArrowRight, HelpCircle, Fingerprint } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseReady } from '../services/firebase.js';
@@ -17,6 +18,7 @@ import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/
 export default function Login() {
   const { login } = useAuth();
   const { state, dispatch } = useAppState();
+  const { confirm } = useConfirm();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -117,8 +119,8 @@ export default function Login() {
     }
   };
 
-  const handleResetSettings = () => {
-    if (window.confirm('Reset server connection settings? This will log you out.')) {
+  const handleResetSettings = async () => {
+    if (await confirm('Reset server connection settings? This will log you out.', { title: 'Reset Settings', confirmLabel: 'Reset', variant: 'danger' })) {
       dispatch({ type: 'RESET_SETTINGS' });
     }
   };

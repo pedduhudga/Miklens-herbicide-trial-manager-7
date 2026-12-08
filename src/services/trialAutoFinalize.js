@@ -11,6 +11,9 @@
 
 import { partitionTrialsByLifecycle, getTrialLastActivityDate, calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { fbCatUpdateTrial } from './firebaseDB.js';
+import { logger } from '../utils/logger.js';
+import { getBridgedAppState, updateBridgedAppState } from './appStateBridge.js';
+import { toastService } from './toastService.js';
 
 /**
  * Executes auto-finalization on a list of trials and dispatches notifications.
@@ -19,7 +22,7 @@ import { fbCatUpdateTrial } from './firebaseDB.js';
 export async function executeAutoFinalization(trialItems, getAppState, reason = 'No photo activity for 3+ days') {
   if (!Array.isArray(trialItems) || trialItems.length === 0) return 0;
 
-  const state = getAppState ? getAppState() : (window.appState || {});
+  const state = getAppState ? getAppState() : (getBridgedAppState() || {});
   const activeCategory = (state.activeCategory || 'herbicide').toLowerCase();
 
   let count = 0;
@@ -61,14 +64,12 @@ export async function executeAutoFinalization(trialItems, getAppState, reason = 
       // Trigger custom toast with direct navigation link
       if (typeof window !== 'undefined') {
         const trialName = trial.FormulationName || 'Trial';
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: {
+        toastService.show({
             msg: `Trial "${trialName}" auto-finalized to ${finDateStr} (${reason})`,
             type: 'warning',
             trialId: trial.ID,
             actionLabel: 'View Trial',
-          }
-        }));
+          });
       }
     } catch (err) {
       console.error(`[AutoFinalize] Failed to auto-finalize trial ${trial.ID}:`, err);
@@ -85,7 +86,7 @@ export async function executeAutoFinalization(trialItems, getAppState, reason = 
 export async function runDailyLifecycleCheck(trials, user, getAppState) {
   if (!Array.isArray(trials) || trials.length === 0) return;
 
-  const state = getAppState ? getAppState() : (window.appState || {});
+  const state = getAppState ? getAppState() : (getBridgedAppState() || {});
   const activeCategory = (state.activeCategory || 'herbicide').toLowerCase();
 
   // 1. SELF-CORRECTION & RESTORATION:
@@ -108,7 +109,7 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
   }
 
   if (nonHerbicideTrialsToRestore.length > 0) {
-    console.log(`[AutoFinalize] Restoring ${nonHerbicideTrialsToRestore.length} mistakenly auto-finalized ${activeCategory} trial(s) to live active status...`);
+    logger.log(`[AutoFinalize] Restoring ${nonHerbicideTrialsToRestore.length} mistakenly auto-finalized ${activeCategory} trial(s) to live active status...`);
 
     const restorePayloads = nonHerbicideTrialsToRestore.map(trial => ({
       ID: trial.ID,
@@ -133,12 +134,7 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
       const payloadMap = new Map(restorePayloads.map(p => [String(p.ID), p]));
       const nextTrials = state.trials.map(t => payloadMap.has(String(t.ID)) ? { ...t, ...payloadMap.get(String(t.ID)) } : t);
       state.trials = nextTrials;
-      if (typeof window !== 'undefined' && window.appState) {
-        window.appState.trials = nextTrials;
-      }
-      if (typeof window !== 'undefined' && typeof window.updateState === 'function') {
-        window.updateState({ trials: nextTrials });
-      }
+      updateBridgedAppState({ trials: nextTrials });
     }
 
     // Persist all restorations to backend in parallel
@@ -154,12 +150,10 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
 
     // Single unified toast notification instead of spamming 40+ toasts
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `Restored ${nonHerbicideTrialsToRestore.length} ${activeCategory} trial(s) to active status`,
           type: 'info'
-        }
-      }));
+        });
     }
   }
 
@@ -180,14 +174,12 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
       const remKey = `reminder_shown_${trial.ID}_${new Date().toISOString().split('T')[0]}`;
       if (!localStorage.getItem(remKey)) {
         localStorage.setItem(remKey, 'true');
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: {
+        toastService.show({
             msg: `⚠️ Photo reminder: "${trial.FormulationName || 'Trial'}" has no photo for 2 days! Add a photo today or it will auto-finalize tomorrow.`,
             type: 'info',
             trialId: trial.ID,
             actionLabel: 'View Trial'
-          }
-        }));
+          });
       }
     }
   });
@@ -195,7 +187,7 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
   // 4. Execute Auto-Finalize for 3-day stale and 7-day bulk stale herbicide trials
   const trialsToFinalize = [...autoFinalize, ...bulkStale];
   if (trialsToFinalize.length > 0) {
-    console.log(`[AutoFinalize] Auto-finalizing ${trialsToFinalize.length} inactive herbicide trials...`);
+    logger.log(`[AutoFinalize] Auto-finalizing ${trialsToFinalize.length} inactive herbicide trials...`);
     await executeAutoFinalization(trialsToFinalize, getAppState, 'No photo captured for 3+ days');
   }
 
@@ -209,7 +201,7 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
       
       // If last activity is less than 3 days ago, this trial is active! Un-finalize it automatically.
       if (daysSinceLastActivity < 3) {
-        console.log(`[AutoFinalize] Self-correcting herbicide trial ${trial.ID} (${trial.FormulationName}): found recent activity (${daysSinceLastActivity} days ago). Reactivating trial...`);
+        logger.log(`[AutoFinalize] Self-correcting herbicide trial ${trial.ID} (${trial.FormulationName}): found recent activity (${daysSinceLastActivity} days ago). Reactivating trial...`);
         const reactivatePayload = {
           ID: trial.ID,
           id: trial.ID,
@@ -232,9 +224,7 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
               ...t,
               ...reactivatePayload
             } : t);
-            if (typeof window !== 'undefined' && window.appState) {
-              window.appState.trials = state.trials;
-            }
+            updateBridgedAppState({ trials: state.trials });
           }
         } catch (err) {
           console.error(`[AutoFinalize] Failed to self-correct herbicide trial ${trial.ID}:`, err);

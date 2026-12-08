@@ -12,6 +12,7 @@ import { buildReportData } from '../services/reportDataBuilder.js';
 import { exportTidyCSV } from '../services/reportDataBuilder.js';
 import { buildInstitutionalReportData } from '../services/institutionalReportBridge.js';
 import { generateInstitutionalPDF, generateInstitutionalDocx } from '../services/institutionalReportRenderer.js';
+import { toastService } from '../services/toastService.js';
 
 export default function Reports({ onMenuClick }) {
   const { state } = useAppState();
@@ -137,12 +138,10 @@ export default function Reports({ onMenuClick }) {
     if (projectId) {
       const project = (state.projects || []).find(p => p.ID === projectId);
       if (project && project.Category && project.Category !== activeCategory) {
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { 
+        toastService.show({ 
             msg: `Selected project belongs to ${project.Category} category, not ${activeCategory}. Please select a project from the ${activeCategory} category.`, 
             type: 'warning' 
-          } 
-        }));
+          });
         setSelectedProjectId('');
         return;
       }
@@ -159,33 +158,31 @@ export default function Reports({ onMenuClick }) {
   // ── Institutional Dossier handlers (Miklens Bio R&D Standards) ─────────────
   const handleGenerateInstitutionalDossier = async (format = 'pdf', isProjectScope = false) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
 
     let targetObj = null;
     if (isProjectScope) {
       if (!projectReportProjectId) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a project first.', type: 'warning' } }));
+        toastService.show({ msg: 'Please select a project first.', type: 'warning' });
         return;
       }
       targetObj = (state.projects || []).find(p => p.ID === projectReportProjectId);
     } else {
       if (!selectedTrialId) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a trial first.', type: 'warning' } }));
+        toastService.show({ msg: 'Please select a trial first.', type: 'warning' });
         return;
       }
       targetObj = (state.trials || []).find(t => t.ID === selectedTrialId);
     }
 
     if (!targetObj) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Target data not found.', type: 'error' } }));
+      toastService.show({ msg: 'Target data not found.', type: 'error' });
       return;
     }
 
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `Generating 15-Page Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' }
-    }));
+    toastService.show({ msg: `Generating 15-Page Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' });
 
     try {
       const dossierData = buildInstitutionalReportData(targetObj, state);
@@ -194,41 +191,35 @@ export default function Reports({ onMenuClick }) {
       } else {
         await generateInstitutionalDocx(dossierData);
       }
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Miklens Bio Dossier (${format.toUpperCase()}) generated successfully!`, type: 'success' }
-      }));
+      toastService.show({ msg: `Miklens Bio Dossier (${format.toUpperCase()}) generated successfully!`, type: 'success' });
     } catch (err) {
       console.error('Failed to generate institutional dossier:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Failed to generate dossier: ${err.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Failed to generate dossier: ${err.message}`, type: 'error' });
     }
   };
 
   // ── Single Trial handlers (unchanged) ────────────────────────────────────
   const handleGenerateScientificReport = async () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     if (!selectedTrialId) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a trial first.', type: 'warning' } }));
+      toastService.show({ msg: 'Please select a trial first.', type: 'warning' });
       return;
     }
     const trial = (state.trials || []).find(t => t.ID === selectedTrialId);
     if (!trial) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial data not found.', type: 'error' } }));
+      toastService.show({ msg: 'Trial data not found.', type: 'error' });
       return;
     }
     
     // Validate that the selected trial belongs to the active category
     if (trial.Category && trial.Category !== activeCategory) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `Selected trial belongs to ${trial.Category} category, not ${activeCategory}. Please select a trial from the ${activeCategory} category.`, 
           type: 'error' 
-        } 
-      }));
+        });
       return;
     }
     
@@ -237,23 +228,21 @@ export default function Reports({ onMenuClick }) {
 
   const handleGenerateTrialCards = async () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     if (!selectedProjectId) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a project first.', type: 'warning' } }));
+      toastService.show({ msg: 'Please select a project first.', type: 'warning' });
       return;
     }
     
     // Validate that selected project belongs to active category
     const project = (state.projects || []).find(p => p.ID === selectedProjectId);
     if (project && project.Category && project.Category !== activeCategory) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `Selected project belongs to ${project.Category} category, not ${activeCategory}. Please select a project from the ${activeCategory} category.`, 
           type: 'error' 
-        } 
-      }));
+        });
       return;
     }
     
@@ -263,7 +252,7 @@ export default function Reports({ onMenuClick }) {
       (t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'))
     );
     if (projectTrials.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trials found for the selected project.', type: 'warning' } }));
+      toastService.show({ msg: 'No trials found for the selected project.', type: 'warning' });
       return;
     }
     await exportTrialCardsPDF(projectTrials, project, activeCategory);
@@ -271,54 +260,52 @@ export default function Reports({ onMenuClick }) {
 
   const handleGenerateAdvancedExcel = async () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     if (!selectedTrialId) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a trial first.', type: 'warning' } }));
+      toastService.show({ msg: 'Please select a trial first.', type: 'warning' });
       return;
     }
     const trial = (state.trials || []).find(t => t.ID === selectedTrialId);
     if (!trial) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial data not found.', type: 'error' } }));
+      toastService.show({ msg: 'Trial data not found.', type: 'error' });
       return;
     }
     
     // Validate that the selected trial belongs to the active category
     if (trial.Category && trial.Category !== activeCategory) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `Selected trial belongs to ${trial.Category} category, not ${activeCategory}. Please select a trial from the ${activeCategory} category.`, 
           type: 'error' 
-        } 
-      }));
+        });
       return;
     }
     
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Advanced Excel Report...', type: 'info' } }));
+    toastService.show({ msg: 'Generating Advanced Excel Report...', type: 'info' });
     try {
       const { AdvancedReportGenerator } = await import('../services/advancedReportGenerator.js');
       const trialProj = (state.projects || []).find(p => String(p.ID) === String(trial.ProjectID));
       const generator = new AdvancedReportGenerator(trial, activeCategory, trialProj);
       await generator.generateCompleteReport();
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Report generated successfully!', type: 'success' } }));
+      toastService.show({ msg: 'Report generated successfully!', type: 'success' });
     } catch (error) {
       console.error(error);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to generate report: ${error.message}`, type: 'error' } }));
+      toastService.show({ msg: `Failed to generate report: ${error.message}`, type: 'error' });
     }
   };
 
   const handleGenerateCustom = async () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     if (templateBlocks.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please add at least one block to your template.', type: 'warning' } }));
+      toastService.show({ msg: 'Please add at least one block to your template.', type: 'warning' });
       return;
     }
     if (!selectedProjectId && selectedTrialIds.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a project or trials to report on.', type: 'warning' } }));
+      toastService.show({ msg: 'Please select a project or trials to report on.', type: 'warning' });
       return;
     }
     
@@ -326,12 +313,10 @@ export default function Reports({ onMenuClick }) {
     if (selectedProjectId) {
       const project = (state.projects || []).find(p => p.ID === selectedProjectId);
       if (project && project.Category && project.Category !== activeCategory) {
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { 
+        toastService.show({ 
             msg: `Selected project belongs to ${project.Category} category, not ${activeCategory}. Please select a project from the ${activeCategory} category.`, 
             type: 'error' 
-          } 
-        }));
+          });
         return;
       }
     }
@@ -342,36 +327,34 @@ export default function Reports({ onMenuClick }) {
       return trial && (trial.Category === activeCategory || (!trial.Category && activeCategory === 'herbicide'));
     });
     
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Custom Report...', type: 'info' } }));
+    toastService.show({ msg: 'Generating Custom Report...', type: 'info' });
     try {
       const templateConfig = templateBlocks.map(b => b.id);
       await exportScientificReportAsDOC({ projectId: selectedProjectId, trials: categoryFilteredTrials }, state, { templateConfig });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Custom Report Generated Successfully!', type: 'success' } }));
+      toastService.show({ msg: 'Custom Report Generated Successfully!', type: 'success' });
     } catch(e) {
       console.error('Custom Report Error:', e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Error generating report.', type: 'error' } }));
+      toastService.show({ msg: 'Error generating report.', type: 'error' });
     }
   };
 
   const handleGenerateARM = async () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     if (!selectedProjectId) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a project first.', type: 'warning' } }));
+      toastService.show({ msg: 'Please select a project first.', type: 'warning' });
       return;
     }
     
     // Validate that selected project belongs to active category
     const project = (state.projects || []).find(p => p.ID === selectedProjectId);
     if (project && project.Category && project.Category !== activeCategory) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `Selected project belongs to ${project.Category} category, not ${activeCategory}. Please select a project from the ${activeCategory} category.`, 
           type: 'error' 
-        } 
-      }));
+        });
       return;
     }
     
@@ -381,10 +364,10 @@ export default function Reports({ onMenuClick }) {
       (t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'))
     );
     if (projectTrials.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trials found for the selected project.', type: 'warning' } }));
+      toastService.show({ msg: 'No trials found for the selected project.', type: 'warning' });
       return;
     }
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating ARM exchange file...', type: 'info' } }));
+    toastService.show({ msg: 'Generating ARM exchange file...', type: 'info' });
     try {
       const blob = exportToARM(projectTrials, activeCategory, project);
       const url = URL.createObjectURL(blob);
@@ -393,32 +376,30 @@ export default function Reports({ onMenuClick }) {
       a.download = `ARM_Export_${project?.Name || 'Project'}_${activeCategory}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'ARM file exported successfully!', type: 'success' } }));
+      toastService.show({ msg: 'ARM file exported successfully!', type: 'success' });
     } catch (error) {
       console.error(error);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to generate ARM file.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to generate ARM file.', type: 'error' });
     }
   };
 
   const handleExportTidyCSV = async () => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled.', type: 'error' });
       return;
     }
     if (!selectedProjectId) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a project first.', type: 'warning' } }));
+      toastService.show({ msg: 'Please select a project first.', type: 'warning' });
       return;
     }
     
     // Validate that selected project belongs to active category
     const project = (state.projects || []).find(p => p.ID === selectedProjectId);
     if (project && project.Category && project.Category !== activeCategory) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `Selected project belongs to ${project.Category} category, not ${activeCategory}. Please select a project from the ${activeCategory} category.`, 
           type: 'error' 
-        } 
-      }));
+        });
       return;
     }
     
@@ -428,15 +409,15 @@ export default function Reports({ onMenuClick }) {
       (t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'))
     );
     if (projectTrials.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trials found for this project.', type: 'warning' } }));
+      toastService.show({ msg: 'No trials found for this project.', type: 'warning' });
       return;
     }
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Tidy CSV...', type: 'info' } }));
+    toastService.show({ msg: 'Generating Tidy CSV...', type: 'info' });
     try {
       exportTidyCSV(selectedProjectId, projectTrials, state);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Tidy CSV exported!', type: 'success' } }));
+      toastService.show({ msg: 'Tidy CSV exported!', type: 'success' });
     } catch (error) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Export failed: ${error.message}`, type: 'error' } }));
+      toastService.show({ msg: `Export failed: ${error.message}`, type: 'error' });
     }
   };
 
@@ -511,16 +492,12 @@ export default function Reports({ onMenuClick }) {
       setProgressSteps(prev => prev.map((s, i) => i === 3 ? { ...s, status: 'done' } : s));
       setProgressPercent(100);
 
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: 'Report generated successfully!', type: 'success' }
-      }));
+      toastService.show({ msg: 'Report generated successfully!', type: 'success' });
     } catch (error) {
       console.error('[Reports] Generation failed:', error);
       setProgressSteps(prev => prev.map(s => s.status === 'active' ? { ...s, status: 'error' } : s));
       setProgressOpen(false);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Report generation failed: ${error.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Report generation failed: ${error.message}`, type: 'error' });
     }
   };
 
@@ -589,12 +566,10 @@ export default function Reports({ onMenuClick }) {
                       if (projectId) {
                         const project = (state.projects || []).find(p => p.ID === projectId);
                         if (project && project.Category && project.Category !== activeCategory) {
-                          window.dispatchEvent(new CustomEvent('app:toast', { 
-                            detail: { 
+                          toastService.show({ 
                               msg: `Selected project belongs to ${project.Category} category, not ${activeCategory}. Please select a project from the ${activeCategory} category.`, 
                               type: 'warning' 
-                            } 
-                          }));
+                            });
                           return;
                         }
                       }
@@ -770,12 +745,10 @@ export default function Reports({ onMenuClick }) {
                           if (trialId) {
                             const trial = (state.trials || []).find(t => t.ID === trialId);
                             if (trial && trial.Category && trial.Category !== activeCategory) {
-                              window.dispatchEvent(new CustomEvent('app:toast', { 
-                                detail: { 
+                              toastService.show({ 
                                   msg: `Selected trial belongs to ${trial.Category} category, not ${activeCategory}. Please select a trial from the ${activeCategory} category.`, 
                                   type: 'warning' 
-                                } 
-                              }));
+                                });
                               return;
                             }
                           }
@@ -936,7 +909,7 @@ export default function Reports({ onMenuClick }) {
                   <div
                     onClick={() => {
                       if (isViewer) {
-                        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot customize report builder templates.', type: 'error' } }));
+                        toastService.show({ msg: 'Viewer role cannot customize report builder templates.', type: 'error' });
                         return;
                       }
                       setShowBuilder(true);

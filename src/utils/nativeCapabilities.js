@@ -1,5 +1,6 @@
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Filesystem, Directory } from '@capacitor/filesystem';
+import { logger } from './logger.js';
 
 // Abstraction for Camera Capture, detecting if native Capacitor or Web Fallback
 export async function takeNativePhoto() {
@@ -66,10 +67,10 @@ export async function requestWakeLock() {
         return true;
       }
       wakeLockSentinel = await navigator.wakeLock.request('screen');
-      console.log('[WakeLock] Screen Wake Lock active (Field Mode)');
+      logger.log('[WakeLock] Screen Wake Lock active (Field Mode)');
       
       wakeLockSentinel.addEventListener('release', () => {
-        console.log('[WakeLock] Screen Wake Lock was released');
+        logger.log('[WakeLock] Screen Wake Lock was released');
         wakeLockSentinel = null;
       });
 
@@ -101,7 +102,7 @@ export async function releaseWakeLock() {
       await wakeLockSentinel.release();
     } catch (e) {}
     wakeLockSentinel = null;
-    console.log('[WakeLock] Screen Wake Lock released');
+    logger.log('[WakeLock] Screen Wake Lock released');
     return true;
   }
   return false;

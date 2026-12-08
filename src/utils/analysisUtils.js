@@ -9,6 +9,7 @@ import {
   performSNKTest, performBonferroniTest, performBartlettsTest,
   calculateResidualsDiagnostics as statsCalculateResidualsDiagnostics
 } from './statsUtils.js';
+import { logger } from './logger.js';
 
 export { performBartlettsTest as calculateBartlettsTest };
 
@@ -1330,7 +1331,7 @@ export class AnalysisEngine {
                                     significance: formatSignificance(anovaResults.pVal).symbol,
                                     results: results
                                 }, false, this.getAppState);
-                                console.log('[AnalysisEngine] Results persisted to sheet');
+                                logger.log('[AnalysisEngine] Results persisted to sheet');
                             } catch (e) {
                                 console.warn('[AnalysisEngine] Failed to persist results:', e.message || e);
                             }

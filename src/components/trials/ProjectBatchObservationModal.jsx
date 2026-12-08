@@ -17,6 +17,7 @@ import {
   getPreviousHeightBeforeDate,
   buildRecordedDatesHistory,
 } from '../../utils/massObservationUtils.js';
+import { toastService } from '../../services/toastService.js';
 
 export default function ProjectBatchObservationModal({
   isOpen,
@@ -299,9 +300,7 @@ export default function ProjectBatchObservationModal({
       });
       return next;
     });
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `Applied ${bulkHeightValue} cm plant height to plots!`, type: 'info' }
-    }));
+    toastService.show({ msg: `Applied ${bulkHeightValue} cm plant height to plots!`, type: 'info' });
   };
 
   // Bulk Apply Metric Value
@@ -320,9 +319,7 @@ export default function ProjectBatchObservationModal({
       });
       return next;
     });
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `Applied ${bulkMetricValue}${primaryMetricUnit} to plots!`, type: 'info' }
-    }));
+    toastService.show({ msg: `Applied ${bulkMetricValue}${primaryMetricUnit} to plots!`, type: 'info' });
   };
 
   // Bulk Apply Rating
@@ -392,9 +389,7 @@ export default function ProjectBatchObservationModal({
       onClose();
     } catch (err) {
       console.error('Failed to save mass observation:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Failed to save observations: ${err.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Failed to save observations: ${err.message}`, type: 'error' });
     } finally {
       setIsSaving(false);
     }

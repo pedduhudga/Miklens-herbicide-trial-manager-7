@@ -10,6 +10,7 @@ import {
   cleanupCompletedSyncItems as quotaCleanupCompletedSyncItems,
   getStorageStats
 } from './storageQuotaManager.js';
+import { logger } from '../utils/logger.js';
 
 const STORES = ['trials', 'projects', 'formulations', 'ingredients', 'blocks', 'syncQueue', 'trialPhotos'];
 
@@ -192,7 +193,7 @@ export async function runAutomaticCleanup() {
     const isAtRisk = await checkIndexedDBRisk();
     
     if (isAtRisk) {
-      console.log('[OfflineStorage] Storage at risk, running cleanup...');
+      logger.log('[OfflineStorage] Storage at risk, running cleanup...');
       
       // Clean up old photos (90+ days)
       const photosRemoved = await cleanupOldPhotos(90);
@@ -200,7 +201,7 @@ export async function runAutomaticCleanup() {
       // Clean up old sync items (30+ days)
       const syncRemoved = await cleanupCompletedSyncItems(30);
       
-      console.log(`[OfflineStorage] Cleanup complete: ${photosRemoved} photos, ${syncRemoved} sync items removed`);
+      logger.log(`[OfflineStorage] Cleanup complete: ${photosRemoved} photos, ${syncRemoved} sync items removed`);
       
       return true;
     }

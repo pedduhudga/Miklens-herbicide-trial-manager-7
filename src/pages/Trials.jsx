@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredVa
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { useTrialsFilter } from '../hooks/useTrialsFilter.js';
 import { fbGetAllUsers } from '../services/firebaseAuth.js';
@@ -40,7 +41,7 @@ import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.j
 import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
 import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
-import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
 import TrialTimelineView from '../components/trials/TrialTimelineView.jsx';
 import TrialKanbanBoard from '../components/trials/TrialKanbanBoard.jsx';
@@ -55,6 +56,10 @@ import TrialRepCompareModal from '../components/trials/TrialRepCompareModal.jsx'
 import TrialApplicationModal from '../components/trials/TrialApplicationModal.jsx';
 import TrialHarvestPickingModal from '../components/trials/TrialHarvestPickingModal.jsx';
 import TrialReportColumnsModal from '../components/trials/TrialReportColumnsModal.jsx';
+import TrialBulkEditModal from '../components/trials/TrialBulkEditModal.jsx';
+import TrialDuplicateModal from '../components/trials/TrialDuplicateModal.jsx';
+import TrialBulkQrPrintModal from '../components/trials/TrialBulkQrPrintModal.jsx';
+import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
@@ -90,6 +95,8 @@ import {
   calculateHarvestTotals as calcHarvestTotalsScientific,
   exportHarvestCSV
 } from '../utils/harvestUtils.js';
+import { logger } from '../utils/logger.js';
+import { toastService } from '../services/toastService.js';
 
 const getAutomaticPotPrefix = (targetTrial, allTrials) => {
   if (!targetTrial || !allTrials) return '';
@@ -143,8 +150,10 @@ export const SCIENTIFIC_FOCUS_TAGS = [
 export const FOCUS_PREFIX_REGEX = /^(Plant \d+ \(Pot [A-Z]\)|Pot [a-zA-Z0-9_\-\s]+) - /;
 
 import AppSharingModal from '../components/AppSharingModal.jsx';
-import SprayCalculatorModal from '../components/SprayCalculatorModal.jsx';
-import TrialDesignGuideModal from '../components/TrialDesignGuideModal.jsx';
+import TrialFormModal from '../components/trials/TrialFormModal.jsx';
+import TrialBatchPhotoReviewModal from '../components/trials/TrialBatchPhotoReviewModal.jsx';
+import TrialObservationModal from '../components/trials/TrialObservationModal.jsx';
+import TrialDetailModal from '../components/trials/TrialDetailModal.jsx';
 import QRCodeLib from 'qrcode';
 
 const RESULT_COLORS = {
@@ -208,6 +217,7 @@ let _directUploadLock = Promise.resolve();
 
 export default function Trials({ onMenuClick }) {
   const { state, updateState, getAppState, dispatch } = useAppState();
+  const { confirm, prompt } = useConfirm();
   const { isViewer, user, isAdmin, isDeveloper } = useAuth();
   const canDownload = !isViewer && user?.tabPermissions?.['Allow Downloads'] !== false;
 
@@ -330,9 +340,9 @@ export default function Trials({ onMenuClick }) {
 
     try {
       await updateTrial(updatedTrial, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sharing permissions updated successfully', type: 'success' } }));
+      toastService.show({ msg: 'Sharing permissions updated successfully', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to update sharing permissions', type: 'error' } }));
+      toastService.show({ msg: 'Failed to update sharing permissions', type: 'error' });
       updateState({ trials: state.trials });
     }
   }, [sharingTrial, state.trials, updateState, getAppState]);
@@ -412,19 +422,15 @@ export default function Trials({ onMenuClick }) {
 
       setEditingObsIdx(null);
       setIsObsModalOpen(true);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `Voice data applied to observation modal for ${target.TrialName || target.FormulationName || 'Trial'}!`,
           type: 'success'
-        }
-      }));
+        });
     } else {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: 'Voice dictation captured, but no matching trial was found. Please select a trial card first.',
           type: 'info'
-        }
-      }));
+        });
     }
   }, [activeTrial, trials, activeCategory]);
 
@@ -470,7 +476,7 @@ export default function Trials({ onMenuClick }) {
       return Array.isArray(photos) && photos.some(p => isPhotoBroken(p) && !p.deleted);
     });
     if (hasBrokenPhotos && !syncingAllPhotos) {
-      console.log('[AutoHeal] Detected broken photo links. Initiating silent background Drive healing...');
+      logger.log('[AutoHeal] Detected broken photo links. Initiating silent background Drive healing...');
       handleSyncAllPhotosFromDrive(true, true).catch(err => console.error('[AutoHeal] Background heal error:', err));
     }
   }, [state.trials]);
@@ -507,7 +513,7 @@ export default function Trials({ onMenuClick }) {
         const { importARMCSV } = await import('../services/armExporter.js');
         const importedTrials = importARMCSV(csvText);
         if (importedTrials.length === 0) {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trials found in the CSV file or invalid format.', type: 'error' } }));
+          toastService.show({ msg: 'No trials found in the CSV file or invalid format.', type: 'error' });
           return;
         }
 
@@ -523,10 +529,10 @@ export default function Trials({ onMenuClick }) {
           }
         }
         updateState({ trials: updatedTrials });
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Successfully imported ${importedTrials.length} trials!`, type: 'success' } }));
+        toastService.show({ msg: `Successfully imported ${importedTrials.length} trials!`, type: 'success' });
       } catch (err) {
         console.error(err);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to import ARM CSV: ' + err.message, type: 'error' } }));
+        toastService.show({ msg: 'Failed to import ARM CSV: ' + err.message, type: 'error' });
       }
     };
     reader.readAsText(file);
@@ -672,9 +678,7 @@ export default function Trials({ onMenuClick }) {
       const match = formulations.find(f => (id && f.ID === id) || (name && String(f.Name || '').trim().toLowerCase() === name.trim().toLowerCase()));
 
       if (match && !isFormulationEligibleForTrial(match)) {
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { msg: 'This formulation cannot be linked to a new trial. Please select an approved formulation.', type: 'warning' } 
-        }));
+        toastService.show({ msg: 'This formulation cannot be linked to a new trial. Please select an approved formulation.', type: 'warning' });
         navigate(location.pathname, { replace: true, state: {} });
         return;
       }
@@ -951,14 +955,14 @@ export default function Trials({ onMenuClick }) {
       setIsModalOpen(true);
       localStorage.removeItem('trial_draft_recovery');
       setRecoveryDraft(null);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Draft restored successfully!', type: 'success' } }));
+      toastService.show({ msg: 'Draft restored successfully!', type: 'success' });
     }
   };
 
   const handleDismissRecoveryDraft = () => {
     localStorage.removeItem('trial_draft_recovery');
     setRecoveryDraft(null);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Recovered draft discarded', type: 'info' } }));
+    toastService.show({ msg: 'Recovered draft discarded', type: 'info' });
   };
 
   useEffect(() => {
@@ -1424,12 +1428,10 @@ export default function Trials({ onMenuClick }) {
         EfficacyDataJSON: updated.EfficacyDataJSON,
         Result: updated.Result
       }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `✓ Saved ${numValue} for ${trial.PlotNumber || trial.Plot || 'plot'}`, type: 'success' }
-      }));
+      toastService.show({ msg: `✓ Saved ${numValue} for ${trial.PlotNumber || trial.Plot || 'plot'}`, type: 'success' });
     } catch (err) {
       console.error('Failed to save inline observation:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save: ' + err.message, type: 'error' } }));
+      toastService.show({ msg: 'Failed to save: ' + err.message, type: 'error' });
     }
   }, [activeCategory, activeTrial, state.trials, updateState, getAppState]);
 
@@ -1504,7 +1506,7 @@ export default function Trials({ onMenuClick }) {
     });
 
     if (updatedList.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No observation data entered to save.', type: 'info' } }));
+      toastService.show({ msg: 'No observation data entered to save.', type: 'info' });
       return;
     }
 
@@ -1532,9 +1534,7 @@ export default function Trials({ onMenuClick }) {
       saveMassObservationBatch(massObsDoc, getAppState),
     ]);
 
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `✓ Saved batch observations for ${date} across ${updatedList.length} plot(s)!`, type: 'success' }
-    }));
+    toastService.show({ msg: `✓ Saved batch observations for ${date} across ${updatedList.length} plot(s)!`, type: 'success' });
   }, [activeCategory, state.trials, updateState, getAppState, batchObsModalProject]);
 
   const handleSaveDataHealthCorrection = useCallback(async ({
@@ -1567,14 +1567,10 @@ export default function Trials({ onMenuClick }) {
         UpdatedAt: updatedTrial.UpdatedAt
       }, getAppState);
 
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `✓ Data correction saved for Plot ${updatedTrial.PlotNumber || updatedTrial.Plot || trialId}!`, type: 'success' }
-      }));
+      toastService.show({ msg: `✓ Data correction saved for Plot ${updatedTrial.PlotNumber || updatedTrial.Plot || trialId}!`, type: 'success' });
     } catch (err) {
       console.error('Failed to save data health correction:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Failed to save correction: ${err.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Failed to save correction: ${err.message}`, type: 'error' });
       throw err;
     }
   }, [getAppState, state.trials, updateState, user]);
@@ -1633,9 +1629,7 @@ export default function Trials({ onMenuClick }) {
     updateState({ trials: nextTrials });
 
     await Promise.all(patchPromises);
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `✓ Recorded application across ${updatedList.length} trial(s)!`, type: 'success' }
-    }));
+    toastService.show({ msg: `✓ Recorded application across ${updatedList.length} trial(s)!`, type: 'success' });
   }, [state.trials, updateState, getAppState]);
 
   const projectFilterOptions = useMemo(() => {
@@ -1757,16 +1751,16 @@ export default function Trials({ onMenuClick }) {
             return updated;
           });
           
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `GPS & microclimate synced! (Accuracy: ±${accuracy.toFixed(1)}m)`, type: 'success' } }));
+          toastService.show({ msg: `GPS & microclimate synced! (Accuracy: ±${accuracy.toFixed(1)}m)`, type: 'success' });
         } catch (error) { 
           console.error("Weather/soil sync error:", error);
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Location synced (±${accuracy.toFixed(1)}m), weather/soil fetch failed`, type: 'info' } })); 
+          toastService.show({ msg: `Location synced (±${accuracy.toFixed(1)}m), weather/soil fetch failed`, type: 'info' }); 
         }
         setGpsFetching(false);
       }, 
       (err) => { 
         setGpsFetching(false); 
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `GPS Error: ${err.message}. Try moving to an open area.`, type: 'error' } })); 
+        toastService.show({ msg: `GPS Error: ${err.message}. Try moving to an open area.`, type: 'error' }); 
       },
       {
         enableHighAccuracy: true,
@@ -1778,15 +1772,15 @@ export default function Trials({ onMenuClick }) {
 
   const handleMoveToProject = async (trial) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot move trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot move trials.', type: 'error' });
       return;
     }
     if (!isOwnData(trial)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' } }));
+      toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
     const projectList = projects.map((p, i) => `${i + 1}. ${p.Name}`).join('\n');
-    const choice = window.prompt(`Move trial to project:\n\n${projectList}\n\nEnter number:`);
+    const choice = await prompt(`Move trial to project:\n\n${projectList}\n\nEnter number:`, { title: 'Move Trial to Project', placeholder: '1', inputType: 'number' });
     if (!choice) return;
     const idx = parseInt(choice) - 1;
     if (idx < 0 || idx >= projects.length) return;
@@ -1794,27 +1788,27 @@ export default function Trials({ onMenuClick }) {
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     try {
       await updateTrial({ ID: updated.ID, ProjectID: updated.ProjectID }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Moved to "${projects[idx].Name}"`, type: 'success' } }));
+      toastService.show({ msg: `Moved to "${projects[idx].Name}"`, type: 'success' });
     } catch (e) {
       console.error('[Trials] Failed to move trial:', e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to update project association.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to update project association.', type: 'error' });
     }
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot save or edit trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot save or edit trials.', type: 'error' });
       return;
     }
     const isEdit = !!editingTrial;
     if (isEdit && !isOwnData(editingTrial)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' } }));
+      toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
     const trimmedFormName = (formData.FormulationName || '').trim();
     if (!trimmedFormName) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Linked Formulation / Product is mandatory. Please select an approved formulation from the list.', type: 'error' } }));
+      toastService.show({ msg: 'Linked Formulation / Product is mandatory. Please select an approved formulation from the list.', type: 'error' });
       return;
     }
     const formMatch = formulations.find(f => 
@@ -1825,15 +1819,11 @@ export default function Trials({ onMenuClick }) {
     // Strict validation for new trials: must strictly link to an eligible database formulation
     if (!isEdit) {
       if (!formMatch) {
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { msg: 'A linked formulation is mandatory to start a new trial. Please select an approved formulation from the list.', type: 'error' } 
-        }));
+        toastService.show({ msg: 'A linked formulation is mandatory to start a new trial. Please select an approved formulation from the list.', type: 'error' });
         return;
       }
       if (!isFormulationEligibleForTrial(formMatch)) {
-        window.dispatchEvent(new CustomEvent('app:toast', { 
-          detail: { msg: 'Please select a valid, complete formulation from the list to start a trial.', type: 'error' } 
-        }));
+        toastService.show({ msg: 'Please select a valid, complete formulation from the list to start a trial.', type: 'error' });
         return;
       }
     }
@@ -1923,13 +1913,13 @@ export default function Trials({ onMenuClick }) {
       } else {
         await addTrial(payload, getAppState);
       }
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial ${isEdit ? 'updated' : 'saved'}`, type: 'success' } }));
+      toastService.show({ msg: `Trial ${isEdit ? 'updated' : 'saved'}`, type: 'success' });
     } catch (err) {
       // Check if it's a category validation error
       if (err.validationError) {
         showCategoryValidationToast(err);
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save trial', type: 'error' } }));
+        toastService.show({ msg: 'Failed to save trial', type: 'error' });
       }
     }
   };
@@ -1937,61 +1927,61 @@ export default function Trials({ onMenuClick }) {
   const handleDelete = useCallback(async (id, e) => {
     e?.stopPropagation();
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete trials.', type: 'error' });
       return;
     }
     const allTrials = getAppState().trials || [];
     const trialToDelete = allTrials.find(t => t.ID === id);
     if (!isOwnData(trialToDelete)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'This trial belongs to another scientist and cannot be deleted.', type: 'error' } }));
+      toastService.show({ msg: 'This trial belongs to another scientist and cannot be deleted.', type: 'error' });
       return;
     }
-    if (!window.confirm('Delete this trial?')) return;
+    if (!(await confirm('Delete this trial?', { title: 'Delete Trial', confirmLabel: 'Delete', variant: 'danger' }))) return;
     updateState({ trials: allTrials.filter(t => t.ID !== id) });
     if (activeTrialRef.current?.ID === id) setActiveTrial(null);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial deleted', type: 'success' } }));
+    toastService.show({ msg: 'Trial deleted', type: 'success' });
     deleteTrial({ ID: id }, getAppState).catch(() => {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to sync trial deletion', type: 'error' } }));
+      toastService.show({ msg: 'Failed to sync trial deletion', type: 'error' });
     });
   }, [isViewer, isOwnData, getAppState, updateState]);
 
   const handleFinalize = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot finalize trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot finalize trials.', type: 'error' });
       return;
     }
     if (!isOwnData(activeTrial)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' } }));
+      toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
-    if (!activeTrial || !window.confirm('Finalize this trial?')) return;
+    if (!activeTrial || !(await confirm('Finalize this trial?', { title: 'Finalize Trial', confirmLabel: 'Finalize' }))) return;
     const updated = { ...activeTrial, IsCompleted: true };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
       await updateTrial({ ID: updated.ID, IsCompleted: true }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial finalized', type: 'success' } }));
+      toastService.show({ msg: 'Trial finalized', type: 'success' });
     } catch (e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to finalize', type: 'error' } }));
+      toastService.show({ msg: 'Failed to finalize', type: 'error' });
     }
   };
 
   const handleRestart = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot reactivate trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot reactivate trials.', type: 'error' });
       return;
     }
     if (!isOwnData(activeTrial)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' } }));
+      toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
-    if (!activeTrial || !window.confirm('Reactivate this trial?')) return;
+    if (!activeTrial || !(await confirm('Reactivate this trial?', { title: 'Reactivate Trial', confirmLabel: 'Reactivate' }))) return;
     const updated = { ...activeTrial, IsCompleted: false };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
       await updateTrial({ ID: updated.ID, IsCompleted: false }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial reactivated', type: 'success' } }));
+      toastService.show({ msg: 'Trial reactivated', type: 'success' });
     } catch (e) {}
   };
 
@@ -2000,7 +1990,7 @@ export default function Trials({ onMenuClick }) {
     if (photos.length === 0) return;
     setAiHarvestLoading(true);
     try {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI is analyzing your harvest photos...', type: 'info' } }));
+      toastService.show({ msg: 'AI is analyzing your harvest photos...', type: 'info' });
       const primaryPhoto = photos[0];
       const result = await analyzePhoto(primaryPhoto, { 
         isHarvest: true, 
@@ -2018,11 +2008,11 @@ export default function Trials({ onMenuClick }) {
           sourcePhoto: primaryPhoto
         });
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: result.error || 'Failed to analyze harvest photo', type: 'error' } }));
+        toastService.show({ msg: result.error || 'Failed to analyze harvest photo', type: 'error' });
       }
     } catch (e) {
       console.error(e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Error analyzing harvest photos: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'Error analyzing harvest photos: ' + e.message, type: 'error' });
     } finally {
       setAiHarvestLoading(false);
     }
@@ -2032,7 +2022,7 @@ export default function Trials({ onMenuClick }) {
     if (!harvestDictationText.trim()) return;
     setAiNotesParsing(true);
     try {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Parsing harvest notes...', type: 'info' } }));
+      toastService.show({ msg: 'Parsing harvest notes...', type: 'info' });
       const parsed = await parseHarvestTextLog(harvestDictationText, activeCategory);
       setPendingHarvestAiResult({
         harvestDate: parsed.harvestDate || '',
@@ -2044,7 +2034,7 @@ export default function Trials({ onMenuClick }) {
       });
     } catch (e) {
       console.error(e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to parse notes: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'Failed to parse notes: ' + e.message, type: 'error' });
     } finally {
       setAiNotesParsing(false);
     }
@@ -2159,7 +2149,7 @@ export default function Trials({ onMenuClick }) {
         // Drive URL — canvas pixel analysis is CORS-blocked, use Gemini fileUri only
         const geminiKeys = getAPIKeys('gemini');
         if (!geminiKeys.length) {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Add a Gemini API key in Settings to analyse Drive photos', type: 'warning' } }));
+          toastService.show({ msg: 'Add a Gemini API key in Settings to analyse Drive photos', type: 'warning' });
           setDetectingCover(false);
           return null;
         }
@@ -2255,7 +2245,7 @@ export default function Trials({ onMenuClick }) {
       setCoverDetectResult(pixelResult);
       return pixelResult;
     } catch(e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Cover detection failed: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'Cover detection failed: ' + e.message, type: 'error' });
       return null;
     } finally {
       setDetectingCover(false);
@@ -2290,7 +2280,7 @@ export default function Trials({ onMenuClick }) {
   // ── Fetch weather for observation date ─────────────────────────────
   const fetchObsWeather = useCallback(async (date) => {
     if (!activeTrial?.Lat || !activeTrial?.Lon) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial GPS coordinates required to auto-fetch weather.', type: 'info' } }));
+      toastService.show({ msg: 'Trial GPS coordinates required to auto-fetch weather.', type: 'info' });
       return;
     }
     try {
@@ -2316,10 +2306,10 @@ export default function Trials({ onMenuClick }) {
           regrowthPatternNote: wx.regrowthPatternNote ?? prev.regrowthPatternNote,
         }));
         const summary = wx.intervalSummary ? ` (${wx.intervalSummary})` : '';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Weather synced for ${wx.obsDate}${summary}`, type: wx.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
+        toastService.show({ msg: `Weather synced for ${wx.obsDate}${summary}`, type: wx.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' });
       }
     } catch(e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather fetch failed: ' + e.message, type: 'warning' } }));
+      toastService.show({ msg: 'Weather fetch failed: ' + e.message, type: 'warning' });
     }
   }, [activeTrial, getAppState]);
 
@@ -2579,13 +2569,13 @@ export default function Trials({ onMenuClick }) {
     setActiveTrial(updated);
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, Result: updated.Result }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Observation saved', type: 'success' } }));
+      toastService.show({ msg: 'Observation saved', type: 'success' });
     } catch (err) {
       console.error('Failed to update quick height:', err);
     }
   };
 
-  const openObsModal = (idx = null) => {
+  const openObsModal = async (idx = null) => {
     const primaryObsField = getPrimaryObservationField(activeCategory);
     const initialForm = {
       daa: '',
@@ -2626,7 +2616,7 @@ export default function Trials({ onMenuClick }) {
       if (savedDraft) {
         try {
           const parsed = JSON.parse(savedDraft);
-          if (parsed && (window.confirm("An unsaved observation draft was found for this trial. Would you like to restore it?"))) {
+          if (parsed && (await confirm("An unsaved observation draft was found for this trial. Would you like to restore it?", { title: 'Restore Observation Draft', confirmLabel: 'Restore' }))) {
             if (!Array.isArray(parsed.photos)) parsed.photos = [];
             setObsForm(parsed);
           } else {
@@ -2715,11 +2705,11 @@ export default function Trials({ onMenuClick }) {
     if (!files || files.length === 0) return;
     const fileList = Array.from(files).filter(f => f.type && f.type.startsWith('image/'));
     if (fileList.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select valid image files', type: 'error' } }));
+      toastService.show({ msg: 'Please select valid image files', type: 'error' });
       return;
     }
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Processing ${fileList.length} observation photo(s)...`, type: 'info' } }));
+    toastService.show({ msg: `Processing ${fileList.length} observation photo(s)...`, type: 'info' });
 
     const readPromises = fileList.map(file => {
       return new Promise((resolve) => {
@@ -2747,7 +2737,7 @@ export default function Trials({ onMenuClick }) {
         photos: [...existing, ...newPhotos]
       };
     });
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${newPhotos.length} photo(s) added to this observation`, type: 'success' } }));
+    toastService.show({ msg: `${newPhotos.length} photo(s) added to this observation`, type: 'success' });
   };
 
   const handleSaveObs = async (e) => {
@@ -2778,7 +2768,7 @@ export default function Trials({ onMenuClick }) {
     });
 
     if (validationErrors.length > 0) {
-      const proceed = window.confirm(`Validation Warnings:\n\n${validationErrors.join('\n')}\n\nDo you want to proceed with saving anyway?`);
+      const proceed = await confirm(`Validation Warnings:\n\n${validationErrors.join('\n')}\n\nDo you want to proceed with saving anyway?`, { title: 'Validation Warnings', confirmLabel: 'Save Anyway' });
       if (!proceed) return;
     }
 
@@ -2804,7 +2794,7 @@ export default function Trials({ onMenuClick }) {
 
     if (missingFields.length > 0) {
       const fieldLabels = missingFields.map(f => f.label).join(', ');
-      const confirmSave = window.confirm(`You previously recorded data for the following fields in this trial, but they are currently missing:\n\n${fieldLabels}\n\nAre you sure you want to save without this data?`);
+      const confirmSave = await confirm(`You previously recorded data for the following fields in this trial, but they are currently missing:\n\n${fieldLabels}\n\nAre you sure you want to save without this data?`, { title: 'Missing Previously Recorded Fields', confirmLabel: 'Save Anyway' });
       if (!confirmSave) return;
     }
 
@@ -2965,9 +2955,9 @@ export default function Trials({ onMenuClick }) {
     }
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, PhotoURLs: updated.PhotoURLs, Result: updated.Result }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Observation saved', type: 'success' } }));
+      toastService.show({ msg: 'Observation saved', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save observation', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save observation', type: 'error' });
     }
   };
 
@@ -3012,10 +3002,10 @@ export default function Trials({ onMenuClick }) {
     
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, Result: updated.Result }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${quickEditObs.label} saved successfully!`, type: 'success' } }));
+      toastService.show({ msg: `${quickEditObs.label} saved successfully!`, type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save parameter', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save parameter', type: 'error' });
     }
   };
 
@@ -3041,9 +3031,9 @@ export default function Trials({ onMenuClick }) {
     }
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, Result: updated.Result }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Observation saved', type: 'success' } }));
+      toastService.show({ msg: 'Observation saved', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save observation', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save observation', type: 'error' });
     }
   };
 
@@ -3138,15 +3128,15 @@ export default function Trials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: updated.ID, ApplicationLogJSON: updated.ApplicationLogJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Application saved successfully', type: 'success' } }));
+      toastService.show({ msg: 'Application saved successfully', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save application', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save application', type: 'error' });
     }
   };
 
   const handleDeleteApp = async (idx) => {
     const currentTrial = detailTrial || activeTrial;
-    if (!currentTrial || !window.confirm('Delete this application entry? This cannot be undone.')) return;
+    if (!currentTrial || !(await confirm('Delete this application entry? This cannot be undone.', { title: 'Delete Application Entry', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     const currentApps = safeJsonParse(currentTrial.ApplicationLogJSON, []);
     currentApps.splice(idx, 1);
@@ -3161,9 +3151,9 @@ export default function Trials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: updated.ID, ApplicationLogJSON: updated.ApplicationLogJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Application deleted', type: 'success' } }));
+      toastService.show({ msg: 'Application deleted', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete application', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete application', type: 'error' });
     }
   };
 
@@ -3173,7 +3163,7 @@ export default function Trials({ onMenuClick }) {
     const dateStr = appForm.date;
 
     if (!lat || !lon) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial location coordinates (GPS) are missing.', type: 'warning' } }));
+      toastService.show({ msg: 'Trial location coordinates (GPS) are missing.', type: 'warning' });
       return;
     }
 
@@ -3191,11 +3181,11 @@ export default function Trials({ onMenuClick }) {
           cloudCover: weather.cloudCover !== undefined ? String(weather.cloudCover) : prev.cloudCover,
           sunlight: weather.sunlight !== undefined ? String(weather.sunlight) : prev.sunlight,
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather data fetched successfully!', type: 'success' } }));
+        toastService.show({ msg: 'Weather data fetched successfully!', type: 'success' });
       }
     } catch (e) {
       console.error(e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to fetch weather data.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to fetch weather data.', type: 'error' });
     } finally {
       setIsFetchingAppWeather(false);
     }
@@ -3215,7 +3205,7 @@ export default function Trials({ onMenuClick }) {
   };
 
   const handleDeleteObs = async (idx) => {
-    if (!activeTrial || !window.confirm('Delete this observation?')) return;
+    if (!activeTrial || !(await confirm('Delete this observation?', { title: 'Delete Observation', confirmLabel: 'Delete', variant: 'danger' }))) return;
     const efficacyData = validateEfficacyData(safeJsonParse(activeTrial.EfficacyDataJSON, []), activeCategory, true);
     efficacyData.splice(idx, 1);
 
@@ -3278,9 +3268,9 @@ export default function Trials({ onMenuClick }) {
         ...(category === 'herbicide' ? { WeedSpecies: updated.WeedSpecies } : {}),
         [targetField]: updated[targetField]
       }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI Reconciled: observation timeline & ratings automatically synchronized with field evidence!', type: 'success' } }));
+      toastService.show({ msg: 'AI Reconciled: observation timeline & ratings automatically synchronized with field evidence!', type: 'success' });
     } catch (e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save reconciled data.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save reconciled data.', type: 'error' });
     }
   };
 
@@ -3422,16 +3412,16 @@ export default function Trials({ onMenuClick }) {
         YieldValue: updatedTrial.YieldValue,
         YieldUnit: updatedTrial.YieldUnit
       }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Harvest Picking #${newPicking.pickingNumber} saved!`, type: 'success' } }));
+      toastService.show({ msg: `Harvest Picking #${newPicking.pickingNumber} saved!`, type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save harvest picking', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save harvest picking', type: 'error' });
     }
   };
 
   const handleDeletePicking = async (idx) => {
     const currentTrial = detailTrial || activeTrial;
-    if (!currentTrial || !window.confirm('Delete this harvest picking entry?')) return;
+    if (!currentTrial || !(await confirm('Delete this harvest picking entry?', { title: 'Delete Harvest Picking', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     const currentPickings = (harvestForm.pickings || []).filter((_, i) => i !== idx);
     const totals = calculateHarvestTotals(currentPickings);
@@ -3453,9 +3443,9 @@ export default function Trials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: updatedTrial.ID, HarvestDataJSON: updatedTrial.HarvestDataJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest picking deleted', type: 'success' } }));
+      toastService.show({ msg: 'Harvest picking deleted', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete harvest picking', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete harvest picking', type: 'error' });
     }
   };
 
@@ -3470,13 +3460,13 @@ export default function Trials({ onMenuClick }) {
 
   const calcStats = useCallback(async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot calculate statistics.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot calculate statistics.', type: 'error' });
       return;
     }
     if (!detailTrial) return;
     const efficacy = validateEfficacyData(safeJsonParse(detailTrial.EfficacyDataJSON, []), activeCategory);
     if (efficacy.length < 2) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Need at least 2 observations to calculate statistics', type: 'error' } }));
+      toastService.show({ msg: 'Need at least 2 observations to calculate statistics', type: 'error' });
       return;
     }
     const sorted = [...efficacy].sort((a, b) => (a.daa ?? 0) - (b.daa ?? 0));
@@ -3662,7 +3652,7 @@ export default function Trials({ onMenuClick }) {
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try { await updateTrial({ ID: updated.ID, StatisticsJSON: updated.StatisticsJSON }, getAppState); } catch(e) {}
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Statistics calculated', type: 'success' } }));
+    toastService.show({ msg: 'Statistics calculated', type: 'success' });
   }, [detailTrial, updateState, trials, getAppState, activeCategory, catConfig]);
 
   // Stats data parsing
@@ -3807,7 +3797,7 @@ export default function Trials({ onMenuClick }) {
       };
 
       dispatch({ type: 'ADD_SYNC_ITEM', payload: syncItem });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'App is offline. Photo queued for sync.', type: 'info' } }));
+      toastService.show({ msg: 'App is offline. Photo queued for sync.', type: 'info' });
       return;
     }
 
@@ -3865,12 +3855,12 @@ export default function Trials({ onMenuClick }) {
         dispatch({ type: 'ADD_SYNC_ITEM', payload: fallbackSyncItem });
         saveSyncQueueOffline([...(getAppState().syncQueue || []), fallbackSyncItem]).catch(console.error);
 
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: {
+        toastService.show({
           msg: uploadResult._errType === 'config'
             ? '⚙️ Script URL not set. Photo safely saved locally; add Script URL in Settings to sync to Drive.'
             : 'Photo saved! Queued for Google Drive upload in background.',
           type: 'info'
-        }}));
+        });
 
         if (typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
           setTimeout(() => window.processSyncQueue(), 500);
@@ -3990,7 +3980,7 @@ export default function Trials({ onMenuClick }) {
         rep: targetTrial.Replication || 1,
         photoTag: photoTag
       }, (msg) => {
-        console.log(`[AI Status] ${msg}`);
+        logger.log(`[AI Status] ${msg}`);
       });
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
@@ -4008,16 +3998,16 @@ export default function Trials({ onMenuClick }) {
         await updatePhotoAiStatus(targetTrial.ID, photoKeyToUpdate, 'completed', '', result.data, photoWeather);
         const wxSummary = photoWeather?.intervalSummary ? ` [${photoWeather.intervalSummary}]` : '';
         const targetCount = result.data.weeds?.length || result.data.weedDetails?.length || result.data.targets?.length || 0;
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Logged ${targetCount} targets at DAA ${daa}${wxSummary}`, type: photoWeather?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
+        toastService.show({ msg: `AI complete! Logged ${targetCount} targets at DAA ${daa}${wxSummary}`, type: photoWeather?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' });
         // Auto-run cover detection in background
         detectWeedCoverAI(dataUrl).then(coverResult => {
           if (coverResult?.cover != null) {
-            console.log(`[Cover Detection] Detected: ${coverResult.cover}% (${coverResult.source})`);
+            logger.log(`[Cover Detection] Detected: ${coverResult.cover}% (${coverResult.source})`);
           }
         }).catch(() => {});
       } else {
         await updatePhotoAiStatus(targetTrial.ID, photoKeyToUpdate, 'failed', result.error || 'AI analysis skipped', null, photoWeather);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis: ' + (result.error || 'Skipped'), type: 'warning' } }));
+        toastService.show({ msg: 'AI analysis: ' + (result.error || 'Skipped'), type: 'warning' });
       }
     } catch (e) {
       console.error('[Trials] Photo process error:', e);
@@ -4045,7 +4035,7 @@ export default function Trials({ onMenuClick }) {
         }
       }
       await updatePhotoAiStatus(targetTrial.ID, driveUrl || dataUrl, 'failed', e.message);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Photo saved locally! Queued for Google Drive upload in background.', type: 'info' } }));
+      toastService.show({ msg: 'Photo saved locally! Queued for Google Drive upload in background.', type: 'info' });
     } finally {
       setAiGenRunning(false);
       updateState({ syncQueue: getAppState().syncQueue.filter(item => item.id !== `online_${tempId}`) });
@@ -4113,16 +4103,14 @@ export default function Trials({ onMenuClick }) {
           }
           return next;
         });
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { msg: 'Photo retaken and updated in batch review', type: 'success' }
-        }));
+        toastService.show({ msg: 'Photo retaken and updated in batch review', type: 'success' });
       });
       return;
     }
 
     if (cameraMode === 'harvest') {
       openCropperFor(dataUrl, async (url) => {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Adding harvest photo...', type: 'info' } }));
+        toastService.show({ msg: 'Adding harvest photo...', type: 'info' });
         let finalUrl = url;
         if (navigator.onLine && getAppState().isOnline !== false) {
           try {
@@ -4150,7 +4138,7 @@ export default function Trials({ onMenuClick }) {
           ...prev,
           photos: [...(prev.photos || []), finalUrl]
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest photo added successfully!', type: 'success' } }));
+        toastService.show({ msg: 'Harvest photo added successfully!', type: 'success' });
       });
     } else {
       openCropperFor(dataUrl, (url) => promptPhotoDate(url, targetTrial));
@@ -4167,7 +4155,7 @@ export default function Trials({ onMenuClick }) {
       e.target.value = '';
       if (cameraMode === 'harvest') {
         openCropperFor(ev.target.result, async (url) => {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Adding harvest photo...', type: 'info' } }));
+          toastService.show({ msg: 'Adding harvest photo...', type: 'info' });
           let finalUrl = url;
           if (navigator.onLine && getAppState().isOnline !== false) {
             try {
@@ -4195,7 +4183,7 @@ export default function Trials({ onMenuClick }) {
             ...prev,
             photos: [...(prev.photos || []), finalUrl]
           }));
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest photo added successfully!', type: 'success' } }));
+          toastService.show({ msg: 'Harvest photo added successfully!', type: 'success' });
         });
       } else {
         openCropperFor(ev.target.result, (url) => promptPhotoDate(url, targetTrial));
@@ -4212,12 +4200,12 @@ export default function Trials({ onMenuClick }) {
       updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
       setActiveTrial(updated);
       try { await updateTrial({ ID: updated.ID, PhotoURLs: updated.PhotoURLs }, getAppState); } catch (e) {}
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Photo cropped & saved', type: 'success' } }));
+      toastService.show({ msg: 'Photo cropped & saved', type: 'success' });
     });
   };
 
   const handleDeletePhoto = async (idx) => {
-    if (!activeTrial || !window.confirm('Delete this photo?')) return;
+    if (!activeTrial || !(await confirm('Delete this photo?', { title: 'Delete Photo', confirmLabel: 'Delete', variant: 'danger' }))) return;
     const photos = safeJsonParse(activeTrial.PhotoURLs, []);
     const activePhotos = photos.filter(p => !p.deleted);
     const deletedPhoto = activePhotos[idx];
@@ -4537,12 +4525,10 @@ export default function Trials({ onMenuClick }) {
     };
 
     if (isInvalidImage) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.', 
           type: 'warning' 
-        } 
-      }));
+        });
     }
 
     // Save all dynamic metrics fields directly into the observation
@@ -4741,7 +4727,7 @@ export default function Trials({ onMenuClick }) {
 
     try {
       setSyncingPhotos(true);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Scanning Google Drive for missing photos...', type: 'info' } }));
+      toastService.show({ msg: 'Scanning Google Drive for missing photos...', type: 'info' });
       
       const rawPhotoURLs = safeJsonParse(trial.PhotoURLs, []);
       let photoURLs = deduplicatePhotoList(rawPhotoURLs);
@@ -4770,19 +4756,19 @@ export default function Trials({ onMenuClick }) {
       }, false, getAppState);
 
       if (result._errType || !result.success) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to scan Drive: ${result.message || 'Unknown error'}`, type: 'error' } }));
+        toastService.show({ msg: `Failed to scan Drive: ${result.message || 'Unknown error'}`, type: 'error' });
         return;
       }
 
       if (!result.photos || result.photos.length === 0) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `No photos found: ${result.message || 'Check your Drive folder structure.'}`, type: 'warning' } }));
+        toastService.show({ msg: `No photos found: ${result.message || 'Check your Drive folder structure.'}`, type: 'warning' });
         return;
       }
 
       // Filter out files that might not be images
       const images = result.photos.filter(f => /\.(jpg|jpeg|png|gif|webp|bmp|heic|heif|tif|tiff)$/i.test(f.name));
       if (images.length === 0) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No image files found in Drive folder.', type: 'warning' } }));
+        toastService.show({ msg: 'No image files found in Drive folder.', type: 'warning' });
         return;
       }
 
@@ -4822,7 +4808,7 @@ export default function Trials({ onMenuClick }) {
       images.forEach(img => {
         // STRICT SAFETY GUARD: If this photo was previously deleted by the user, DO NOT RESTORE IT!
         if (deletedDriveIds.has(img.id) || (img.name && deletedDriveIds.has(img.name))) {
-          console.log(`[Drive Sync] Skipping user-deleted photo: ${img.name} (${img.id})`);
+          logger.log(`[Drive Sync] Skipping user-deleted photo: ${img.name} (${img.id})`);
           return;
         }
 
@@ -4961,13 +4947,13 @@ export default function Trials({ onMenuClick }) {
         if (duplicatesRemoved > 0) msgParts.push(`Removed ${duplicatesRemoved} duplicate photo(s) with identical timestamp`);
 
         const msg = msgParts.join(', ') || 'All Google Drive photos synced and deduplicated!';
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'success' } }));
+        toastService.show({ msg, type: 'success' });
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'All Google Drive photos are already synced.', type: 'info' } }));
+        toastService.show({ msg: 'All Google Drive photos are already synced.', type: 'info' });
       }
     } catch (err) {
       console.error('Sync photos from Drive error:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Error syncing photos: ${err.message}`, type: 'error' } }));
+      toastService.show({ msg: `Error syncing photos: ${err.message}`, type: 'error' });
     } finally {
       setSyncingPhotos(false);
     }
@@ -4983,7 +4969,7 @@ export default function Trials({ onMenuClick }) {
 
     if (trialsToScan.length === 0) {
       if (!isSilent) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: healOnly ? 'All trial photos are already synchronized and healthy!' : 'No trials found to synchronize.', type: 'info' } }));
+        toastService.show({ msg: healOnly ? 'All trial photos are already synchronized and healthy!' : 'No trials found to synchronize.', type: 'info' });
       }
       return;
     }
@@ -4991,7 +4977,7 @@ export default function Trials({ onMenuClick }) {
     try {
       setSyncingAllPhotos(true);
       if (!isSilent) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { toastId: 'batch-photo-sync', msg: `Starting batch sync for ${trialsToScan.length} trial(s)...`, type: 'info' } }));
+        toastService.show({ toastId: 'batch-photo-sync', msg: `Starting batch sync for ${trialsToScan.length} trial(s)...`, type: 'info' });
       }
 
       let totalHealed = 0;
@@ -5001,13 +4987,11 @@ export default function Trials({ onMenuClick }) {
       for (const trial of trialsToScan) {
         processedCount++;
         if (!isSilent) {
-          window.dispatchEvent(new CustomEvent('app:toast', { 
-            detail: { 
+          toastService.show({ 
               toastId: 'batch-photo-sync',
               msg: `Syncing photos for "${trial.FormulationName || 'Trial'}" (${processedCount}/${trialsToScan.length})...`, 
               type: 'info' 
-            } 
-          }));
+            });
         }
 
         const rawPhotoURLs = safeJsonParse(trial.PhotoURLs, []);
@@ -5201,25 +5185,23 @@ export default function Trials({ onMenuClick }) {
 
       if (totalHealed > 0 || totalAdded > 0) {
         if (!isSilent) {
-          window.dispatchEvent(new CustomEvent('app:toast', { 
-            detail: { 
+          toastService.show({ 
               toastId: 'batch-photo-sync',
               msg: `Batch sync complete! Restored ${totalHealed} photo(s) and added ${totalAdded} photo(s) across trials!`, 
               type: 'success' 
-            } 
-          }));
+            });
         } else {
-          console.log(`[AutoHeal] Silent sync healed ${totalHealed} photo(s), added ${totalAdded} photo(s).`);
+          logger.log(`[AutoHeal] Silent sync healed ${totalHealed} photo(s), added ${totalAdded} photo(s).`);
         }
       } else {
         if (!isSilent) {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { toastId: 'batch-photo-sync', msg: 'Batch sync complete. All photo URLs are up to date.', type: 'info' } }));
+          toastService.show({ toastId: 'batch-photo-sync', msg: 'Batch sync complete. All photo URLs are up to date.', type: 'info' });
         }
       }
     } catch (err) {
       console.error('Batch sync photos error:', err);
       if (!isSilent) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { toastId: 'batch-photo-sync', msg: `Batch sync failed: ${err.message}`, type: 'error' } }));
+        toastService.show({ toastId: 'batch-photo-sync', msg: `Batch sync failed: ${err.message}`, type: 'error' });
       }
     } finally {
       setSyncingAllPhotos(false);
@@ -5229,42 +5211,36 @@ export default function Trials({ onMenuClick }) {
   const handlePrecacheOfflinePhotos = useCallback(async () => {
     const trialsToCache = filteredTrials.length > 0 ? filteredTrials : (state.trials || []);
     if (trialsToCache.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trials found to cache for offline use.', type: 'info' } }));
+      toastService.show({ msg: 'No trials found to cache for offline use.', type: 'info' });
       return;
     }
 
     setPrecachingOfflinePhotos(true);
-    window.dispatchEvent(new CustomEvent('app:toast', { 
-      detail: { 
+    toastService.show({ 
         toastId: 'offline-precache',
         msg: `Caching field photos for ${trialsToCache.length} trial plots...`, 
         type: 'info' 
-      } 
-    }));
+      });
 
     try {
       const res = await prefetchTrialPhotos(trialsToCache, (p) => {
         if (p.current % 5 === 0 || p.current === p.total) {
-          window.dispatchEvent(new CustomEvent('app:toast', { 
-            detail: { 
+          toastService.show({ 
               toastId: 'offline-precache',
               msg: `Downloading field photos: ${p.current}/${p.total} (${p.percent}%)...`, 
               type: 'info' 
-            } 
-          }));
+            });
         }
       });
 
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           toastId: 'offline-precache',
           msg: `✓ ${res.cachedCount} photos stored in offline cache! Ready for zero-coverage field work.`, 
           type: 'success' 
-        } 
-      }));
+        });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Offline photo caching encountered an issue: ' + err.message, type: 'error' } }));
+      toastService.show({ msg: 'Offline photo caching encountered an issue: ' + err.message, type: 'error' });
     } finally {
       setPrecachingOfflinePhotos(false);
     }
@@ -5308,7 +5284,7 @@ export default function Trials({ onMenuClick }) {
     });
 
     if (photosToAnalyze.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No photos found to analyze', type: 'warning' } }));
+      toastService.show({ msg: 'No photos found to analyze', type: 'warning' });
       return;
     }
 
@@ -5365,9 +5341,9 @@ export default function Trials({ onMenuClick }) {
     setAiBatchProgress({ current: photosToAnalyze.length, total: photosToAnalyze.length, message: summaryMsg });
 
     if (coverageDetails.length > 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${summaryMsg} ${coverageDetails.join(', ')}`, type: 'success' } }));
+      toastService.show({ msg: `${summaryMsg} ${coverageDetails.join(', ')}`, type: 'success' });
     } else {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: summaryMsg, type: 'success' } }));
+      toastService.show({ msg: summaryMsg, type: 'success' });
     }
 
     setTimeout(() => setAiBatchProgress({ current: 0, total: 0, message: '' }), 5000);
@@ -5490,7 +5466,7 @@ export default function Trials({ onMenuClick }) {
     setAiGenRunning(photoSrc || true);
     const daa = calculateDAA(photoDate, activeTrial.Date);
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Analyzing photo with AI (DAA ${daa})...`, type: 'info' } }));
+    toastService.show({ msg: `Analyzing photo with AI (DAA ${daa})...`, type: 'info' });
     try {
       await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'processing');
       const result = await analyzePhoto(photoSrc, {
@@ -5500,7 +5476,7 @@ export default function Trials({ onMenuClick }) {
         crop: activeTrial.Crop || activeTrial.CropName || '',
         daa,
         rep: activeTrial.Replication || 1,
-      }, (msg) => window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: 'info' } })));
+      }, (msg) => toastService.show({ msg, type: 'info' }));
 
       if (result.success) {
         let singleWx = null;
@@ -5511,14 +5487,14 @@ export default function Trials({ onMenuClick }) {
         await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'completed', '', result.data, singleWx);
         const wxSummary = singleWx?.intervalSummary ? ` [${singleWx.intervalSummary}]` : '';
         const targetCount = result.data.weeds?.length || result.data.weedDetails?.length || result.data.targets?.length || 0;
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Detected ${targetCount} targets at DAA ${daa}${wxSummary}. Observation saved.`, type: singleWx?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' } }));
+        toastService.show({ msg: `AI complete! Detected ${targetCount} targets at DAA ${daa}${wxSummary}. Observation saved.`, type: singleWx?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' });
       } else {
         await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'failed', result.error || 'AI analysis skipped');
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis failed: ' + (result.error || 'Unknown error'), type: 'error' } }));
+        toastService.show({ msg: 'AI analysis failed: ' + (result.error || 'Unknown error'), type: 'error' });
       }
     } catch (e) {
       await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'failed', e.message);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis error: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'AI analysis error: ' + e.message, type: 'error' });
     } finally {
       setAiGenRunning(false);
     }
@@ -5656,9 +5632,7 @@ export default function Trials({ onMenuClick }) {
     const candidates = findPhotosNeedingObservation();
     if (candidates.length === 0) {
       if (manual) {
-        window.dispatchEvent(new CustomEvent('app:toast', {
-          detail: { msg: '✓ All captured photos already have observations!', type: 'success' }
-        }));
+        toastService.show({ msg: '✓ All captured photos already have observations!', type: 'success' });
       }
       return;
     }
@@ -5668,12 +5642,12 @@ export default function Trials({ onMenuClick }) {
     isPausedRef.current = false;
     setIsAutoHealingPaused(false);
     setAutoHealProgress({ current: 0, total: candidates.length });
-    console.log(`[AutoPhotoHealer] Starting background auto-analysis for ${candidates.length} photo(s)...`);
+    logger.log(`[AutoPhotoHealer] Starting background auto-analysis for ${candidates.length} photo(s)...`);
     let completed = 0;
 
     for (let i = 0; i < candidates.length; i++) {
       if (isCancelledRef.current) {
-        console.log('[AutoPhotoHealer] Stopped by user.');
+        logger.log('[AutoPhotoHealer] Stopped by user.');
         break;
       }
 
@@ -5750,12 +5724,10 @@ export default function Trials({ onMenuClick }) {
     setIsAutoHealingPaused(false);
 
     if (completed > 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `✓ Auto-Analysis Complete! Added observations for ${completed} photo(s).`,
           type: 'success'
-        }
-      }));
+        });
     }
   }, [findPhotosNeedingObservation, analyzeTrialPhoto, getAppState, activeCategory]);
 
@@ -5845,7 +5817,7 @@ export default function Trials({ onMenuClick }) {
     });
 
     if (newQueueItems.length > 0) {
-      console.log(`[DriveReconciler] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
+      logger.log(`[DriveReconciler] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
       const updatedQueue = [...currentQueue, ...newQueueItems];
       updateState({ syncQueue: updatedQueue });
       saveSyncQueueOffline(updatedQueue).catch(console.error);
@@ -5895,11 +5867,11 @@ export default function Trials({ onMenuClick }) {
     if (!trial) return;
     const efficacyData = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trial.Category || activeCategory, true);
     if (efficacyData.length < 2) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Need at least 2 observations to generate summary', type: 'warning' } }));
+      toastService.show({ msg: 'Need at least 2 observations to generate summary', type: 'warning' });
       return;
     }
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating AI trial summary...', type: 'info' } }));
+    toastService.show({ msg: 'Generating AI trial summary...', type: 'info' });
 
     const sorted = [...efficacyData].sort((a, b) => (a.daa ?? 0) - (b.daa ?? 0));
     const baseline = sorted[0];
@@ -5989,7 +5961,7 @@ export default function Trials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: trial.ID, Conclusion: summaryText }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI summary generated and saved to Conclusions', type: 'success' } }));
+      toastService.show({ msg: 'AI summary generated and saved to Conclusions', type: 'success' });
     } catch (e) {
       console.error('Failed to save AI summary:', e);
     }
@@ -6010,21 +5982,17 @@ export default function Trials({ onMenuClick }) {
     // Show warning if some trials were filtered out due to category mismatch
     if (categoryFilteredTrials.length < selectedForBulk.size) {
       const filteredOutCount = selectedForBulk.size - categoryFilteredTrials.length;
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `${filteredOutCount} trial(s) from other categories excluded from comparison. Only ${activeCategory} trials can be compared.`, 
           type: 'warning' 
-        } 
-      }));
+        });
     }
 
     if (categoryFilteredTrials.length < 2) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: `At least 2 trials from the current (${activeCategory}) category are required for comparison.`, 
           type: 'warning' 
-        } 
-      }));
+        });
       return;
     }
     
@@ -6033,23 +6001,23 @@ export default function Trials({ onMenuClick }) {
   };
   const handleBulkDelete = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot delete trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot delete trials.', type: 'error' });
       return;
     }
-    if (!window.confirm(`Delete ${selectedForBulk.size} trial(s)?`)) return;
+    if (!(await confirm(`Delete ${selectedForBulk.size} trial(s)?`, { title: 'Delete Selected Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
     const ids = Array.from(selectedForBulk);
     updateState({ trials: (getAppState().trials || state.trials || []).filter(t => !ids.includes(t.ID)) });
     clearBulk();
     for (const id of ids) { try { await deleteTrial({ ID: id }, getAppState); } catch (e) {} }
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${ids.length} trial(s) deleted`, type: 'success' } }));
+    toastService.show({ msg: `${ids.length} trial(s) deleted`, type: 'success' });
   };
 
   const handleBulkFinalize = async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot finalize trials.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot finalize trials.', type: 'error' });
       return;
     }
-    if (!window.confirm(`Finalize ${selectedForBulk.size} trial(s)?`)) return;
+    if (!(await confirm(`Finalize ${selectedForBulk.size} trial(s)?`, { title: 'Finalize Selected Trials', confirmLabel: 'Finalize' }))) return;
     const ids = Array.from(selectedForBulk);
     const today = new Date().toISOString();
     const updated = (getAppState().trials || state.trials || []).map(t => ids.includes(t.ID) ? { ...t, IsCompleted: true, FinalizationDate: today } : t);
@@ -6060,117 +6028,10 @@ export default function Trials({ onMenuClick }) {
         await updateTrial({ ID: id, IsCompleted: true, FinalizationDate: today }, getAppState);
       } catch (e) {}
     }
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${ids.length} trial(s) finalized`, type: 'success' } }));
+    toastService.show({ msg: `${ids.length} trial(s) finalized`, type: 'success' });
   };
 
-  // ── TRIAL CARD SORTING FOR PRINTING ──────────────────────────────
-  const getTrialColNumber = (t) => {
-    if (t.PotCol != null && t.PotCol !== '') {
-      const m = String(t.PotCol).match(/(\d+)/);
-      if (m) return parseInt(m[1], 10);
-    }
-    if (t.PotLabel) {
-      const m = String(t.PotLabel).match(/C(\d+)/i) || String(t.PotLabel).match(/Col\s*(\d+)/i);
-      if (m) return parseInt(m[1], 10);
-    }
-    if (t.PlotNumber) {
-      const m = String(t.PlotNumber).match(/C(\d+)/i) || String(t.PlotNumber).match(/Col\s*(\d+)/i);
-      if (m) return parseInt(m[1], 10);
-    }
-    return null;
-  };
-
-  const getTrialRowNumber = (t) => {
-    if (t.PotRow != null && t.PotRow !== '') {
-      const m = String(t.PotRow).match(/(\d+)/);
-      if (m) return parseInt(m[1], 10);
-    }
-    if (t.PotLabel) {
-      const m = String(t.PotLabel).match(/R(\d+)/i) || String(t.PotLabel).match(/Row\s*(\d+)/i);
-      if (m) return parseInt(m[1], 10);
-    }
-    if (t.PlotNumber) {
-      const m = String(t.PlotNumber).match(/R(\d+)/i) || String(t.PlotNumber).match(/Row\s*(\d+)/i);
-      if (m) return parseInt(m[1], 10);
-      const num = parseInt(String(t.PlotNumber).replace(/\D+/g, ''), 10);
-      if (!isNaN(num)) return num;
-    }
-    if (t.Replication != null && t.Replication !== '') {
-      const m = String(t.Replication).match(/(\d+)/);
-      if (m) return parseInt(m[1], 10);
-    }
-    return null;
-  };
-
-  const getTrialRepNumber = (t) => {
-    if (t.Replication != null && t.Replication !== '') {
-      const m = String(t.Replication).match(/(\d+)/);
-      if (m) return parseInt(m[1], 10);
-    }
-    return null;
-  };
-
-  const sortTrialsForCardPrinting = (list, mode = 'column', projects = []) => {
-    return [...list].sort((a, b) => {
-      // 1. Group by project if trials across multiple projects are selected
-      if (String(a.ProjectID || '') !== String(b.ProjectID || '')) {
-        const projA = projects.find(p => String(p.ID) === String(a.ProjectID))?.Name || String(a.ProjectID || '');
-        const projB = projects.find(p => String(p.ID) === String(b.ProjectID))?.Name || String(b.ProjectID || '');
-        const pCmp = projA.localeCompare(projB);
-        if (pCmp !== 0) return pCmp;
-      }
-
-      const colA = getTrialColNumber(a);
-      const colB = getTrialColNumber(b);
-      const rowA = getTrialRowNumber(a);
-      const rowB = getTrialRowNumber(b);
-      const repA = getTrialRepNumber(a);
-      const repB = getTrialRepNumber(b);
-
-      if (mode === 'row') {
-        // By Row: Row first, then Column
-        if (rowA !== null && rowB !== null && rowA !== rowB) return rowA - rowB;
-        if (colA !== null && colB !== null && colA !== colB) return colA - colB;
-        if (repA !== null && repB !== null && repA !== repB) return repA - repB;
-      } else if (mode === 'plot') {
-        // By Plot Number
-        const pNumA = parseInt(String(a.PlotNumber || '').replace(/\D+/g, ''), 10);
-        const pNumB = parseInt(String(b.PlotNumber || '').replace(/\D+/g, ''), 10);
-        if (!isNaN(pNumA) && !isNaN(pNumB) && pNumA !== pNumB) return pNumA - pNumB;
-      } else {
-        // mode === 'column' (DEFAULT & RECOMMENDED): Column first, then Row/Rep
-        if (colA !== null && colB !== null && colA !== colB) return colA - colB;
-
-        // If neither has a numeric column, group by Treatment/Formulation (Controls first)
-        if (colA === null && colB === null) {
-          const isCtrlA = a.IsControl === true || a.IsControl === 'true' || /control/i.test(a.FormulationName || '');
-          const isCtrlB = b.IsControl === true || b.IsControl === 'true' || /control/i.test(b.FormulationName || '');
-          if (isCtrlA !== isCtrlB) return isCtrlA ? -1 : 1;
-          const trtA = String(a.FormulationName || a.TrialName || '');
-          const trtB = String(b.FormulationName || b.TrialName || '');
-          const tCmp = trtA.localeCompare(trtB);
-          if (tCmp !== 0) return tCmp;
-        } else if (colA !== null && colB === null) {
-          return -1;
-        } else if (colA === null && colB !== null) {
-          return 1;
-        }
-
-        // Within the same column / treatment: sort sequentially by row or replication
-        if (rowA !== null && rowB !== null && rowA !== rowB) return rowA - rowB;
-        if (repA !== null && repB !== null && repA !== repB) return repA - repB;
-      }
-
-      // Tie-breakers
-      const plotA = parseInt(String(a.PlotNumber || '').replace(/\D+/g, ''), 10);
-      const plotB = parseInt(String(b.PlotNumber || '').replace(/\D+/g, ''), 10);
-      if (!isNaN(plotA) && !isNaN(plotB) && plotA !== plotB) return plotA - plotB;
-
-      const labelA = String(a.PotLabel || a.TrialName || a.ID || '');
-      const labelB = String(b.PotLabel || b.TrialName || b.ID || '');
-      return labelA.localeCompare(labelB);
-    });
-  };
+  // ── TRIAL CARD SORTING FOR PRINTING (extracted to src/utils/trialCardPrintUtils.js) ──
 
   // ── BULK QR CARD PRINT ────────────────────────────────────────────
   const generateBulkQrCards = () => {
@@ -6188,7 +6049,7 @@ export default function Trials({ onMenuClick }) {
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please allow popups to print QR cards', type: 'error' } }));
+      toastService.show({ msg: 'Please allow popups to print QR cards', type: 'error' });
       return;
     }
 
@@ -6613,11 +6474,11 @@ export default function Trials({ onMenuClick }) {
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please allow popups to print QR cards', type: 'error' } }));
+      toastService.show({ msg: 'Please allow popups to print QR cards', type: 'error' });
       return;
     }
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating print layout in sequential lane order...', type: 'info' } }));
+    toastService.show({ msg: 'Generating print layout in sequential lane order...', type: 'info' });
 
     const firstTrial = selectedTrials[0];
     const proj = state.projects?.find(p => p.ID === firstTrial?.ProjectID);
@@ -6689,7 +6550,7 @@ export default function Trials({ onMenuClick }) {
 
     const formMatch = eligibleFormulations.find(f => f.Name === duplicateFormulation) || formulations.find(f => f.Name === duplicateFormulation);
     if (!isControlOrCheck && (!formMatch || !isFormulationEligibleForTrial(formMatch))) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select an approved formulation or standard check to start the trial.', type: 'error' } }));
+      toastService.show({ msg: 'Please select an approved formulation or standard check to start the trial.', type: 'error' });
       return;
     }
 
@@ -6712,8 +6573,9 @@ export default function Trials({ onMenuClick }) {
     ) : null;
 
     if (existingDuplicateTrial) {
-      const proceed = window.confirm(
-        `⚠️ DUPLICATE TRIAL PARAMETERS DETECTED!\n\nA field trial with formulation "${formMatch.Name}" @ ${proposedDosage || 'N/A'} on target "${targetLabelVal || 'Default Target'}" already exists (Trial ID: ${existingDuplicateTrial.ID || 'N/A'}).\n\nDuplicating exact identical treatments leads to redundant plots and resource waste.\n\nDo you want to proceed anyway?`
+      const proceed = await confirm(
+        `⚠️ DUPLICATE TRIAL PARAMETERS DETECTED!\n\nA field trial with formulation "${formMatch.Name}" @ ${proposedDosage || 'N/A'} on target "${targetLabelVal || 'Default Target'}" already exists (Trial ID: ${existingDuplicateTrial.ID || 'N/A'}).\n\nDuplicating exact identical treatments leads to redundant plots and resource waste.\n\nDo you want to proceed anyway?`,
+        { title: 'Duplicate Trial Parameters', confirmLabel: 'Proceed Anyway' }
       );
       if (!proceed) return;
     }
@@ -6738,9 +6600,9 @@ export default function Trials({ onMenuClick }) {
       const result = await addTrial(payload, getAppState);
       const newTrial = { ...payload, ID: result.ID || result.id || Date.now().toString() };
       updateState({ trials: [newTrial, ...(getAppState().trials || state.trials || [])] });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Duplicated as "${finalFormName}"`, type: 'success' } }));
+      toastService.show({ msg: `Duplicated as "${finalFormName}"`, type: 'success' });
     } catch(e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Duplicate failed', type: 'error' } }));
+      toastService.show({ msg: 'Duplicate failed', type: 'error' });
     }
   }, [duplicateModal, duplicateFormulation, duplicateDate, duplicateDosage, formulations, eligibleFormulations, state.trials, activeCategory, getAppState, updateState]);
 
@@ -6750,32 +6612,28 @@ export default function Trials({ onMenuClick }) {
     const updated = { ...trial, Result: newRating, isManualRating: isManual };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: newRating ? `Rated "${newRating}"` : 'Rating cleared', type: 'success' } }));
+    toastService.show({ msg: newRating ? `Rated "${newRating}"` : 'Rating cleared', type: 'success' });
     updateTrial({ ID: updated.ID, Result: newRating, isManualRating: isManual }, getAppState).catch(() => {});
   }, [getAppState, updateState]);
 
-  const handleMarkComplete = useCallback((trial) => {
-    if (!window.confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`)) return;
+  const handleMarkComplete = useCallback(async (trial) => {
+    if (!(await confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`, { title: 'Complete Trial', confirmLabel: 'Mark Complete' }))) return;
     const finDate = toDatetimeLocal(new Date());
-    const start = trial.Date ? new Date(trial.Date) : new Date();
-    const days = Math.max(0, Math.round((new Date() - start) / 86400000));
-    const finalDuration = trial.FinalControlDuration || String(days);
+    const finalDuration = getTrialCompletionDuration(trial, activeCategory);
     const updated = { ...trial, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' } }));
+    toastService.show({ msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' });
     const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateTrial(patch, getAppState).catch(() => {});
     syncTrialToQrScript(patch).catch(() => {});
-  }, [getAppState, updateState, syncTrialToQrScript]);
+  }, [activeCategory, getAppState, updateState, syncTrialToQrScript]);
 
   const handleKanbanStageChange = useCallback((trial, newStage) => {
     let patch = {};
     if (newStage === 'completed') {
       const finDate = toDatetimeLocal(new Date());
-      const start = trial.Date ? new Date(trial.Date) : new Date();
-      const days = Math.max(0, Math.round((new Date() - start) / 86400000));
-      const finalDuration = trial.FinalControlDuration || String(days);
+      const finalDuration = getTrialCompletionDuration(trial, activeCategory);
       patch = { IsCompleted: true, IsLive: false, Status: 'Completed', FinalizationDate: finDate, FinalControlDuration: finalDuration };
     } else if (newStage === 'archived') {
       patch = { Status: 'Archived', IsArchived: true, IsLive: false };
@@ -6790,18 +6648,18 @@ export default function Trials({ onMenuClick }) {
     const updated = { ...trial, ...patch };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Trial moved to ${newStage}`, type: 'success' } }));
+    toastService.show({ msg: `Trial moved to ${newStage}`, type: 'success' });
     updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(e => console.error('Failed to update trial stage:', e));
-  }, [getAppState, updateState]);
+  }, [activeCategory, getAppState, updateState]);
 
   const handleRecordWeather = useCallback(async (trial) => {
-    if (!window.confirm(`Do you want to fetch and record the current real-time weather data for "${trial.FormulationName || 'this trial'}"?`)) {
+    if (!(await confirm(`Do you want to fetch and record the current real-time weather data for "${trial.FormulationName || 'this trial'}"?`, { title: 'Record Weather Data', confirmLabel: 'Fetch Weather' }))) {
       return;
     }
     let lat = trial.Lat;
     let lon = trial.Lon;
     const fetchAndSave = async (targetLat, targetLon) => {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Fetching current weather data...', type: 'info' } }));
+      toastService.show({ msg: 'Fetching current weather data...', type: 'info' });
       try {
         const todayStr = new Date().toISOString().split('T')[0];
         const weather = await fetchWeather(targetLat, targetLon, todayStr, getAppState);
@@ -6820,33 +6678,31 @@ export default function Trials({ onMenuClick }) {
           updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
           await updateTrial(patch, getAppState);
           await syncTrialToQrScript(patch);
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { 
+          toastService.show({ 
               msg: `Weather updated: Temp ${weather.temp}°C, Humidity ${weather.humidity}%, Wind ${weather.wind} km/h`, 
               type: 'success' 
-            } 
-          }));
+            });
         } else {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to fetch weather data.', type: 'error' } }));
+          toastService.show({ msg: 'Failed to fetch weather data.', type: 'error' });
         }
       } catch (err) {
         console.error("Failed to update weather:", err);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Error updating weather: ' + err.message, type: 'error' } }));
+        toastService.show({ msg: 'Error updating weather: ' + err.message, type: 'error' });
       }
     };
     if (lat && lon) {
       await fetchAndSave(lat, lon);
     } else if (navigator.geolocation) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No trial coordinates. Using GPS location...', type: 'info' } }));
+      toastService.show({ msg: 'No trial coordinates. Using GPS location...', type: 'info' });
       navigator.geolocation.getCurrentPosition(
         pos => fetchAndSave(pos.coords.latitude.toFixed(8), pos.coords.longitude.toFixed(8)),
         () => {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Geolocation denied. Cannot fetch weather.', type: 'error' } }));
+          toastService.show({ msg: 'Geolocation denied. Cannot fetch weather.', type: 'error' });
         },
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
       );
     } else {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial coordinates and Geolocation missing.', type: 'error' } }));
+      toastService.show({ msg: 'Trial coordinates and Geolocation missing.', type: 'error' });
     }
   }, [state.trials, getAppState, updateState, syncTrialToQrScript]);
 
@@ -6886,12 +6742,12 @@ export default function Trials({ onMenuClick }) {
     const updated = { ...trial, ...patch };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    if (!isCurrentlyLive) window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial reactivated — set to Live active status', type: 'success' } }));
+    if (!isCurrentlyLive) toastService.show({ msg: 'Trial reactivated — set to Live active status', type: 'success' });
     updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(() => {});
     syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
   }, [updateState, getAppState, syncTrialToQrScript]);
 
-  const handleEditControlDays = useCallback((trial) => {
+  const handleEditControlDays = useCallback(async (trial) => {
     const current = trial.FinalControlDuration || String(Math.max(0, Math.round((new Date() - new Date(trial.Date || Date.now())) / 86400000)));
     const promptLabel = activeCategory === 'nutrition' || activeCategory === 'biostimulant'
       ? `Edit monitoring duration (days) for "${trial.FormulationName}":`
@@ -6900,10 +6756,10 @@ export default function Trials({ onMenuClick }) {
       : activeCategory === 'pesticide'
       ? `Edit pest suppression period (days) for "${trial.FormulationName}":`
       : `Edit control days for "${trial.FormulationName}":`;
-    const val = window.prompt(promptLabel, current);
+    const val = await prompt(promptLabel, current, { title: 'Edit Duration (Days)', inputType: 'number', required: true });
     if (val === null || val.trim() === '') return;
     const days = parseInt(val.trim(), 10);
-    if (isNaN(days) || days < 0) { window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Invalid number', type: 'error' } })); return; }
+    if (isNaN(days) || days < 0) { toastService.show({ msg: 'Invalid number', type: 'error' }); return; }
     const updated = { ...trial, FinalControlDuration: String(days) };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
@@ -6914,7 +6770,7 @@ export default function Trials({ onMenuClick }) {
       : activeCategory === 'pesticide'
       ? `Suppression period set to ${days} days`
       : `Control days set to ${days} days`;
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: successToast, type: 'success' } }));
+    toastService.show({ msg: successToast, type: 'success' });
     updateTrial({ ID: updated.ID, FinalControlDuration: String(days) }, getAppState).catch(() => {});
   }, [activeCategory, updateState, getAppState]);
 
@@ -7148,13 +7004,13 @@ export default function Trials({ onMenuClick }) {
       setQrGenerated(true);
     } catch (e) {
       console.error('QR gen error', e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'QR generation failed: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'QR generation failed: ' + e.message, type: 'error' });
     }
   }, [qrMode, buildQrText]);
 
   const downloadQR = useCallback(() => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     if (!qrCanvasRef.current) return;
@@ -7167,13 +7023,13 @@ export default function Trials({ onMenuClick }) {
   // ── AI SUMMARY GENERATOR ──────────────────────────────────────────
   const generateAiSummary = useCallback(async () => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot generate AI summaries.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot generate AI summaries.', type: 'error' });
       return;
     }
     if (!detailTrial) return;
     const geminiKeys = getAPIKeys('gemini');
     if (!geminiKeys.length) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No Gemini API key configured in Settings', type: 'error' } }));
+      toastService.show({ msg: 'No Gemini API key configured in Settings', type: 'error' });
       return;
     }
     setAiLoading(true);
@@ -7437,9 +7293,9 @@ If none are present, write "None".`;
       } catch(e) {
         console.error('Failed to save AI summary:', e);
       }
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI narrative saved!', type: 'success' } }));
+      toastService.show({ msg: 'AI narrative saved!', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI error: ${err.message}`, type: 'error' } }));
+      toastService.show({ msg: `AI error: ${err.message}`, type: 'error' });
     } finally {
       setAiLoading(false);
     }
@@ -7463,9 +7319,9 @@ If none are present, write "None".`;
       setIsEditingAiSummary(false);
 
       await updateTrial({ ID: updatedTrial.ID, AISummariesJSON: updatedTrial.AISummariesJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI narrative updated', type: 'success' } }));
+      toastService.show({ msg: 'AI narrative updated', type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to save: ${err.message}`, type: 'error' } }));
+      toastService.show({ msg: `Failed to save: ${err.message}`, type: 'error' });
     }
   };
 
@@ -7511,7 +7367,7 @@ If none are present, write "None".`;
 
   const triggerExportWithCustomisation = useCallback((exportFn) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     const currentProj = detailTrial ? projects.find(p => String(p.ID) === String(detailTrial.ProjectID)) : null;
@@ -7531,7 +7387,7 @@ If none are present, write "None".`;
   // ── EXPORT FUNCTIONS (delegated to trialReports.js service) ─────────
   const exportTxtReport     = useCallback((trial) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     const proj = projects.find(p => p.ID === trial.ProjectID);
@@ -7540,7 +7396,7 @@ If none are present, write "None".`;
 
   const exportCsv           = useCallback((trial) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     exportToCSV(trial, activeCategory);
@@ -7548,7 +7404,7 @@ If none are present, write "None".`;
 
   const exportJson          = useCallback((trial) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     exportJsonFile(trial);
@@ -7556,7 +7412,7 @@ If none are present, write "None".`;
 
   const exportHtmlSlide     = useCallback((trial) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     const proj = projects.find(p => p.ID === trial.ProjectID);
@@ -7565,7 +7421,7 @@ If none are present, write "None".`;
 
   const exportAllCsv        = useCallback(() => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     exportAllTrialsCSV(trials, projects, activeCategory);
@@ -7573,20 +7429,20 @@ If none are present, write "None".`;
 
   const shareTrial          = useCallback((trial) => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download/Export permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
     shareTrialFn(trial);
   }, [canDownload]);
   // Helper: check if AI narrative is stale before export
-  const checkAiNarrativeBeforeExport = useCallback((trial, proceed) => {
+  const checkAiNarrativeBeforeExport = useCallback(async (trial, proceed) => {
     const saved = safeJsonParse(trial.AISummariesJSON, {});
     const currentObsCount = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trial.Category || activeCategory).length;
     const savedObsCount = saved.narrativeObsCount ?? null;
     const hasNarrative = !!saved.narrative;
     if (!hasNarrative) {
       // No narrative at all — offer to continue without or cancel
-      if (window.confirm('No AI narrative has been generated for this trial yet.\n\nClick OK to download the report without AI narrative, or Cancel to go generate one first (AI tab).')) {
+      if (await confirm('No AI narrative has been generated for this trial yet.\n\nClick Download Anyway to download the report without AI narrative, or Cancel to go generate one first (AI tab).', { title: 'Missing AI Narrative', confirmLabel: 'Download Anyway' })) {
         proceed();
       }
       return;
@@ -7594,14 +7450,14 @@ If none are present, write "None".`;
     if (savedObsCount !== null && currentObsCount > savedObsCount) {
       // Stale narrative — new observations added since last generation
       const genDate = saved.narrativeGeneratedAt ? new Date(saved.narrativeGeneratedAt).toLocaleString() : 'unknown';
-      if (window.confirm(`New observations have been added since the AI narrative was last generated (${genDate}, based on ${savedObsCount} observation${savedObsCount !== 1 ? 's' : ''}).\n\nCurrently there ${currentObsCount === 1 ? 'is' : 'are'} ${currentObsCount} observation${currentObsCount !== 1 ? 's' : ''}.\n\nClick OK to download with the existing narrative, or Cancel to regenerate first (AI tab).`)) {
+      if (await confirm(`New observations have been added since the AI narrative was last generated (${genDate}, based on ${savedObsCount} observation${savedObsCount !== 1 ? 's' : ''}).\n\nCurrently there ${currentObsCount === 1 ? 'is' : 'are'} ${currentObsCount} observation${currentObsCount !== 1 ? 's' : ''}.\n\nClick Download Anyway to download with the existing narrative, or Cancel to regenerate first (AI tab).`, { title: 'Stale AI Narrative', confirmLabel: 'Download Anyway' })) {
         proceed();
       }
       return;
     }
     // Narrative is fresh — proceed directly
     proceed();
-  }, []);
+  }, [activeCategory, confirm]);
 
   // PDF variants — matching legacy buttons exactly
   const handleExportPdf          = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: false, withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
@@ -7620,34 +7476,32 @@ If none are present, write "None".`;
   const handleExportPpt          = useCallback((trial) => generatePpt(trial), []);
   // Advanced Excel (11-Sheet)
   const handleExportAdvancedExcel = useCallback(async (trial) => {
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Advanced Excel Report...', type: 'info' } }));
+    toastService.show({ msg: 'Generating Advanced Excel Report...', type: 'info' });
     try {
       const { AdvancedReportGenerator } = await import('../services/advancedReportGenerator.js');
       const trialProj = (state.projects || []).find(p => String(p.ID) === String(trial.ProjectID));
       const generator = new AdvancedReportGenerator(trial, activeCategory, trialProj);
       await generator.generateCompleteReport();
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Report generated successfully!', type: 'success' } }));
+      toastService.show({ msg: 'Report generated successfully!', type: 'success' });
     } catch (error) {
       console.error(error);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to generate report: ${error.message}`, type: 'error' } }));
+      toastService.show({ msg: `Failed to generate report: ${error.message}`, type: 'error' });
     }
   }, [activeCategory]);
 
   // Miklens Bio Institutional Bio-Efficacy & Phytotoxicity Dossier (15-Page Regulatory Protocol)
   const handleExportInstitutionalDossier = useCallback(async (trial, format = 'pdf') => {
     if (!canDownload) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Download permission is disabled for your account.', type: 'error' } }));
+      toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     const t = trial || detailTrial;
     if (!t) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial data not found.', type: 'error' } }));
+      toastService.show({ msg: 'Trial data not found.', type: 'error' });
       return;
     }
 
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: `Generating 15-Page Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' }
-    }));
+    toastService.show({ msg: `Generating 15-Page Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' });
 
     try {
       const [{ buildInstitutionalReportData }, { generateInstitutionalPDF, generateInstitutionalDocx }] = await Promise.all([
@@ -7660,28 +7514,24 @@ If none are present, write "None".`;
       } else {
         await generateInstitutionalDocx(dossierData);
       }
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Miklens Bio Dossier (${format.toUpperCase()}) generated successfully!`, type: 'success' }
-      }));
+      toastService.show({ msg: `Miklens Bio Dossier (${format.toUpperCase()}) generated successfully!`, type: 'success' });
     } catch (err) {
       console.error('Failed to generate institutional dossier:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Failed to generate dossier: ${err.message}`, type: 'error' }
-      }));
+      toastService.show({ msg: `Failed to generate dossier: ${err.message}`, type: 'error' });
     }
   }, [canDownload, detailTrial, state]);
 
   const handleAiSingleGenerate = useCallback(async (trial) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot generate AI reports.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot generate AI reports.', type: 'error' });
       return;
     }
     const geminiKeys = getAPIKeys('gemini');
-    if (!geminiKeys.length) { window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Add a Gemini API key in Settings first', type: 'error' } })); return; }
+    if (!geminiKeys.length) { toastService.show({ msg: 'Add a Gemini API key in Settings first', type: 'error' }); return; }
     const efficacy = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trial.Category || activeCategory);
-    if (efficacy.length === 0) { window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No observations to analyze. Log observations first.', type: 'error' } })); return; }
+    if (efficacy.length === 0) { toastService.show({ msg: 'No observations to analyze. Log observations first.', type: 'error' }); return; }
     setAiGenRunning(true);
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Generating AI efficacy report for ${trial.FormulationName}...`, type: 'info' } }));
+    toastService.show({ msg: `Generating AI efficacy report for ${trial.FormulationName}...`, type: 'info' });
     try {
       const trialCat = trial.Category || 'herbicide';
       const cConf = getCategoryConfig(trialCat);
@@ -7704,10 +7554,10 @@ If none are present, write "None".`;
       updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
       if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
       try { await updateTrial({ ID: updated.ID, AISummariesJSON: updated.AISummariesJSON }, getAppState); } catch(e) {}
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI report saved!', type: 'success' } }));
+      toastService.show({ msg: 'AI report saved!', type: 'success' });
       setDetailTab('ai');
     } catch(err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI generation failed: ' + err.message, type: 'error' } }));
+      toastService.show({ msg: 'AI generation failed: ' + err.message, type: 'error' });
     } finally { setAiGenRunning(false); }
   }, [state.settings, state.trials, activeTrial, updateState, getAppState]);
 
@@ -7735,7 +7585,7 @@ If none are present, write "None".`;
       let matched = false;
       const photoUrlToMatch = oldPhoto?.url || oldPhoto?.fileData;
       if (photoUrlToMatch) {
-        efficacyData.forEach(obs => {
+        for (const obs of efficacyData) {
           if (obs.photoUrl === photoUrlToMatch) {
             obs.date = newDate;
             if (newDaa !== null) obs.daa = newDaa;
@@ -7745,8 +7595,9 @@ If none are present, write "None".`;
             // Check if there is an existing observation with the same DAA
             const duplicateObs = efficacyData.find(o => o !== obs && Number(o.daa) === Number(newDaa));
             if (duplicateObs) {
-              const confirmMerge = window.confirm(
-                `An observation at DAA ${newDaa} already exists. Do you want to merge this photo's observation metrics into the existing DAA ${newDaa} observation and delete the duplicate entry?`
+              const confirmMerge = await confirm(
+                `An observation at DAA ${newDaa} already exists. Do you want to merge this photo's observation metrics into the existing DAA ${newDaa} observation and delete the duplicate entry?`,
+                { title: 'Merge Duplicate DAA Observation', confirmLabel: 'Merge' }
               );
               if (confirmMerge) {
                 const count = duplicateObs.sampleCount || 1;
@@ -7808,7 +7659,7 @@ If none are present, write "None".`;
               }
             }
           }
-        });
+        }
 
         const beforeLen = efficacyData.length;
         const filtered = efficacyData.filter(o => !o._toDelete);
@@ -7832,8 +7683,9 @@ If none are present, write "None".`;
             // Check if there is an existing observation with the same DAA
             const duplicateObs = efficacyData.find(o => o !== mainObs && Number(o.daa) === Number(newDaa));
             if (duplicateObs) {
-              const confirmMerge = window.confirm(
-                `An observation at DAA ${newDaa} already exists. Do you want to merge this photo's observation metrics into the existing DAA ${newDaa} observation and delete the duplicate entry?`
+              const confirmMerge = await confirm(
+                `An observation at DAA ${newDaa} already exists. Do you want to merge this photo's observation metrics into the existing DAA ${newDaa} observation and delete the duplicate entry?`,
+                { title: 'Merge Duplicate DAA Observation', confirmLabel: 'Merge' }
               );
               if (confirmMerge) {
                 const count = duplicateObs.sampleCount || 1;
@@ -7923,7 +7775,7 @@ If none are present, write "None".`;
         ...(efficacyChanged ? { EfficacyDataJSON: updated.EfficacyDataJSON } : {})
       }, getAppState);
     } catch (e) {}
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Photo updated', type: 'success' } }));
+    toastService.show({ msg: 'Photo updated', type: 'success' });
   }, [activeTrial, photoEditModal, state.trials, updateState, getAppState]);
 
   return (
@@ -8569,17 +8421,17 @@ If none are present, write "None".`;
                                 <button
                                   type="button"
                                   onClick={() => triggerExportWithCustomisation(async () => {
-                                    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Project-wide Advanced Excel Report...', type: 'info' } }));
+                                    toastService.show({ msg: 'Generating Project-wide Advanced Excel Report...', type: 'info' });
                                     try {
                                       const { AdvancedReportGenerator } = await import('../services/advancedReportGenerator.js');
                                       const representative = trialsList[0] || {};
                                       const trialProj = (state.projects || []).find(p => String(p.ID) === String(representative.ProjectID));
                                       const generator = new AdvancedReportGenerator(trialsList, activeCategory, trialProj);
                                       await generator.generateCompleteReport();
-                                      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Project report generated successfully!', type: 'success' } }));
+                                      toastService.show({ msg: 'Project report generated successfully!', type: 'success' });
                                     } catch (err) {
                                       console.error(err);
-                                      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to generate project report: ${err.message}`, type: 'error' } }));
+                                      toastService.show({ msg: `Failed to generate project report: ${err.message}`, type: 'error' });
                                     }
                                   })}
                                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-xl transition shadow-xs"
@@ -9140,17 +8992,17 @@ If none are present, write "None".`;
                               <button
                                 type="button"
                                 onClick={() => triggerExportWithCustomisation(async () => {
-                                  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Project-wide Advanced Excel Report...', type: 'info' } }));
+                                  toastService.show({ msg: 'Generating Project-wide Advanced Excel Report...', type: 'info' });
                                   try {
                                     const { AdvancedReportGenerator } = await import('../services/advancedReportGenerator.js');
                                     const representative = trialsList[0] || {};
                                     const trialProj = (state.projects || []).find(p => String(p.ID) === String(representative.ProjectID));
                                     const generator = new AdvancedReportGenerator(trialsList, activeCategory, trialProj);
                                     await generator.generateCompleteReport();
-                                    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Project report generated successfully!', type: 'success' } }));
+                                    toastService.show({ msg: 'Project report generated successfully!', type: 'success' });
                                   } catch (err) {
                                     console.error(err);
-                                    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to generate project report: ${err.message}`, type: 'error' } }));
+                                    toastService.show({ msg: `Failed to generate project report: ${err.message}`, type: 'error' });
                                   }
                                 })}
                                 className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg transition shadow-xs"
@@ -9799,3276 +9651,187 @@ If none are present, write "None".`;
       )}
 
       {/* ── BULK EDIT MODAL ── */}
-      {isBulkEditOpen && (typeof document !== 'undefined' ? createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2"><Edit className="w-5 h-5 text-amber-500" />Bulk Edit <span className="text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full text-sm">{selectedForBulk.size} trials</span></h3>
-              <button onClick={() => setIsBulkEditOpen(false)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
-            </div>
-            <p className="text-xs text-slate-500 bg-slate-50 rounded-lg p-2 border">Leave any field blank to keep existing values unchanged.</p>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Investigator Name</label>
-                <input type="text" value={bulkEditForm.InvestigatorName} onChange={e => setBulkEditForm(p => ({...p, InvestigatorName: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Leave blank to keep existing" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Location</label>
-                <input type="text" value={bulkEditForm.Location} onChange={e => setBulkEditForm(p => ({...p, Location: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Leave blank to keep existing" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Date</label>
-                <input type="datetime-local" value={toDatetimeLocal(bulkEditForm.Date)} onChange={e => setBulkEditForm(p => ({...p, Date: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Dosage</label>
-                <input type="text" value={bulkEditForm.Dosage} onChange={e => setBulkEditForm(p => ({...p, Dosage: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Leave blank to keep existing" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Result</label>
-                <select value={bulkEditForm.Result} onChange={e => setBulkEditForm(p => ({...p, Result: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-400">
-                  <option value="">-- No Change --</option>
-                  {['Excellent','Good','Fair','Poor','Control'].map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Replication / Block</label>
-                <input type="text" value={bulkEditForm.Replication} onChange={e => setBulkEditForm(p => ({...p, Replication: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Leave blank to keep existing" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Trial Design</label>
-                <select value={bulkEditForm.TrialDesign} onChange={e => setBulkEditForm(p => ({...p, TrialDesign: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-400">
-                  <option value="">-- No Change --</option>
-                  {['RCBD', 'Split-Plot', 'Factorial', 'Lattice', 'PotTrial', 'Strip-Plot'].map(d => <option key={d} value={d}>{d}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Main Factor / Factor A</label>
-                <input type="text" value={bulkEditForm.MainFactor} onChange={e => setBulkEditForm(p => ({...p, MainFactor: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Leave blank to keep existing" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Sub Factor / Factor B</label>
-                <input type="text" value={bulkEditForm.SubFactor} onChange={e => setBulkEditForm(p => ({...p, SubFactor: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Leave blank to keep existing" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Append to Notes</label>
-                <textarea rows={2} value={bulkEditForm.Notes} onChange={e => setBulkEditForm(p => ({...p, Notes: e.target.value}))}
-                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400" placeholder="Text will be appended to existing notes" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-3 pt-2 border-t">
-              <button onClick={() => setIsBulkEditOpen(false)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
-              <button onClick={async () => {
-                if (isViewer) {
-                  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot modify or bulk edit trials.', type: 'error' } }));
-                  return;
-                }
-                const updates = {};
-                if (bulkEditForm.InvestigatorName.trim()) updates.InvestigatorName = bulkEditForm.InvestigatorName.trim();
-                if (bulkEditForm.Location.trim()) updates.Location = bulkEditForm.Location.trim();
-                if (bulkEditForm.Result) updates.Result = bulkEditForm.Result;
-                if (bulkEditForm.Date) updates.Date = bulkEditForm.Date;
-                if (bulkEditForm.Dosage.trim()) updates.Dosage = bulkEditForm.Dosage.trim();
-                if (bulkEditForm.Replication.trim()) updates.Replication = bulkEditForm.Replication.trim();
-                if (bulkEditForm.TrialDesign) updates.TrialDesign = bulkEditForm.TrialDesign;
-                if (bulkEditForm.MainFactor.trim()) updates.MainFactor = bulkEditForm.MainFactor.trim();
-                if (bulkEditForm.SubFactor.trim()) updates.SubFactor = bulkEditForm.SubFactor.trim();
-                const ids = Array.from(selectedForBulk);
-                const updated = (getAppState().trials || state.trials || []).map(t => {
-                  if (!ids.includes(t.ID)) return t;
-                  const n = { ...t, ...updates };
-                  if (bulkEditForm.Notes.trim()) n.Notes = n.Notes ? `${n.Notes}\n${bulkEditForm.Notes.trim()}` : bulkEditForm.Notes.trim();
-                  return n;
-                });
-                updateState({ trials: updated });
-                for (const t of updated.filter(t => ids.includes(t.ID))) {
-                  try { await updateTrial(t, getAppState); } catch(e) {}
-                }
-                setBulkEditForm({ InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
-                setIsBulkEditOpen(false);
-                clearBulk();
-                window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${ids.length} trials updated`, type: 'success' } }));
-              }} className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">Apply to {selectedForBulk.size} Trials</button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      ) : null)}
+      {isBulkEditOpen && (
+        <TrialBulkEditModal
+          isOpen={isBulkEditOpen}
+          onClose={() => setIsBulkEditOpen(false)}
+          selectedForBulk={selectedForBulk}
+          bulkEditForm={bulkEditForm}
+          setBulkEditForm={setBulkEditForm}
+          isViewer={isViewer}
+          state={state}
+          getAppState={getAppState}
+          updateState={updateState}
+          updateTrial={updateTrial}
+          clearBulk={clearBulk}
+        />
+      )}
 
       {/* ── DUPLICATE MODAL ── */}
-      {duplicateModal && (typeof document !== 'undefined' ? createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2">
-                <Copy className="w-5 h-5 text-emerald-500" /> Duplicate Trial
-              </h3>
-              <button onClick={() => setDuplicateModal(null)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
-            </div>
-            <p className="text-xs text-slate-500">Copying from: <span className="font-semibold text-slate-700">{duplicateModal.FormulationName}</span></p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Select Formulation for New Trial *</label>
-              <select
-                value={duplicateFormulation}
-                onChange={e => setDuplicateFormulation(e.target.value)}
-                className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              >
-                <option value="">— Select approved formulation —</option>
-                {eligibleFormulations.map(f => <option key={f.ID} value={f.Name}>{f.Name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Date</label>
-              <input
-                type="datetime-local"
-                value={duplicateDate}
-                onChange={e => setDuplicateDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Dosage</label>
-              <input
-                type="text"
-                value={duplicateDosage}
-                onChange={e => setDuplicateDosage(e.target.value)}
-                placeholder={`Leave blank to copy (${duplicateModal.Dosage || 'N/A'})`}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              />
-            </div>
-            {/* Live Duplicate Warning */}
-            {(() => {
-              const proposedDosage = duplicateDosage.trim() !== '' ? duplicateDosage.trim() : (duplicateModal.Dosage || '');
-              const formMatch = eligibleFormulations.find(f => f.Name === duplicateFormulation) || formulations.find(f => f.Name === duplicateFormulation);
-              if (!formMatch) return null;
-              const dupTrial = findDuplicateTrial(
-                {
-                  formulationName: formMatch.Name,
-                  formulationId: formMatch.ID,
-                  dosage: proposedDosage,
-                  targetWeed: duplicateModal.WeedTarget || duplicateModal.WeedSpecies || duplicateModal.Target || ''
-                },
-                trials,
-                duplicateModal.Category || activeCategory || 'herbicide',
-                duplicateModal.ID
-              );
-              if (!dupTrial) return null;
-              return (
-                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs flex items-start gap-2">
-                  <span className="text-base leading-none">⚠️</span>
-                  <div>
-                    <span className="font-bold block">Duplicate Treatment Detected!</span>
-                    Trial #{dupTrial.ID} already tests <strong>{formMatch.Name}</strong> @ {proposedDosage || 'N/A'}. Consider testing a different dosage or target to avoid redundant plots.
-                  </div>
-                </div>
-              );
-            })()}
-
-            <p className="text-xs text-slate-400 bg-slate-50 rounded-lg p-2 border">Location, {activeCategory === 'herbicide' ? 'weed species' : (catConfig.targetLabel || 'target details').toLowerCase()} and other settings will be copied. Photos, observations and results will be cleared.</p>
-            <div className="flex gap-2 justify-end">
-              <button onClick={() => setDuplicateModal(null)} className="px-4 py-2 text-sm rounded-lg border text-slate-600 hover:bg-slate-50">Cancel</button>
-              <button
-                onClick={handleDuplicateConfirm}
-                disabled={!duplicateFormulation.trim()}
-                className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
-              >
-                Duplicate
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      ) : null)}
+      {duplicateModal && (
+        <TrialDuplicateModal
+          duplicateModal={duplicateModal}
+          onClose={() => setDuplicateModal(null)}
+          duplicateFormulation={duplicateFormulation}
+          setDuplicateFormulation={setDuplicateFormulation}
+          duplicateDate={duplicateDate}
+          setDuplicateDate={setDuplicateDate}
+          duplicateDosage={duplicateDosage}
+          setDuplicateDosage={setDuplicateDosage}
+          eligibleFormulations={eligibleFormulations}
+          formulations={formulations}
+          trials={trials}
+          activeCategory={activeCategory}
+          catConfig={catConfig}
+          handleDuplicateConfirm={handleDuplicateConfirm}
+        />
+      )}
 
       {/* ── ADD/EDIT MODAL ── */}
-      <TrialDesignGuideModal isOpen={isDesignGuideOpen} onClose={() => setIsDesignGuideOpen(false)} />
-      <Modal isOpen={isModalOpen} onClose={() => { setIsFormDropdownOpen(false); setIsModalOpen(false); }} title={editingTrial ? 'Edit Trial' : 'New Trial'}>
-        <form onSubmit={handleSave} className="space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Trial Name / Title (Optional)</label>
-              <input 
-                type="text" 
-                value={formData.TrialName || ''} 
-                onChange={e => setFormData({...formData, TrialName: e.target.value})} 
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" 
-                placeholder="e.g. Kharif Paddy Plot 101 (default: Formulation Name)" 
-              />
-            </div>
-            <div ref={formDropdownRef} className="relative">
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Linked Formulation / Product *</label>
-              {(() => {
-                const pool = editingTrial ? formulations : eligibleFormulations;
-                const filteredPool = filterFormulationsForDropdown(pool, formData.FormulationName || '', formData.FormulationID || '');
-                const exactMatch = pool.find(f =>
-                  (formData.FormulationID && f.ID === formData.FormulationID) ||
-                  String(f.Name || '').trim().toLowerCase() === String(formData.FormulationName || '').trim().toLowerCase()
-                );
-                return (
-                  <>
-                    <div className="relative flex items-center">
-                      <input
-                        type="text"
-                        required
-                        autoComplete="off"
-                        role="combobox"
-                        aria-expanded={isFormDropdownOpen}
-                        aria-controls="trial-formulation-listbox"
-                        value={formData.FormulationName || ''}
-                        onFocus={() => setIsFormDropdownOpen(true)}
-                        onClick={() => setIsFormDropdownOpen(true)}
-                        onKeyDown={e => {
-                          if (e.key === 'Escape') setIsFormDropdownOpen(false);
-                        }}
-                        onChange={e => {
-                          const val = e.target.value;
-                          const match = pool.find(f => String(f.Name || '').trim().toLowerCase() === val.trim().toLowerCase());
-                          setFormData(prev => ({
-                            ...prev,
-                            FormulationName: val,
-                            FormulationID: match ? match.ID : ''
-                          }));
-                          setIsFormDropdownOpen(true);
-                        }}
-                        className={`w-full pl-3 pr-16 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${
-                          !editingTrial && formData.FormulationName && !exactMatch
-                            ? 'border-amber-400 focus:ring-amber-400'
-                            : 'focus:ring-emerald-400'
-                        }`}
-                        placeholder={`Select from ${pool.length} formulations or type to search...`}
-                      />
-                      <div className="absolute right-1.5 flex items-center gap-0.5">
-                        {formData.FormulationName && (
-                          <button
-                            type="button"
-                            aria-label="Clear formulation"
-                            onClick={() => {
-                              setFormData(prev => ({ ...prev, FormulationName: '', FormulationID: '' }));
-                              setIsFormDropdownOpen(true);
-                            }}
-                            className="p-1.5 text-slate-400 hover:text-slate-600 rounded-md"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label="Toggle formulation dropdown"
-                          onClick={() => setIsFormDropdownOpen(prev => !prev)}
-                          className="p-1.5 text-slate-500 hover:text-slate-700 rounded-md"
-                        >
-                          <ChevronDown className={`w-4 h-4 transition-transform ${isFormDropdownOpen ? 'rotate-180' : ''}`} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {isFormDropdownOpen && (
-                      <ul
-                        id="trial-formulation-listbox"
-                        role="listbox"
-                        className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-60 overflow-y-auto overscroll-contain divide-y divide-slate-100"
-                      >
-                        {filteredPool.length > 0 ? (
-                          filteredPool.map(f => {
-                            const isSelected = (formData.FormulationID && f.ID === formData.FormulationID) ||
-                              String(f.Name || '').trim().toLowerCase() === String(formData.FormulationName || '').trim().toLowerCase();
-                            const ingCount = getFormulationIngredientsCount(f);
-                            return (
-                              <li
-                                key={f.ID || f.Name}
-                                role="option"
-                                aria-selected={isSelected}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  setFormData(prev => ({
-                                    ...prev,
-                                    FormulationName: f.Name || '',
-                                    FormulationID: f.ID || ''
-                                  }));
-                                  setIsFormDropdownOpen(false);
-                                }}
-                                onClick={() => {
-                                  setFormData(prev => ({
-                                    ...prev,
-                                    FormulationName: f.Name || '',
-                                    FormulationID: f.ID || ''
-                                  }));
-                                  setIsFormDropdownOpen(false);
-                                }}
-                                className={`min-h-[44px] px-3 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-sm transition-colors ${
-                                  isSelected ? 'bg-emerald-50 text-emerald-900 font-semibold' : 'hover:bg-slate-50 text-slate-700'
-                                }`}
-                              >
-                                <span className="truncate">{f.Name}</span>
-                                <span className="flex items-center gap-1.5 shrink-0 text-[11px] text-slate-400">
-                                  {f.Code && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono">{f.Code}</span>}
-                                  <span>{ingCount} ing.</span>
-                                </span>
-                              </li>
-                            );
-                          })
-                        ) : (
-                          <li className="px-3 py-3 text-xs text-slate-500 text-center">
-                            No matching formulation found in {catConfig.label}. Save a formulation in the Formulations tab first.
-                          </li>
-                        )}
-                      </ul>
-                    )}
-
-                    {!editingTrial && (
-                      formData.FormulationName && exactMatch ? (
-                        <p className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
-                          ✓ Approved formulation linked
-                        </p>
-                      ) : formData.FormulationName ? (
-                        <p className="text-[11px] text-amber-600 font-medium mt-1">
-                          Please select an approved formulation from the list.
-                        </p>
-                      ) : (
-                        <p className="text-[11px] text-slate-400 mt-1">
-                          Tap or type to select from {pool.length} saved formulation{pool.length === 1 ? '' : 's'}.
-                        </p>
-                      )
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Project (Layout Group)</label>
-              <select 
-                value={formData.ProjectID} 
-                onChange={e => {
-                  const projId = e.target.value;
-                  const selectedProj = projects.find(p => p.ID === projId);
-                  setFormData(prev => ({
-                    ...prev, 
-                    ProjectID: projId,
-                    TrialDesign: projId ? (selectedProj?.Design || 'RCBD') : 'Standard'
-                  }));
-                }} 
-                className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              >
-                <option value="">— Standard Trial —</option>
-                {projects.map(p => <option key={p.ID} value={p.ID}>{p.Name}</option>)}
-              </select>
-            </div>
-            {activeCategory !== 'herbicide' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Crop</label>
-                <input type="text" value={formData.Crop || ''} onChange={e => setFormData({...formData, Crop: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. Rice, Wheat, Maize" />
-              </div>
-            )}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-semibold text-slate-500 uppercase">Trial Design Type</label>
-                <button
-                  type="button"
-                  onClick={() => setIsDesignGuideOpen(true)}
-                  className="text-slate-400 hover:text-emerald-600 transition-colors flex items-center gap-1 text-[10px] font-bold"
-                  title="View Design Guide"
-                >
-                  <Info className="w-3.5 h-3.5" /> Guide
-                </button>
-              </div>
-              <select value={formData.TrialDesign || (formData.ProjectID ? 'RCBD' : 'Standard')} onChange={e => setFormData({...formData, TrialDesign: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
-                <option value="Standard">🌾 Individual Field / Standard Trial (No Formal Design)</option>
-                <option value="PotTrial">🌿 Pot Trial / Greenhouse Grid (Rows × Pots/Benches)</option>
-                <option value="RCBD">🪴 RCBD (Randomized Block - Bench / Field)</option>
-                <option value="CRD">🧪 CRD — Completely Randomized (Growth Chamber / Pots / Lab)</option>
-                <option value="Split-Plot">Split-Plot Design</option>
-                <option value="Lattice">Alpha-Lattice Design</option>
-                <option value="Factorial">Factorial Design</option>
-              </select>
-            </div>
-            {(formData.TrialDesign === 'Split-Plot' || formData.TrialDesign === 'Factorial') && (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Main Factor / Factor A</label>
-                  <input type="text" value={formData.MainFactor || ''} onChange={e => setFormData({...formData, MainFactor: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. Irrigation" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Sub Factor / Factor B</label>
-                  <input type="text" value={formData.SubFactor || ''} onChange={e => setFormData({...formData, SubFactor: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. Nitrogen Rate" />
-                </div>
-              </>
-            )}
-            {formData.TrialDesign === 'Lattice' && (
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Sub-Block ID</label>
-                <input type="text" value={formData.SubBlockID || ''} onChange={e => setFormData({...formData, SubBlockID: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. Block A1" />
-              </div>
-            )}
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Investigator *</label>
-              <input type="text" required value={formData.InvestigatorName} onChange={e => setFormData({...formData, InvestigatorName: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Application Date *</label>
-              <input type="datetime-local" required value={formData.Date} onChange={e => setFormData({...formData, Date: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-            </div>
-            {activeCategory === 'herbicide' ? (
-              <>
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="block text-xs font-semibold text-slate-500 uppercase">Dosage / Treatment</label>
-                    <button type="button" onClick={() => setIsSprayCalcOpen(true)} className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
-                      <Calculator size={10} /> Spray Mix Calc
-                    </button>
-                  </div>
-                  <input type="text" value={formData.Dosage} onChange={e => setFormData({...formData, Dosage: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. 1500 ml/ha" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Result</label>
-                  <select value={formData.Result} onChange={e => setFormData({...formData, Result: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
-                    <option value="">— Select Result —</option>
-                    {['Excellent','Good','Fair','Poor','Control'].map(r => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Application Timing</label>
-                  <select value={formData.ApplicationTiming} onChange={e => setFormData({...formData, ApplicationTiming: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
-                    <option value="">— Select Timing —</option>
-                    {['PRE', 'E-POST', 'POST', 'L-POST'].map(t => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Weed Growth Stage (BBCH)</label>
-                  <select value={formData.WeedGrowthStage} onChange={e => setFormData({...formData, WeedGrowthStage: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
-                    <option value="">— Select Growth Stage —</option>
-                    {BBCH_STAGES.map(s => <option key={s.value} value={s.label}>{s.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Site Type</label>
-                  <select value={formData.SiteType || ''} onChange={e => setFormData({...formData, SiteType: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
-                    <option value="">— Select Site Type —</option>
-                    <optgroup label="🏠 Inhouse & Controlled Environment (Primary Focus)">
-                      <option value="Greenhouse / Polyhouse">Greenhouse / Polyhouse</option>
-                      <option value="Pot trial (Indoor / Bench)">Pot trial (Indoor / Bench)</option>
-                      <option value="Growth Chamber / Phytotron">Growth Chamber / Phytotron</option>
-                      <option value="Shade Net / Nursery">Shade Net / Nursery</option>
-                      <option value="Laboratory Bioassay">Laboratory Bioassay</option>
-                    </optgroup>
-                    <optgroup label="🌾 Commercial Field Trials (Secondary Option)">
-                      <option value="Open field (Micro-plot)">Open field (Micro-plot)</option>
-                      <option value="Open field">Open field</option>
-                      <option value="Fallow land">Fallow land</option>
-                      <option value="Non-Crop">Non-Crop</option>
-                    </optgroup>
-                  </select>
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="block text-xs font-semibold text-slate-500 uppercase">Dosage / Treatment</label>
-                    <button type="button" onClick={() => setIsSprayCalcOpen(true)} className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1">
-                      <Calculator size={10} /> Spray Mix Calc
-                    </button>
-                  </div>
-                  <input type="text" value={formData.Dosage} onChange={e => setFormData({...formData, Dosage: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]" placeholder="e.g. 2.5 mL/L, 1.0 g/pot, or 1500 mL/ha" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Result</label>
-                  <select value={formData.Result} onChange={e => setFormData({...formData, Result: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]">
-                    <option value="">— Select Result —</option>
-                    {catConfig.resultRatings.map(r => <option key={r} value={r}>{r}</option>)}
-                    <option value="Control">Control</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Application Timing</label>
-                  <select value={formData.ApplicationTiming} onChange={e => setFormData({...formData, ApplicationTiming: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]">
-                    <option value="">— Select Timing —</option>
-                    {catConfig.applicationTimings.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Site Type</label>
-                  <select value={formData.SiteType || ''} onChange={e => setFormData({...formData, SiteType: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]">
-                    <option value="">— Select Site Type —</option>
-                    <optgroup label="🏠 Inhouse & Controlled Environment (Primary Focus)">
-                      <option value="Greenhouse / Polyhouse">Greenhouse / Polyhouse</option>
-                      <option value="Pot trial (Indoor / Bench)">Pot trial (Indoor / Bench)</option>
-                      <option value="Growth Chamber / Phytotron">Growth Chamber / Phytotron</option>
-                      <option value="Shade Net / Nursery">Shade Net / Nursery</option>
-                      <option value="Laboratory Bioassay">Laboratory Bioassay</option>
-                    </optgroup>
-                    <optgroup label="🌾 Commercial Field Trials (Secondary Option)">
-                      <option value="Open field (Micro-plot)">Open field (Micro-plot)</option>
-                      <option value="Open field">Open field</option>
-                      <option value="Fallow land">Fallow land</option>
-                      <option value="Non-Crop">Non-Crop</option>
-                    </optgroup>
-                  </select>
-                </div>
-                {catConfig.specificFields.map(field => {
-                  if (field.key === 'WeedSpecies' || field.key === 'TargetFungus' || field.key === 'YieldValue' || field.key === 'CropYield') {
-                    return null;
-                  }
-                  if (field.key === 'CropStageAtApplication' || field.key === 'WeedGrowthStage') {
-                    return (
-                      <div key={field.key}>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">{field.label} (BBCH)</label>
-                        <select value={formData[field.key] || ''} onChange={e => setFormData({...formData, [field.key]: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]">
-                          <option value="">— Select Growth Stage —</option>
-                          {BBCH_STAGES.map(s => <option key={s.value} value={s.label}>{s.label}</option>)}
-                        </select>
-                      </div>
-                    );
-                  }
-                  return (
-                    <div key={field.key} className="relative">
-                      <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">{field.label}</label>
-                      {field.type === 'select' ? (
-                        <select value={formData[field.key] || ''} onChange={e => setFormData({...formData, [field.key]: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]">
-                          <option value="">— Select {field.label} —</option>
-                          {field.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                        </select>
-                      ) : (
-                        <input type={field.type} step={field.type === 'number' ? 'any' : undefined} value={formData[field.key] || ''} onChange={e => setFormData({...formData, [field.key]: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary-color)]" placeholder={field.placeholder || ''} />
-                      )}
-                    </div>
-                  );
-                })}
-              </>
-            )}
-          </div>
-
-          {/* Weather */}
-          <div>
-            <p className="text-xs font-semibold text-slate-500 uppercase mb-2 flex items-center gap-1"><CloudRain className="w-3.5 h-3.5" />Weather at Application</p>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Temp (°C)</label>
-                <input type="number" value={formData.Temperature} onChange={e => setFormData({...formData, Temperature: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Humidity (%)</label>
-                <input type="number" min="0" max="100" value={formData.Humidity} onChange={e => setFormData({...formData, Humidity: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Wind (km/h)</label>
-                <input type="number" value={formData.Windspeed} onChange={e => setFormData({...formData, Windspeed: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Rain (mm)</label>
-                <input type="number" value={formData.Rain} onChange={e => setFormData({...formData, Rain: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-              </div>
-            </div>
-          </div>
-
-          {/* Location + GPS */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Location</label>
-              <input type="text" value={formData.Location} onChange={e => setFormData({...formData, Location: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="Field name or coordinates" />
-            </div>
-            <div className="flex items-end">
-              <button type="button" onClick={fetchGpsWeather} disabled={gpsFetching}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 disabled:opacity-50 border border-blue-200">
-                {gpsFetching ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Navigation className="w-4 h-4" />}
-                {gpsFetching ? 'Fetching...' : 'Sync GPS + Weather'}
-              </button>
-            </div>
-          </div>
-          {(formData.Lat || formData.Lon) && (
-            <p className="text-xs text-slate-400">GPS: {formData.Lat}, {formData.Lon}</p>
-          )}
-
-          {/* RCBD fields */}
-          {formData.ProjectID && (
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Block</label>
-                <select value={formData.BlockID} onChange={e => setFormData({...formData, BlockID: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400">
-                  <option value="">No Block</option>
-                  {(state.blocks || []).filter(b => b.ProjectID === formData.ProjectID).map(b => <option key={b.ID} value={b.ID}>{b.Name}</option>)}
-                </select>
-              </div>
-              {formData.TrialDesign === 'PotTrial' ? (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Row #</label>
-                    <input type="number" value={formData.PotRow || ''} onChange={e => setFormData({...formData, PotRow: parseInt(e.target.value) || null})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Col #</label>
-                    <input type="number" value={formData.PotCol || ''} onChange={e => setFormData({...formData, PotCol: parseInt(e.target.value) || null})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-                  </div>
-                  <div className="col-span-3">
-                    <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Pot Label</label>
-                    <input type="text" value={formData.PotLabel || ''} onChange={e => setFormData({...formData, PotLabel: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. Row 1, Col 2" />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Replication #</label>
-                    <input type="number" value={formData.Replication} onChange={e => setFormData({...formData, Replication: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Plot #</label>
-                    {(() => {
-                      const pn = parseInt(formData.PlotNumber);
-                      const projectTrialsForDup = formData.ProjectID
-                        ? (state.trials || []).filter(t => t.ProjectID === formData.ProjectID && (!editingTrial || t.ID !== editingTrial.ID))
-                        : [];
-                      const isDuplicate = formData.PlotNumber !== '' && !isNaN(pn) && projectTrialsForDup.some(t => parseInt(t.PlotNumber) === pn);
-                      return (
-                        <>
-                          <input type="number" min="1" value={formData.PlotNumber} onChange={e => setFormData({...formData, PlotNumber: e.target.value})} className={`w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${isDuplicate ? 'border-amber-400 focus:ring-amber-400' : 'focus:ring-emerald-400'}`} />
-                          {isDuplicate && <p className="text-xs text-amber-600 mt-0.5">Plot # already used in this project</p>}
-                        </>
-                      );
-                    })()}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
-
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Notes</label>
-            <textarea rows="2" value={formData.Notes} onChange={e => setFormData({...formData, Notes: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Conclusion</label>
-            <textarea rows="2" value={formData.Conclusion} onChange={e => setFormData({...formData, Conclusion: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-          </div>
-
-          <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={formData.IsControl} onChange={e => setFormData({...formData, IsControl: e.target.checked})} className="w-4 h-4 accent-emerald-600" />
-              <span className="font-medium text-slate-700">Control Plot</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={formData.IsStandardCheck} onChange={e => setFormData({...formData, IsStandardCheck: e.target.checked})} className="w-4 h-4 accent-emerald-600" />
-              <span className="font-medium text-slate-700">Standard Check</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={formData.IsCompleted} onChange={e => setFormData({...formData, IsCompleted: e.target.checked})} className="w-4 h-4 accent-emerald-600" />
-              <span className="font-medium text-slate-700">Mark as Completed</span>
-            </label>
-          </div>
-
-          {/* Control Finalization */}
-          <div className="border rounded-xl p-3 bg-orange-50 border-orange-200">
-            <label className="flex items-center gap-2 text-sm cursor-pointer mb-2">
-              <input type="checkbox" checked={formData.ControlFinalized} onChange={e => setFormData({...formData, ControlFinalized: e.target.checked})} className="w-4 h-4 accent-orange-600" />
-              <Lock className="w-3.5 h-3.5 text-orange-600" />
-              <span className="font-semibold text-orange-700">Control Finalized</span>
-            </label>
-            {formData.ControlFinalized && (
-              <div className="grid grid-cols-2 gap-3 mt-2">
-                <div>
-                  <label className="block text-xs text-orange-700 font-semibold mb-1">Finalization Date</label>
-                  <input type="datetime-local" value={formData.FinalizationDate} onChange={e => setFormData({...formData, FinalizationDate: e.target.value})} className="w-full px-3 py-2 text-sm border border-orange-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                </div>
-                <div>
-                  <label className="block text-xs text-orange-700 font-semibold mb-1">Final Control Duration (days)</label>
-                  <input type="number" min="0" value={formData.FinalControlDuration} onChange={e => setFormData({...formData, FinalControlDuration: e.target.value})} className="w-full px-3 py-2 text-sm border border-orange-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="pt-3 flex justify-end gap-3 border-t">
-            <button type="button" onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
-            <button type="submit" className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">{editingTrial ? 'Update Trial' : 'Save Trial'}</button>
-          </div>
-        </form>
-      </Modal>
-
-      <SprayCalculatorModal 
-        isOpen={isSprayCalcOpen} 
-        onClose={() => setIsSprayCalcOpen(false)} 
-        onApply={(recipe) => setFormData(prev => ({ ...prev, Dosage: recipe }))} 
-        initialFormulationName={formData.FormulationName}
+      <TrialFormModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        isDesignGuideOpen={isDesignGuideOpen}
+        setIsDesignGuideOpen={setIsDesignGuideOpen}
+        isSprayCalcOpen={isSprayCalcOpen}
+        setIsSprayCalcOpen={setIsSprayCalcOpen}
+        editingTrial={editingTrial}
+        formData={formData}
+        setFormData={setFormData}
+        handleSave={handleSave}
+        formDropdownRef={formDropdownRef}
+        isFormDropdownOpen={isFormDropdownOpen}
+        setIsFormDropdownOpen={setIsFormDropdownOpen}
+        formulations={formulations}
+        eligibleFormulations={eligibleFormulations}
+        catConfig={catConfig}
+        projects={projects}
+        activeCategory={activeCategory}
+        fetchGpsWeather={fetchGpsWeather}
+        gpsFetching={gpsFetching}
+        state={state}
       />
 
       {/* ── DETAIL PANEL ── */}
-      {detailTrial && (typeof document !== 'undefined' ? createPortal(
-        <div className="fixed inset-0 z-[9998] flex">
-          <div className="flex-1 bg-black/40" onClick={() => setActiveTrial(null)} />
-          <div className="w-full max-w-2xl bg-white flex flex-col shadow-2xl overflow-hidden">
-            {/* Header */}
-            <div className={`p-5 flex items-start justify-between gap-3 ${detailIsCompleted ? 'bg-emerald-50' : 'bg-blue-50'}`}>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${detailIsCompleted ? 'bg-emerald-200 text-emerald-800' : 'bg-blue-200 text-blue-800'}`}>
-                    {detailIsCompleted ? 'Finalized' : 'Active'}
-                  </span>
-                  {detailTrial.IsControl === true || detailTrial.IsControl === 'true' ?
-                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-purple-200 text-purple-800">Control</span> : null}
-                  <ResultBadge result={detailTrial.Result} />
-                </div>
-                <h2 className="text-xl font-bold text-slate-800 truncate">{detailTrial.FormulationName}</h2>
-                <p className="text-xs text-slate-500 mt-0.5">{formatDateTime(detailTrial.Date)} · {detailTrial.Location || projects.find(p => String(p.ID) === String(detailTrial.ProjectID))?.Location || 'No location'}</p>
-              </div>
-              <div className="flex gap-2 shrink-0" ref={exportMenuRef}>
-                {canDownload && (
-                  /* Export dropdown */
-                  <div className="relative">
-                    <button onClick={() => setExportMenuOpen(v => !v)} title="Export" className="p-2 rounded-lg hover:bg-white/60 text-slate-600 flex items-center gap-1">
-                      <FileDown className="w-4 h-4" />
-                    </button>
-                    {exportMenuOpen && (
-                      <div className="absolute right-0 top-10 z-50 bg-white rounded-xl shadow-2xl border border-slate-200 min-w-52 py-1">
-                        <p className="px-3 py-1.5 text-xs font-bold text-slate-400 uppercase">Export This Trial</p>
-                        <button
-                          onClick={() => {
-                            handleExportInstitutionalDossier(detailTrial, 'pdf');
-                            setExportMenuOpen(false);
-                          }}
-                          className="w-full flex items-center justify-between px-3 py-2 text-sm text-emerald-800 bg-emerald-50/70 hover:bg-emerald-100 font-semibold transition"
-                          title="15-Page Miklens Bio Institutional Regulatory Dossier (PDF)"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                            <span>Institutional Dossier (PDF)</span>
-                          </span>
-                          <span className="text-[10px] bg-emerald-200 text-emerald-800 px-1.5 py-0.5 rounded font-extrabold uppercase shrink-0">15p</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            handleExportInstitutionalDossier(detailTrial, 'docx');
-                            setExportMenuOpen(false);
-                          }}
-                          className="w-full flex items-center justify-between px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 transition"
-                          title="15-Page Miklens Bio Institutional Regulatory Dossier (Word DOCX)"
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <FileText className="w-4 h-4 text-teal-600 shrink-0" />
-                            <span>Institutional Dossier (DOCX)</span>
-                          </span>
-                          <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded font-semibold uppercase shrink-0">DOCX</span>
-                        </button>
-                        <button onClick={() => { triggerExportWithCustomisation(() => handleExportPdf(detailTrial)); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <FileDown className="w-4 h-4 text-red-500" /> Comprehensive PDF
-                        </button>
-                        <button onClick={() => { triggerExportWithCustomisation(() => handleExportSciPdf(detailTrial)); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <ScanLine className="w-4 h-4 text-indigo-500" /> Scientific PDF
-                        </button>
-                        <button onClick={() => { handleExportPpt(detailTrial); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <MonitorPlay className="w-4 h-4 text-orange-500" /> PowerPoint (.pptx)
-                        </button>
-                        {activeCategory !== 'herbicide' && (
-                          <button onClick={() => { triggerExportWithCustomisation(() => handleExportAdvancedExcel(detailTrial)); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                            <FileSpreadsheet className="w-4 h-4 text-amber-500" /> Advanced Excel (11-Sheet)
-                          </button>
-                        )}
-                        <button onClick={() => { triggerExportWithCustomisation(() => exportHtmlSlide(detailTrial)); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <Archive className="w-4 h-4 text-blue-500" /> HTML Report (printable)
-                        </button>
-                        <button onClick={() => { triggerExportWithCustomisation(() => exportTxtReport(detailTrial)); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <FileCode className="w-4 h-4 text-slate-500" /> Field Report (.txt)
-                        </button>
-                        <button onClick={() => { triggerExportWithCustomisation(() => exportCsv(detailTrial)); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <FileSpreadsheet className="w-4 h-4 text-emerald-500" /> Observations CSV
-                        </button>
-                        <button onClick={() => { exportJson(detailTrial); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <FileDown className="w-4 h-4 text-violet-500" /> Raw JSON
-                        </button>
-                        <button onClick={() => { shareTrial(detailTrial); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <Share2 className="w-3.5 h-3.5 text-sky-500" /> Share / Copy
-                        </button>
-                        <hr className="my-1 border-slate-100" />
-                        <p className="px-3 py-1.5 text-xs font-bold text-slate-400 uppercase">All Trials</p>
-                        <button onClick={() => { triggerExportWithCustomisation(() => exportAllCsv()); setExportMenuOpen(false); }} className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                          <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> Export All Trials (CSV)
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {!isViewer && (
-                  <>
-                    <button onClick={() => handleMoveToProject(detailTrial)} title="Move to Project" className="p-2 rounded-lg hover:bg-white/60 text-slate-600"><FolderOpen className="w-4 h-4" /></button>
-                    <button onClick={() => { setActiveTrial(null); handleOpenModal(detailTrial); }} title="Edit" className="p-2 rounded-lg hover:bg-white/60 text-slate-600"><Edit className="w-4 h-4" /></button>
-                  </>
-                )}
-                {/* Back to AI Assistant Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const retId = location.state?.returnSessionId || sessionStorage.getItem('last_ai_session_id');
-                    if (retId) updateState({ currentAiChatSessionId: retId });
-                    sessionStorage.setItem('return_to_ai_assistant', 'true');
-                    navigate('/ai-assistant');
-                  }}
-                  title="Return directly to AI Assistant chat session"
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Back to AI</span>
-                </button>
-                <button onClick={() => setActiveTrial(null)} className="p-2 rounded-lg hover:bg-white/60 text-slate-600"><X className="w-5 h-5" /></button>
-              </div>
-            </div>
-
-            {/* Tabs */}
-            <div className="flex border-b bg-white overflow-x-auto">
-              {[['info','Info'],['applications','Applications'],['observations','Observations'],['harvest','Harvest & Yield'],['photos','Photos'],['weather','Weather'],['chart','Chart'],['statistics','Statistics'],['qr','QR Code'],['ai','AI Summary'],['export','Export']]
-                .filter(([k]) => k !== 'export' || canDownload)
-                .map(([k, label]) => {
-                  const harvestPhotos = safeJsonParse(detailTrial.HarvestDataJSON, {}).photos || [];
-                  return (
-                    <button key={k} onClick={() => setDetailTab(k)}
-                      className={`px-4 py-3 text-sm font-semibold border-b-2 transition
-                        ${detailTab === k ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
-                      {label}
-                      {k === 'applications' && safeJsonParse(detailTrial.ApplicationLogJSON, []).length > 0 && <span className="ml-1 text-xs bg-amber-100 text-amber-700 px-1.5 rounded-full">{safeJsonParse(detailTrial.ApplicationLogJSON, []).length}</span>}
-                      {k === 'observations' && detailEfficacy.length > 0 && <span className="ml-1 text-xs bg-emerald-100 text-emerald-700 px-1.5 rounded-full">{detailEfficacy.length}</span>}
-                      {k === 'harvest' && harvestPhotos.length > 0 && <span className="ml-1 text-xs bg-amber-100 text-amber-700 px-1.5 rounded-full">{harvestPhotos.length}</span>}
-                      {k === 'photos' && detailPhotos.length > 0 && <span className="ml-1 text-xs bg-blue-100 text-blue-700 px-1.5 rounded-full">{detailPhotos.length}</span>}
-                    </button>
-                  );
-                })}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 pb-24">
-              <ErrorBoundary inline={true}>
-                {/* Applications Log Tab */}
-                {detailTab === 'applications' && (
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 p-3.5 rounded-xl border border-emerald-100 shadow-sm">
-                    <div>
-                      <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-emerald-600" /> Agronomic Inputs & Crop Management Log
-                      </h4>
-                      <p className="text-xs text-slate-500">Record fertilizers, protection sprays, fungicides, biostimulants & sequential crop inputs.</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!isViewer && (
-                        <select
-                          defaultValue=""
-                          onChange={(e) => {
-                            const pIdx = e.target.value;
-                            if (pIdx === '') return;
-                            const catPresets = CATEGORY_INPUT_PRESETS[detailTrial?.Category || activeCategory] || CATEGORY_INPUT_PRESETS.nutrition;
-                            const selected = catPresets[parseInt(pIdx, 10)];
-                            if (selected) {
-                              const currentApps = safeJsonParse(detailTrial.ApplicationLogJSON, []);
-                              const nextLetter = String.fromCharCode(65 + currentApps.length);
-                              setAppForm({
-                                code: `App ${nextLetter}`,
-                                inputType: selected.inputType || 'fertilizer',
-                                productName: selected.productName || '',
-                                activeIngredient: selected.activeIngredient || '',
-                                date: toDatetimeLocal(new Date()),
-                                dosage: selected.dosage || '',
-                                dosageUnit: selected.dosageUnit || 'L/ha',
-                                cropStage: selected.cropStage || '',
-                                targetStage: '',
-                                method: selected.method || 'Foliar Spray',
-                                targetPurpose: selected.targetPurpose || '',
-                                operator: '',
-                                appliedScope: 'Plot-level',
-                                temp: '',
-                                humidity: '',
-                                windspeed: '',
-                                rain: 'No',
-                                notes: selected.notes || '',
-                                adjuvant: '',
-                                tankMix: '',
-                              });
-                              setEditingAppIdx(null);
-                              setIsAppModalOpen(true);
-                            }
-                            e.target.value = '';
-                          }}
-                          className="text-xs bg-white border border-emerald-200 text-emerald-800 font-semibold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        >
-                          <option value="">⚡ Quick Input Presets...</option>
-                          {(CATEGORY_INPUT_PRESETS[detailTrial?.Category || activeCategory] || CATEGORY_INPUT_PRESETS.nutrition).map((preset, pIdx) => (
-                            <option key={pIdx} value={pIdx}>
-                              {preset.label || `${preset.productName} (${preset.dosage} ${preset.dosageUnit})`}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      {!isViewer && (
-                        <button 
-                          onClick={() => handleOpenAppModal(null)}
-                          className="flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold transition shadow-sm"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> Add Application
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {(() => {
-                    const apps = safeJsonParse(detailTrial.ApplicationLogJSON, []);
-                    if (apps.length === 0) {
-                      return (
-                        <div className="text-center py-12 bg-white rounded-xl border border-dashed border-slate-200">
-                          <Clock className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                          <p className="text-sm font-semibold text-slate-400">No agronomic inputs or applications recorded yet</p>
-                          <p className="text-xs text-slate-400 mt-0.5">Log fertilizers, fungicides, pesticides, micronutrients, or trial treatments.</p>
-                          {!isViewer && (
-                            <button 
-                              onClick={() => handleOpenAppModal(null)}
-                              className="mt-3 text-xs text-emerald-600 font-bold hover:underline"
-                            >
-                              Add the first application entry →
-                            </button>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div className="space-y-3">
-                        {apps.map((app, idx) => {
-                          const badge = getInputCategoryBadge(app.inputType || 'fertilizer');
-                          return (
-                            <div key={idx} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-emerald-200 transition">
-                              <div className="bg-slate-50 px-4 py-3 border-b flex flex-wrap justify-between items-center gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className={`font-bold text-xs px-2.5 py-0.5 rounded-md border ${badge.badgeClass}`}>
-                                    {badge.label}
-                                  </span>
-                                  <span className="bg-slate-200 text-slate-800 font-bold text-xs px-2 py-0.5 rounded">
-                                    {app.code || `App ${String.fromCharCode(65 + idx)}`}
-                                  </span>
-                                  <span className="font-bold text-slate-800 text-sm">
-                                    {app.productName || 'Agronomic Input'}
-                                  </span>
-                                  {app.activeIngredient && (
-                                    <span className="text-xs text-slate-500 font-medium">
-                                      ({app.activeIngredient})
-                                    </span>
-                                  )}
-                                  <span className="text-xs font-semibold text-slate-400 ml-1">
-                                    · {app.date ? formatDateTime(app.date) : 'No date'}
-                                  </span>
-                                </div>
-                                {!isViewer && (
-                                  <div className="flex items-center gap-1">
-                                    <button 
-                                      onClick={() => handleOpenAppModal(app, idx)} 
-                                      className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition" 
-                                      title="Edit Application"
-                                    >
-                                      <Pencil className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button 
-                                      onClick={() => handleDeleteApp(idx)} 
-                                      className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition" 
-                                      title="Delete Application"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="p-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 text-xs">
-                                {(app.dosage || app.dosageUnit) && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Dosage Rate</span>
-                                    <span className="font-bold text-emerald-800">{app.dosage} {app.dosageUnit || ''}</span>
-                                  </div>
-                                )}
-                                {app.method && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Method</span>
-                                    <span className="font-semibold text-slate-700">{app.method}</span>
-                                  </div>
-                                )}
-                                {app.appliedScope && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Applied Scope</span>
-                                    <span className="font-semibold text-slate-700">{app.appliedScope}</span>
-                                  </div>
-                                )}
-                                {app.targetPurpose && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Target Purpose / Pest</span>
-                                    <span className="font-semibold text-indigo-700">{app.targetPurpose}</span>
-                                  </div>
-                                )}
-                                {app.cropStage && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Crop Stage (BBCH)</span>
-                                    <span className="font-semibold text-slate-700">{app.cropStage}</span>
-                                  </div>
-                                )}
-                                {app.targetStage && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Target Stage</span>
-                                    <span className="font-semibold text-slate-700">{app.targetStage}</span>
-                                  </div>
-                                )}
-                                {app.operator && (
-                                  <div className="bg-slate-50 p-2 rounded-lg">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Operator / Tech</span>
-                                    <span className="font-semibold text-slate-700">{app.operator}</span>
-                                  </div>
-                                )}
-                                {(app.temp || app.humidity || app.windspeed) && (
-                                  <div className="bg-slate-50 p-2 rounded-lg col-span-2">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase">Weather at Application</span>
-                                    <span className="font-semibold text-slate-700 flex flex-wrap gap-x-3 gap-y-1 mt-0.5">
-                                      {app.temp && <span>Temp: {app.temp}°C</span>}
-                                      {app.humidity && <span>RH: {app.humidity}%</span>}
-                                      {app.windspeed && <span>Wind: {app.windspeed} km/h</span>}
-                                      <span>Rain within 2h: {app.rain || 'No'}</span>
-                                    </span>
-                                  </div>
-                                )}
-                                {app.notes && (
-                                  <div className="col-span-full border-t pt-2 mt-1">
-                                    <span className="block text-[10px] font-bold text-slate-400 uppercase mb-0.5">Application Notes</span>
-                                    <p className="text-slate-600 whitespace-pre-wrap leading-relaxed">{app.notes}</p>
-                                  </div>
-                                )}
-                                {(app.adjuvant || app.tankMix) && (
-                                  <div className="col-span-full border-t pt-2 mt-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    {app.adjuvant && (
-                                      <div className="bg-blue-50 p-2 rounded-lg">
-                                        <span className="block text-[10px] font-bold text-blue-400 uppercase">Adjuvant</span>
-                                        <span className="font-semibold text-slate-700 text-xs">{app.adjuvant}</span>
-                                      </div>
-                                    )}
-                                    {app.tankMix && (
-                                      <div className="bg-purple-50 p-2 rounded-lg">
-                                        <span className="block text-[10px] font-bold text-purple-400 uppercase">Tank Mix</span>
-                                        <span className="font-semibold text-slate-700 text-xs">{app.tankMix}</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-
-              {/* Info Tab */}
-              {detailTab === 'info' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    {(() => {
-                      const infoFields = [
-                        ['Investigator', detailTrial.InvestigatorName, User],
-                        ['Dosage', detailTrial.Dosage, FlaskConical],
-                      ];
-                      
-                      if (activeCategory === 'herbicide') {
-                        infoFields.push(['Weed Species', detailTrial.WeedSpecies, Activity]);
-                      } else {
-                        infoFields.push([catConfig.targetLabel, detailTrial[catConfig.targetField] || '—', Activity]);
-                      }
-
-                      if (detailTrial.TrialDesign === 'PotTrial') {
-                        const proj = projects.find(p => String(p.ID) === String(detailTrial.ProjectID));
-                        const potObsMode = proj?.PotObsMode || 'row-wise';
-                        infoFields.push(
-                          ['Project', proj?.Name || '—', FolderPlus],
-                          [potObsMode === 'row-wise' ? 'Row Position' : 'Pot Position', detailTrial.PotLabel || detailTrial.PlotNumber || '—', Hash]
-                        );
-                      } else {
-                        infoFields.push(
-                          ['Project', projects.find(p => p.ID === detailTrial.ProjectID)?.Name || '—', FolderPlus],
-                          ['Replication', detailTrial.Replication || '—', Hash],
-                          ['Plot #', detailTrial.PlotNumber || '—', Hash]
-                        );
-                      }
-
-                      if (activeCategory === 'herbicide') {
-                        infoFields.push(
-                          ['App Timing', detailTrial.ApplicationTiming || '—', Clock],
-                          ['Growth Stage', detailTrial.WeedGrowthStage || '—', Leaf]
-                        );
-                      } else {
-                        const timingOpt = catConfig.applicationTimings.find(t => t.value === detailTrial.ApplicationTiming);
-                        infoFields.push(
-                          ['App Timing', timingOpt ? timingOpt.label : (detailTrial.ApplicationTiming || '—'), Clock]
-                        );
-                        catConfig.specificFields.forEach(f => {
-                          if (f.key !== catConfig.targetField && f.key !== 'YieldValue') {
-                            let val = detailTrial[f.key];
-                            if (!val || val === '—') {
-                              const latestObs = detailEfficacy.slice().sort((a,b) => (parseFloat(b.daa) || 0) - (parseFloat(a.daa) || 0))[0];
-                              if (latestObs) {
-                                const obsKey = Object.keys(latestObs).find(k => k.toLowerCase() === f.key.toLowerCase());
-                                if (obsKey && latestObs[obsKey] !== undefined && latestObs[obsKey] !== null && latestObs[obsKey] !== '') {
-                                  val = latestObs[obsKey];
-                                }
-                              }
-                            }
-                            infoFields.push([f.label, val || '—', Leaf]);
-                          }
-                        });
-                      }
-
-                      if (activeCategory === 'herbicide') {
-                        infoFields.push(
-                          ['Control Days', (() => { if (detailTrial.FinalControlDuration) return `${detailTrial.FinalControlDuration}d (finalized)`; if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d (running)`; })(), Clock]
-                        );
-                      } else if (activeCategory === 'fungicide') {
-                        infoFields.push(
-                          ['Protection Period', (() => { if (detailTrial.FinalControlDuration) return `${detailTrial.FinalControlDuration}d (finalized)`; if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d (active)`; })(), Shield]
-                        );
-                      } else if (activeCategory === 'pesticide') {
-                        infoFields.push(
-                          ['Suppression Period', (() => { if (detailTrial.FinalControlDuration) return `${detailTrial.FinalControlDuration}d (finalized)`; if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d (active)`; })(), Zap]
-                        );
-                      } else {
-                        // Nutrition / Biostimulant - strictly monitoring duration & agronomic inputs
-                        infoFields.push(
-                          ['Monitoring Duration', (() => { if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d monitored`; })(), Calendar]
-                        );
-                        if (Array.isArray(detailTrial.Applications) && detailTrial.Applications.length > 0) {
-                          infoFields.push(
-                            ['Agronomic Inputs', `${detailTrial.Applications.length} applied`, Leaf]
-                          );
-                        }
-                      }
-
-                      if (detailTrial.YieldValue) {
-                        const yieldLabel = activeCategory === 'herbicide' ? 'Yield (t/ha)' : (catConfig.specificFields.find(f => f.key === 'YieldValue')?.label || 'Yield');
-                        infoFields.push([yieldLabel, detailTrial.YieldValue, Leaf]);
-                      }
-
-                      return infoFields.map(([label, val, Icon]) => (
-                        <div key={label} className="bg-slate-50 rounded-lg p-3">
-                          <div className="flex items-center gap-1.5 mb-1"><Icon className="w-3.5 h-3.5 text-slate-400" /><span className="text-xs font-bold text-slate-500 uppercase">{label}</span></div>
-                          <p className="text-sm font-semibold text-slate-800">{val || '—'}</p>
-                        </div>
-                      ));
-                    })()}
-                  </div>
-                  {detailTrial.Notes && (
-                    <div className="bg-slate-50 rounded-lg p-3">
-                      <p className="text-xs font-bold text-slate-500 uppercase mb-1">Notes</p>
-                      <p className="text-sm text-slate-700 whitespace-pre-wrap">{detailTrial.Notes}</p>
-                    </div>
-                  )}
-                  {detailTrial.Conclusion && (
-                    <div className="bg-emerald-50 rounded-lg p-3">
-                      <p className="text-xs font-bold text-emerald-600 uppercase mb-1">Conclusion</p>
-                      <p className="text-sm text-slate-700 whitespace-pre-wrap">{detailTrial.Conclusion}</p>
-                    </div>
-                  )}
-                  {/* Soil data */}
-                  {(detailTrial.SoilPH || detailTrial.SoilClay || detailTrial.SoilTexture) && (
-                    <div className="bg-amber-50 rounded-lg p-3">
-                      <p className="text-xs font-bold text-amber-700 uppercase mb-2">Soil Data</p>
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        {[['pH', detailTrial.SoilPH], ['Clay %', detailTrial.SoilClay], ['Sand %', detailTrial.SoilSand], ['Org. C %', detailTrial.SoilOC], ['Texture', detailTrial.SoilTexture]].filter(([, v]) => v).map(([l, v]) => (
-                          <div key={l}><span className="text-amber-600 font-semibold">{l}:</span> <span className="text-slate-700">{v}</span></div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {/* GPS */}
-                  {(detailTrial.Lat || detailTrial.Lon) && (
-                    <div className="text-xs text-slate-400 flex items-center gap-1">
-                      <Navigation className="w-3 h-3" /> GPS: {detailTrial.Lat}, {detailTrial.Lon}
-                    </div>
-                  )}
-                  {/* Lifecycle Finalization Banner */}
-                  {(detailTrial.ControlFinalized === true || detailTrial.ControlFinalized === 'true') && (
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 flex items-center gap-2 text-xs">
-                      <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="font-semibold text-emerald-800">
-                        {activeCategory === 'herbicide' ? 'Control Finalized' : 
-                         activeCategory === 'fungicide' ? 'Disease Protection Finalized' : 
-                         activeCategory === 'pesticide' ? 'Pest Suppression Finalized' : 'Trial Evaluation Finalized'}
-                      </span>
-                      {detailTrial.FinalControlDuration && (
-                        <span className="text-emerald-700">
-                          · {detailTrial.FinalControlDuration} {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'days monitored' : 'days duration'}
-                        </span>
-                      )}
-                      {detailTrial.FinalizationDate && <span className="text-emerald-600">· {formatDateTime(detailTrial.FinalizationDate)}</span>}
-                    </div>
-                  )}
-                  {!isViewer && (
-                    <div className="flex gap-2 pt-2 flex-wrap">
-                      {!detailIsCompleted ? (
-                        <button onClick={handleFinalize} className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">
-                          <Lock className="w-3.5 h-3.5" /> Finalize Trial
-                        </button>
-                      ) : (
-                        <button onClick={handleRestart} className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                          <Unlock className="w-3.5 h-3.5" /> Reactivate
-                        </button>
-                      )}
-                      <button onClick={() => { setActiveTrial(null); handleOpenModal(detailTrial, true); }} className="px-4 py-2 text-sm font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200">
-                        Duplicate
-                      </button>
-                      <button onClick={() => handleDelete(detailTrial.ID)} className="px-4 py-2 text-sm font-semibold bg-red-50 text-red-600 rounded-lg hover:bg-red-100">
-                        Delete
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Observations Tab */}
-              {detailTab === 'observations' && (
-                (() => {
-                  const { sorted, baseCover } = obsData;
-                  const isHerbicide = activeCategory === 'herbicide';
-                  const isNutritionOrBio = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
-                  const controlDaysDetails = getDetailedControlDaysInfo(detailTrial);
-                  let timelineBadgeText = null;
-                  let timelineBadgeStyle = 'bg-blue-100 text-blue-800 border border-blue-200';
-                  let timelineBadgeTooltip = '';
-
-                  if (isHerbicide) {
-                    if (detailTrial.ControlFinalized === true || detailTrial.ControlFinalized === 'true') {
-                      timelineBadgeText = `⏱ ${detailTrial.FinalControlDuration || controlDaysDetails.effectiveDays} days (finalized)`;
-                      timelineBadgeStyle = 'bg-emerald-100 text-emerald-800 border border-emerald-300';
-                    } else if (controlDaysDetails.status === 'breakdown_regrowth') {
-                      timelineBadgeText = `⏱ ${controlDaysDetails.effectiveDays}d control (regrowth @ DAA ${controlDaysDetails.breakdownDaa})`;
-                      timelineBadgeStyle = 'bg-amber-100 text-amber-800 border border-amber-300';
-                    } else if (controlDaysDetails.effectiveDays > 0) {
-                      timelineBadgeText = `⏱ ${controlDaysDetails.effectiveDays}d control (sustained ≥70%)`;
-                      timelineBadgeStyle = 'bg-blue-100 text-blue-800 border border-blue-300';
-                    } else if (controlDaysDetails.status === 'baseline_only') {
-                      timelineBadgeText = '⏱ Baseline only (awaiting field evaluations)';
-                      timelineBadgeStyle = 'bg-slate-100 text-slate-700 border border-slate-300';
-                    } else if (detailTrial.Date) {
-                      const d = Math.floor((new Date() - new Date(detailTrial.Date)) / 86400000);
-                      timelineBadgeText = `⏱ ${Math.max(0, d)} days active (<70% initial)`;
-                      timelineBadgeStyle = 'bg-slate-100 text-slate-700 border border-slate-300';
-                    }
-                    timelineBadgeTooltip = controlDaysDetails.reason || 'Scientific EPPO/EWRS Standard Effective Control Days';
-                  } else if (isNutritionOrBio) {
-                    const daysMonitored = detailTrial.Date ? Math.max(0, Math.floor((new Date() - new Date(detailTrial.Date)) / 86400000)) : 0;
-                    const apps = Array.isArray(detailTrial.Applications) ? detailTrial.Applications.length : 0;
-                    if (detailTrial.ControlFinalized === true || detailTrial.ControlFinalized === 'true') {
-                      timelineBadgeText = `🌿 ${detailTrial.FinalControlDuration || daysMonitored}d evaluation (finalized)`;
-                      timelineBadgeStyle = 'bg-emerald-100 text-emerald-800 border border-emerald-300';
-                    } else {
-                      timelineBadgeText = `🌿 ${daysMonitored}d monitoring · ${apps} inputs applied`;
-                      timelineBadgeStyle = 'bg-teal-50 text-teal-800 border border-teal-200';
-                    }
-                    timelineBadgeTooltip = 'Crop nutrition & biostimulant growth monitoring timeline';
-                  } else if (activeCategory === 'fungicide') {
-                    const days = detailTrial.FinalControlDuration || controlDaysDetails.effectiveDays || (detailTrial.Date ? Math.max(0, Math.floor((new Date() - new Date(detailTrial.Date)) / 86400000)) : 0);
-                    timelineBadgeText = `🛡️ ${days}d protection window`;
-                    timelineBadgeStyle = 'bg-indigo-50 text-indigo-800 border border-indigo-200';
-                    timelineBadgeTooltip = 'Fungicide disease protection period';
-                  } else {
-                    const days = detailTrial.FinalControlDuration || controlDaysDetails.effectiveDays || (detailTrial.Date ? Math.max(0, Math.floor((new Date() - new Date(detailTrial.Date)) / 86400000)) : 0);
-                    timelineBadgeText = `⚡ ${days}d pest knockdown duration`;
-                    timelineBadgeStyle = 'bg-amber-50 text-amber-800 border border-amber-200';
-                    timelineBadgeTooltip = 'Pest control & knockdown suppression window';
-                  }
-                  return (
-                  <div>
-                    {/* Application Weather Quick Card */}
-                    {(detailTrial.Temperature || detailTrial.Humidity || detailTrial.Windspeed || detailTrial.Rain) && (
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-4 flex items-center justify-between text-xs text-slate-600 gap-2">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-700">
-                          <CloudRain className="w-4 h-4 text-blue-500 shrink-0" />
-                          <span>App Weather Conditions:</span>
-                        </div>
-                        <div className="flex gap-3 flex-wrap">
-                          {detailTrial.Temperature && <span>🌡 {detailTrial.Temperature}°C</span>}
-                          {detailTrial.Humidity && <span>💧 {detailTrial.Humidity}% RH</span>}
-                          {detailTrial.Windspeed && <span>💨 {detailTrial.Windspeed} km/h</span>}
-                          {detailTrial.Rain && <span>🌧 {detailTrial.Rain} mm</span>}
-                        </div>
-                      </div>
-                    )}
-                    <div className="flex justify-between items-center mb-3">
-                      <div>
-                        <h3 className="font-semibold text-slate-700">Observation Timeline</h3>
-                        {timelineBadgeText && (
-                          <span 
-                            className={`text-xs font-semibold px-2 py-0.5 rounded-full mt-1 inline-block ${timelineBadgeStyle}`}
-                            title={timelineBadgeTooltip}
-                          >
-                            {timelineBadgeText}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex gap-2 flex-wrap">
-                        {sorted.length >= 2 && !isViewer && (
-                          <button onClick={() => generateAISummary()} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-lg hover:from-violet-600 hover:to-purple-600 shadow-sm">
-                            <Sparkles className="w-3.5 h-3.5" />Generate AI Summary
-                          </button>
-                        )}
-                        {!isViewer && sorted.length > 0 && (
-                          <button 
-                            onClick={handleAutoReconcileTimeline} 
-                            title={activeCategory === 'herbicide'
-                              ? 'Automatically reconcile conflicting weed cover, repair false regrowth, and sync ratings with field evidence'
-                              : 'Automatically reconcile conflicting observation metrics, repair anomalies, and sync ratings with field evidence'}
-                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-teal-50 text-teal-700 border border-teal-200 rounded-lg hover:bg-teal-100 transition shadow-sm"
-                          >
-                            <Sparkles className="w-3.5 h-3.5 text-teal-600" />AI Reconcile
-                          </button>
-                        )}
-                        {detailTrial?.ProjectID && (
-                          <button onClick={() => setShowRepCompareModal(true)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-50 text-indigo-700 rounded-lg hover:bg-indigo-100">
-                            <SlidersHorizontal className="w-3.5 h-3.5" /> Compare Replicates
-                          </button>
-                        )}
-                        {!isViewer && (
-                          <>
-                            <button onClick={() => setIsGridOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100">
-                              <Grid className="w-3.5 h-3.5" />Grid Tool
-                            </button>
-                            <button onClick={() => openObsModal(null)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">
-                              <Plus className="w-3.5 h-3.5" />Log Observation
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    {sorted.length > 0 ? (
-                      <div className="space-y-3">
-                        {sorted.map((obs, idx) => {
-                          const primaryObsField = getPrimaryObservationField(activeCategory);
-                          const obsField = catConfig.observationFields?.find(f => f.key === primaryObsField);
-                          const obsLabel = obsField ? obsField.label.replace(/\s*\(.*?\)/, '') : 'Value';
-                          const hasPct = obsField?.label.includes('%');
-                          const displayUnit = hasPct ? '%' : obsField?.label.includes('kg/plot') ? ' kg' : '';
-                          const obsValue = Number(getObservationPrimaryValue(activeCategory, obs) ?? 0);
-                          const isBaseline = obs.daa === sorted[0]?.daa;
-                          const efficacyVal = !isBaseline && baseCover > 0 ? calculateEfficacy(activeCategory, obsValue, baseCover) : null;
-                          const efficacyLabel = catConfig.primaryMetric.key;
-                          const efficacyUnit = catConfig.primaryMetric.unit || '';
-                          const efficacyRating = efficacyVal === null ? null : (() => {
-                            if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
-                              if (efficacyVal >= 15) return 'Excellent';
-                              if (efficacyVal >= 8) return 'Good';
-                              if (efficacyVal >= 3) return 'Fair';
-                              return 'Poor';
-                            } else {
-                              if (efficacyVal >= 85) return 'Excellent';
-                              if (efficacyVal >= 70) return 'Good';
-                              if (efficacyVal >= 50) return 'Fair';
-                              return 'Poor';
-                            }
-                          })();
-                          const ratingCls = efficacyRating === null ? '' : 
-                            efficacyRating === 'Excellent' ? 'text-emerald-700 bg-emerald-50' : 
-                            efficacyRating === 'Good' ? 'text-blue-700 bg-blue-50' : 
-                            efficacyRating === 'Fair' ? 'text-amber-700 bg-amber-50' : 'text-red-700 bg-red-50';
-                          const risks = getClimateRisks(obs.weatherTemp, obs.weatherWind, obs.weatherRain);
-                          
-                          if (obs.isInvalid) {
-                            return (
-                              <div key={idx} className="bg-amber-50/90 border border-amber-300 rounded-xl p-4 shadow-sm">
-                                <div className="flex justify-between items-start mb-2">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="bg-amber-600 text-white font-bold px-2 py-1 rounded text-xs">DAA {obs.daa ?? 0}</span>
-                                    <span className="text-xs text-slate-500">{obs.date ? formatPhotoDate(obs.date) : ''}</span>
-                                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-900 border border-amber-300 flex items-center gap-1">
-                                      ⚠️ Non-Plot Image Asset
-                                    </span>
-                                    {obs.source === 'AI' && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 font-semibold">AI Precluded</span>}
-                                  </div>
-                                  {!isViewer && (
-                                    <div className="flex gap-1 shrink-0">
-                                      <button 
-                                        onClick={() => handleDeleteObs(detailEfficacy.indexOf(obs) !== -1 ? detailEfficacy.indexOf(obs) : idx)} 
-                                        className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-red-100 text-red-700 rounded-lg hover:bg-red-200 border border-red-300 transition"
-                                        title="Remove invalid observation from trial"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" /> Remove Invalid Obs
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="bg-white/90 rounded-lg p-3 border border-amber-200 text-xs text-amber-950 space-y-1 mt-2">
-                                  <p className="font-bold flex items-center gap-1.5 text-amber-900">
-                                    <span>🚫 Canopy Efficacy Evaluation Precluded</span>
-                                  </p>
-                                  <p className="text-slate-700 leading-relaxed">
-                                    {obs.notes || obs.aiEfficacyAssessment || obs.invalidReason || 'The submitted image depicts commercial product packaging or advertising rather than experimental crop plot canopies. Efficacy metrics are excluded to maintain scientific accuracy.'}
-                                  </p>
-                                </div>
-                              </div>
-                            );
-                          }
-
-                          return (
-                            <div key={idx} className="bg-white border rounded-xl p-4 shadow-sm">
-                              <div className="flex justify-between items-start mb-3">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="bg-slate-700 text-white font-bold px-2 py-1 rounded text-xs">DAA {obs.daa ?? 0}</span>
-                                  {(() => {
-                                    const appLog = safeJsonParse(detailTrial.ApplicationLogJSON, []);
-                                    // Match observation date to closest application that occurred before or on the obs date
-                                    const obsTime = obs.date ? new Date(obs.date).getTime() : 0;
-                                    const pastApps = appLog
-                                      .filter(a => a.date && new Date(a.date).getTime() <= obsTime)
-                                      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-                                    const activeApp = pastApps[0];
-                                    if (!activeApp) return null;
-                                    return (
-                                      <span className="bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded text-xs" title={`Active Application: ${activeApp.code} on ${formatDate(activeApp.date)}`}>
-                                        App: {activeApp.code}
-                                      </span>
-                                    );
-                                  })()}
-                                  {(obs.sampleCount !== undefined && obs.sampleCount !== null && obs.sampleCount < 3) && (
-                                    <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold px-1.5 py-0.5 rounded-full flex items-center gap-1 cursor-help" title={`Low sample size! Only ${obs.sampleCount} samples recorded. Minimum 3 recommended.`}>
-                                      ⚠️ Low Samples ({obs.sampleCount})
-                                    </span>
-                                  )}
-                                  <span className="text-xs text-slate-500">{obs.date ? formatPhotoDate(obs.date) : ''}</span>
-                                  {efficacyRating && <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${ratingCls}`}>{efficacyRating}</span>}
-                                  {(() => {
-                                    const outlier = isObservationOutlier(obs, obs.daa);
-                                    if (!outlier) return null;
-                                    return (
-                                      <span 
-                                        className="text-[10px] px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-bold flex items-center gap-1 cursor-help animate-pulse"
-                                        title={`Statistically anomalous value! Deviates significantly from the treatment average. (Z-Score: ${outlier.zScore.toFixed(2)})`}
-                                      >
-                                        ⚠️ Outlier (Z: {outlier.zScore.toFixed(1)})
-                                      </span>
-                                    );
-                                  })()}
-                                  {obs.source === 'AI' && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 font-semibold">AI</span>}
-                                  {obs.aiConfidence && <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${obs.aiConfidence === 'HIGH' ? 'bg-emerald-100 text-emerald-700' : obs.aiConfidence === 'MEDIUM' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>{obs.aiConfidence}</span>}
-                                  {obs.competitionLevel && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold">{obs.competitionLevel}</span>}
-                                </div>
-                                {!isViewer && (
-                                  <div className="flex gap-1 shrink-0">
-                                    <button onClick={() => openObsModal(detailEfficacy.indexOf(obs) !== -1 ? detailEfficacy.indexOf(obs) : idx)} className="p-1.5 text-slate-400 hover:text-blue-600 rounded"><Edit className="w-3.5 h-3.5" /></button>
-                                    <button onClick={() => handleDeleteObs(detailEfficacy.indexOf(obs) !== -1 ? detailEfficacy.indexOf(obs) : idx)} className="p-1.5 text-slate-400 hover:text-red-600 rounded"><Trash2 className="w-3.5 h-3.5" /></button>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="grid grid-cols-3 gap-2 mb-2">
-                                <div className="bg-slate-50 p-2 rounded-lg text-center">
-                                  <p className="text-[10px] text-slate-500 font-semibold mb-0.5">{obsLabel}</p>
-                                  <p className="text-base font-bold text-slate-800">{obsValue.toFixed(1)}{displayUnit}</p>
-                                </div>
-                                <div className={`p-2 rounded-lg text-center ${efficacyVal !== null ? ratingCls : 'bg-slate-50'}`}>
-                                  <p className="text-[10px] font-semibold mb-0.5 opacity-70">{efficacyLabel} {efficacyUnit}</p>
-                                  <p className="text-base font-bold">{efficacyVal !== null ? `${efficacyVal.toFixed(1)}${efficacyUnit}` : isBaseline ? 'Baseline' : '—'}</p>
-                                </div>
-                                <div className="bg-slate-50 p-2 rounded-lg text-center">
-                                  <p className="text-[10px] text-slate-500 font-semibold mb-0.5">
-                                    {activeCategory === 'herbicide' ? 'Species Count' : 
-                                     activeCategory === 'fungicide' ? 'Diseases' : 
-                                     activeCategory === 'pesticide' ? 'Pests' : 
-                                     activeCategory === 'nutrition' ? 'Agronomic Indicators' : 
-                                     activeCategory === 'biostimulant' ? 'Biostimulants' : catConfig.targetLabel}
-                                  </p>
-                                  <p className="text-base font-bold text-slate-700">{(obs.weedDetails || []).filter(w => w.species && w.species !== 'Total').length || '—'}</p>
-                                </div>
-                              </div>
-
-                              {/* Dynamic Category Parameters & Data Source Panel */}
-                              {(() => {
-                                const fieldsToShow = (catConfig.observationFields || []).filter(f => f.key !== 'weedDetails');
-                                if (fieldsToShow.length === 0) return null;
-                                
-                                // Calculate completeness
-                                const completedCount = fieldsToShow.filter(f => obs[f.key] !== undefined && obs[f.key] !== null && obs[f.key] !== '').length;
-                                
-                                return (
-                                  <div className="mt-2 border-t pt-2">
-                                    <div className="flex items-center justify-between mb-1.5">
-                                      <p className="text-[10px] font-bold text-slate-500 uppercase">
-                                        Parameters & Completeness ({completedCount}/{fieldsToShow.length})
-                                      </p>
-                                      {obs.source === 'AI' && !obs.verified && (
-                                        <span className="text-[9px] bg-purple-50 text-purple-600 border border-purple-200 px-1 py-0.2 rounded font-semibold animate-pulse">
-                                          Unverified AI Data
-                                        </span>
-                                      )}
-                                      {obs.source === 'AI' && obs.verified && (
-                                        <span className="text-[9px] bg-emerald-50 text-emerald-600 border border-emerald-200 px-1 py-0.2 rounded font-semibold">
-                                          Verified AI Data
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-1.5">
-                                      {fieldsToShow.map(f => {
-                                        const val = obs[f.key];
-                                        const hasVal = val !== undefined && val !== null && val !== '';
-                                        const isAI = obs.source === 'AI' && !obs[`_manual_${f.key}`];
-                                        
-                                        return (
-                                          <div key={f.key} className="flex items-center justify-between text-xs bg-slate-50 border border-slate-100 rounded p-1.5">
-                                            <span className="text-slate-500 truncate mr-1" title={f.label}>{f.label.replace(/\s*\(.*?\)/, '')}</span>
-                                            {hasVal ? (
-                                              <div className="flex items-center gap-1 shrink-0">
-                                                <span className="font-bold text-slate-800">{val}</span>
-                                                {isAI ? (
-                                                  <span className="text-[9px] px-1 bg-purple-100 text-purple-700 rounded font-bold" title="Captured by AI">AI</span>
-                                                ) : (
-                                                  <span className="text-[9px] px-1 bg-blue-100 text-blue-700 rounded font-bold" title="Manually Entered">Manual</span>
-                                                )}
-                                              </div>
-                                            ) : (
-                                              <button 
-                                                onClick={() => setQuickEditObs({
-                                                  obsIdx: detailEfficacy.indexOf(obs) !== -1 ? detailEfficacy.indexOf(obs) : idx,
-                                                  fieldKey: f.key,
-                                                  label: f.label,
-                                                  value: val ?? ''
-                                                })} 
-                                                className="text-[9px] px-1 py-0.5 border border-dashed border-slate-300 text-slate-500 rounded bg-white hover:bg-slate-100 hover:text-slate-700 font-medium shrink-0 flex items-center gap-0.5"
-                                                title="Click to enter parameter manually"
-                                              >
-                                                <span>➕ Enter</span>
-                                              </button>
-                                            )}
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-
-                              {(obs.weedDetails || []).length > 0 && (
-                                <div className="mt-2 border-t pt-2">
-                                  <p className="text-[10px] font-bold text-slate-500 uppercase mb-1.5">
-                                    {activeCategory === 'herbicide' ? 'Species Breakdown' : 
-                                     activeCategory === 'fungicide' ? 'Disease Breakdown' : 
-                                     activeCategory === 'pesticide' ? 'Pest Breakdown' : 
-                                     activeCategory === 'nutrition' ? 'Agronomic Indicator Breakdown' : 
-                                     activeCategory === 'biostimulant' ? 'Biostimulant Parameter Breakdown' : `${catConfig.targetLabel} Breakdown`}
-                                  </p>
-                                  <div className="space-y-1.5">
-                                     {obs.weedDetails.map((wd, wIdx) => {
-                                       const isHerbicide = activeCategory === 'herbicide';
-                                       const canonical = isHerbicide ? canonicalizeWeedSpecies(wd.species) : wd.species;
-                                       const bio = isHerbicide ? getWeedBiology(canonical) : {};
-                                       const eppo = isHerbicide ? (bio.eppoCode || getWeedEPPOCode(canonical)) : null;
-                                       return (
-                                         <div key={wIdx} className="flex items-center justify-between text-xs gap-2 flex-wrap bg-slate-50/60 rounded px-2 py-1 border border-slate-100">
-                                           <div className="flex items-center gap-1.5 flex-1 min-w-[140px]">
-                                             <span className="text-slate-700 font-semibold truncate">{canonical || 'Unknown'}</span>
-                                             {isHerbicide && eppo && (
-                                               <span className="text-[9px] font-mono font-bold bg-slate-100 text-slate-700 px-1 py-0.2 rounded border border-slate-200" title={`EPPO Code: ${eppo}`}>
-                                                 {eppo}
-                                               </span>
-                                             )}
-                                             {isHerbicide && bio.type && (
-                                               <span className={`text-[9px] font-semibold px-1 py-0.2 rounded ${
-                                                 bio.type === 'Sedge' ? 'bg-amber-100 text-amber-800' :
-                                                 bio.type === 'Grass' ? 'bg-lime-100 text-lime-800' :
-                                                 'bg-teal-100 text-teal-800'
-                                               }`}>
-                                                 {bio.type}
-                                               </span>
-                                             )}
-                                             {isHerbicide && bio.regrowthRisk && (
-                                               <span className="text-[9px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-1 py-0.2 rounded" title="Perennial or tuberous regrowth risk">
-                                                 ⚠️ Perennial
-                                               </span>
-                                             )}
-                                             {bio.type && (
-                                               <span className={`text-[9px] font-semibold px-1 py-0.2 rounded ${
-                                                 bio.type === 'Sedge' ? 'bg-amber-100 text-amber-800' :
-                                                 bio.type === 'Grass' ? 'bg-lime-100 text-lime-800' :
-                                                 'bg-teal-100 text-teal-800'
-                                               }`}>
-                                                 {bio.type}
-                                               </span>
-                                             )}
-                                             {bio.regrowthRisk && (
-                                               <span className="text-[9px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-1 py-0.2 rounded" title="Perennial or tuberous regrowth risk">
-                                                 âš ï¸ Perennial
-                                               </span>
-                                             )}
-                                           </div>
-                                           <div className="flex gap-1 shrink-0 items-center">
-                                             {wd.growthStage && <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">{wd.growthStage}</span>}
-                                             {wd.status && (
-                                               <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${STATUS_CLS[wd.status === 'Unaffected' && activeCategory !== 'herbicide' ? 'Healthy' : wd.status] || 'bg-slate-100 text-slate-600'}`}>
-                                                 {wd.status === 'Unaffected' && activeCategory !== 'herbicide' ? 'Healthy' : wd.status}
-                                               </span>
-                                             )}
-                                             <span className="font-bold text-slate-800 shrink-0 ml-1">{wd.cover}%{wd.confidence ? ` (${wd.confidence}% Conf)` : ''}</span>
-                                           </div>
-                                         </div>
-                                       );
-                                     })}
-                                  </div>
-                                </div>
-                              )}
-                              {/* Pot-wise Plant Heights Display */}
-                              {obs.potHeights && obs.potHeights.some(h => h !== '' && h !== null && h !== undefined) && (
-                                <div className="mt-2 border-t pt-2">
-                                  <p className="text-[10px] font-bold text-lime-700 uppercase mb-1.5">🌱 Pot-wise Plant Heights</p>
-                                  <div className="flex flex-wrap gap-2">
-                                    {obs.potHeights.map((h, hIdx) => {
-                                      if (h === '' || h === null || h === undefined) return null;
-                                      const potLetter = String.fromCharCode(65 + hIdx);
-                                      return (
-                                        <span key={hIdx} className="text-xs bg-lime-50 border border-lime-200 rounded-lg px-2 py-1 font-semibold text-lime-800">
-                                          Pot {potLetter}: {h} cm
-                                        </span>
-                                      );
-                                    })}
-                                    <span className="text-xs bg-lime-100 border border-lime-300 rounded-lg px-2 py-1 font-bold text-lime-900">
-                                      Avg: {(obs.potHeights.filter(h => h !== '' && h !== null && h !== undefined).map(Number).filter(n => !isNaN(n)).reduce((s, v) => s + v, 0) / obs.potHeights.filter(h => h !== '' && h !== null && h !== undefined).map(Number).filter(n => !isNaN(n)).length).toFixed(1)} cm
-                                    </span>
-                                  </div>
-                                </div>
-                              )}
-                              {/* Observation-level weather strip & microclimate tracking */}
-                              {(obs.weatherTemp || obs.weatherWind || obs.weatherRain || obs.cumulativeRainSinceApp || obs.gddSinceApp || obs.soilMoisture) && (
-                                <div className="mt-2 border-t pt-2 space-y-1.5">
-                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                                    <span className="font-bold text-slate-400 uppercase tracking-wider text-[9px] mr-0.5">Microclimate:</span>
-                                    {obs.weatherTemp != null && obs.weatherTemp !== '' && (
-                                      <span className="bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded border border-amber-200 font-semibold" title="Ambient air temperature on evaluation day">
-                                        🌡️ {obs.weatherTemp}°C
-                                      </span>
-                                    )}
-                                    {obs.weatherHumidity != null && obs.weatherHumidity !== '' && (
-                                      <span className="bg-blue-50 text-blue-800 px-1.5 py-0.5 rounded border border-blue-200 font-semibold" title="Relative humidity on evaluation day">
-                                        💧 {obs.weatherHumidity}% RH
-                                      </span>
-                                    )}
-                                    {obs.weatherWind != null && obs.weatherWind !== '' && (
-                                      <span className="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded border border-slate-200 font-semibold" title="Wind speed">
-                                        💨 {obs.weatherWind} km/h
-                                      </span>
-                                    )}
-                                    {obs.weatherRain != null && obs.weatherRain !== '' && parseFloat(obs.weatherRain) > 0 && (
-                                      <span className="bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-200 font-semibold" title="Precipitation on observation day">
-                                        🌧️ {obs.weatherRain} mm
-                                      </span>
-                                    )}
-                                    {obs.cumulativeRainSinceApp != null && (
-                                      <span className="bg-cyan-50 text-cyan-800 px-1.5 py-0.5 rounded border border-cyan-200 font-semibold" title="Total cumulative rainfall since Day 0 spray">
-                                        🌧️ Cumul. Rain: {obs.cumulativeRainSinceApp} mm
-                                      </span>
-                                    )}
-                                    {obs.gddSinceApp != null && (
-                                      <span className="bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded border border-emerald-200 font-semibold" title="Growing Degree Days accumulated since spray (Base 10°C)">
-                                        📈 {obs.gddSinceApp} GDD
-                                      </span>
-                                    )}
-                                    {obs.soilMoisture != null && (
-                                      <span className="bg-stone-50 text-stone-700 px-1.5 py-0.5 rounded border border-stone-200 font-semibold" title="Soil volumetric moisture content">
-                                        🌱 Soil Moisture: {obs.soilMoisture}%
-                                      </span>
-                                    )}
-                                    {activeCategory === 'herbicide' && (obs.rainfastnessRisk === 'HIGH' || obs.rainfastnessRisk === 'MODERATE') && (
-                                      <span className={`px-1.5 py-0.5 rounded border font-bold ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-300' : 'bg-amber-50 text-amber-800 border-amber-300'}`} title={obs.washoffWarning || 'Post-spray rainfall occurred within rainfastness window'}>
-                                        ⚠️ {obs.rainfastnessRisk} Washoff Risk{obs.rainInFirst24hMm != null ? ` (${obs.rainInFirst24hMm}mm/24h)` : ''}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {activeCategory === 'herbicide' && obs.washoffWarning && (
-                                    <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.rainfastnessRisk === 'HIGH' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
-                                      {obs.washoffWarning}
-                                    </div>
-                                  )}
-                                  {activeCategory === 'herbicide' && Array.isArray(obs.dailyRainTimeline) && obs.dailyRainTimeline.length > 0 && (() => {
-                                    const rainyDays = obs.dailyRainTimeline.filter(d => d.rainMm >= 0.5);
-                                    return (
-                                      <div className="text-[10px] bg-sky-50/70 border border-sky-200/80 rounded-md px-2 py-1 flex flex-wrap items-center gap-1">
-                                        <span className="font-bold text-sky-900 mr-0.5">Daily Rain Log ({obs.dailyRainTimeline.length}d):</span>
-                                        {rainyDays.length === 0 ? (
-                                          <span className="text-slate-600">0 mm across all days</span>
-                                        ) : (
-                                          rainyDays.map((d, di) => (
-                                            <span key={di} className={`px-1.5 py-0.5 rounded font-semibold border ${d.rainMm >= 10 ? 'bg-blue-100 text-blue-900 border-blue-300' : 'bg-white text-sky-800 border-sky-200'}`} title={`${d.date}: ${d.rainMm}mm rain, Mean ${d.tMean ?? '—'}°C`}>
-                                              DAA {d.daa}: {d.rainMm}mm
-                                            </span>
-                                          ))
-                                        )}
-                                      </div>
-                                    );
-                                  })()}
-                                  {activeCategory === 'herbicide' && obs.regrowthPatternNote && (
-                                    <div className={`text-[10px] rounded-md px-2 py-1 border leading-relaxed font-medium ${obs.regrowthDriver === 'RAIN_FLUSH' ? 'bg-indigo-50 text-indigo-800 border-indigo-200' : 'bg-amber-50/80 text-amber-900 border-amber-200'}`}>
-                                      {obs.regrowthPatternNote}
-                                    </div>
-                                  )}
-                                  {obs.agronomicWeatherImpact && (
-                                    <div className="text-[10px] text-slate-600 bg-slate-50 rounded-md px-2 py-1 border border-slate-200/80 leading-relaxed">
-                                      <span className="font-semibold text-slate-700">Agronomic Condition:</span> {obs.agronomicWeatherImpact}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                              {/* Climate risk flags */}
-                              {risks.length > 0 && (
-                                <div className="mt-2 space-y-1">
-                                  {risks.map((risk, ri) => (
-                                    <div key={ri} className={`text-[10px] px-2 py-1 rounded font-semibold flex items-center gap-1 ${
-                                      risk.type === 'danger' ? 'bg-red-50 text-red-700' : risk.type === 'warning' ? 'bg-amber-50 text-amber-700' : 'bg-blue-50 text-blue-700'
-                                    }`}>
-                                      {risk.type === 'danger' ? '⚠' : risk.type === 'warning' ? '⚠' : 'ℹ'} {risk.msg}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                              {obs.notes && (() => {
-                                const parts = obs.notes.split(' | ').map(p => p.trim()).filter(Boolean);
-                                if (parts.length === 1) {
-                                  return <p className="mt-2 text-xs text-slate-500 italic">"{parts[0]}"</p>;
-                                }
-                                return (
-                                  <ul className="mt-2 space-y-1 list-disc list-inside text-xs text-slate-500 pl-1">
-                                    {parts.map((p, idx) => <li key={idx} className="italic">"{p}"</li>)}
-                                  </ul>
-                                );
-                              })()}
-                              {obs.validationNotes && (
-                                <div className="mt-2 bg-amber-50 border border-amber-100 rounded-lg p-2 flex items-start gap-1.5 text-xs text-amber-800">
-                                  <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                                  <div>
-                                    <p className="text-[10px] font-bold text-amber-700 uppercase mb-0.5">Data Integrity & Reconciliation Log</p>
-                                    <p>{obs.validationNotes}</p>
-                                  </div>
-                                </div>
-                              )}
-                              {obs.aiEfficacyAssessment && (
-                                <div className="mt-2 bg-purple-50 border border-purple-100 rounded-lg p-2">
-                                  <p className="text-[10px] font-bold text-purple-700 uppercase mb-0.5">AI Efficacy Assessment</p>
-                                  {(() => {
-                                    const parts = obs.aiEfficacyAssessment.split(' | ').map(p => p.trim()).filter(Boolean);
-                                    if (parts.length === 1) {
-                                      return <p className="text-xs text-purple-800">{parts[0]}</p>;
-                                    }
-                                    return (
-                                      <ul className="space-y-1 list-disc list-inside text-xs text-purple-800 pl-1">
-                                        {parts.map((p, idx) => <li key={idx}>{p}</li>)}
-                                      </ul>
-                                    );
-                                  })()}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="text-center py-12 text-slate-400 border-2 border-dashed rounded-xl">
-                        <Activity className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                        <p>No observations yet</p>
-                        <p className="text-xs mt-1">Track weed cover over time to evaluate efficacy</p>
-                      </div>
-                    )}
-                  </div>
-                  );
-                })()
-              )}
-
-              {/* Photos Tab */}
-              {detailTab === 'photos' && (
-                <div className="space-y-4">
-                  {daaCoverage.allDAAs.length > 0 && (
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-xs font-bold text-slate-700">DAA Coverage Timeline</span>
-                        <span className="text-[10px] text-slate-500">{daaCoverage.obsDAAs.length} obs · {daaCoverage.photoDAAs.length} photos</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {daaCoverage.allDAAs.map(daa => {
-                          const hasObs = daaCoverage.obsDAAs.includes(daa);
-                          const hasPhoto = daaCoverage.photoDAAs.includes(daa);
-                          const isMissingMilestone = daaCoverage.missingMilestones?.includes(daa);
-                          return (
-                            <div key={daa} className={`px-2 py-1 rounded text-[10px] font-semibold ${
-                              hasObs ? 'bg-emerald-100 text-emerald-700 border border-emerald-200' :
-                              isMissingMilestone ? 'bg-red-50 text-red-600 border border-red-200 animate-pulse' :
-                              hasPhoto ? 'bg-amber-100 text-amber-700 border border-amber-200' :
-                              'bg-slate-100 text-slate-500'
-                            }`} title={hasObs ? 'Has observation' : isMissingMilestone ? 'Missed target milestone!' : 'Has photo, needs AI scan'}>
-                              DAA {daa} {hasObs ? '✓' : isMissingMilestone ? '⚠' : hasPhoto ? '📷' : ''}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {daaCoverage.hasGaps && (
-                        <p className="text-[10px] text-red-600 mt-2 font-semibold">
-                          ⚠️ Missed recommended DAA observation milestones: {daaCoverage.missingMilestones.join(', ')}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex justify-between items-center flex-wrap gap-2">
-                    <h3 className="font-semibold text-slate-700">
-                      Photos ({detailPhotos.length})
-                      {detailPhotos.some(isPhotoBroken) && (
-                        <span className="ml-2 text-xs font-normal text-amber-600">
-                          ({detailPhotos.filter(isPhotoBroken).length} unavailable)
-                        </span>
-                      )}
-                    </h3>
-                    {!isViewer && (
-                      <div className="flex gap-2 flex-wrap">
-                        <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200">
-                          <ImageIcon className="w-3.5 h-3.5" />Upload
-                        </button>
-                        <button onClick={() => { setCameraMode('weed'); setIsCameraOpen(true); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-500 text-white rounded-lg hover:bg-amber-600">
-                          <ScanLine className="w-3.5 h-3.5" />Weed Cam
-                        </button>
-                        <button onClick={() => { setCameraMode('general'); setIsCameraOpen(true); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                          <Camera className="w-3.5 h-3.5" />Camera
-                        </button>
-                        <label className="flex items-center gap-1 text-xs text-slate-500 select-none cursor-pointer self-center" title="Heal existing only: Only restore broken/unavailable photos already in the list; do not import new/deleted photos.">
-                          <input 
-                            type="checkbox" 
-                            checked={syncHealOnly} 
-                            onChange={e => setSyncHealOnly(e.target.checked)} 
-                            className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                          />
-                          <span>Heal only</span>
-                        </label>
-                        <button 
-                          onClick={() => handleSyncPhotosFromDrive()} 
-                          disabled={syncingPhotos}
-                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 shadow-md disabled:opacity-50 disabled:cursor-wait"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${syncingPhotos ? 'animate-spin' : ''}`} />
-                          {syncingPhotos ? 'Syncing...' : 'Sync Drive'}
-                        </button>
-                        <button onClick={() => setAiBatchModalOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-lg hover:from-purple-600 hover:to-pink-600 shadow-lg">
-                          <Sparkles className="w-3.5 h-3.5" />AI Scan All
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {detailPhotos.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-3">
-                      {detailPhotos.map((photo, idx) => {
-                        const rawSrc = resolvePhotoSrc(photo);
-                        const src = rawSrc ? (getPhotoThumbnailSrc(photo, 400) || rawSrc) : null;
-                        if (!rawSrc) {
-                          return (
-                            <div key={idx} className="rounded-xl overflow-hidden bg-amber-50 border border-amber-200 flex flex-col">
-                              <div className="relative aspect-square flex flex-col items-center justify-center p-4 text-center">
-                                <ImageIcon className="w-10 h-10 text-amber-400 mb-2" />
-                                <p className="text-xs font-semibold text-amber-800">Photo unavailable</p>
-                                <p className="text-[10px] text-amber-600 mt-1">Link lost after sync — delete &amp; re-upload</p>
-                                {photo.date && <p className="text-[10px] text-slate-500 mt-2">{formatPhotoDate(photo.date)}</p>}
-                                {photo.label && <p className="text-[10px] text-slate-500">{photo.label}</p>}
-                                {photo.tag && <p className="text-[10px] font-bold text-blue-600 uppercase mt-1">{photo.tag}</p>}
-                                {!isViewer && (
-                                  <button onClick={() => handleDeletePhoto(idx)} title="Remove broken entry"
-                                    className="mt-3 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-red-100 text-red-700 rounded-lg hover:bg-red-200">
-                                    <Trash2 className="w-3 h-3" /> Remove
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        }
-                        return (
-                          <div key={idx} className="rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex flex-col">
-                            <div className="relative">
-                              <img
-                                src={src}
-                                alt={`Photo ${idx + 1}`}
-                                referrerPolicy="no-referrer"
-                                loading="lazy"
-                                className="w-full aspect-square object-cover bg-slate-200"
-                                onError={e => {
-                                  const img = e.target;
-                                  const driveId = getDriveFileId(photo);
-                                  const stage = Number(img.dataset.errStage || 0);
-                                  if (driveId && stage === 0) {
-                                    img.dataset.errStage = '1';
-                                    img.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`;
-                                  } else if (driveId && stage === 1) {
-                                    img.dataset.errStage = '2';
-                                    img.src = `https://lh3.googleusercontent.com/d/${driveId}=w600`;
-                                  } else if (stage < 3 && rawSrc && img.src !== rawSrc) {
-                                    img.dataset.errStage = '3';
-                                    img.src = rawSrc;
-                                  } else {
-                                    img.onerror = null;
-                                  }
-                                }}
-                              />
-                              {/* Status Indicators */}
-                              <div className="absolute bottom-1 left-1 flex gap-1 flex-wrap">
-                                {photo.isNonPlot ? (
-                                  <span className="text-[9px] font-bold bg-amber-600/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow" title="Product/packaging image (excluded from crop metrics)">Product</span>
-                                ) : photo.aiStatus === 'completed' ? (
-                                  <span className="text-[9px] font-bold bg-green-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow">AI OK</span>
-                                ) : null}
-                                {photo.aiStatus === 'processing' && (
-                                  <span className="text-[9px] font-bold bg-blue-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow animate-pulse">Analyzing</span>
-                                )}
-                                {photo.aiStatus === 'pending' && (
-                                  <span className="text-[9px] font-bold bg-amber-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow">Pending</span>
-                                )}
-                                {photo.aiStatus === 'failed' && (
-                                  <span className="text-[9px] font-bold bg-red-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow" title={photo.aiError || 'Failed'}>AI Failed</span>
-                                )}
-                              </div>
-                              {!isViewer && (
-                                <div className="absolute top-1 right-1 z-20 flex gap-1">
-                                  <button
-                                    onClick={() => handleAnalyzeSinglePhoto(src, photo.date)}
-                                    disabled={!!aiGenRunning}
-                                    title={photo.aiStatus === 'completed' ? 'Re-run AI Analysis' : aiGenRunning ? 'AI analysis running...' : 'AI Full Scan & Log'}
-                                    className={`p-1.5 rounded-lg text-white shadow transition ${aiGenRunning === src ? 'bg-purple-400 cursor-wait' : 'bg-purple-600/90 hover:bg-purple-700'}`}>
-                                    {aiGenRunning === src ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-                                  </button>
-                                  <button onClick={() => handleDeletePhoto(idx)} title="Delete"
-                                    className="p-1.5 bg-red-500/90 backdrop-blur rounded-lg text-white shadow">
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                            <div className="px-2 pt-1.5 pb-1">
-                              <div className="flex items-center justify-between gap-1 mb-0.5">
-                                <p className="text-xs font-semibold text-slate-700 truncate">{photo.label || `Photo ${idx+1}`}</p>
-                                {photo.tag && (
-                                  <span className="text-[8px] font-extrabold bg-slate-200 text-slate-700 px-1 py-0.5 rounded uppercase shrink-0">
-                                    {photo.tag}
-                                  </span>
-                                )}
-                              </div>
-                              {photo.date && <p className="text-[10px] text-slate-400">{formatPhotoDate(photo.date)}</p>}
-                              {photo.weather && (
-                                <p className="text-[9px] text-slate-500 font-medium flex items-center gap-1.5 flex-wrap mt-0.5">
-                                  {photo.weather.temp != null && <span>🌡️ {photo.weather.temp}°C</span>}
-                                  {photo.weather.humidity != null && <span>💧 {photo.weather.humidity}%</span>}
-                                  {photo.weather.cumulativeRainSinceApp != null && <span className="text-cyan-700 font-semibold">🌧️ {photo.weather.cumulativeRainSinceApp}mm rain</span>}
-                                  {activeCategory === 'herbicide' && (photo.weather.rainfastnessRisk === 'HIGH' || photo.weather.rainfastnessRisk === 'MODERATE') && (
-                                    <span className={`font-bold px-1 rounded ${photo.weather.rainfastnessRisk === 'HIGH' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`} title={photo.weather.washoffWarning || 'Post-spray rainfastness risk'}>
-                                      ⚠️ {photo.weather.rainfastnessRisk} Washoff
-                                    </span>
-                                  )}
-                                </p>
-                              )}
-                              {activeCategory === 'herbicide' && (() => {
-                                const detected = photo.aiData?.weedDetails || photo.aiData?.weeds || photo.bounds || [];
-                                const names = Array.from(new Set(detected.map(w => w?.species || w?.name).filter(n => n && n.toLowerCase() !== 'total')));
-                                if (names.length === 0) return null;
-                                return (
-                                  <div className="flex flex-wrap gap-1 mt-1">
-                                    {names.map((sp, si) => (
-                                      <span key={si} className="text-[9px] bg-emerald-50 text-emerald-800 border border-emerald-200 px-1 py-0.5 rounded font-medium">
-                                        🌿 {sp}
-                                      </span>
-                                    ))}
-                                  </div>
-                                );
-                              })()}
-                            </div>
-                             <div className="px-2 pb-2 flex gap-1 flex-wrap">
-                              {photo.aiData && (
-                                <button onClick={() => setSelectedPhotoForDetails(photo)} title="View Detailed AI Diagnostics"
-                                  className="flex items-center gap-1 px-2 py-1 text-[10px] font-bold bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 border border-purple-200">
-                                  <Sparkles className="w-3 h-3" />View AI
-                                </button>
-                              )}
-                              {activeCategory === 'herbicide' && (
-                                <>
-                                  <button onClick={() => identifyWeedFromPhoto(src, false, idx)} title="AI Weed ID"
-                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-emerald-50 text-emerald-700 rounded-lg hover:bg-emerald-100">
-                                    <Leaf className="w-3 h-3" />Weed ID
-                                  </button>
-                                  <button onClick={() => identifyWeedFromPhoto(src, true, idx)} title="AI Bounding Box Analysis"
-                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-cyan-50 text-cyan-700 rounded-lg hover:bg-cyan-100">
-                                    <Eye className="w-3 h-3" />Bounds
-                                  </button>
-                                  <button onClick={() => detectWeedCoverAI(src)} title="Detect Weed Cover"
-                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-violet-50 text-violet-700 rounded-lg hover:bg-violet-100">
-                                    <ScanLine className="w-3 h-3" />Cover
-                                  </button>
-                                </>
-                              )}
-                              {!isViewer && (
-                                <>
-                                  <button onClick={() => handleCropExistingPhoto(idx, rawSrc)} title="Crop photo"
-                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200">
-                                    <Crop className="w-3 h-3" />Crop
-                                  </button>
-                                  <button onClick={() => setPhotoEditModal({ idx, label: photo.label || '', date: toDatetimeLocal(photo.date || new Date()) })} title="Edit label/date"
-                                    className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200">
-                                    <Pencil className="w-3 h-3" />Edit
-                                  </button>
-                                </>
-                              )}
-                              {canDownload && (
-                              <button onClick={() => { const a = document.createElement('a'); a.href = rawSrc; a.download = photo.fileName || `photo-${idx+1}.jpg`; a.target = '_blank'; a.click(); }} title="Download"
-                                className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200">
-                                <Download className="w-3 h-3" />
-                              </button>
-                              )}
-                            </div>
-                            {(() => {
-                              const currentProj = activeTrial ? projects.find(p => String(p.ID) === String(activeTrial.ProjectID)) : null;
-                              const isPotTrial = (activeTrial?.TrialDesign === 'PotTrial' || activeTrial?.TrialDesign === 'rcbd-pot' || !!activeTrial?.PotLabel) || (currentProj?.Design === 'PotTrial' || currentProj?.Design === 'rcbd-pot');
-                              if (!isPotTrial || isViewer) return null;
-
-                              let potIdx = -1;
-                              const tag = (photo.tag || '').toUpperCase();
-                              const label = (photo.label || '').toUpperCase();
-                              
-                              if (tag.includes('POT A') || tag.includes('PLANT 1') || label.includes('POT A') || label.includes('PLANT 1')) potIdx = 0;
-                              else if (tag.includes('POT B') || tag.includes('PLANT 2') || label.includes('POT B') || label.includes('PLANT 2')) potIdx = 1;
-                              else if (tag.includes('POT C') || tag.includes('PLANT 3') || label.includes('POT C') || label.includes('PLANT 3')) potIdx = 2;
-                              else if (tag.includes('POT D') || tag.includes('PLANT 4') || label.includes('POT D') || label.includes('PLANT 4')) potIdx = 3;
-                              else if (tag.includes('POT E') || tag.includes('PLANT 5') || label.includes('POT E') || label.includes('PLANT 5')) potIdx = 4;
-                              else {
-                                const matchPot = (photo.tag || '').match(/Pot\s+([A-Z])/i) || (photo.label || '').match(/Pot\s+([A-Z])/i);
-                                if (matchPot) {
-                                  potIdx = matchPot[1].toUpperCase().charCodeAt(0) - 65;
-                                } else {
-                                  const matchPlant = (photo.tag || '').match(/Plant\s+(\d+)/i) || (photo.label || '').match(/Plant\s+(\d+)/i);
-                                  if (matchPlant) {
-                                    potIdx = parseInt(matchPlant[1], 10) - 1;
-                                  }
-                                }
-                              }
-
-                              if (potIdx < 0) return null;
-                              const potLetter = String.fromCharCode(65 + potIdx);
-                              const photoDateStr = toDateKey(photo.date) || toDateKey(new Date());
-                              const efficacyData = safeJsonParse(activeTrial?.EfficacyDataJSON, []);
-                              const obs = efficacyData.find(o => o.date && toDateKey(o.date) === photoDateStr);
-                              const currentHeight = obs?.potHeights?.[potIdx] ?? '';
-
-                              return (
-                                <div className="px-2 pb-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 bg-lime-50/60">
-                                  <span className="text-[10px] font-bold text-lime-800 flex items-center gap-1 shrink-0">
-                                    🌱 Pot {potLetter} Height:
-                                  </span>
-                                  <div className="flex items-center gap-1">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      max="500"
-                                      step="0.1"
-                                      placeholder="cm"
-                                      value={currentHeight}
-                                      onChange={e => handlePhotoHeightChange(photo, e.target.value)}
-                                      className="w-16 px-1.5 py-0.5 text-xs border border-lime-300 rounded focus:outline-none focus:ring-1 focus:ring-lime-500 bg-white text-center font-bold text-lime-900"
-                                    />
-                                    <span className="text-[10px] font-semibold text-lime-700">cm</span>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="text-center py-12 text-slate-400 border-2 border-dashed rounded-xl">
-                      <Camera className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                      <p>No photos yet</p>
-                      <p className="text-xs mt-1">Capture or upload field photos</p>
-                    </div>
-                  )}
-
-                  {/* Weed ID / Cover Detection Results (Herbicide Only) */}
-                  {activeCategory === 'herbicide' && (weedIdLoading || weedIdResult || detectingCover || coverDetectResult) && (
-                    <div className="border rounded-xl p-4 bg-slate-50 space-y-3">
-                      {/* Weed ID */}
-                      {(weedIdLoading || weedIdResult) && (
-                        <div>
-                          <p className="text-xs font-bold text-slate-600 uppercase mb-2 flex items-center gap-1"><Leaf className="w-3.5 h-3.5 text-emerald-600" />{activeCategory === 'herbicide' ? 'AI Weed Identification' : `AI ${catConfig.targetLabel} Identification`}</p>
-                          {weedIdLoading ? (
-                            <div className="flex items-center gap-2 text-xs text-slate-500"><RefreshCw className="w-3.5 h-3.5 animate-spin" />Identifying {activeCategory === 'herbicide' ? 'weeds' : catConfig.targetLabel.toLowerCase()}...</div>
-                          ) : weedIdResult && (
-                            <div className="space-y-1.5">
-                              {weedIdResult.map((w, i) => (
-                                <div key={i} className="bg-white border rounded-lg p-2 flex items-center justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <p className="text-xs font-bold text-slate-800 truncate">{w.name}</p>
-                                    {w.commonName && <p className="text-[10px] text-slate-500 italic">{w.commonName}</p>}
-                                    {w.growthStage && <p className="text-[10px] text-slate-400">{w.growthStage}</p>}
-                                  </div>
-                                  <div className="text-right shrink-0">
-                                    <p className="text-xs font-bold text-emerald-700">{w.cover}% cover</p>
-                                    <p className="text-[10px] text-slate-400">{Math.round((w.confidence||0)*100)}% conf.</p>
-                                  </div>
-                                </div>
-                              ))}
-                              <button onClick={() => {
-                                if (!weedIdResult) return;
-                                const species = weedIdResult.map(w => w.name).join(', ');
-                                window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Species copied to clipboard', type: 'success' } }));
-                                navigator.clipboard?.writeText(species);
-                              }} className="text-xs text-emerald-700 underline">Copy to clipboard</button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {/* Cover Detection */}
-                      {(detectingCover || coverDetectResult) && (
-                        <div>
-                          <p className="text-xs font-bold text-slate-600 uppercase mb-2 flex items-center gap-1"><ScanLine className="w-3.5 h-3.5 text-violet-600" />{activeCategory === 'herbicide' ? 'Weed Cover Detection' : `${catConfig.primaryMetric.label} Detection`}</p>
-                          {detectingCover ? (
-                            <div className="flex items-center gap-2 text-xs text-slate-500"><RefreshCw className="w-3.5 h-3.5 animate-spin" />Analyzing image...</div>
-                          ) : coverDetectResult && (
-                            <div className="grid grid-cols-3 gap-2">
-                              <div className="bg-white border rounded-lg p-2 text-center">
-                                <p className="text-[10px] text-slate-500 font-semibold">Total {activeCategory === 'herbicide' ? 'Cover' : catConfig.primaryMetric.key}</p>
-                                <p className="text-base font-bold text-slate-800">{coverDetectResult.cover}%</p>
-                              </div>
-                              <div className="bg-emerald-50 border rounded-lg p-2 text-center">
-                                <p className="text-[10px] text-emerald-600 font-semibold">Green</p>
-                                <p className="text-base font-bold text-emerald-700">{coverDetectResult.greenPct}%</p>
-                              </div>
-                              <div className="bg-amber-50 border rounded-lg p-2 text-center">
-                                <p className="text-[10px] text-amber-600 font-semibold">Brown</p>
-                                <p className="text-base font-bold text-amber-700">{coverDetectResult.brownPct}%</p>
-                              </div>
-                              <div className="col-span-3 flex items-center justify-between gap-2">
-                                <span className="text-[10px] text-slate-400">Source: {coverDetectResult.source} | Confidence: {coverDetectResult.confidence}%</span>
-                                <button onClick={() => setObsForm(prev => ({ ...prev, weedCover: coverDetectResult.cover }))} className="text-xs px-2 py-1 bg-violet-100 text-violet-700 rounded font-semibold hover:bg-violet-200">Use value</button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Quick weed ID input (Herbicide Only) */}
-                  {activeCategory === 'herbicide' && (
-                  <div className="border-2 border-dashed border-slate-200 rounded-xl p-3">
-                    <p className="text-xs font-semibold text-slate-500 mb-2 flex items-center gap-1"><Leaf className="w-3.5 h-3.5" />Identify Weed from New Photo</p>
-                    <input ref={weedIdInputRef} type="file" accept="image/*" className="hidden" onChange={e => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const reader = new FileReader();
-                      reader.onload = ev => identifyWeedFromPhoto(ev.target.result);
-                      reader.readAsDataURL(f);
-                      e.target.value = '';
-                    }} />
-                    <button onClick={() => weedIdInputRef.current?.click()} className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">
-                      <Leaf className="w-3.5 h-3.5" /> Upload & Identify Weeds
-                    </button>
-                  </div>
-                  )}
-                </div>
-              )}
-
-              {/* Chart Tab */}
-              {detailTab === 'chart' && (chartDataComputed ? (
-                <div>
-                  <h3 className="font-semibold text-slate-700 mb-3">{activeCategory === 'herbicide' ? 'Weed Cover & WCE% Timeline' : `${catConfig.primaryMetric.label} & Efficacy Timeline`}</h3>
-                  <div className="bg-white border rounded-xl p-3 overflow-x-auto">
-                    <div className="flex gap-4 text-xs mb-2">
-                      <span className="flex items-center gap-1"><span className="inline-block w-3 h-1 bg-emerald-500 rounded" />{activeCategory === 'herbicide' ? 'Weed Cover %' : `${catConfig.primaryMetric.label} (${catConfig.primaryMetric.unit || '%'})`}</span>
-                      {chartDataComputed.wcePts && <span className="flex items-center gap-1"><span className="inline-block w-3 h-1 bg-indigo-400 rounded" style={{borderTop:'2px dashed #818cf8'}} />{activeCategory === 'herbicide' ? 'WCE %' : `${catConfig.primaryMetric.key} %`}</span>}
-                    </div>
-                    <svg width={chartDataComputed.W} height={chartDataComputed.H} className="w-full" viewBox={`0 0 ${chartDataComputed.W} ${chartDataComputed.H}`}>
-                      {[0,25,50,75,100].filter(v => v <= chartDataComputed.maxCover + 5).map(v => (
-                        <g key={v}>
-                          <line x1={chartDataComputed.PX} y1={chartDataComputed.cy(v)} x2={chartDataComputed.W-16} y2={chartDataComputed.cy(v)} stroke="#e2e8f0" strokeWidth="1" />
-                          <text x={chartDataComputed.PX-4} y={chartDataComputed.cy(v)+4} fontSize="9" fill="#94a3b8" textAnchor="end">{v}%</text>
-                        </g>
-                      ))}
-                      <polyline points={chartDataComputed.pts} fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinejoin="round" />
-                      {chartDataComputed.wcePts && <polyline points={chartDataComputed.wcePts} fill="none" stroke="#818cf8" strokeWidth="2" strokeDasharray="5,3" strokeLinejoin="round" />}
-                      {chartDataComputed.chartData.map((o, i) => {
-                        const yVal = Number(getObservationPrimaryValue(activeCategory, o) ?? 0);
-                        return (
-                        <g key={i}>
-                          <circle cx={chartDataComputed.cx(o.daa)} cy={chartDataComputed.cy(yVal)} r="4" fill="#10b981" stroke="white" strokeWidth="1.5" />
-                          <text x={chartDataComputed.cx(o.daa)} y={chartDataComputed.H - 8} fontSize="9" fill="#64748b" textAnchor="middle">{o.daa}</text>
-                        </g>
-                        );
-                      })}
-                      <line x1={chartDataComputed.PX} y1={chartDataComputed.PY} x2={chartDataComputed.PX} y2={chartDataComputed.H-chartDataComputed.PB} stroke="#cbd5e1" strokeWidth="1.5" />
-                      <line x1={chartDataComputed.PX} y1={chartDataComputed.H-chartDataComputed.PB} x2={chartDataComputed.W-16} y2={chartDataComputed.H-chartDataComputed.PB} stroke="#cbd5e1" strokeWidth="1.5" />
-                      <text x={chartDataComputed.W/2} y={chartDataComputed.H} fontSize="9" fill="#94a3b8" textAnchor="middle">Days After Application</text>
-                    </svg>
-                  </div>
-                  <div className="mt-3 grid grid-cols-4 gap-2">
-                    {(() => {
-                      const firstVal = chartDataComputed.chartData[0] ? getObservationPrimaryValue(activeCategory, chartDataComputed.chartData[0]) : null;
-                      const lastObs = chartDataComputed.chartData[chartDataComputed.chartData.length - 1];
-                      const lastVal = lastObs ? getObservationPrimaryValue(activeCategory, lastObs) : null;
-                      const chartUnit = catConfig.primaryMetric.unit || '%';
-                      return [
-                        [activeCategory === 'herbicide' ? 'First Cover' : `Initial ${catConfig.primaryMetric.key}`, firstVal != null ? `${firstVal}${chartUnit}` : '—', 'bg-blue-50 text-blue-700'],
-                        [activeCategory === 'herbicide' ? 'Last Cover' : `Final ${catConfig.primaryMetric.key}`, lastVal != null ? `${lastVal}${chartUnit}` : '—', 'bg-emerald-50 text-emerald-700'],
-                        [`Final ${activeCategory === 'herbicide' ? 'WCE' : catConfig.primaryMetric.key}`, chartDataComputed.lastWce !== null ? `${chartDataComputed.lastWce}%` : '—', 'bg-indigo-50 text-indigo-700'],
-                        ['Observations', chartDataComputed.chartData.length, 'bg-slate-50 text-slate-700']
-                      ];
-                    })().map(([l,v,cls]) => (
-                      <div key={l} className={`rounded-lg p-2 text-center ${cls}`}><p className="text-xs font-bold opacity-70">{l}</p><p className="text-lg font-bold">{v}</p></div>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-12 text-slate-400">
-                  <TrendingDown className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                  <p>No observation data to chart</p>
-                </div>
-              ))}
-
-              {/* Statistics Tab */}
-              {detailTab === 'statistics' && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-semibold text-slate-700">Trial Statistics</h3>
-                    <button onClick={calcStats} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">
-                      <RefreshCw className="w-3.5 h-3.5" /> Calculate Statistics
-                    </button>
-                  </div>
-                  {!statsData.hasStats ? (
-                    <div className="text-center py-12 text-slate-400 border-2 border-dashed rounded-xl">
-                      <BarChart3 className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                      <p>No statistical data yet</p>
-                      <p className="text-xs mt-1">Click Calculate Statistics to compute {catConfig.primaryMetric.key} and ANOVA from observations</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-5">
-                      {statsData.stats?.wce && statsData.stats.wce.length > 0 && (
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-700 mb-2">{catConfig.primaryMetric.label} — Per Observation</h4>
-                          <div className="overflow-x-auto rounded-xl border">
-                            <table className="min-w-full text-xs divide-y divide-slate-200">
-                              <thead className="bg-slate-50"><tr>{['DAA', catConfig.targetLabel || 'Target', 'Value', `${catConfig.primaryMetric.key} (${catConfig.primaryMetric.unit || '%'})`, 'Rating'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-slate-500 uppercase text-[10px]">{h}</th>)}</tr></thead>
-                              <tbody className="divide-y divide-slate-100 bg-white">
-                                {statsData.stats.wce.map((w, i) => {
-                                  const ratingStyle = 
-                                    w.controlRating === 'Baseline' ? 'text-slate-400' :
-                                    w.controlRating === 'Excellent' || w.controlRating === 'Good' ? 'text-emerald-600 font-bold' :
-                                    w.controlRating === 'Fair' ? 'text-amber-600 font-bold' : 'text-rose-600 font-bold';
-                                  
-                                  return (
-                                    <tr key={i} className={w.controlRating === 'Baseline' ? 'bg-slate-50' : ''}>
-                                      <td className="px-3 py-2 font-bold text-slate-600">{w.daa ?? 0}</td>
-                                      <td className="px-3 py-2 font-medium text-slate-700 truncate max-w-[100px]">{w.species}</td>
-                                      <td className="px-3 py-2 text-slate-500">{w.finalCover}%</td>
-                                      <td className={`px-3 py-2 ${ratingStyle}`}>
-                                        {w.wce !== null ? `${w.wce.toFixed(1)}%` : '—'}
-                                      </td>
-                                      <td className="px-3 py-2">
-                                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                                          w.controlRating === 'Baseline' ? 'bg-slate-200 text-slate-600' : 
-                                          w.controlRating === 'Excellent' ? 'bg-emerald-100 text-emerald-800' : 
-                                          w.controlRating === 'Good' ? 'bg-blue-100 text-blue-800' : 
-                                          w.controlRating === 'Fair' ? 'bg-amber-100 text-amber-800' : 
-                                          'bg-rose-100 text-rose-800'
-                                        }`}>
-                                          {w.controlRating}
-                                        </span>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-                      {statsData.stats?.anovaResults?.isDescriptiveOnly ? (
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-700 mb-2 flex items-center gap-2">Descriptive Statistics <span className="text-[10px] font-normal text-slate-400">Computed: {formatDateTime(statsData.stats.calculatedAt)}</span></h4>
-                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                            <div className="bg-slate-50 rounded-lg p-3 text-xs border border-slate-100">
-                              <span className="font-semibold text-slate-500 block mb-0.5">Observations (N)</span>
-                              <span className="text-sm font-bold text-slate-700">{statsData.stats.anovaResults.n}</span>
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-3 text-xs border border-slate-100">
-                              <span className="font-semibold text-slate-500 block mb-0.5">Mean Efficacy</span>
-                              <span className="text-sm font-bold text-slate-700">{statsData.stats.anovaResults.mean}%</span>
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-3 text-xs border border-slate-100">
-                              <span className="font-semibold text-slate-500 block mb-0.5">Std Deviation (SD)</span>
-                              <span className="text-sm font-bold text-slate-700">{statsData.stats.anovaResults.stdDev}</span>
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-3 text-xs border border-slate-100">
-                              <span className="font-semibold text-slate-500 block mb-0.5">Coeff of Var (CV)</span>
-                              <span className="text-sm font-bold text-slate-700">{statsData.stats.anovaResults.cv}%</span>
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-3 text-xs border border-slate-100">
-                              <span className="font-semibold text-slate-500 block mb-0.5">Range (Min - Max)</span>
-                              <span className="text-sm font-bold text-slate-700">{statsData.stats.anovaResults.min}% - {statsData.stats.anovaResults.max}%</span>
-                            </div>
-                          </div>
-                          <div className="mt-3 p-3 bg-blue-50 text-blue-800 rounded-xl text-xs border border-blue-100">
-                            {statsData.stats.anovaResults.designWarning ? (
-                              <span>⚠️ {statsData.stats.anovaResults.message}</span>
-                            ) : (
-                              <span>ℹ️ This is a single-replicate trial. Descriptive statistics summarize trends over time (DAA timepoints). Replicated ANOVA/Tukey significance testing is only scientifically valid when grouping multiple trials at the Project level.</span>
-                            )}
-                          </div>
-                        </div>
-                      ) : statsData.stats?.anovaResults?.anovaTable && (
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-700 mb-2 flex items-center gap-2">ANOVA Results <span className="text-[10px] font-normal text-slate-400">Computed: {formatDateTime(statsData.stats.calculatedAt)}</span></h4>
-                          <div className="overflow-x-auto rounded-xl border">
-                            <table className="min-w-full text-xs divide-y divide-slate-200">
-                              <thead className="bg-slate-50"><tr>{['Source','DF','SS','MS','F','P > F','Sig'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-slate-500 uppercase text-[10px]">{h}</th>)}</tr></thead>
-                              <tbody className="divide-y divide-slate-100 bg-white">
-                                {[statsData.stats.anovaResults.anovaTable.treatment, statsData.stats.anovaResults.anovaTable.block, statsData.stats.anovaResults.anovaTable.error, statsData.stats.anovaResults.anovaTable.total].filter(Boolean).map((row, i) => (
-                                  <tr key={i}>
-                                    <td className="px-3 py-2 font-medium text-slate-700">{row.source}</td>
-                                    <td className="px-3 py-2 text-slate-500">{row.df}</td>
-                                    <td className="px-3 py-2 text-slate-500">{Number.isFinite(row.ss) ? row.ss.toFixed(2) : ''}</td>
-                                    <td className="px-3 py-2 text-slate-500">{Number.isFinite(row.ms) ? row.ms.toFixed(2) : ''}</td>
-                                    <td className="px-3 py-2 text-slate-500">{Number.isFinite(row.f) ? row.f.toFixed(2) : '—'}</td>
-                                    <td className="px-3 py-2 text-slate-500">{Number.isFinite(row.p) ? row.p.toFixed(4) : '—'}</td>
-                                    <td className="px-3 py-2 font-bold text-slate-700">{row.sig || '—'}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                          <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-3">
-                            <div className="bg-slate-50 rounded-lg p-2 text-xs">
-                              <span className="font-semibold text-slate-500 block">CV:</span>
-                              <span className="font-bold text-slate-700">{Number.isFinite(statsData.stats.anovaResults.diagnostics?.cv) ? statsData.stats.anovaResults.diagnostics.cv.toFixed(2) : '—'}%</span>
-                              {Number.isFinite(statsData.stats.anovaResults.diagnostics?.cv) && <span className={`ml-1 text-[10px] font-semibold ${ statsData.stats.anovaResults.diagnostics.cv <= 10 ? 'text-emerald-600' : statsData.stats.anovaResults.diagnostics.cv <= 20 ? 'text-blue-600' : statsData.stats.anovaResults.diagnostics.cv <= 30 ? 'text-amber-600' : 'text-red-600' }`}>({interpretCV(statsData.stats.anovaResults.diagnostics.cv)})</span>}
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-2 text-xs">
-                              <span className="font-semibold text-slate-500 block">R²:</span>
-                              <span className="font-bold text-slate-700">{Number.isFinite(statsData.stats.anovaResults.diagnostics?.r_squared) ? statsData.stats.anovaResults.diagnostics.r_squared.toFixed(4) : '—'}</span>
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-2 text-xs">
-                              <span className="font-semibold text-slate-500 block">Trial SEM:</span>
-                              <span className="font-bold text-slate-700">{Number.isFinite(statsData.stats.anovaResults.diagnostics?.sem) ? statsData.stats.anovaResults.diagnostics.sem.toFixed(4) : '—'}</span>
-                            </div>
-                            <div className="bg-slate-50 rounded-lg p-2 text-xs">
-                              <span className="font-semibold text-slate-500 block">LSD (p=0.05):</span>
-                              <span className="font-bold text-slate-700">{Number.isFinite(statsData.stats.anovaResults.diagnostics?.lsd) ? statsData.stats.anovaResults.diagnostics.lsd.toFixed(4) : '—'}</span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                      {statsData.stats?.lsdResults?.groupings && (
-                        <div>
-                          <h4 className="text-sm font-bold text-slate-700 mb-2">Fisher's LSD Groupings</h4>
-                          <p className="text-xs text-slate-400 mb-2">Alpha = {statsData.stats.lsdResults.alpha}, LSD = {Number.isFinite(statsData.stats.lsdResults.lsd) ? statsData.stats.lsdResults.lsd.toFixed(2) : '—'}</p>
-                          <div className="overflow-x-auto rounded-xl border">
-                            <table className="min-w-full text-xs divide-y divide-slate-200">
-                              <thead className="bg-slate-50"><tr>{['Treatment','Mean WCE','Group'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-slate-500 uppercase text-[10px]">{h}</th>)}</tr></thead>
-                              <tbody className="divide-y divide-slate-100 bg-white">
-                                {statsData.stats.lsdResults.groupings.map((g, i) => (
-                                  <tr key={i}>
-                                    <td className="px-3 py-2 font-medium text-slate-700">{g.name}</td>
-                                    <td className="px-3 py-2 text-slate-500">{Number.isFinite(g.mean) ? g.mean.toFixed(2) : '—'}%</td>
-                                    <td className="px-3 py-2 font-bold text-blue-700">{g.grouping || '—'}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* QR Code Tab */}
-              {detailTab === 'qr' && (() => {
-                const liveUrl = buildPrintableTrialUrl(detailTrial);
-                const fmtDate = (d) => formatDate(d);
-                return (
-                <div className="flex flex-col items-center gap-4 w-full">
-                  {/* Mode picker */}
-                  <div className="flex w-full rounded-xl overflow-hidden border border-slate-200">
-                    {['offline','online'].map(m => (
-                      <button key={m}
-                        onClick={() => { setQrMode(m); setQrGenerated(false); }}
-                        className={`flex-1 py-2 text-sm font-semibold capitalize transition-colors ${
-                          qrMode === m ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500 hover:bg-slate-50'
-                        }`}>
-                        {m === 'offline' ? '📦 Offline QR' : '🌐 Online / Live QR'}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Canvas */}
-                  <div className="bg-white border-2 border-slate-200 rounded-2xl p-4 shadow-sm">
-                    <canvas ref={qrCanvasRef} className="block" />
-                    {!qrGenerated && (
-                      <div className="w-[220px] h-[220px] flex items-center justify-center text-slate-300 text-xs">
-                        Click Generate to create QR
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex gap-3">
-                    <button onClick={() => generateQR(detailTrial, qrMode)}
-                      className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700">
-                      <QrCode className="w-4 h-4" /> Generate QR
-                    </button>
-                    {qrGenerated && canDownload && (
-                      <button onClick={downloadQR}
-                        className="flex items-center gap-2 px-4 py-2 bg-slate-100 text-slate-700 rounded-lg text-sm font-semibold hover:bg-slate-200">
-                        <Download className="w-4 h-4" /> Download PNG
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Info panel */}
-                  {qrMode === 'offline' ? (
-                    <div className="w-full bg-slate-50 rounded-xl p-4 text-xs text-slate-600 border space-y-1">
-                      <p className="font-bold text-slate-700 mb-2">📦 Offline QR — encoded data:</p>
-                      <p><span className="font-semibold text-slate-500">Trial ID:</span> <span className="font-mono">{detailTrial?.ID}</span></p>
-                      <p><span className="font-semibold text-slate-500">Product:</span> {detailTrial?.FormulationName}</p>
-                      <p><span className="font-semibold text-slate-500">Date:</span> {fmtDate(detailTrial?.Date)}</p>
-                      <p><span className="font-semibold text-slate-500">Dosage:</span> {detailTrial?.Dosage || '—'}</p>
-                      <p><span className="font-semibold text-slate-500">Location:</span> {detailTrial?.Location || '—'}</p>
-                      <p><span className="font-semibold text-slate-500">{catConfig.targetLabel}:</span> {detailTrial?.[catConfig.targetField] || detailTrial?.WeedSpecies || '—'}</p>
-                      <p><span className="font-semibold text-slate-500">Replication:</span> {detailTrial?.Replication || '—'}</p>
-                      <p className="mt-2 text-slate-400">Works without internet. Scan with Plot Scanner to open this trial.</p>
-                    </div>
-                  ) : (() => {
-                    const LIVE_FIELDS = [
-                      { key: 'showFormulationName', label: 'Product Name' },
-                      { key: 'showInvestigator', label: 'Investigator' },
-                      { key: 'showDate', label: 'Application Date' },
-                      { key: 'showDosage', label: 'Dosage' },
-                      { key: 'showLocation', label: 'Location' },
-                      { key: 'showWeedSpecies', label: `Target ${activeCategory === 'herbicide' ? 'Weeds' : catConfig.targetLabel}s` },
-                      { key: 'showResult', label: 'Result' },
-                      { key: 'showWeather', label: 'Weather' },
-                      { key: 'showIngredients', label: 'Ingredients' },
-                      { key: 'showConclusion', label: 'Conclusion & Notes' },
-                      { key: 'showPhotos', label: 'Field Photos' },
-                      { key: 'showObservations', label: 'Observations / Efficacy' },
-                      { key: 'showAISummary', label: 'AI Narrative' },
-                      { key: 'showReplication', label: 'Replication' },
-                    ];
-                    const defaultOn = {
-                      showFormulationName: true,
-                      showInvestigator: true,
-                      showDate: true,
-                      showDosage: true,
-                      showLocation: true,
-                      showWeedSpecies: true,
-                      showResult: true,
-                      showWeather: true,
-                      showIngredients: false,
-                      showConclusion: true,
-                      showPhotos: true,
-                      showObservations: false,
-                      showAISummary: false,
-                      showReplication: false,
-                    };
-                    const globalOnlineRaw = state.settings?.qrOnlineFields;
-                    const globalOnlineDefaults = Array.isArray(globalOnlineRaw)
-                      ? {
-                          ...defaultOn,
-                          showFormulationName: globalOnlineRaw.includes('FormulationName'),
-                          showInvestigator: globalOnlineRaw.includes('InvestigatorName'),
-                          showDate: globalOnlineRaw.includes('Date'),
-                          showDosage: globalOnlineRaw.includes('Dosage'),
-                          showLocation: globalOnlineRaw.includes('Location'),
-                          showWeedSpecies: globalOnlineRaw.includes('WeedSpecies'),
-                          showResult: globalOnlineRaw.includes('Result'),
-                          showWeather: globalOnlineRaw.includes('Weather'),
-                          showConclusion: globalOnlineRaw.includes('Conclusion'),
-                          showPhotos: globalOnlineRaw.includes('Photos'),
-                        }
-                      : (globalOnlineRaw && typeof globalOnlineRaw === 'object'
-                        ? { ...defaultOn, ...globalOnlineRaw }
-                        : defaultOn);
-                    const rawLiveSettings = safeJsonParse(detailTrial?.LiveQRSettings, {});
-                    const liveSettings = {
-                      ...globalOnlineDefaults,
-                      ...rawLiveSettings,
-                      ...(Object.prototype.hasOwnProperty.call(rawLiveSettings, 'showInvestigatorName')
-                        ? { showInvestigator: rawLiveSettings.showInvestigatorName }
-                        : {}),
-                    };
-
-                    const handleToggleLiveField = async (fieldKey) => {
-                      const updated = { ...liveSettings, [fieldKey]: !liveSettings[fieldKey] };
-                      const updatedTrial = { ...detailTrial, LiveQRSettings: JSON.stringify(updated) };
-                      // Optimistic UI update
-                      updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
-                      setActiveTrial(updatedTrial);
-                      try {
-                        await updateTrial({ ID: updatedTrial.ID, LiveQRSettings: updatedTrial.LiveQRSettings }, getAppState);
-                        await syncTrialToQrScript({ ID: updatedTrial.ID, LiveQRSettings: updatedTrial.LiveQRSettings });
-                      } catch (e) {
-                        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Could not save: ' + e.message, type: 'error' } }));
-                      }
-                    };
-
-                    return (
-                      <div className="w-full space-y-3">
-                        <div className="bg-blue-50 rounded-xl p-4 text-xs text-blue-800 border border-blue-200 space-y-2">
-                          <p className="font-bold text-blue-700 mb-1">🌐 Online / Live QR — links to:</p>
-                          <p className="font-mono break-all text-blue-600 bg-blue-100 rounded p-2">{liveUrl}</p>
-                          <p>Anyone with this QR can view live trial data directly from Firebase — no login required.</p>
-                        </div>
-                        <div className="w-full bg-white rounded-xl border border-slate-200 p-4">
-                          <p className="text-xs font-bold text-slate-700 mb-3 flex items-center gap-1.5">
-                            <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-                            Control what visitors see — changes save instantly to Firebase
-                          </p>
-                          <div className="grid grid-cols-2 gap-2">
-                            {LIVE_FIELDS.map(({ key, label }) => (
-                              <label key={key} className="flex items-center gap-2 cursor-pointer select-none">
-                                <div
-                                  onClick={() => handleToggleLiveField(key)}
-                                  className={`relative w-8 h-4 rounded-full transition-colors shrink-0 ${
-                                    liveSettings[key] ? 'bg-emerald-500' : 'bg-slate-300'
-                                  }`}
-                                >
-                                  <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow transition-transform ${
-                                    liveSettings[key] ? 'translate-x-4' : 'translate-x-0'
-                                  }`} />
-                                </div>
-                                <span className={`text-xs ${liveSettings[key] ? 'text-slate-700 font-semibold' : 'text-slate-400 line-through'}`}>
-                                  {label}
-                                </span>
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-                );
-              })()}
-
-              {/* AI Summary Tab */}
-              {detailTab === 'ai' && (() => {
-                const savedAi = safeJsonParse(detailTrial?.AISummariesJSON, {});
-                const currentObsCount = validateEfficacyData(safeJsonParse(detailTrial?.EfficacyDataJSON, []), detailTrial?.Category || activeCategory).length;
-                const isStale = savedAi.narrative && savedAi.narrativeObsCount != null && currentObsCount > savedAi.narrativeObsCount;
-                return (
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-semibold text-slate-700 flex items-center gap-2"><BrainCircuit className="w-4 h-4 text-violet-500" /> AI Trial Narrative</h3>
-                      <div className="flex items-center gap-2">
-                        {aiSummary && !isEditingAiSummary && (
-                          <button
-                            onClick={() => {
-                              setEditedAiSummary(aiSummary);
-                              setIsEditingAiSummary(true);
-                            }}
-                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 text-slate-700 bg-white rounded-lg hover:bg-slate-50 transition"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            Edit
-                          </button>
-                        )}
-                        <button onClick={generateAiSummary} disabled={aiLoading}
-                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-violet-600 text-white rounded-lg hover:bg-violet-700 disabled:opacity-50">
-                          {aiLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                          {aiLoading ? 'Generating...' : (savedAi.narrative ? 'Regenerate' : 'Generate Summary')}
-                        </button>
-                      </div>
-                    </div>
-                    {isStale && (
-                      <div className="flex items-start gap-2 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-xs text-amber-800">
-                        <span className="mt-0.5">⚠</span>
-                        <span><strong>{currentObsCount - (savedAi.narrativeObsCount ?? 0)} new observation{currentObsCount - (savedAi.narrativeObsCount ?? 0) !== 1 ? 's' : ''} added</strong> since this narrative was generated. Click <strong>Regenerate</strong> to update before exporting.</span>
-                      </div>
-                    )}
-                    {savedAi.anomalies && savedAi.anomalies.trim() !== '' && savedAi.anomalies.toLowerCase().trim() !== 'none' && (
-                      <div className="flex items-start gap-2 bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-800">
-                        <span className="mt-0.5">⚠</span>
-                        <div>
-                          <strong className="block mb-1">Detected Observation Anomalies (Excluded from Official Report):</strong>
-                          <span className="whitespace-pre-wrap">{savedAi.anomalies}</span>
-                        </div>
-                      </div>
-                    )}
-                    {isEditingAiSummary ? (
-                      <div className="space-y-3">
-                        <textarea
-                          value={editedAiSummary}
-                          onChange={(e) => setEditedAiSummary(e.target.value)}
-                          rows={15}
-                          className="w-full p-4 border border-violet-200 rounded-xl text-sm text-slate-700 leading-relaxed font-mono focus:ring-2 focus:ring-violet-400 focus:border-transparent outline-none resize-y"
-                          placeholder="Type or edit the AI trial narrative..."
-                        />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => setIsEditingAiSummary(false)}
-                            className="px-3 py-1.5 text-xs font-semibold border border-slate-300 text-slate-700 bg-white rounded-lg hover:bg-slate-50 transition"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            onClick={handleSaveEditedAiSummary}
-                            className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition"
-                          >
-                            Save Changes
-                          </button>
-                        </div>
-                      </div>
-                    ) : aiSummary ? (
-                      <div className="bg-violet-50 border border-violet-200 rounded-xl p-4 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
-                        {aiSummary}
-                        {savedAi.narrativeGeneratedAt && (
-                          <p className="mt-3 pt-2 border-t border-violet-200 text-[11px] text-violet-400">
-                            Generated {new Date(savedAi.narrativeGeneratedAt).toLocaleString()} · based on {savedAi.narrativeObsCount} observation{savedAi.narrativeObsCount !== 1 ? 's' : ''}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="text-center py-10 text-slate-400 border-2 border-dashed rounded-xl">
-                        <BrainCircuit className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                        <p>No AI summary yet</p>
-                        <p className="text-xs mt-1">Click Generate Summary to create an AI narrative for this trial</p>
-                        {!state.settings?.apiKeys?.[0] && (
-                          <p className="text-xs mt-2 text-amber-500 font-medium">⚠ Add a Gemini API key in Settings first</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* Export Tab */}
-              {detailTab === 'export' && (
-                <div className="space-y-3">
-                  <h3 className="font-semibold text-slate-700 flex items-center gap-2"><FileDown className="w-4 h-4 text-slate-500" /> Export Options</h3>
-
-                  {/* Miklens Bio Institutional Dossier (15-Page Regulatory Protocol) */}
-                  <div className="bg-gradient-to-br from-emerald-950 via-slate-900 to-teal-950 rounded-2xl border border-emerald-500/40 p-4 shadow-sm text-white">
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0">
-                          <ShieldCheck className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <span className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-400 bg-emerald-950 px-1.5 py-0.5 rounded border border-emerald-500/30">
-                            Miklens Bio Regulatory R&amp;D Standard
-                          </span>
-                          <h4 className="text-sm font-bold text-white mt-0.5">
-                            Institutional Bio-Efficacy &amp; Phytotoxicity Dossier
-                          </h4>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-900/60 px-2 py-0.5 rounded border border-emerald-500/30 shrink-0">
-                        15-Page Protocol
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-300 mb-3 leading-relaxed">
-                      Complete corporate regulatory evaluation: Botanical weed flora, 5-quadrat sampling counts (Q1 to Q5), mortality % at 7 DAT, density progression, destructive dry biomass (g/m²), 0–10 crop phytotoxicity scale, and two-tier institutional sign-offs.
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => handleExportInstitutionalDossier(detailTrial, 'pdf')}
-                        className="py-2 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition shadow-sm active:scale-95"
-                      >
-                        <Download className="w-3.5 h-3.5" /> PDF Dossier (15p)
-                      </button>
-                      <button
-                        onClick={() => handleExportInstitutionalDossier(detailTrial, 'docx')}
-                        className="py-2 px-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition border border-white/20 active:scale-95"
-                      >
-                        <FileText className="w-3.5 h-3.5" /> Word (DOCX)
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* ── PDF REPORTS ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">PDF Reports</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportPdf(detailTrial))} className="flex items-center gap-2 p-2.5 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-red-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">PDF (Ingredients)</p><p className="text-[10px] text-slate-500">With formulation ingredients</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportPdfNoIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-red-500 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">PDF (No Ing.)</p><p className="text-[10px] text-slate-500">Without ingredients list</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportPdfWeedsIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-rose-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">{activeCategory === 'herbicide' ? 'PDF (Weeds + Ing.)' : `PDF (${catConfig.targetLabel}s + Ing.)`}</p><p className="text-[10px] text-slate-500">{activeCategory === 'herbicide' ? 'Weed ID + ingredients' : `${catConfig.targetLabel} ID + ingredients`}</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportPdfWeeds(detailTrial))} className="flex items-center gap-2 p-2.5 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-rose-500 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">{activeCategory === 'herbicide' ? 'PDF (Weeds)' : `PDF (${catConfig.targetLabel}s)`}</p><p className="text-[10px] text-slate-500">{activeCategory === 'herbicide' ? 'Weed ID section only' : `${catConfig.targetLabel} ID section only`}</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportFullNoIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-red-700 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Full Report (No Ing.)</p><p className="text-[10px] text-slate-500">Full + timeline, no ingredients</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportFullIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-red-800 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Full Report (w/ Ing.)</p><p className="text-[10px] text-slate-500">Full + timeline + ingredients</p></div>
-                    </button>
-                  </div>
-
-                  {/* ── SCIENTIFIC PDF ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">Scientific PDF</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportSciPdf(detailTrial))} className="flex items-center gap-2 p-2.5 bg-indigo-50 hover:bg-indigo-100 rounded-xl border border-indigo-200 text-left transition">
-                      <ScanLine className="w-4 h-4 text-indigo-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Scientific Report (No Ing.)</p><p className="text-[10px] text-slate-500">AI narrative, ANOVA, WCE</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportSciPdfIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-indigo-50 hover:bg-indigo-100 rounded-xl border border-indigo-200 text-left transition">
-                      <ScanLine className="w-4 h-4 text-indigo-700 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Scientific Report (w/ Ing.)</p><p className="text-[10px] text-slate-500">AI + ANOVA + ingredients</p></div>
-                    </button>
-                  </div>
-
-                  {/* ── WORD DOC ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">Word Document (.docx)</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportDocNoIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-sky-50 hover:bg-sky-100 rounded-xl border border-sky-200 text-left transition">
-                      <FileText className="w-4 h-4 text-sky-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">DOC (No Ing.)</p><p className="text-[10px] text-slate-500">Word doc, no ingredients</p></div>
-                    </button>
-                    <button onClick={() => triggerExportWithCustomisation(() => handleExportDocIng(detailTrial))} className="flex items-center gap-2 p-2.5 bg-sky-50 hover:bg-sky-100 rounded-xl border border-sky-200 text-left transition">
-                      <FileText className="w-4 h-4 text-sky-700 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">DOC (w/ Ing.)</p><p className="text-[10px] text-slate-500">Word doc with ingredients</p></div>
-                    </button>
-                  </div>
-
-                  {/* ── ADVANCED REPORT ── */}
-                  {activeCategory !== 'herbicide' && (
-                    <div className="mb-3">
-                      <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1 mb-2">Advanced Reports</p>
-                      <button onClick={() => triggerExportWithCustomisation(() => handleExportAdvancedExcel(detailTrial))} className="w-full flex items-center gap-2 p-2.5 bg-amber-50 hover:bg-amber-100 rounded-xl border border-amber-200 text-left transition">
-                        <FileSpreadsheet className="w-4 h-4 text-amber-600 shrink-0" />
-                        <div><p className="text-xs font-semibold text-slate-800 font-bold">Export Advanced Excel (11-Sheet)</p><p className="text-[10px] text-slate-500">TOK2322C standard workbook with formulas, ANOVA, charts, weather, photos</p></div>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* ── PRESENTATION ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">Presentation</p>
-                  <button onClick={() => triggerExportWithCustomisation(() => handleExportPpt(detailTrial))} className="w-full flex items-center gap-2 p-2.5 bg-orange-50 hover:bg-orange-100 rounded-xl border border-orange-200 text-left transition">
-                    <MonitorPlay className="w-4 h-4 text-orange-600 shrink-0" />
-                    <div><p className="text-xs font-semibold text-slate-800">Export PPT (.pptx)</p><p className="text-[10px] text-slate-500">Slide deck: title, details, WCE table, timeline, photos, conclusion</p></div>
-                  </button>
-
-                  {/* ── FIELD REPORTS ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">Field Reports</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => exportHtmlSlide(detailTrial)} className="flex items-center gap-2 p-2.5 bg-blue-50 hover:bg-blue-100 rounded-xl border border-blue-200 text-left transition">
-                      <Archive className="w-4 h-4 text-blue-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">HTML Report</p><p className="text-[10px] text-slate-500">Printable standalone page</p></div>
-                    </button>
-                    <button onClick={() => exportTxtReport(detailTrial)} className="flex items-center gap-2 p-2.5 bg-slate-50 hover:bg-slate-100 rounded-xl border text-left transition">
-                      <FileCode className="w-4 h-4 text-slate-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Field Report (.txt)</p><p className="text-[10px] text-slate-500">Plain text, all details</p></div>
-                    </button>
-                  </div>
-
-                  {/* ── DATA EXPORTS ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">Data Exports</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={() => exportCsv(detailTrial)} className="flex items-center gap-2 p-2.5 bg-emerald-50 hover:bg-emerald-100 rounded-xl border border-emerald-200 text-left transition">
-                      <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Observations CSV</p><p className="text-[10px] text-slate-500">All observations + species</p></div>
-                    </button>
-                    <button onClick={() => exportJson(detailTrial)} className="flex items-center gap-2 p-2.5 bg-violet-50 hover:bg-violet-100 rounded-xl border border-violet-200 text-left transition">
-                      <FileDown className="w-4 h-4 text-violet-600 shrink-0" />
-                      <div><p className="text-xs font-semibold text-slate-800">Raw JSON</p><p className="text-[10px] text-slate-500">Full trial record</p></div>
-                    </button>
-                  </div>
-
-                  {/* ── SHARE ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">Share</p>
-                  <button onClick={() => shareTrial(detailTrial)} className="w-full flex items-center gap-2 p-2.5 bg-sky-50 hover:bg-sky-100 rounded-xl border border-sky-200 text-left transition">
-                    <Share2 className="w-4 h-4 text-sky-600 shrink-0" />
-                    <div><p className="text-xs font-semibold text-slate-800">Share / Copy Summary</p><p className="text-[10px] text-slate-500">Copy to clipboard or share via device</p></div>
-                  </button>
-
-                  {/* ── AI ── */}
-                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">AI Analysis</p>
-                  <button onClick={() => handleAiSingleGenerate(detailTrial)} disabled={aiGenRunning} className="w-full flex items-center gap-2 p-2.5 bg-violet-50 hover:bg-violet-100 rounded-xl border border-violet-200 text-left transition disabled:opacity-50">
-                    <div className="shrink-0">{aiGenRunning ? <RefreshCw className="w-4 h-4 text-violet-600 animate-spin" /> : <BrainCircuit className="w-4 h-4 text-violet-600" />}</div>
-                    <div><p className="text-xs font-semibold text-slate-800">{aiGenRunning ? 'Generating...' : 'Generate AI Efficacy Report'}</p><p className="text-[10px] text-slate-500">Saves to AI Summary tab</p></div>
-                  </button>
-
-                  {/* ── BULK ── */}
-                  <hr className="border-slate-200 my-1" />
-                  <button onClick={exportAllCsv} className="w-full flex items-center gap-2 p-2.5 bg-white hover:bg-slate-50 rounded-xl border text-left transition">
-                    <FileSpreadsheet className="w-4 h-4 text-slate-500 shrink-0" />
-                    <div><p className="text-xs font-semibold text-slate-800">Export ALL Trials (CSV)</p><p className="text-[10px] text-slate-500">{trials.length} trials — full summary</p></div>
-                  </button>
-                </div>
-              )}
-
-              {/* Harvest & Yield Tab */}
-              {detailTab === 'harvest' && (
-                <div className="space-y-6">
-                  <div className="flex flex-wrap justify-between items-center bg-slate-50 p-4 rounded-xl border border-slate-100 gap-3">
-                    <div>
-                      <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-                        <Leaf className="w-4 h-4 text-emerald-600" /> Multi-Harvest & Sequential Yield Log
-                      </h4>
-                      <p className="text-xs text-slate-500">Record sequential harvest pickings, fruit counts, marketable/cull weights, moisture %, Brix & photos.</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {(harvestForm.pickings || []).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => exportHarvestCSV(harvestForm.pickings, detailTrial?.TrialID || detailTrial?.TrialName || 'trial')}
-                          className="flex items-center gap-1.5 text-xs bg-white hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg font-bold transition border border-slate-200 shadow-sm"
-                        >
-                          <Download className="w-3.5 h-3.5 text-slate-500" /> Export CSV
-                        </button>
-                      )}
-                      {!isViewer && (
-                        <button
-                          onClick={() => handleOpenPickingModal(null)}
-                          className="flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-bold transition shadow-sm"
-                        >
-                          <Plus className="w-3.5 h-3.5" /> Add Harvest / Picking
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Calculations card */}
-                  {(() => {
-                    const totalWeight = (parseFloat(harvestForm.actualMarketableWeight || 0) + parseFloat(harvestForm.actualUnmarketableWeight || 0));
-                    const avgFruitWeight = harvestForm.actualFruitCount > 0 ? (totalWeight / harvestForm.actualFruitCount).toFixed(1) : '—';
-                    const marketableRatio = totalWeight > 0 ? ((parseFloat(harvestForm.actualMarketableWeight || 0) / totalWeight) * 100).toFixed(1) : '—';
-                    const pickingsCount = (harvestForm.pickings || []).length;
-                    const unit = harvestForm.yieldUnit || 'g/plant';
-                    const plotArea = parseFloat(harvestForm.plotAreaM2 || detailTrial?.PlotSize || 0);
-                    let extrapolatedYield = null;
-                    if (plotArea > 0 && totalWeight > 0) {
-                      if (unit === 'kg/plot') {
-                        extrapolatedYield = ((totalWeight / plotArea) * 10).toFixed(2) + ' t/ha';
-                      } else if (unit === 'g/plant') {
-                        // Assume ~40,000 plants/ha standard estimate
-                        extrapolatedYield = ((totalWeight * 40000) / 1000000).toFixed(2) + ' t/ha (est.)';
-                      }
-                    }
-
-                    return (
-                      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 bg-emerald-50/50 p-4 rounded-xl border border-emerald-100">
-                        <div className="text-center">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase">Pickings Recorded</p>
-                          <p className="text-lg font-black text-emerald-800">{pickingsCount > 0 ? `${pickingsCount} ${pickingsCount === 1 ? 'Picking' : 'Pickings'}` : '—'}</p>
-                        </div>
-                        <div className="text-center md:border-l border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase">Cumul. Marketable</p>
-                          <p className="text-lg font-black text-emerald-700">{harvestForm.actualMarketableWeight ? `${harvestForm.actualMarketableWeight} ${unit}` : '—'}</p>
-                        </div>
-                        <div className="text-center md:border-l border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase">Total Yield</p>
-                          <p className="text-lg font-black text-slate-900">{totalWeight ? `${totalWeight} ${unit}` : '—'}</p>
-                        </div>
-                        <div className="text-center md:border-l border-slate-200">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase">Marketable %</p>
-                          <p className="text-lg font-black text-emerald-700">{marketableRatio !== '—' ? `${marketableRatio}%` : '—'}</p>
-                        </div>
-                        <div className="text-center md:border-l border-slate-200 col-span-2 md:col-span-1">
-                          <p className="text-[10px] font-bold text-slate-500 uppercase">Extrapolated Yield</p>
-                          <p className="text-lg font-black text-indigo-700">{extrapolatedYield || (unit.includes('/ha') ? `${totalWeight} ${unit}` : '—')}</p>
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Sequential Pickings List */}
-                  <div className="space-y-3">
-                    <div className="flex justify-between items-center">
-                      <div className="flex items-center gap-2">
-                        <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700">Harvest Pickings Timeline</h5>
-                        <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                          {(harvestForm.pickings || []).length}
-                        </span>
-                      </div>
-                    </div>
-
-                    {(!harvestForm.pickings || harvestForm.pickings.length === 0) ? (
-                      <div className="text-center py-8 bg-white rounded-xl border border-dashed border-slate-200">
-                        <Clock className="w-7 h-7 text-slate-300 mx-auto mb-1.5" />
-                        <p className="text-xs font-semibold text-slate-500">No multi-harvest pickings logged yet</p>
-                        {!isViewer && (
-                          <button
-                            onClick={() => handleOpenPickingModal(null)}
-                            className="mt-2 text-xs text-emerald-600 font-bold hover:underline"
-                          >
-                            + Record 1st Harvest / Picking →
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {harvestForm.pickings.map((p, pIdx) => {
-                          const pUnit = p.yieldUnit || harvestForm.yieldUnit || 'g/plant';
-                          const pTotal = (parseFloat(p.actualMarketableWeight || 0) + parseFloat(p.actualUnmarketableWeight || 0));
-                          const pRatio = pTotal > 0 ? ((parseFloat(p.actualMarketableWeight || 0) / pTotal) * 100).toFixed(1) : null;
-                          return (
-                            <div key={p.id || pIdx} className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm hover:border-emerald-200 transition">
-                              <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="bg-emerald-100 text-emerald-800 text-xs font-black px-2.5 py-0.5 rounded-md">
-                                    Picking #{p.pickingNumber || (pIdx + 1)}
-                                  </span>
-                                  <span className="text-xs font-semibold text-slate-500">
-                                    {p.harvestDate ? formatDateTime(p.harvestDate) : 'No date'}
-                                  </span>
-                                  {p.cropStage && (
-                                    <span className="text-[11px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">
-                                      Stage: {p.cropStage}
-                                    </span>
-                                  )}
-                                  {p.moisturePct !== undefined && p.moisturePct !== '' && p.moisturePct !== null && (
-                                    <span className="text-[11px] bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded font-semibold">
-                                      💧 Moisture: {p.moisturePct}%
-                                    </span>
-                                  )}
-                                  {p.brixScore !== undefined && p.brixScore !== '' && p.brixScore !== null && (
-                                    <span className="text-[11px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded font-semibold">
-                                      🍯 Brix: {p.brixScore}°Bx
-                                    </span>
-                                  )}
-                                </div>
-                                {!isViewer && (
-                                  <div className="flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleOpenPickingModal(p, pIdx)}
-                                      className="p-1 rounded text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition"
-                                      title="Edit Picking"
-                                    >
-                                      <Pencil className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeletePicking(pIdx)}
-                                      className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
-                                      title="Delete Picking"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-                                <div>
-                                  <span className="text-slate-400 block text-[10px] font-semibold uppercase">Marketable</span>
-                                  <span className="font-bold text-emerald-700">{p.actualMarketableWeight ? `${p.actualMarketableWeight} ${pUnit}` : '—'}</span>
-                                </div>
-                                <div>
-                                  <span className="text-slate-400 block text-[10px] font-semibold uppercase">Unmarketable</span>
-                                  <span className="font-bold text-rose-600">{p.actualUnmarketableWeight ? `${p.actualUnmarketableWeight} ${pUnit}` : '—'}</span>
-                                  {p.cullReason && (
-                                    <span className="block text-[10px] text-rose-700 italic font-medium mt-0.5 truncate">
-                                      Reason: {p.cullReason}
-                                    </span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span className="text-slate-400 block text-[10px] font-semibold uppercase">Fruit Count</span>
-                                  <span className="font-bold text-slate-800">{p.actualFruitCount ? `${p.actualFruitCount} fruits` : '—'}</span>
-                                </div>
-                                <div>
-                                  <span className="text-slate-400 block text-[10px] font-semibold uppercase">Marketable %</span>
-                                  <span className="font-bold text-emerald-700">{pRatio ? `${pRatio}%` : '—'}</span>
-                                </div>
-                              </div>
-                              {p.notes && (
-                                <p className="text-xs text-slate-600 mt-2 italic bg-white px-2 py-1 rounded border border-slate-100">“{p.notes}”</p>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Cumulative Details */}
-                  <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50 space-y-4">
-                    <div className="flex justify-between items-center">
-                      <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700">Cumulative / Overall Plot Yields</h5>
-                      <span className="text-[10px] text-slate-400 font-medium">Aggregated totals</span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Final Harvest Date</label>
-                        <input
-                          type="date"
-                          value={harvestForm.harvestDate || ''}
-                          onChange={e => setHarvestForm(prev => ({ ...prev, harvestDate: e.target.value }))}
-                          disabled={isViewer}
-                          className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Standard Yield Unit</label>
-                        <select
-                          value={harvestForm.yieldUnit || 'g/plant'}
-                          onChange={e => setHarvestForm(prev => ({ ...prev, yieldUnit: e.target.value }))}
-                          disabled={isViewer}
-                          className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        >
-                          {HARVEST_YIELD_UNITS.map(u => (
-                            <option key={u.value} value={u.value}>{u.label}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Plot Area (m²)</label>
-                        <input
-                          type="number"
-                          step="any"
-                          placeholder="e.g. 15.0"
-                          value={harvestForm.plotAreaM2 || ''}
-                          onChange={e => setHarvestForm(prev => ({ ...prev, plotAreaM2: e.target.value }))}
-                          disabled={isViewer}
-                          className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Total Fruit Count per Plant</label>
-                        <input
-                          type="number"
-                          placeholder="e.g. 45"
-                          value={harvestForm.actualFruitCount || ''}
-                          onChange={e => setHarvestForm(prev => ({ ...prev, actualFruitCount: e.target.value }))}
-                          disabled={isViewer}
-                          className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Marketable Yield ({harvestForm.yieldUnit || 'g/plant'})</label>
-                        <input
-                          type="number"
-                          step="any"
-                          placeholder="Pristine fruits > 20g"
-                          value={harvestForm.actualMarketableWeight || ''}
-                          onChange={e => setHarvestForm(prev => ({ ...prev, actualMarketableWeight: e.target.value }))}
-                          disabled={isViewer}
-                          className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Unmarketable Yield ({harvestForm.yieldUnit || 'g/plant'})</label>
-                        <input
-                          type="number"
-                          step="any"
-                          placeholder="Cracked/sunburnt/damaged"
-                          value={harvestForm.actualUnmarketableWeight || ''}
-                          onChange={e => setHarvestForm(prev => ({ ...prev, actualUnmarketableWeight: e.target.value }))}
-                          disabled={isViewer}
-                          className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Harvest Notes / Remarks</label>
-                      <textarea
-                        rows="3"
-                        placeholder="Enter fruit grades, damage observations, or cumulative yield summaries..."
-                        value={harvestForm.notes || ''}
-                        onChange={e => setHarvestForm(prev => ({ ...prev, notes: e.target.value }))}
-                        disabled={isViewer}
-                        className="w-full border rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                      ></textarea>
-                    </div>
-                  </div>
-
-                  {/* Harvest Photo Gallery */}
-                  <div className="space-y-2">
-                    <div className="flex justify-between items-center">
-                      <label className="block text-xs font-semibold text-slate-500 uppercase">Harvest Photos ({(harvestForm.photos || []).length})</label>
-                      {!isViewer && (
-                        <div className="flex gap-2">
-                          {(harvestForm.photos || []).length > 0 && (
-                            <button
-                              type="button"
-                              onClick={handleScanHarvestPhotos}
-                              disabled={aiHarvestLoading}
-                              className="px-2.5 py-1.5 border rounded-lg text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:bg-purple-300 disabled:cursor-not-allowed flex items-center gap-1"
-                            >
-                              <Sparkles className="w-3.5 h-3.5" /> {aiHarvestLoading ? 'Scanning...' : 'AI Scan'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCameraMode('harvest');
-                              harvestFileRef.current?.click();
-                            }}
-                            className="px-2.5 py-1.5 border rounded-lg text-xs font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 flex items-center gap-1"
-                          >
-                            <ImageIcon className="w-3.5 h-3.5" /> Upload File
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCameraMode('harvest');
-                              setIsCameraOpen(true);
-                            }}
-                            className="px-2.5 py-1.5 border rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 flex items-center gap-1"
-                          >
-                            <Camera className="w-3.5 h-3.5" /> Camera
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    
-                    {(harvestForm.photos || []).length > 0 ? (
-                      <div className="grid grid-cols-3 gap-3">
-                        {(harvestForm.photos || []).map((photo, pIdx) => {
-                          const rawSrc = photo.fileData || photo.url || (typeof photo === 'string' ? photo : null);
-                          const thumbnailSrc = getPhotoThumbnailSrc(photo, 300) || rawSrc;
-                          return (
-                            <div key={pIdx} className="relative group rounded-xl overflow-hidden border bg-slate-50 aspect-video flex items-center justify-center">
-                              <img src={thumbnailSrc} alt={`Harvest photo ${pIdx + 1}`} className="object-cover w-full h-full" />
-                              {!isViewer && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if(window.confirm('Remove this harvest photo?')) {
-                                      setHarvestForm(prev => ({
-                                        ...prev,
-                                        photos: prev.photos.filter((_, idx) => idx !== pIdx)
-                                      }));
-                                    }
-                                  }}
-                                  className="absolute top-1 right-1 p-1 bg-red-600 text-white rounded-full opacity-0 group-hover:opacity-100 transition shadow"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-400 italic py-2">No harvest/yield photos attached yet.</p>
-                    )}
-                  </div>
-
-                  {/* Save button */}
-                  {!isViewer && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const totals = calculateHarvestTotals(harvestForm.pickings || []);
-                        const updatedForm = {
-                          ...harvestForm,
-                          ...totals
-                        };
-                        const updated = {
-                          ...detailTrial,
-                          HarvestDataJSON: JSON.stringify(updatedForm)
-                        };
-                        updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-                        setActiveTrial(updated);
-                        try {
-                          await updateTrial({ ID: updated.ID, HarvestDataJSON: updated.HarvestDataJSON }, getAppState);
-                          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest & Yield data saved successfully!', type: 'success' } }));
-                        } catch (e) {
-                          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save harvest data', type: 'error' } }));
-                        }
-                      }}
-                      className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition"
-                    >
-                      Save Harvest & Yield Data
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Weather Tab */}
-              {detailTab === 'weather' && (() => {
-                const risks = getClimateRisks(detailTrial.Temperature, detailTrial.Windspeed, detailTrial.Rain);
-                const hasWeather = detailTrial.Temperature || detailTrial.Humidity || detailTrial.Windspeed || detailTrial.Rain;
-                return (
-                  <div className="space-y-4">
-                    <h3 className="font-semibold text-slate-700">Weather at Application</h3>
-                    {hasWeather ? (
-                      <div className="grid grid-cols-2 gap-4">
-                        {[
-                          ['Temperature', detailTrial.Temperature, '°C', Thermometer, 'text-orange-500'],
-                          ['Humidity', detailTrial.Humidity, '%', Droplets, 'text-blue-500'],
-                          ['Wind Speed', detailTrial.Windspeed, 'km/h', Wind, 'text-sky-500'],
-                          ['Rainfall', detailTrial.Rain, 'mm', CloudRain, 'text-indigo-500'],
-                        ].map(([label, val, unit, Icon, iconCls]) => (
-                          <div key={label} className="bg-slate-50 rounded-xl p-4 flex items-center gap-3">
-                            <div className={`p-2.5 bg-white rounded-lg shadow-sm ${iconCls}`}><Icon className="w-5 h-5" /></div>
-                            <div>
-                              <p className="text-xs text-slate-500 font-semibold">{label}</p>
-                              <p className="text-xl font-bold text-slate-800">{val ? `${val}${unit}` : '—'}</p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-center py-8 text-slate-400">
-                        <CloudRain className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                        <p className="text-sm">No weather data recorded</p>
-                        <p className="text-xs mt-1">Edit the trial to add weather conditions</p>
-                      </div>
-                    )}
-
-                    {/* Spray Weather Risk & Rainfastness Watchdog */}
-                    <SprayWeatherRiskBadge
-                      weather={{
-                        temp: detailTrial.Temperature,
-                        humidity: detailTrial.Humidity,
-                        wind: detailTrial.Windspeed,
-                        rain: detailTrial.Rain
-                      }}
-                      formulation={detailTrial.FormulationName || detailTrial.FormulationID}
-                      activeCategory={detailTrial.Category || state?.activeCategory}
-                    />
-
-                    {/* Climate Risk Audit */}
-                    <div className="border rounded-xl p-4 bg-slate-50">
-                      <p className="text-xs font-bold text-slate-700 uppercase mb-3 flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-amber-500" /> Climate Risk Audit
-                      </p>
-                      {risks.length === 0 ? (
-                        <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 rounded-lg p-2">
-                          <span className="text-lg">&#10003;</span> No climate risk factors detected for this application.
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {risks.map((risk, ri) => (
-                            <div key={ri} className={`text-xs px-3 py-2 rounded-lg font-medium ${
-                              risk.type === 'danger' ? 'bg-red-50 text-red-700 border border-red-200' :
-                              risk.type === 'warning' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                              'bg-blue-50 text-blue-700 border border-blue-200'
-                            }`}>
-                              {risk.type === 'danger' ? '⚠️' : risk.type === 'warning' ? '⚠️' : 'ℹ️'} {risk.msg}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {!hasWeather && (
-                        <p className="text-[10px] text-slate-400 mt-2">Add application weather data to enable risk analysis.</p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })()}
-              </ErrorBoundary>
-            </div>
-          </div>
-        </div>,
-        document.body
-      ) : null)}
+      {detailTrial && (
+        <TrialDetailModal
+          detailTrial={detailTrial}
+          detailIsCompleted={detailIsCompleted}
+          detailEfficacy={detailEfficacy}
+          detailPhotos={detailPhotos}
+          detailTab={detailTab}
+          setDetailTab={setDetailTab}
+          activeTrial={activeTrial}
+          setActiveTrial={setActiveTrial}
+          activeCategory={activeCategory}
+          catConfig={catConfig}
+          projects={projects}
+          trials={trials}
+          canDownload={canDownload}
+          isViewer={isViewer}
+          navigate={navigate}
+          updateState={updateState}
+          exportMenuOpen={exportMenuOpen}
+          setExportMenuOpen={setExportMenuOpen}
+          exportMenuRef={exportMenuRef}
+          handleExportInstitutionalDossier={handleExportInstitutionalDossier}
+          handleExportAdvancedExcel={handleExportAdvancedExcel}
+          handleExportPdf={handleExportPdf}
+          handleExportPdfNoIng={handleExportPdfNoIng}
+          handleExportPdfWeeds={handleExportPdfWeeds}
+          handleExportPdfWeedsIng={handleExportPdfWeedsIng}
+          handleExportSciPdf={handleExportSciPdf}
+          handleExportSciPdfIng={handleExportSciPdfIng}
+          handleExportDocIng={handleExportDocIng}
+          handleExportDocNoIng={handleExportDocNoIng}
+          handleExportFullIng={handleExportFullIng}
+          handleExportFullNoIng={handleExportFullNoIng}
+          handleExportPpt={handleExportPpt}
+          exportTxtReport={exportTxtReport}
+          exportHtmlSlide={exportHtmlSlide}
+          exportCsv={exportCsv}
+          exportAllCsv={exportAllCsv}
+          exportJson={exportJson}
+          triggerExportWithCustomisation={triggerExportWithCustomisation}
+          shareTrial={shareTrial}
+          handleOpenModal={handleOpenModal}
+          handleFinalize={handleFinalize}
+          handleRestart={handleRestart}
+          handleMoveToProject={handleMoveToProject}
+          handleDelete={handleDelete}
+          ResultBadge={ResultBadge}
+          STATUS_CLS={STATUS_CLS}
+          obsData={obsData}
+          daaCoverage={daaCoverage}
+          statsData={statsData}
+          calcStats={calcStats}
+          interpretCV={interpretCV}
+          isObservationOutlier={isObservationOutlier}
+          chartDataComputed={chartDataComputed}
+          openObsModal={openObsModal}
+          handleDeleteObs={handleDeleteObs}
+          handleOpenAppModal={handleOpenAppModal}
+          handleDeleteApp={handleDeleteApp}
+          handleOpenPickingModal={handleOpenPickingModal}
+          handleDeletePicking={handleDeletePicking}
+          calculateHarvestTotals={calculateHarvestTotals}
+          harvestForm={harvestForm}
+          setHarvestForm={setHarvestForm}
+          harvestFileRef={harvestFileRef}
+          handleScanHarvestPhotos={handleScanHarvestPhotos}
+          aiHarvestLoading={aiHarvestLoading}
+          setAppForm={setAppForm}
+          setEditingAppIdx={setEditingAppIdx}
+          setIsAppModalOpen={setIsAppModalOpen}
+          setObsForm={setObsForm}
+          setQuickEditObs={setQuickEditObs}
+          setShowRepCompareModal={setShowRepCompareModal}
+          handleAutoReconcileTimeline={handleAutoReconcileTimeline}
+          handleSyncPhotosFromDrive={handleSyncPhotosFromDrive}
+          syncingPhotos={syncingPhotos}
+          syncHealOnly={syncHealOnly}
+          setSyncHealOnly={setSyncHealOnly}
+          fileInputRef={fileInputRef}
+          weedIdInputRef={weedIdInputRef}
+          identifyWeedFromPhoto={identifyWeedFromPhoto}
+          weedIdLoading={weedIdLoading}
+          weedIdResult={weedIdResult}
+          setCameraMode={setCameraMode}
+          setIsCameraOpen={setIsCameraOpen}
+          setIsGridOpen={setIsGridOpen}
+          setAiBatchModalOpen={setAiBatchModalOpen}
+          handleAnalyzeSinglePhoto={handleAnalyzeSinglePhoto}
+          handleCropExistingPhoto={handleCropExistingPhoto}
+          handleDeletePhoto={handleDeletePhoto}
+          handlePhotoHeightChange={handlePhotoHeightChange}
+          setPhotoEditModal={setPhotoEditModal}
+          setSelectedPhotoForDetails={setSelectedPhotoForDetails}
+          detectWeedCoverAI={detectWeedCoverAI}
+          detectingCover={detectingCover}
+          coverDetectResult={coverDetectResult}
+          aiLoading={aiLoading}
+          aiGenRunning={aiGenRunning}
+          aiSummary={aiSummary}
+          editedAiSummary={editedAiSummary}
+          setEditedAiSummary={setEditedAiSummary}
+          isEditingAiSummary={isEditingAiSummary}
+          setIsEditingAiSummary={setIsEditingAiSummary}
+          generateAISummary={generateAISummary}
+          generateAiSummary={generateAiSummary}
+          handleAiSingleGenerate={handleAiSingleGenerate}
+          handleSaveEditedAiSummary={handleSaveEditedAiSummary}
+          qrCanvasRef={qrCanvasRef}
+          qrGenerated={qrGenerated}
+          setQrGenerated={setQrGenerated}
+          qrMode={qrMode}
+          setQrMode={setQrMode}
+          generateQR={generateQR}
+          downloadQR={downloadQR}
+          buildPrintableTrialUrl={buildPrintableTrialUrl}
+          syncTrialToQrScript={syncTrialToQrScript}
+          getClimateRisks={getClimateRisks}
+        />
+      )}
 
       {/* ── AI BATCH ANALYSIS MODAL ── */}
       {aiBatchModalOpen && (typeof document !== 'undefined' ? createPortal(
@@ -13332,805 +10095,33 @@ If none are present, write "None".`;
       />
 
       {/* ── OBSERVATION MODAL ── */}
-      <Modal isOpen={isObsModalOpen} onClose={() => setIsObsModalOpen(false)} title={editingObsIdx !== null ? 'Edit Observation' : 'Log Observation'}>
-        <form onSubmit={handleSaveObs} className="space-y-4 max-h-[80vh] overflow-y-auto pr-1">
-          {/* DAA + Date */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Days After App (DAA)</label>
-              <input
-                type="number"
-                required
-                min="0"
-                value={obsForm.daa}
-                onChange={e => {
-                  const val = e.target.value;
-                  let newDate = obsForm.date;
-                  if (val !== '' && activeTrial?.Date) {
-                    const parsed = toDateKey(activeTrial.Date);
-                    if (parsed) {
-                      const [y, m, d] = parsed.split('-').map(Number);
-                      const baseDate = new Date(Date.UTC(y, m - 1, d));
-                      baseDate.setUTCDate(baseDate.getUTCDate() + parseInt(val, 10));
-                      const ry = baseDate.getUTCFullYear();
-                      const rm = String(baseDate.getUTCMonth() + 1).padStart(2, '0');
-                      const rd = String(baseDate.getUTCDate()).padStart(2, '0');
-                      newDate = `${ry}-${rm}-${rd}`;
-                    }
-                  }
-                  const updated = { ...obsForm, daa: val, date: newDate };
-                  setObsForm(updated);
-                  if (activeTrial) {
-                    localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
-                  }
-                }}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Date</label>
-              <input
-                type="datetime-local"
-                required
-                value={toDatetimeLocal(obsForm.date)}
-                onChange={e => {
-                  const val = e.target.value;
-                  const computedDaa = activeTrial?.Date ? calculateDAA(val, activeTrial.Date) : obsForm.daa;
-                  const updated = { ...obsForm, date: val, daa: computedDaa };
-                  setObsForm(updated);
-                  if (activeTrial) {
-                    localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
-                  }
-                }}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
-              />
-            </div>
-          </div>
-
-          {/* Sample Count Field */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Sample Count (Minimum 3 recommended)</label>
-            <input
-              type="number"
-              min="1"
-              value={obsForm.sampleCount ?? ''}
-              onChange={e => {
-                const val = e.target.value === '' ? '' : parseInt(e.target.value, 10);
-                const updated = { ...obsForm, sampleCount: val };
-                setObsForm(updated);
-                if (activeTrial) {
-                  localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
-                }
-              }}
-              placeholder="e.g. 5"
-              className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
-            />
-          </div>
-
-          {/* AI Auto-fill from Photo for Non-Herbicide Categories */}
-          {activeCategory !== 'herbicide' && (
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col items-center justify-center gap-2">
-              <span className="text-xs font-semibold text-slate-700 flex items-center gap-1">✨ AI Observation Automation</span>
-              <input 
-                type="file" 
-                accept="image/*" 
-                id="ai-autofill-upload" 
-                className="hidden" 
-                onChange={async (e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  const reader = new FileReader();
-                  reader.onload = async ev => {
-                    const dataUrl = ev.target.result;
-                    setAiGenRunning(dataUrl || true);
-                    try {
-                      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Uploading photo & running AI...', type: 'info' } }));
-                      
-                      const trialDate = activeTrial?.Date ? new Date(activeTrial.Date) : new Date();
-                      const pDate = obsForm.date ? new Date(obsForm.date) : new Date();
-                      const daa = Math.max(0, Math.round((pDate.getTime() - trialDate.getTime()) / (1000 * 60 * 60 * 24)));
-                      const photoDate = formatPhotoDate(pDate.toISOString());
-                      
-                      // 1. Upload photo to Google Drive (so it goes to trial's photos)
-                      const fileName = `photo_${activeTrial.ID}_${Date.now()}.jpg`;
-                      const project = activeTrial.ProjectID
-                        ? (state.projects || []).find(p => p.ID === activeTrial.ProjectID)
-                        : null;
-                      const projectName = project ? project.Name : 'Ungrouped Projects';
-                      const dosageSuffix = activeTrial.Dosage ? ` (${activeTrial.Dosage})` : '';
-                      const idSuffix = activeTrial.ID ? ` - ${String(activeTrial.ID).slice(-5)}` : '';
-                      const trialNameWithDate = `${activeTrial.FormulationName || 'Unknown Formulation'}${dosageSuffix} (${activeTrial.Date ? activeTrial.Date.split('T')[0] : photoDate})${idSuffix}`.trim();
-                      
-                      const rawCategory = activeTrial.Category || project?.Category || state?.activeCategory || 'herbicide';
-                      const categoryLower = String(rawCategory).trim().toLowerCase();
-                      const categoryName = categoryLower === 'herbicide' ? 'Herbicide' :
-                                           categoryLower === 'fungicide' ? 'Fungicide' :
-                                           categoryLower === 'pesticide' ? 'Pesticide' :
-                                           categoryLower === 'nutrition' ? 'Nutrition' :
-                                           categoryLower === 'biostimulant' ? 'Biostimulant' :
-                                           categoryLower.charAt(0).toUpperCase() + categoryLower.slice(1);
-
-                      const userName = String(
-                        state?.auth?.user?.Name || 
-                        state?.auth?.user?.Username || 
-                        state?.auth?.Name || 
-                        state?.auth?.Username || 
-                        activeTrial.InvestigatorName || 
-                        'Default User'
-                      ).trim() || 'Default User';
-
-                      const folderPath = [categoryName, userName, projectName, trialNameWithDate];
-
-                      let driveUrl = null;
-                      if (navigator.onLine && getAppState().isOnline !== false) {
-                        const uploadResult = await uploadPhoto({
-                          trialId: activeTrial.ID,
-                          fileData: dataUrl,
-                          mimeType: 'image/jpeg',
-                          fileName,
-                          isWeed: false,
-                          label: 'Field Observation',
-                          date: photoDate,
-                          folderPath,
-                        }, getAppState);
-                        driveUrl = uploadResult?.url || uploadResult?.fileUrl || null;
-                      }
-
-                      // Update the trial's PhotoURLs list
-                      const currentPhotos = safeJsonParse(activeTrial.PhotoURLs, []);
-                      const finalEntry = driveUrl
-                        ? { url: driveUrl, date: photoDate, label: 'Field Observation', tag: 'Whole Canopy', identifications: [] }
-                        : { fileData: dataUrl, date: photoDate, label: 'Field Observation', tag: 'Whole Canopy', identifications: [] };
-                      currentPhotos.push(finalEntry);
-                      
-                      const updatedTrial = { ...activeTrial, PhotoURLs: JSON.stringify(currentPhotos) };
-                      updateState({ trials: getAppState().trials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
-                      if (activeTrial?.ID === updatedTrial.ID) setActiveTrial(updatedTrial);
-                      await updateTrial({ ID: updatedTrial.ID, PhotoURLs: updatedTrial.PhotoURLs }, getAppState);
-
-                      // 2. Run AI analysis
-                      const result = await analyzePhoto(dataUrl, {
-                        category: activeTrial?.Category || activeCategory, // Ensure category context for AI analysis
-                        treatment: activeTrial?.FormulationName,
-                        trialDesign: activeTrial?.TrialDesign || (activeTrial?.PotLabel ? 'PotTrial' : 'FieldTrial'),
-                        crop: activeTrial?.Crop || activeTrial?.CropName || '',
-                        daa: obsForm.daa || daa,
-                        rep: activeTrial?.Replication || 1,
-                      });
-                      
-                      if (result.success && result.data) {
-                        const aiData = result.data;
-                        const updatedObs = { ...obsForm, photoUrl: driveUrl || dataUrl };
-                        
-                        // Populate metrics
-                        if (aiData.metrics && typeof aiData.metrics === 'object') {
-                          Object.entries(aiData.metrics).forEach(([k, v]) => {
-                            const num = parseFloat(v);
-                            if (!isNaN(num)) {
-                              updatedObs[k] = num;
-                            }
-                          });
-                        }
-                        
-                        // Populate rootToShootRatio if applicable
-                        if (updatedObs.rootBiomass && updatedObs.shootBiomass) {
-                          const rb = parseFloat(updatedObs.rootBiomass);
-                          const sb = parseFloat(updatedObs.shootBiomass);
-                          if (sb > 0) updatedObs.rootToShootRatio = parseFloat((rb / sb).toFixed(3));
-                        }
-                        
-                        // Populate notes and targets
-                        const aiNotes = [];
-                        if (aiData.overallAssessment) aiNotes.push(aiData.overallAssessment);
-                        if (aiData.notes) aiNotes.push(aiData.notes);
-                        updatedObs.notes = aiNotes.join(' | ') || updatedObs.notes;
-                        
-                        if (aiData.targets && Array.isArray(aiData.targets)) {
-                          updatedObs.weedDetails = aiData.targets.map(t => ({
-                            species: t.name || t.species || 'Unknown',
-                            cover: typeof t.value === 'number' ? t.value : parseFloat(t.value || t.cover || 0),
-                            status: t.status || '',
-                            notes: t.notes || ''
-                          }));
-                        }
-                        
-                        setObsForm(updatedObs);
-                        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Photo saved & AI analysis populated!', type: 'success' } }));
-                      } else {
-                        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI failed to analyze photo: ' + (result.error || 'unknown error'), type: 'error' } }));
-                      }
-                    } catch (err) {
-                      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis failed: ' + err.message, type: 'error' } }));
-                    } finally {
-                      setAiGenRunning(false);
-                    }
-                  };
-                  reader.readAsDataURL(f);
-                  e.target.value = '';
-                }} 
-              />
-              <button 
-                type="button" 
-                onClick={() => document.getElementById('ai-autofill-upload')?.click()}
-                disabled={aiGenRunning}
-                className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-gradient-to-r from-violet-600 to-indigo-600 text-white rounded-lg hover:from-violet-700 hover:to-indigo-700 font-semibold shadow-sm disabled:opacity-50"
-              >
-                {aiGenRunning ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <BrainCircuit className="w-3.5 h-3.5" />}
-                {aiGenRunning ? 'Analyzing Photo...' : 'Scan Photo to Auto-Fill All Fields'}
-              </button>
-              <p className="text-[10px] text-slate-500 text-center px-4">Upload a plot photo to let AI automatically measure disease severity, pest counts, chlorophyll index, leaf counts, or vigor ratings, and break down species.</p>
-            </div>
-          )}
-
-          {/* Dynamic Observation Fields */}
-          <div className="grid grid-cols-1 gap-4">
-            {catConfig.observationFields?.map(field => {
-              if (field.key === 'weedDetails') return null;
-              const isPrimary = field.key === getPrimaryObservationField(activeCategory);
-              return (
-                <div key={field.key} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-500 uppercase flex items-center gap-1">
-                      {field.label}
-                      {isPrimary && (
-                        <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                          Primary Metric
-                        </span>
-                      )}
-                    </label>
-                    {isPrimary && activeCategory === 'herbicide' && (
-                      <div className="flex items-center gap-2">
-                        <input ref={obsPhotoRef} type="file" accept="image/*" className="hidden" onChange={e => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          const reader = new FileReader();
-                          reader.onload = async ev => {
-                            const result = await detectWeedCoverAI(ev.target.result);
-                            if (result?.cover !== undefined) {
-                              const updated = { ...obsForm, [field.key]: result.cover };
-                              setObsForm(updated);
-                              if (activeTrial) {
-                                localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
-                              }
-                            }
-                          };
-                          reader.readAsDataURL(f);
-                          e.target.value = '';
-                        }} />
-                        <button type="button" onClick={() => obsPhotoRef.current?.click()}
-                          disabled={detectingCover}
-                          className="flex items-center gap-1 text-xs px-2 py-1 bg-violet-100 text-violet-700 rounded-lg hover:bg-violet-200 font-semibold disabled:opacity-50">
-                          {detectingCover ? <RefreshCw className="w-3 h-3 animate-spin" /> : <ScanLine className="w-3 h-3" />}
-                          {detectingCover ? `Detect from Photo` : `Detect from Photo`}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {field.type === 'select' ? (
-                    <select
-                      value={obsForm[field.key] ?? (field.options?.[0] || '')}
-                      onChange={e => {
-                        const val = e.target.value;
-                        setObsForm(prev => {
-                          const next = { ...prev, [field.key]: val };
-                          if (activeTrial) {
-                            localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(next));
-                          }
-                          return next;
-                        });
-                      }}
-                      className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                    >
-                      {field.options?.map(opt => (
-                        <option key={opt} value={opt}>{opt}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type="number"
-                      min={field.min !== undefined ? field.min : undefined}
-                      max={field.max !== undefined ? field.max : undefined}
-                      step="0.1"
-                      value={obsForm[field.key] ?? ''}
-                      onChange={e => {
-                        const val = e.target.value;
-                        setObsForm(prev => {
-                          const next = { ...prev, [field.key]: val };
-                          // Real-time calculation of Root-to-Shoot Ratio
-                          if (field.key === 'rootBiomass' || field.key === 'shootBiomass') {
-                            const rb = parseFloat(next.rootBiomass);
-                            const sb = parseFloat(next.shootBiomass);
-                            if (!isNaN(rb) && !isNaN(sb) && sb > 0) {
-                              next.rootToShootRatio = parseFloat((rb / sb).toFixed(3));
-                            }
-                          }
-                          if (activeTrial) {
-                            localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(next));
-                          }
-                          return next;
-                        });
-                      }}
-                      className={`w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${
-                        isPrimary 
-                          ? 'border-emerald-300 ring-2 ring-emerald-50 focus:ring-emerald-400 font-bold text-slate-800' 
-                          : 'focus:ring-emerald-400'
-                      }`}
-                    />
-                  )}
-                  {isPrimary && coverDetectResult && (
-                    <div className="mt-1.5 flex items-center gap-3 text-xs bg-violet-50 border border-violet-200 rounded-lg px-3 py-1.5">
-                      <span className="text-violet-700 font-semibold">Detected: {coverDetectResult.cover}%</span>
-                      <span className="text-slate-500">🟢 {coverDetectResult.greenPct}% green · 🟡 {coverDetectResult.brownPct}% brown</span>
-                      <span className="text-slate-400">via {coverDetectResult.source}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* ── Pot Trial Observation Fields ── */}
-          {(() => {
-            const currentProj = activeTrial ? projects.find(p => String(p.ID) === String(activeTrial.ProjectID)) : null;
-            const isPotTrial = (activeTrial?.TrialDesign === 'PotTrial' || activeTrial?.TrialDesign === 'rcbd-pot' || !!activeTrial?.PotLabel) || (currentProj?.Design === 'PotTrial' || currentProj?.Design === 'rcbd-pot');
-            const potObsMode = currentProj?.PotObsMode || activeTrial?.PotObsMode || 'plant-wise';
-            if (!isPotTrial) return null;
-
-            // Individual Plant / Pot Entry
-            if (potObsMode === 'pot-wise' || potObsMode === 'plant-wise') {
-              const potFields = currentProj?.PotFields || ['Plant Height', 'Branches', 'Flowers', 'Fruit Count', 'Yield'];
-              const col = activeTrial?.PotCol || (activeTrial?.PotLabel?.match(/C(\d+)/i)?.[1]) || '1';
-              const row = activeTrial?.PotRow || (activeTrial?.PotLabel?.match(/R(\d+)/i)?.[1]) || activeTrial?.Replication || '1';
-              const potName = activeTrial?.PotLabel || `Col ${col} · Row ${row}`;
-
-              return (
-                <div className="bg-emerald-50/80 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-emerald-800 dark:text-emerald-300 uppercase flex items-center gap-1.5">
-                      🪴 Pot Plant Metrics ({potName})
-                    </label>
-                    <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 px-2.5 py-0.5 rounded-full">
-                      Col {col} · Row {row} (Rep {row})
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {potFields.map((field, fIdx) => {
-                      const fieldKey = typeof field === 'object' ? (field.key || field.label) : String(field);
-                      const fieldLabel = typeof field === 'object' ? field.label : String(field);
-                      return (
-                        <div key={fIdx}>
-                          <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                            {fieldLabel}
-                          </label>
-                          <input
-                            type="number"
-                            step="0.1"
-                            value={obsForm[fieldKey] ?? ''}
-                            onChange={e => {
-                              const val = e.target.value;
-                              setObsForm(prev => {
-                                const next = { ...prev, [fieldKey]: val };
-                                if (activeTrial) {
-                                  localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(next));
-                                }
-                                return next;
-                              });
-                            }}
-                            placeholder="e.g. 15.5"
-                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            }
-
-            // Multi-pot composite plots (row-wise or column-wise)
-            let potCount = null;
-            if (activeTrial?.PotLabel) {
-              const m = activeTrial.PotLabel.match(/(\d+)\s*Pots?/i);
-              if (m) potCount = parseInt(m[1], 10);
-            }
-            if (!potCount || isNaN(potCount)) {
-              if (potObsMode === 'column-wise' && currentProj) {
-                const blocksCount = parseInt(currentProj.PotBlocks) || 3;
-                potCount = Math.floor((parseInt(currentProj.PotRows) || 9) / blocksCount);
-              } else if (potObsMode === 'row-wise' && currentProj) {
-                potCount = parseInt(currentProj.PotCols) || 4;
-              }
-            }
-            if (!potCount || isNaN(potCount) || potCount < 1) potCount = 3;
-
-            const currentHeights = obsForm.potHeights || Array(potCount).fill('');
-            const heights = [...currentHeights];
-            while (heights.length < potCount) heights.push('');
-
-            const filledHeights = heights.filter(h => h !== '' && h !== null && h !== undefined).map(Number).filter(n => !isNaN(n));
-            const avgHeight = filledHeights.length > 0 ? (filledHeights.reduce((s, v) => s + v, 0) / filledHeights.length).toFixed(1) : null;
-
-            return (
-              <div className="bg-lime-50/70 border border-lime-200 rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-lime-800 uppercase flex items-center gap-1.5">
-                    🌱 Pot-wise Plant Heights (cm)
-                  </label>
-                  {avgHeight && (
-                    <span className="text-xs font-bold text-lime-700 bg-lime-100 px-2 py-0.5 rounded-full">
-                      Avg: {avgHeight} cm
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {Array.from({ length: potCount }, (_, idx) => {
-                    const potLetter = String.fromCharCode(65 + idx);
-                    return (
-                      <div key={idx}>
-                        <label className="text-[10px] font-semibold text-lime-700 block mb-0.5">Pot {potLetter}</label>
-                        <input
-                          type="number"
-                          min="0"
-                          max="500"
-                          step="0.1"
-                          placeholder="cm"
-                          value={heights[idx] || ''}
-                          onChange={e => {
-                            const newHeights = [...heights];
-                            newHeights[idx] = e.target.value;
-                            const filled = newHeights.filter(h => h !== '' && h !== null && h !== undefined).map(Number).filter(n => !isNaN(n));
-                            const newAvg = filled.length > 0 ? parseFloat((filled.reduce((s, v) => s + v, 0) / filled.length).toFixed(1)) : '';
-                            setObsForm(prev => ({
-                              ...prev,
-                              potHeights: newHeights,
-                              plantHeight: newAvg
-                            }));
-                          }}
-                          className="w-full px-2 py-1.5 text-xs border border-lime-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-lime-500 bg-white"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-                <p className="text-[10px] text-lime-600 italic">Enter height for each pot. The average is auto-calculated and logged to the observation.</p>
-              </div>
-            );
-          })()}
-
-          {/* Per-species weed details */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-semibold text-slate-500 uppercase flex items-center gap-1"><Leaf className="w-3.5 h-3.5" />{activeCategory === 'herbicide' ? 'Weed Species Breakdown' : `${catConfig.targetLabel} Breakdown`}</label>
-              <button type="button" onClick={() => setObsForm(prev => ({ ...prev, weedDetails: [...prev.weedDetails, { species: '', cover: '', status: '', notes: '' }] }))}
-                className="text-xs px-2 py-1 bg-emerald-50 text-emerald-700 rounded font-semibold hover:bg-emerald-100 flex items-center gap-1">
-                <Plus className="w-3 h-3" /> Add {activeCategory === 'herbicide' ? 'Species' : catConfig.targetLabel}
-              </button>
-            </div>
-            {obsForm.weedDetails.length === 0 ? (
-              <p className="text-xs text-slate-400 italic">No {activeCategory === 'herbicide' ? 'species' : catConfig.targetLabel.toLowerCase()} added — total {activeCategory === 'herbicide' ? 'cover' : catConfig.primaryMetric.label.toLowerCase()} only will be saved.</p>
-            ) : (
-              <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                {activeCategory === 'herbicide' && (
-                  <datalist id="eppo-weed-datalist">
-                    {EPPO_CODES.filter(item => item.type === 'weed').map(item => (
-                      <option key={item.code} value={`${item.commonName} (${item.scientificName})`}>
-                        {item.code} â€” {item.scientificName}
-                      </option>
-                    ))}
-                  </datalist>
-                )}
-                {obsForm.weedDetails.map((wd, wi) => {
-                  const bio = (activeCategory === 'herbicide' && wd.species) ? getWeedBiology(canonicalizeWeedSpecies(wd.species)) : null;
-                  return (
-                    <div key={wi} className="bg-slate-50 rounded-lg p-2 space-y-1">
-                      <div className="grid grid-cols-12 gap-1.5 items-center">
-                        <input 
-                          list={activeCategory === 'herbicide' ? 'eppo-weed-datalist' : undefined}
-                          value={wd.species} 
-                          onChange={e => { const d=[...obsForm.weedDetails]; d[wi]={...d[wi],species:e.target.value}; setObsForm(p=>({...p,weedDetails:d})); }}
-                          onBlur={e => {
-                            if (activeCategory === 'herbicide' && e.target.value) {
-                              const canon = canonicalizeWeedSpecies(e.target.value);
-                              if (canon !== e.target.value) {
-                                const d = [...obsForm.weedDetails];
-                                d[wi] = { ...d[wi], species: canon };
-                                setObsForm(p => ({ ...p, weedDetails: d }));
-                              }
-                            }
-                          }}
-                          placeholder={activeCategory === 'herbicide' ? 'Species (e.g. Cyperus rotundus, Motha)' : `${catConfig.targetLabel} name`} 
-                          className="col-span-5 px-2 py-1.5 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-emerald-400" 
-                        />
-                        <input type="number" min="0" max="100" value={wd.cover} onChange={e => { const d=[...obsForm.weedDetails]; d[wi]={...d[wi],cover:e.target.value}; setObsForm(p=>({...p,weedDetails:d})); }}
-                          placeholder="%" className="col-span-2 px-2 py-1.5 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-emerald-400" />
-                        <select value={wd.status} onChange={e => { const d=[...obsForm.weedDetails]; d[wi]={...d[wi],status:e.target.value}; setObsForm(p=>({...p,weedDetails:d})); }}
-                          className="col-span-3 px-1 py-1.5 text-xs border rounded bg-white focus:outline-none focus:ring-1 focus:ring-emerald-400">
-                          <option value="">Status</option>
-                          {(activeCategory === 'herbicide' 
-                            ? ['Controlled','Burndown','Re-emerged','Resistant','Unaffected','Emerged','Not detected','Suppressed','Top-kill','Regrowth','Eliminated']
-                            : ['Healthy','Symptomatic','Deficient','Stressed','Vigorous','Recovered','Not detected']
-                          ).map(s=><option key={s} value={s}>{s}</option>)}
-                        </select>
-                        <button type="button" onClick={() => { const d=[...obsForm.weedDetails]; d.splice(wi,1); setObsForm(p=>({...p,weedDetails:d})); }}
-                          className="col-span-2 flex justify-center text-slate-400 hover:text-red-500 p-1">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      {bio && bio.type && activeCategory === 'herbicide' && (
-                        <div className="flex items-center gap-1.5 text-[10px] pl-1 text-slate-500">
-                          {bio.eppoCode && <span className="font-mono font-bold bg-slate-200 text-slate-700 px-1 rounded">EPPO: {bio.eppoCode}</span>}
-                          <span className={`px-1 rounded font-semibold ${bio.type === 'Sedge' ? 'bg-amber-100 text-amber-800' : bio.type === 'Grass' ? 'bg-lime-100 text-lime-800' : 'bg-teal-100 text-teal-800'}`}>
-                            {bio.type} ({bio.lifecycle})
-                          </span>
-                          {bio.regrowthRisk && <span className="text-rose-600 font-semibold">âš ï¸ Regrowth risk</span>}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* ══ 2.7 — BULK PHOTO UPLOAD PER OBSERVATION ═══════════════ */}
-          <div className="border border-slate-200 rounded-xl p-3 bg-white space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Camera className="w-4 h-4 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-700 uppercase">Observation Photos</span>
-                {(obsForm.photos || []).length > 0 && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                    {obsForm.photos.length} photo{obsForm.photos.length !== 1 ? 's' : ''}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] text-slate-400">DAA {obsForm.daa !== '' && obsForm.daa !== null ? obsForm.daa : '?'}</span>
-            </div>
-
-            {/* Drag & Drop Upload Zone */}
-            <div
-              onDragOver={(e) => { e.preventDefault(); setObsDragOver(true); }}
-              onDragLeave={(e) => { e.preventDefault(); setObsDragOver(false); }}
-              onDrop={(e) => {
-                e.preventDefault();
-                setObsDragOver(false);
-                if (e.dataTransfer.files) handleBulkObsPhotoUpload(e.dataTransfer.files);
-              }}
-              onClick={() => bulkObsPhotoInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-xl p-4 text-center cursor-pointer transition-all ${
-                obsDragOver ? 'border-emerald-500 bg-emerald-50/70 scale-[0.99]' : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70 hover:border-slate-300'
-              }`}
-            >
-              <input
-                ref={bulkObsPhotoInputRef}
-                type="file"
-                multiple
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) handleBulkObsPhotoUpload(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <div className="flex flex-col items-center justify-center gap-1.5 pointer-events-none">
-                <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <Camera className="w-4 h-4" />
-                </div>
-                <p className="text-xs font-semibold text-slate-700">
-                  Drag & drop multiple photos or <span className="text-emerald-600 underline">browse</span>
-                </p>
-                <p className="text-[10px] text-slate-400">
-                  Attach multiple field, canopy, or close-up photos to DAA {obsForm.daa || '?'}
-                </p>
-              </div>
-            </div>
-
-            {/* Photo Thumbnails Grid */}
-            {Array.isArray(obsForm.photos) && obsForm.photos.length > 0 && (
-              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 pt-1">
-                {obsForm.photos.map((p, pIdx) => {
-                  const pSrc = typeof p === 'string' ? p : (p.url || p.fileData);
-                  return (
-                    <div key={p.id || pIdx} className="relative group rounded-lg overflow-hidden border border-slate-200 aspect-square bg-slate-100">
-                      <img src={pSrc} alt={`Obs photo ${pIdx + 1}`} className="w-full h-full object-cover" />
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setObsForm(prev => ({
-                              ...prev,
-                              photos: prev.photos.filter((_, i) => i !== pIdx)
-                            }));
-                          }}
-                          className="w-6 h-6 rounded-full bg-red-600 text-white flex items-center justify-center hover:bg-red-700 shadow"
-                          title="Remove photo"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                      <span className="absolute bottom-1 left-1 text-[8px] bg-black/60 text-white px-1 rounded font-bold pointer-events-none">
-                        #{pIdx + 1}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Weather conditions at observation */}
-          <div className="border rounded-xl p-3 bg-slate-50 space-y-3">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-slate-600 uppercase flex items-center gap-1"><CloudRain className="w-3.5 h-3.5 text-blue-500" />Weather at Observation</p>
-              {activeTrial?.Lat && activeTrial?.Lon && (
-                <button type="button" onClick={() => fetchObsWeather(obsForm.date)}
-                  className="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded font-semibold hover:bg-blue-200 flex items-center gap-1">
-                  <RefreshCw className="w-3 h-3" /> Auto-fetch
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Temp (°C)</label>
-                <input type="number" step="0.1" value={obsForm.weatherTemp} onChange={e => setObsForm(p=>({...p,weatherTemp:e.target.value}))} placeholder="e.g. 24" className="w-full px-2 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-400" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Humidity (%)</label>
-                <input type="number" min="0" max="100" value={obsForm.weatherHumidity} onChange={e => setObsForm(p=>({...p,weatherHumidity:e.target.value}))} placeholder="e.g. 65" className="w-full px-2 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-400" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Wind (km/h)</label>
-                <input type="number" min="0" step="0.1" value={obsForm.weatherWind} onChange={e => setObsForm(p=>({...p,weatherWind:e.target.value}))} placeholder="e.g. 8" className="w-full px-2 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-400" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Rain (mm)</label>
-                <input type="number" min="0" step="0.1" value={obsForm.weatherRain} onChange={e => setObsForm(p=>({...p,weatherRain:e.target.value}))} placeholder="e.g. 0" className="w-full px-2 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-400" />
-              </div>
-            </div>
-            {/* Live Spray Weather & Rainfastness Risk Preview */}
-            <div className="mt-2">
-              <SprayWeatherRiskBadge
-                weather={{
-                  temp: obsForm.weatherTemp,
-                  humidity: obsForm.weatherHumidity,
-                  wind: obsForm.weatherWind,
-                  rain: obsForm.weatherRain
-                }}
-                formulation={activeTrial?.FormulationName || activeTrial?.FormulationID}
-                activeCategory={activeTrial?.Category || state?.activeCategory}
-                compact={true}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Growth Stage (BBCH)</label>
-            <select value={obsForm.bbchStage || ''} onChange={e => setObsForm({...obsForm, bbchStage: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400 mb-3">
-              <option value="">— Select Growth Stage —</option>
-              {BBCH_STAGES.map(s => <option key={s.value} value={s.label}>{s.label}</option>)}
-            </select>
-          </div>
-
-          {/* Task 56: Phytotoxicity fields */}
-          <div className="border border-amber-200 rounded-xl p-3 bg-amber-50 space-y-3">
-            <p className="text-xs font-bold text-amber-700 uppercase flex items-center gap-1"><Leaf className="w-3.5 h-3.5" /> Crop Injury / Phytotoxicity (optional)</p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Crop Injury / Phytotoxicity (%)</label>
-              <div className="flex items-center gap-3">
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={obsForm.phytotoxicityPct !== '' && obsForm.phytotoxicityPct != null ? obsForm.phytotoxicityPct : 0}
-                  onChange={e => setObsForm(p => ({...p, phytotoxicityPct: e.target.value}))}
-                  className="flex-1 accent-amber-500"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={obsForm.phytotoxicityPct || ''}
-                  onChange={e => setObsForm(p => ({...p, phytotoxicityPct: e.target.value}))}
-                  className="w-16 px-2 py-1 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400 text-center"
-                  placeholder="0"
-                />
-                <span className="text-xs text-amber-700 font-semibold">%</span>
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Phytotoxicity Notes</label>
-              <textarea
-                rows="2"
-                value={obsForm.phytotoxicityNotes || ''}
-                onChange={e => setObsForm(p => ({...p, phytotoxicityNotes: e.target.value}))}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400"
-                placeholder="Describe symptoms, affected area, etc."
-              />
-            </div>
-          </div>
-
-          {/* Institutional / Regulatory R&D Sampling (Miklens Bio Standard) */}
-          <details className="border border-emerald-200 rounded-xl bg-emerald-50/50 p-3 group">
-            <summary className="text-xs font-bold text-emerald-800 uppercase flex items-center justify-between cursor-pointer select-none">
-              <span className="flex items-center gap-1.5">
-                <span>📋</span> Institutional Regulatory Data (5 Quadrats, Biomass, 0–10 Scale)
-              </span>
-              <span className="text-[10px] text-emerald-600 font-normal">Optional</span>
-            </summary>
-            <div className="mt-3 space-y-3 pt-2 border-t border-emerald-100">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Direct Weed Mortality (%)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
-                    value={obsForm.weedMortalityPct || ''}
-                    onChange={e => setObsForm(p => ({ ...p, weedMortalityPct: e.target.value }))}
-                    placeholder="e.g. 90.0"
-                    className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">0–10 Crop Phytotoxicity Score</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="10"
-                    step="0.1"
-                    value={obsForm.phytotoxicityScore10 || ''}
-                    onChange={e => setObsForm(p => ({ ...p, phytotoxicityScore10: e.target.value }))}
-                    placeholder="e.g. 4.0"
-                    className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Weed Fresh Biomass (g/m²)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={obsForm.freshBiomassGrams || ''}
-                    onChange={e => setObsForm(p => ({ ...p, freshBiomassGrams: e.target.value }))}
-                    placeholder="e.g. 332.45"
-                    className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Weed Dry Biomass (g/m²)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={obsForm.dryBiomassGrams || ''}
-                    onChange={e => setObsForm(p => ({ ...p, dryBiomassGrams: e.target.value }))}
-                    placeholder="e.g. 78.62"
-                    className="w-full px-2.5 py-1.5 text-xs border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  />
-                </div>
-              </div>
-
-              <p className="text-[10px] text-emerald-700 italic">
-                * Note: If left blank, these values will be automatically modeled and derived from your standard % Weed Cover and % Phytotoxicity for the 15-page Miklens Bio Dossier.
-              </p>
-            </div>
-          </details>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Notes</label>
-            <textarea rows="2" value={obsForm.notes} onChange={e => setObsForm({...obsForm, notes: e.target.value})} className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
-          </div>
-          <div className="pt-3 flex justify-end gap-3 border-t">
-            <button type="button" onClick={() => setIsObsModalOpen(false)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
-            <button type="submit" className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">Save Observation</button>
-          </div>
-        </form>
-      </Modal>
+      <TrialObservationModal
+        isOpen={isObsModalOpen}
+        onClose={() => setIsObsModalOpen(false)}
+        editingObsIdx={editingObsIdx}
+        handleSaveObs={handleSaveObs}
+        obsForm={obsForm}
+        setObsForm={setObsForm}
+        activeTrial={activeTrial}
+        setActiveTrial={setActiveTrial}
+        activeCategory={activeCategory}
+        catConfig={catConfig}
+        state={state}
+        getAppState={getAppState}
+        updateState={updateState}
+        projects={projects}
+        aiGenRunning={aiGenRunning}
+        setAiGenRunning={setAiGenRunning}
+        obsPhotoRef={obsPhotoRef}
+        detectWeedCoverAI={detectWeedCoverAI}
+        detectingCover={detectingCover}
+        coverDetectResult={coverDetectResult}
+        obsDragOver={obsDragOver}
+        setObsDragOver={setObsDragOver}
+        bulkObsPhotoInputRef={bulkObsPhotoInputRef}
+        handleBulkObsPhotoUpload={handleBulkObsPhotoUpload}
+        fetchObsWeather={fetchObsWeather}
+      />
 
       {/* ── QUICK ENTRY PARAMETER MODAL ── */}
       <Modal 
@@ -14386,605 +10377,42 @@ If none are present, write "None".`;
       })()}
 
       {/* ── BATCH PHOTO REVIEW & SETUP MODAL (Multi-Pot Continuous Camera Captures) ── */}
-      {pendingBatchPhotos && pendingBatchPhotos.length > 0 && (() => {
-        const firstTrial = pendingBatchPhotos[0]?.targetTrial || activeTrial;
-        const targetProj = (projects || []).find(p => String(p.ID) === String(firstTrial?.ProjectID));
-        
-        // Find all project trials or general trials for target pot selection
-        const candidateTrials = firstTrial?.ProjectID
-          ? (state.trials || []).filter(t => String(t.ProjectID) === String(firstTrial.ProjectID))
-          : (state.trials || []);
-
-        const sortedCandidates = [...candidateTrials].sort((a, b) => {
-          const colA = a.PotCol != null ? parseInt(a.PotCol, 10) : 999;
-          const colB = b.PotCol != null ? parseInt(b.PotCol, 10) : 999;
-          if (colA !== colB) return colA - colB;
-          const rowA = a.PotRow != null ? parseInt(a.PotRow, 10) : (parseInt(a.PlotNumber, 10) || 0);
-          const rowB = b.PotRow != null ? parseInt(b.PotRow, 10) : (parseInt(b.PlotNumber, 10) || 0);
-          return rowA - rowB;
-        });
-
-        const updateBatchItem = (index, updates) => {
-          setPendingBatchPhotos(prev => {
-            if (!prev) return prev;
-            const next = [...prev];
-            next[index] = { ...next[index], ...updates };
-            return next;
-          });
-        };
-
-        const applyDateToAll = (newDate) => {
-          if (!newDate) return;
-          setPendingBatchPhotos(prev => (prev ? prev.map(p => ({ ...p, date: newDate })) : null));
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { msg: `Applied date to all ${pendingBatchPhotos.length} photos`, type: 'info' }
-          }));
-        };
-
-        const applyFocusTagToAll = (newFocus) => {
-          if (!newFocus) return;
-          setPendingBatchPhotos(prev => (
-            prev ? prev.map(p => {
-              const prefixMatch = (p.tag || '').match(FOCUS_PREFIX_REGEX);
-              const prefix = prefixMatch ? prefixMatch[0] : '';
-              return { ...p, tag: `${prefix}${newFocus}` };
-            }) : null
-          ));
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: { msg: `Applied tag "${newFocus}" to all photos`, type: 'info' }
-          }));
-        };
-
-        const handleSaveAll = () => {
-          const batch = [...pendingBatchPhotos];
-          // Close the modal immediately so the user can keep working
-          setPendingBatchPhotos(null);
-
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: {
-              msg: `Saving ${batch.length} photo${batch.length > 1 ? 's' : ''} in background — you can keep working!`,
-              type: 'info'
-            }
-          }));
-
-          // Non-blocking sequential background saves with per-item yield to keep UI smooth
-          let savedCount = 0;
-          const saveNext = async (idx) => {
-            if (idx >= batch.length) {
-              window.dispatchEvent(new CustomEvent('app:toast', {
-                detail: {
-                  msg: `✅ All ${batch.length} photo${batch.length > 1 ? 's' : ''} saved & analysed!`,
-                  type: 'success'
-                }
-              }));
-              setTimeout(() => runAutoPhotoHealer(false), 1500);
-              return;
-            }
-            const item = batch[idx];
-            try {
-              await saveAndAnalyzePhoto(item.dataUrl, item.date, item.targetTrial, item.tag);
-              savedCount++;
-            } catch (e) {
-              console.warn('[handleSaveAll] Photo save failed for index', idx, e);
-            }
-            // Yield to browser event loop (keeps UI interactive), then save next
-            // First item: 100ms delay; subsequent items: 1600ms (respects Google 15 RPM free-tier)
-            setTimeout(() => saveNext(idx + 1), idx === 0 ? 100 : 1600);
-          };
-
-          // Kick off the chain without awaiting — fully non-blocking
-          saveNext(0);
-        };
-
-        const batchModalContent = (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-2 sm:p-4 animate-fade-in backdrop-blur-xs">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[94dvh] flex flex-col overflow-hidden border border-slate-200">
-              
-              {/* Modal Header */}
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-xs">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-extrabold text-base sm:text-lg text-slate-900 tracking-tight">
-                        Batch Photo Review & Setup
-                      </h3>
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-violet-100 text-violet-800 border border-violet-200">
-                        {pendingBatchPhotos.length} {pendingBatchPhotos.length === 1 ? 'Photo' : 'Photos'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 font-medium hidden sm:block">
-                      Crop photos, adjust date/time, reassign plots, or retake/discard photos before saving.
-                    </p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => {
-                    if (window.confirm(`Discard all ${pendingBatchPhotos.length} captured photo(s) in this batch?`)) {
-                      setPendingBatchPhotos(null);
-                    }
-                  }}
-                  className="p-1.5 hover:bg-slate-200/70 rounded-lg text-slate-500 hover:text-slate-800 transition"
-                  title="Discard Batch & Close"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* Quick Batch Toolbar: Apply Date or Tag to All */}
-              <div className="px-5 py-2.5 bg-violet-50/60 border-b border-violet-100/80 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-bold text-violet-900 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-violet-600" /> Apply to All:
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <input 
-                      type="datetime-local"
-                      id="bulk-batch-date"
-                      defaultValue={pendingBatchPhotos[0]?.date}
-                      className="px-2 py-1 text-xs border border-violet-200 rounded-md bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-violet-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const input = document.getElementById('bulk-batch-date');
-                        if (input && input.value) applyDateToAll(input.value);
-                      }}
-                      className="px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white font-semibold transition active:scale-95"
-                    >
-                      Set Date
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1 ml-1 sm:ml-3">
-                    <select
-                      id="bulk-batch-tag"
-                      className="px-2 py-1 text-xs border border-violet-200 rounded-md bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-violet-500 font-medium"
-                    >
-                      {SCIENTIFIC_FOCUS_TAGS.map(f => (
-                        <option key={f.value} value={f.value}>{f.label}</option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sel = document.getElementById('bulk-batch-tag');
-                        if (sel && sel.value) applyFocusTagToAll(sel.value);
-                      }}
-                      className="px-2 py-1 rounded-md bg-violet-600 hover:bg-violet-700 text-white font-semibold transition active:scale-95"
-                    >
-                      Set Tag
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Scrollable Photo Cards List */}
-              <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3.5 bg-slate-50/50">
-                {pendingBatchPhotos.map((item, idx) => {
-                  const targetTrial = item.targetTrial;
-                  const itemProj = (projects || []).find(p => String(p.ID) === String(targetTrial?.ProjectID));
-                  const isPotTrial = (targetTrial?.TrialDesign === 'PotTrial' || targetTrial?.TrialDesign === 'rcbd-pot' || !!targetTrial?.PotLabel) || (itemProj?.Design === 'PotTrial' || itemProj?.Design === 'rcbd-pot');
-                  const potObsMode = itemProj?.PotObsMode || targetTrial?.PotObsMode || 'row-wise';
-                  const currentTag = item.tag || 'Whole Canopy (Standard)';
-                  const currentFocus = currentTag.replace(FOCUS_PREFIX_REGEX, '');
-
-                  // Calculate DAA
-                  let daaDays = 0;
-                  if (targetTrial?.Date && item.date) {
-                    const diff = new Date(item.date) - new Date(targetTrial.Date);
-                    if (!isNaN(diff)) daaDays = Math.max(0, Math.round(diff / 86400000));
-                  }
-
-                  return (
-                    <div 
-                      key={item.id || idx}
-                      className="bg-white border border-slate-200 hover:border-violet-300 rounded-xl p-3.5 shadow-xs transition"
-                    >
-                      {/* Card Header: Badge, Plot Label & Treatment Name, Discard & Retake */}
-                      <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100 gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-5 h-5 rounded-full bg-slate-800 text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                            {idx + 1}
-                          </span>
-                          <span className="font-extrabold text-xs sm:text-sm text-slate-800 truncate">
-                            {targetTrial?.PotLabel ? `🪴 Pot ${targetTrial.PotLabel}` : `Plot ${targetTrial?.PlotNumber || (idx + 1)}`}
-                            <span className="font-normal text-slate-600 ml-1.5">
-                              • {targetTrial?.FormulationName || 'Untreated Control'}
-                            </span>
-                            {targetTrial?.Block && (
-                              <span className="text-[11px] font-semibold text-slate-400 ml-1">
-                                (Block {targetTrial.Block}{targetTrial?.Replication ? ` · Rep ${targetTrial.Replication}` : ''})
-                              </span>
-                            )}
-                          </span>
-                        </div>
-
-                        {/* Right: Retake & Discard Buttons */}
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRetakingBatchIndex(idx);
-                              quickActionTrialRef.current = targetTrial;
-                              setActiveTrial(targetTrial);
-                              setIsCameraOpen(true);
-                            }}
-                            className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-sky-50 text-sky-700 hover:bg-sky-100 border border-sky-200 flex items-center gap-1 transition active:scale-95"
-                            title="Re-open camera to retake photo for this pot"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            <span>Retake</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPendingBatchPhotos(prev => {
-                                const next = prev.filter((_, i) => i !== idx);
-                                return next.length > 0 ? next : null;
-                              });
-                            }}
-                            className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 flex items-center gap-1 transition active:scale-95"
-                            title="Discard this photo from batch"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">Discard</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Card Body: Thumbnail & Details Inputs */}
-                      <div className="flex flex-col sm:flex-row gap-3.5">
-                        
-                        {/* Thumbnail & Crop Button */}
-                        <div className="flex sm:flex-col items-center gap-2 shrink-0">
-                          <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-lg border border-slate-200 overflow-hidden bg-slate-900 shadow-inner group">
-                            <img 
-                              src={item.dataUrl} 
-                              alt={`Capture ${idx + 1}`} 
-                              className="w-full h-full object-cover" 
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openCropperFor(item.dataUrl, (croppedUrl) => {
-                                updateBatchItem(idx, { dataUrl: croppedUrl });
-                              });
-                            }}
-                            className="px-3 py-1.5 sm:w-full rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95"
-                            title="Crop & zoom photo"
-                          >
-                            <Crop className="w-3.5 h-3.5 text-violet-600" />
-                            <span>Crop</span>
-                          </button>
-                        </div>
-
-                        {/* Input Options Grid */}
-                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
-                          
-                          {/* Target Pot / Plot Reassignment */}
-                          <div className="sm:col-span-2">
-                            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                              Target Plot / Pot
-                            </label>
-                            <select
-                              value={targetTrial?.ID || ''}
-                              onChange={(e) => {
-                                const newId = e.target.value;
-                                const selectedTrial = candidateTrials.find(t => String(t.ID) === String(newId));
-                                if (selectedTrial) {
-                                  const autoPrefix = isPotTrial ? getAutomaticPotPrefix(selectedTrial, state.trials) : '';
-                                  const updatedTag = autoPrefix ? `${autoPrefix} - ${currentFocus}` : currentFocus;
-                                  updateBatchItem(idx, {
-                                    targetTrial: selectedTrial,
-                                    potLabel: selectedTrial.PotLabel || selectedTrial.PlotNumber,
-                                    tag: updatedTag
-                                  });
-                                }
-                              }}
-                              className="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-400"
-                            >
-                              {sortedCandidates.map(cTrial => {
-                                const pLabel = cTrial.PotLabel ? `Pot ${cTrial.PotLabel}` : `Plot ${cTrial.PlotNumber || cTrial.ID}`;
-                                const repStr = cTrial.Block ? ` · Block ${cTrial.Block}` : '';
-                                const formStr = cTrial.FormulationName || 'Untreated Control';
-                                return (
-                                  <option key={cTrial.ID} value={cTrial.ID}>
-                                    {pLabel} - {formStr}{repStr}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                          </div>
-
-                          {/* Date & Time Input */}
-                          <div>
-                            <div className="flex items-center justify-between mb-1">
-                              <label className="text-[10px] font-bold text-slate-500 uppercase">
-                                Photo Date & Time
-                              </label>
-                              {targetTrial?.Date && (
-                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                                  DAA: {daaDays}d
-                                </span>
-                              )}
-                            </div>
-                            <input 
-                              type="datetime-local"
-                              value={item.date}
-                              onChange={e => updateBatchItem(idx, { date: e.target.value })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-400"
-                            />
-                          </div>
-
-                          {/* Sub-Plant Selection (if Pot Trial with multiple plants) */}
-                          {isPotTrial && potObsMode !== 'pot-wise' ? (
-                            <div>
-                              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                                Target Plant / Pot Letter
-                              </label>
-                              <select
-                                value={(() => {
-                                  const potMatch = currentTag.match(/Plant \d+ \(Pot [A-Z]\)/);
-                                  return potMatch ? potMatch[0] : 'General';
-                                })()}
-                                onChange={e => {
-                                  const selectedPlant = e.target.value;
-                                  const newTag = selectedPlant === 'General' ? currentFocus : `${selectedPlant} - ${currentFocus}`;
-                                  updateBatchItem(idx, { tag: newTag });
-                                }}
-                                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-400 font-medium"
-                              >
-                                <option value="General">General / All Pots</option>
-                                {(() => {
-                                  // Smart potCount: derive from project randomization data
-                                  // Priority: PotLabel regex → project PotCols/PotRows → sibling trial count → default 3
-                                  let potCount = null;
-
-                                  // 1. Try to read from PotLabel of the trial itself (e.g. "3 Pots")
-                                  if (targetTrial?.PotLabel) {
-                                    const m = targetTrial.PotLabel.match(/(\d+)\s*Pots?/i);
-                                    if (m) potCount = parseInt(m[1], 10);
-                                  }
-
-                                  // 2. Try project randomization settings (PotRows = plants per column)
-                                  if (!potCount) {
-                                    const itemProj = (projects || []).find(p => String(p.ID) === String(targetTrial?.ProjectID));
-                                    if (itemProj) {
-                                      const projPotRows = parseInt(itemProj.PotRows || itemProj.potRows || 0, 10);
-                                      const projPotCols = parseInt(itemProj.PotCols || itemProj.potCols || 0, 10);
-                                      if (projPotRows > 0) potCount = projPotRows;
-                                      else if (projPotCols > 0) potCount = projPotCols;
-                                    }
-                                  }
-
-                                  // 3. Fall back: count sibling trials in same project (each = one pot)
-                                  if (!potCount) {
-                                    const siblings = candidateTrials.filter(t => String(t.ProjectID) === String(targetTrial?.ProjectID));
-                                    if (siblings.length > 0) potCount = siblings.length;
-                                  }
-
-                                  // 4. Final default + safety cap (A-Z labeling supports up to 26)
-                                  if (!potCount || potCount < 1) potCount = 3;
-                                  potCount = Math.min(potCount, 26);
-
-                                  const opts = [];
-                                  for (let pIdx = 0; pIdx < potCount; pIdx++) {
-                                    const potLetter = String.fromCharCode(65 + pIdx);
-                                    const val = `Plant ${pIdx + 1} (Pot ${potLetter})`;
-                                    opts.push(<option key={val} value={val}>{val}</option>);
-                                  }
-                                  return opts;
-                                })()}
-                              </select>
-                            </div>
-                          ) : null}
-
-                          {/* Focus Tag Selection */}
-                          <div className={isPotTrial && potObsMode !== 'pot-wise' ? '' : 'sm:col-span-1'}>
-                            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                              Scientific Focus Tag
-                            </label>
-                            <select
-                              value={currentFocus}
-                              onChange={e => {
-                                const selectedFocus = e.target.value;
-                                const prefixMatch = currentTag.match(FOCUS_PREFIX_REGEX);
-                                const prefix = prefixMatch ? prefixMatch[0] : '';
-                                updateBatchItem(idx, { tag: `${prefix}${selectedFocus}` });
-                              }}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-400 font-medium"
-                            >
-                              {SCIENTIFIC_FOCUS_TAGS.map(f => (
-                                <option key={f.value} value={f.value}>{f.label}</option>
-                              ))}
-                            </select>
-                          </div>
-
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Modal Footer: Save & Analyse All, Add More Pots, and Discard All */}
-              <div className="px-4 py-3 sm:px-5 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 sticky bottom-0 z-10 shadow-[0_-2px_12px_rgba(0,0,0,0.07)] shrink-0">
-                <button
-                  type="button"
-                  onClick={handleSaveAll}
-                  className="order-1 sm:order-2 w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-violet-600 to-emerald-600 hover:from-violet-700 hover:to-emerald-700 text-white shadow-md flex items-center gap-2 active:scale-95 transition"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Save & Analyse All ({pendingBatchPhotos.length} {pendingBatchPhotos.length === 1 ? 'Photo' : 'Photos'})</span>
-                </button>
-
-                <div className="order-2 sm:order-1 flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(`Discard all ${pendingBatchPhotos.length} captured photo(s)?`)) {
-                        setPendingBatchPhotos(null);
-                      }
-                    }}
-                    className="px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg border border-transparent hover:border-red-200 transition"
-                  >
-                    Discard All
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      // Keep current batch intact and reopen camera to snap additional pots
-                      setIsCameraOpen(true);
-                    }}
-                    className="px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 rounded-lg border border-slate-300 flex items-center gap-1.5 transition active:scale-95"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add More Pots</span>
-                  </button>
-                </div>
-              </div>
-
-            </div>
-          </div>
-        );
-        return typeof document !== 'undefined' ? createPortal(batchModalContent, document.body) : batchModalContent;
-      })()}
+      {pendingBatchPhotos && pendingBatchPhotos.length > 0 && (
+        <TrialBatchPhotoReviewModal
+          pendingBatchPhotos={pendingBatchPhotos}
+          setPendingBatchPhotos={setPendingBatchPhotos}
+          activeTrial={activeTrial}
+          setActiveTrial={setActiveTrial}
+          projects={projects}
+          state={state}
+          saveAndAnalyzePhoto={saveAndAnalyzePhoto}
+          runAutoPhotoHealer={runAutoPhotoHealer}
+          confirm={confirm}
+          setRetakingBatchIndex={setRetakingBatchIndex}
+          quickActionTrialRef={quickActionTrialRef}
+          setIsCameraOpen={setIsCameraOpen}
+          openCropperFor={openCropperFor}
+          getAutomaticPotPrefix={getAutomaticPotPrefix}
+          SCIENTIFIC_FOCUS_TAGS={SCIENTIFIC_FOCUS_TAGS}
+          FOCUS_PREFIX_REGEX={FOCUS_PREFIX_REGEX}
+        />
+      )}
 
       {/* ── BULK QR CARD PRINT MODAL ── */}
-      {isBulkQrModalOpen && (typeof document !== 'undefined' ? createPortal(
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-lg text-slate-800 flex items-center gap-2">
-                <Printer className="w-5 h-5 text-emerald-600" />
-                Print QR Cards
-                <span className="text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full text-sm">{selectedForBulk.size} trials</span>
-              </h3>
-              <button onClick={() => setIsBulkQrModalOpen(false)} className="p-1.5 hover:bg-slate-100 rounded-lg">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-2">Card Size</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { value: 'id-card', label: 'ID Card', desc: '85×54mm' },
-                    { value: 'a6', label: 'A6', desc: '148×105mm' },
-                    { value: 'a4', label: 'A4', desc: '210×297mm' },
-                  ].map(opt => (
-                    <button
-                      key={opt.value}
-                      onClick={() => setQrCardSize(opt.value)}
-                      className={`p-3 rounded-lg border text-left transition ${qrCardSize === opt.value ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 hover:border-emerald-300'}`}
-                    >
-                      <div className="font-semibold text-sm text-slate-700">{opt.label}</div>
-                      <div className="text-xs text-slate-500">{opt.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 uppercase mb-2">Print Sequence / Order</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    { 
-                      value: 'column', 
-                      label: 'By Column / Treatment (Lane Order)', 
-                      desc: 'Col 1 (All Pots/Reps) → Col 2 → Col 3 (Recommended)',
-                      icon: '🪴'
-                    },
-                    { 
-                      value: 'row', 
-                      label: 'By Row / Replication (Cross-Lane)', 
-                      desc: 'Row 1 (All Cols) → Row 2 (All Cols)...',
-                      icon: '📐'
-                    },
-                    { 
-                      value: 'plot', 
-                      label: 'By Plot Number', 
-                      desc: 'Plot 1 → Plot 2 → Plot 3...',
-                      icon: '🔢'
-                    },
-                  ].map(opt => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setQrPrintOrder(opt.value)}
-                      className={`p-2.5 rounded-lg border text-left transition ${qrPrintOrder === opt.value ? 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500' : 'border-slate-200 hover:border-emerald-300 bg-white'}`}
-                    >
-                      <div className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
-                        <span>{opt.icon}</span>
-                        <span>{opt.label}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-slate-50 rounded-lg p-3 space-y-2">
-                <label className="block text-xs font-semibold text-slate-600 uppercase">Include Parameters</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { key: 'formulationName', label: 'Formulation Name' },
-                    { key: 'investigator', label: 'Investigator' },
-                    { key: 'date', label: 'Trial Date' },
-                    { key: 'dosage', label: 'Dosage' },
-                    { key: 'targetField', label: 'Target Value' },
-                    { key: 'location', label: 'Location' },
-                    { key: 'designDetails', label: 'Layout (Block/Plot/Pot)' },
-                    { key: 'trialId', label: 'Trial ID' },
-                    { key: 'logo', label: 'Company Logo' },
-                  ].map(field => (
-                    <label key={field.key} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:text-emerald-700">
-                      <input
-                        type="checkbox"
-                        checked={qrFields[field.key]}
-                        onChange={(e) => setQrFields(prev => ({ ...prev, [field.key]: e.target.checked }))}
-                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5"
-                      />
-                      <span>{field.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                <Info className="w-4 h-4 text-amber-600 shrink-0" />
-                <p className="text-xs text-amber-700">
-                  Make sure to allow popups for this site. QR codes will open in a new window ready for printing.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-2 border-t">
-              <button
-                onClick={() => setIsBulkQrModalOpen(false)}
-                className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => { generateBulkQrCardsLegacy(); setIsBulkQrModalOpen(false); }}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg text-sm font-semibold flex items-center gap-2"
-              >
-                <Printer className="w-4 h-4" />
-                Generate & Print
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      ) : null)}
+      {isBulkQrModalOpen && (
+        <TrialBulkQrPrintModal
+          isOpen={isBulkQrModalOpen}
+          onClose={() => setIsBulkQrModalOpen(false)}
+          selectedForBulk={selectedForBulk}
+          qrCardSize={qrCardSize}
+          setQrCardSize={setQrCardSize}
+          qrPrintOrder={qrPrintOrder}
+          setQrPrintOrder={setQrPrintOrder}
+          qrFields={qrFields}
+          setQrFields={setQrFields}
+          generateBulkQrCardsLegacy={generateBulkQrCardsLegacy}
+        />
+      )}
 
       {/* ── CAMERA ── */}
       {isCameraOpen && (() => {
@@ -15043,7 +10471,7 @@ If none are present, write "None".`;
             onBurstCapture={(burstDataUrl, count, targetTrial) => {
               const trialToSave = targetTrial || currentTrial;
               const label = trialToSave?.PotLabel || trialToSave?.PlotNumber ? `Pot ${trialToSave?.PotLabel || trialToSave?.PlotNumber}` : `Photo #${count}`;
-              window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `${label} captured!`, type: 'info' } }));
+              toastService.show({ msg: `${label} captured!`, type: 'info' });
               const now = new Date().toISOString();
               saveAndAnalyzePhoto(burstDataUrl, now, trialToSave, `Plot Plant ${count}`);
             }}
@@ -15247,7 +10675,7 @@ If none are present, write "None".`;
                     notes: pendingHarvestAiResult.defects ? `${prev.notes ? prev.notes + ' | ' : ''}AI: ${pendingHarvestAiResult.defects}` : prev.notes
                   }));
                   setPendingHarvestAiResult(null);
-                  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI values applied successfully!', type: 'success' } }));
+                  toastService.show({ msg: 'AI values applied successfully!', type: 'success' });
                 }}
                 className="flex-1 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow transition"
               >

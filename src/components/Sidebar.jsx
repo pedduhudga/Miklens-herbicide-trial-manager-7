@@ -7,7 +7,7 @@ import {
   TrendingDown, ShieldAlert, Flame, Compass, ChevronDown,
   Leaf, Shield, Bug, Beaker, Sprout, Grid3x3, Key, Lock, Eye, EyeOff, X, CheckCircle, RefreshCw, Download
 } from 'lucide-react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useAppUI, useAppActions, useSettings } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { CATEGORIES, getCategoryConfig, hasAccess } from '../utils/categoryConfig.js';
 import { getFirebaseAuth } from '../services/firebase.js';
@@ -15,6 +15,7 @@ import { signInWithEmailAndPassword, updatePassword } from 'firebase/auth';
 import { fbUpdateUserProfile } from '../services/firebaseAuth.js';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 import { prefetchRoute } from '../utils/routePrefetch.js';
+import { toastService } from '../services/toastService.js';
 
 const ICON_MAP = {
   Leaf, Shield, Bug, Beaker, Sprout,
@@ -63,10 +64,12 @@ export default function Sidebar({ isOpen, onClose }) {
   const rawUname = user?.Name || user?.Username || user?.username || 'Researcher';
   const cleanUname = rawUname.includes('@') ? rawUname.split('@')[0] : rawUname;
   const displayUname = cleanUname.charAt(0).toUpperCase() + cleanUname.slice(1);
-  const { state, dispatch } = useAppState();
+  const { activeCategory: rawActiveCategory, syncQueue } = useAppUI();
+  const { dispatch } = useAppActions();
+  const settings = useSettings();
   const navigate = useNavigate();
-  const firebaseEnabled = !!state.settings?.firebaseEnabled;
-  const activeCategory = state.activeCategory || 'herbicide';
+  const firebaseEnabled = !!settings?.firebaseEnabled;
+  const activeCategory = rawActiveCategory || 'herbicide';
   const catConfig = getCategoryConfig(activeCategory);
   const accent = ACCENT_CLASSES[catConfig.color.accent] || ACCENT_CLASSES.emerald;
   const CatIcon = ICON_MAP[catConfig.icon] || FlaskConical;
@@ -97,7 +100,7 @@ export default function Sidebar({ isOpen, onClose }) {
   const [changeError, setChangeError] = useState('');
   const [changeSuccess, setChangeSuccess] = useState('');
 
-  const queueLength = state.syncQueue?.length || 0;
+  const queueLength = syncQueue?.length || 0;
   const [prevQueueLength, setPrevQueueLength] = useState(0);
   const [maxQueueLength, setMaxQueueLength] = useState(0);
 
@@ -143,7 +146,7 @@ export default function Sidebar({ isOpen, onClose }) {
       setNewPassword('');
       setConfirmPassword('');
       
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Password updated successfully!', type: 'success' } }));
+      toastService.show({ msg: 'Password updated successfully!', type: 'success' });
       setTimeout(() => setShowChangePasswordModal(false), 1500);
     } catch (err) {
       const map = {
@@ -372,7 +375,7 @@ export default function Sidebar({ isOpen, onClose }) {
               className="mt-auto p-4 border-t border-slate-200/50 bg-white/70 backdrop-blur-sm shrink-0 pb-24 md:pb-6"
               style={{ paddingBottom: 'max(5.5rem, calc(2rem + env(safe-area-inset-bottom, 20px)))' }}
             >
-              {state.syncQueue && state.syncQueue.length > 0 && (
+              {syncQueue && syncQueue.length > 0 && (
                 <div className="mb-4 p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1.5">
                   <div className="flex justify-between items-center text-[10px]">
                     <span className="font-semibold text-slate-600 flex items-center gap-1">

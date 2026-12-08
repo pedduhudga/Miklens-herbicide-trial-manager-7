@@ -8,6 +8,7 @@ import {
   formatValidationErrorForUI,
   CategoryValidationError 
 } from '../utils/categoryValidation.js';
+import { toastService } from '../services/toastService.js';
 
 /**
  * Alert component for displaying category validation messages
@@ -230,8 +231,7 @@ export function showCategoryValidationToast(error) {
       };
   
   // Dispatch custom toast event
-  window.dispatchEvent(new CustomEvent('app:toast', {
-    detail: {
+  toastService.show({
       msg: `${errorInfo.title}: ${errorInfo.message}`,
       type: 'error',
       duration: 6000,
@@ -242,6 +242,5 @@ export function showCategoryValidationToast(error) {
           console.info('Category Validation Help:', errorInfo.suggestion);
         }
       }] : undefined
-    }
-  }));
+    });
 }

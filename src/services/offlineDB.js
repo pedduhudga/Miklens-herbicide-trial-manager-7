@@ -3,6 +3,7 @@
  * Uses Dexie.js for robust local storage with sync capabilities
  */
 import { db } from './dexieDB.js';
+import { logger } from '../utils/logger.js';
 
 // Store names mapping for backwards compatibility
 const STORES = {
@@ -100,7 +101,7 @@ export async function queueForSync(entityType, entityId, operation, data = null)
     try {
       const reg = await navigator.serviceWorker.ready;
       await reg.sync.register('background-sync-trials');
-      console.log('[BackgroundSync] Registered background-sync-trials tag');
+      logger.log('[BackgroundSync] Registered background-sync-trials tag');
     } catch (err) {
       console.warn('[BackgroundSync] SW registration failed, falling back to app sync loop:', err);
     }

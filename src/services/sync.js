@@ -7,6 +7,9 @@ import { getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import { saveSyncQueueOffline } from './offlineStorage.js';
 import { autoMergeConflict } from './syncManager.js';
+import { logger } from '../utils/logger.js';
+import { confirmDialog } from '../components/ConfirmDialogProvider.jsx';
+import { updateBridgedAppState } from './appStateBridge.js';
 
 function safeRefreshRelevantUI(trialId, type) {
     if (typeof refreshRelevantUI === 'function') {
@@ -14,7 +17,7 @@ function safeRefreshRelevantUI(trialId, type) {
     } else if (typeof window !== 'undefined' && typeof window.refreshRelevantUI === 'function') {
         window.refreshRelevantUI(trialId, type);
     } else {
-        console.log('[Sync] refreshRelevantUI is not defined, state update will trigger re-render automatically.');
+        logger.log('[Sync] refreshRelevantUI is not defined, state update will trigger re-render automatically.');
     }
 }
 
@@ -66,7 +69,7 @@ async function uploadPhotoChunked(item, folderPath, getAppState) {
     
     let startChunk = item.lastUploadedChunk !== undefined ? item.lastUploadedChunk + 1 : 0;
     
-    console.log(`[HighTechSync] Chunked upload: Total chunks = ${totalChunks}, resuming from chunk ${startChunk + 1}`);
+    logger.log(`[HighTechSync] Chunked upload: Total chunks = ${totalChunks}, resuming from chunk ${startChunk + 1}`);
     
     let result = null;
     for (let i = startChunk; i < totalChunks; i++) {
@@ -81,7 +84,7 @@ async function uploadPhotoChunked(item, folderPath, getAppState) {
             reader.readAsDataURL(chunkSlice);
         });
         
-        console.log(`[HighTechSync] Uploading chunk ${i + 1}/${totalChunks}...`);
+        logger.log(`[HighTechSync] Uploading chunk ${i + 1}/${totalChunks}...`);
         
         const uploadPromise = apiCall('uploadPhotoChunk', {
             chunkIndex: i,
@@ -106,10 +109,10 @@ async function uploadPhotoChunked(item, folderPath, getAppState) {
         
         // Save state progress
         item.lastUploadedChunk = i;
-        if (window.updateState && getAppState) {
+        if (getAppState) {
             const currentQueue = getAppState().syncQueue;
             const updatedQueue = currentQueue.map(q => q.id === item.id ? { ...q, lastUploadedChunk: i } : q);
-            window.updateState({ syncQueue: updatedQueue });
+            updateBridgedAppState({ syncQueue: updatedQueue });
             await saveSyncQueueOffline(updatedQueue);
         }
     }
@@ -156,7 +159,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                 const now = Date.now();
                 if (now - _lastSyncAttempt < SYNC_MIN_INTERVAL) {
-                    console.log('[HighTechSync] Rate-limiting: Skipping rapid re-trigger');
+                    logger.log('[HighTechSync] Rate-limiting: Skipping rapid re-trigger');
                     return;
                 }
 
@@ -164,7 +167,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                 _lastSyncAttempt = now;
 
                 const queueStartTime = Date.now();
-                console.log(`%c[HighTechSync] [INFO] Starting Sync Process | Queue: ${getAppState().syncQueue.length} items`, "color: #0d9488; font-weight: bold; font-size: 1.1em;");
+                logger.log(`%c[HighTechSync] [INFO] Starting Sync Process | Queue: ${getAppState().syncQueue.length} items`, "color: #0d9488; font-weight: bold; font-size: 1.1em;");
                 renderSyncStatus();
 
                 let itemsToProcess = getAppState().syncQueue.filter(item =>
@@ -177,7 +180,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                 for (const item of itemsToProcess) {
                     if (item.cancelRequested || item.status === 'cancelled') {
-                        console.log(`[HighTechSync] ? Skipping cancelled item: ${getSyncItemLabel(item)}`);
+                        logger.log(`[HighTechSync] ? Skipping cancelled item: ${getSyncItemLabel(item)}`);
                         removeSyncPlaceholderFromTrial(item);
                         updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
                         renderSyncStatus();
@@ -204,7 +207,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                     if (!isFirstItem || (item.attempts || 0) > 0) {
                         const waitTime = Math.min(10000, (isFirstItem ? 0 : 500) + ((item.attempts || 0) * 2000));
                         if (waitTime > 0 && item.action) { // Actions have priority, but we still backoff on repeats
-                            console.log(`[HighTechSync] Waiting ${waitTime}ms (backoff)...`);
+                            logger.log(`[HighTechSync] Waiting ${waitTime}ms (backoff)...`);
                             await new Promise(resolve => setTimeout(resolve, waitTime));
                         }
                     }
@@ -238,7 +241,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                             });
 
                             if (item.action === 'updateTrialRecord' && item.payload.ID) {
-                                console.log('[HighTechSync] Checking conflict for trial:', item.payload.ID);
+                                logger.log('[HighTechSync] Checking conflict for trial:', item.payload.ID);
                                 const curSettings = getAppState()?.settings || {};
                                 let cloudRecord = null;
                                 
@@ -264,7 +267,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                     const localObs = safeJsonParse(item.payload.EfficacyDataJSON, []);
                                     const cloudObs = safeJsonParse(cloudRecord.EfficacyDataJSON, []);
                                     if (cloudObs.length > 0 && localObs.length > 0 && cloudObs.length !== localObs.length) {
-                                        console.log('[HighTechSync] Observation discrepancy detected on trial:', item.payload.ID, '- Auto-merging timelines without data loss');
+                                        logger.log('[HighTechSync] Observation discrepancy detected on trial:', item.payload.ID, '- Auto-merging timelines without data loss');
                                         try {
                                             item.payload = autoMergeConflict(item.payload, cloudRecord);
                                         } catch (mergeErr) {
@@ -274,7 +277,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                 }
                             }
 
-                            console.log(`[HighTechSync] [INFO] Syncing Action: ${item.action}`);
+                            logger.log(`[HighTechSync] [INFO] Syncing Action: ${item.action}`);
                             const curSettings = getAppState()?.settings || {};
                             let result = null;
 
@@ -333,14 +336,14 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                             }
 
                             if (item.cancelRequested) {
-                                console.log(`[HighTechSync] ? Cancelled after request: ${item.action}`);
+                                logger.log(`[HighTechSync] ? Cancelled after request: ${item.action}`);
                                 updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
                                 continue;
                             }
 
                             if (result && result._errType) throw new Error(result.message);
 
-                            console.log(`%c? Action Synced: ${item.action}`, "color: #16a34a;");
+                            logger.log(`%c? Action Synced: ${item.action}`, "color: #16a34a;");
                             item.status = 'completed';
                             updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
                             continue;
@@ -383,7 +386,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         // 2) Another sync item is CURRENTLY uploading it (to prevent parallel uploads)
                         const existingPhoto = photos.find(p => p.tempId === item.photo.tempId);
                         if (existingPhoto && existingPhoto.url) {
-                            console.log(`[HighTechSync] ? DUPLICATE BLOCKED: Photo already uploaded: ${item.photo.tempId}`);
+                            logger.log(`[HighTechSync] ? DUPLICATE BLOCKED: Photo already uploaded: ${item.photo.tempId}`);
                             item.status = 'completed';
                             updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
                             continue;
@@ -396,7 +399,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                             s.status === 'uploading'
                         );
                         if (otherUploadingItem) {
-                            console.log(`[HighTechSync] ? Item skipped - same photo already uploading by ${otherUploadingItem.id}`);
+                            logger.log(`[HighTechSync] ? Item skipped - same photo already uploading by ${otherUploadingItem.id}`);
                             item.status = 'pending';
                             updateAppState({ syncQueue: getAppState().syncQueue });
                             // Skip this iteration, try again after other completes
@@ -411,7 +414,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                     try {
                         const payloadSize = Math.round(item.photo.fileData.length / 1024);
                         console.group(`[Syncing Item] ${itemLabel} (${payloadSize} KB)`);
-                        console.log(`Start Time: ${new Date(itemStartTime).toLocaleTimeString()}`);
+                        logger.log(`Start Time: ${new Date(itemStartTime).toLocaleTimeString()}`);
 
                         const isWeed = item.type === 'weed_upload';
 
@@ -419,7 +422,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         if (!getEffectiveFolderId()) throw new Error("Folder ID missing.");
 
                         const uploadStart = Date.now();
-                        console.log(`[Step 1/3] Uploading to Google Drive...`);
+                        logger.log(`[Step 1/3] Uploading to Google Drive...`);
 
                         // Determine hierarchical folder path
                         let folderPath = null;
@@ -505,10 +508,10 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         if (!result?.url && !result?.id) throw new Error('Empty response from script.');
 
                         const uploadTime = ((Date.now() - uploadStart) / 1000).toFixed(2);
-                        console.log(`%c? Drive Upload Complete (${uploadTime}s)`, "color: #16a34a;");
+                        logger.log(`%c? Drive Upload Complete (${uploadTime}s)`, "color: #16a34a;");
 
                         const publicUrl = result.url || result.fileUrl;
-                        console.log(`Cloud URL: ${publicUrl}`);
+                        logger.log(`Cloud URL: ${publicUrl}`);
 
                         // 2. INTERNAL STATE & BACKGROUND AI
                         const currentTrials = (getAppState && getAppState().trials) ? getAppState().trials : (state.trials || []);
@@ -547,7 +550,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                             // 3. PERSIST PHOTO LINK TO SHEET & FIREBASE
                             const handshakeStart = Date.now();
-                            console.log(`[Step 2/3] Updating Spreadsheet...`);
+                            logger.log(`[Step 2/3] Updating Spreadsheet...`);
 
                             await updateTrial({
                                 ID: updatedTrial.ID,
@@ -555,12 +558,12 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                             }, getAppState);
 
                             const handshakeTime = ((Date.now() - handshakeStart) / 1000).toFixed(2);
-                            console.log(`%c? Spreadsheet Handshake Complete (${handshakeTime}s)`, "color: #16a34a;");
+                            logger.log(`%c? Spreadsheet Handshake Complete (${handshakeTime}s)`, "color: #16a34a;");
 
                             safeRefreshRelevantUI(item.trialId, item.type);
 
                             // 4. FIRE-AND-FORGET AI
-                            console.log(`[Step 3/3] Launching Background AI Analysis (Non-blocking)...`);
+                            logger.log(`[Step 3/3] Launching Background AI Analysis (Non-blocking)...`);
                             (async () => {
                                 const aiStart = Date.now();
                                 try {
@@ -576,7 +579,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 t.WeedPhotosJSON = JSON.stringify(wPhotos);
                                                 await updateTrial({ ID: t.ID, WeedPhotosJSON: t.WeedPhotosJSON }, getAppState);
                                                 safeRefreshRelevantUI(item.trialId, 'weed_upload');
-                                                console.log(`[AI Background] Weed ID finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
+                                                logger.log(`[AI Background] Weed ID finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
                                             }
                                         }
                                     } else {
@@ -590,7 +593,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                             }) : false;
 
                                             if (shouldRunFirstPhotoCheck) {
-                                                console.log('[AI Background] Triggering proactive Weed ID for general photo...');
+                                                logger.log('[AI Background] Triggering proactive Weed ID for general photo...');
                                                 const ids = typeof window.analyzeGeneralPhotoWeeds === 'function' ? await window.analyzeGeneralPhotoWeeds(item.trialId, {
                                                     tempId: item.photo.tempId,
                                                     url: publicUrl
@@ -608,15 +611,15 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                                         // 2. Weed Cover Analysis (Exclusively for herbicide category)
                                         if (trialCategory === 'herbicide') {
-                                            console.log('%c[AI Background] [INFO] Running weed cover detection...', 'color: #10b981; font-weight: bold;');
+                                            logger.log('%c[AI Background] [INFO] Running weed cover detection...', 'color: #10b981; font-weight: bold;');
                                             let coverResult = null;
                                             try {
                                                 const greenOnly = true;
                                                 coverResult = await analyzeWeedCover(item.photo.fileData, greenOnly);
-                                                console.log(`%c[Weed Cover] [INFO] ${coverResult.cover}% coverage detected (${coverResult.mode})`,
+                                                logger.log(`%c[Weed Cover] [INFO] ${coverResult.cover}% coverage detected (${coverResult.mode})`,
                                                     "color: #10b981; font-weight: bold; font-size: 1.2em;");
-                                                console.log('[Weed Cover] Breakdown:', coverResult.breakdown);
-                                                console.log('[Weed Cover] Details:', coverResult.details);
+                                                logger.log('[Weed Cover] Breakdown:', coverResult.breakdown);
+                                                logger.log('[Weed Cover] Details:', coverResult.details);
 
                                                 // SAVE WEED COVER IMMEDIATELY (even if autoAnalyze is off)
                                                 const curTrial = state.trials.find(x => x.ID === item.trialId);
@@ -633,7 +636,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                         eData[existingIdx].vari = coverResult.vari;
                                                         eData[existingIdx].weedCoverMode = 'auto';
                                                         eData[existingIdx].photoUrl = publicUrl;
-                                                        console.log(`[Weed Cover] Updated existing obs with ${coverResult.cover}%`);
+                                                        logger.log(`[Weed Cover] Updated existing obs with ${coverResult.cover}%`);
                                                     } else {
                                                         // Create new observation with weed cover
                                                         eData.push({
@@ -645,13 +648,13 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                             weedCoverMode: 'auto',
                                                             weedDetails: []
                                                         });
-                                                        console.log(`[Weed Cover] Created new obs with ${coverResult.cover}%`);
+                                                        logger.log(`[Weed Cover] Created new obs with ${coverResult.cover}%`);
                                                     }
 
                                                     curTrial.EfficacyDataJSON = JSON.stringify(eData);
                                                     await updateTrial({ ID: curTrial.ID, EfficacyDataJSON: curTrial.EfficacyDataJSON }, getAppState);
                                                     safeRefreshRelevantUI(item.trialId, 'general_upload');
-                                                    console.log(`? WEED COVER SAVED: ${coverResult.cover}%`);
+                                                    logger.log(`? WEED COVER SAVED: ${coverResult.cover}%`);
                                                 }
                                             } catch (wcErr) {
                                                 console.error('[Weed Cover] Analysis failed:', wcErr);
@@ -659,9 +662,9 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                         }
 
                                         // 3. Full Efficacy Analysis (If enabled)
-                                        console.log('[AI Background] autoAnalyzePhotos setting:', state.settings.autoAnalyzePhotos);
+                                        logger.log('[AI Background] autoAnalyzePhotos setting:', state.settings.autoAnalyzePhotos);
                                         if (state.settings.autoAnalyzePhotos) {
-                                            console.log('[AI Background] Running full photo analysis for category-aware AI...');
+                                            logger.log('[AI Background] Running full photo analysis for category-aware AI...');
                                             const t = state.trials.find(x => x.ID === item.trialId);
                                             let eData = safeJsonParse(t.EfficacyDataJSON);
                                             const daa = window.calculateDAA(item.photo.date, t.Date);
@@ -710,14 +713,14 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 t.AISummariesJSON = '{}';
                                                 await updateTrial({ ID: t.ID, EfficacyDataJSON: t.EfficacyDataJSON, AISummariesJSON: '{}' }, getAppState);
                                                 safeRefreshRelevantUI(item.trialId, 'general_upload');
-                                                console.log(`[AI Background] Full photo analysis finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
+                                                logger.log(`[AI Background] Full photo analysis finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
 
                                                 // For herbicide, keep old grid prompt behaviour when weed cover detected
                                                 const primaryField = getPrimaryObservationField(category);
                                                 const primaryVal = newObs[primaryField];
                                                 if (category === 'herbicide' && primaryVal && primaryVal > 0 && publicUrl) {
-                                                    setTimeout(() => {
-                                                        if (confirm(`Weed cover detected: ${primaryVal}%\n\nRefine with grid analysis? (Recommended for separating crop from weeds)`)) {
+                                                    setTimeout(async () => {
+                                                        if (await confirmDialog(`Weed cover detected: ${primaryVal}%\n\nRefine with grid analysis? (Recommended for separating crop from weeds)`, { title: 'Refine Weed Cover', confirmLabel: 'Refine' })) {
                                                             showGridWeedCoverModal(publicUrl, primaryVal, (gridData) => {
                                                                 updateObservationWeedCover(t.ID, eData.length - 1, gridData);
                                                             });
@@ -735,7 +738,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
 
                         const totalItemTime = ((Date.now() - itemStartTime) / 1000).toFixed(2);
-                        console.log(`%cTotal Item Process Time: ${totalItemTime}s`, "font-weight: bold; color: #0d9488;");
+                        logger.log(`%cTotal Item Process Time: ${totalItemTime}s`, "font-weight: bold; color: #0d9488;");
                         console.groupEnd();
                     } catch (error) {
                         const errMsg = String(error?.message || 'Unknown error');
@@ -771,7 +774,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                 _isSyncProcessing = false;
                 const totalQueueTime = ((Date.now() - queueStartTime) / 1000).toFixed(2);
-                console.log(`[HighTechSync] ? Queue Finished | Total Time: ${totalQueueTime}s | Pending: ${getAppState().syncQueue.filter(s => s.status === 'pending').length}`);
+                logger.log(`[HighTechSync] ? Queue Finished | Total Time: ${totalQueueTime}s | Pending: ${getAppState().syncQueue.filter(s => s.status === 'pending').length}`);
 
                 // Feedback for user
                 const successCount = itemsToProcess.filter(i => i.status === 'completed').length;
@@ -789,7 +792,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                 } else if (blockedCount > 0) {
                     showToast(`Sync paused: ${blockedCount} item(s) need Drive permission fix in Apps Script settings.`, 'warning');
                 } else if (pendingCount > 0) {
-                    console.log(`[HighTechSync] [INFO] ${pendingCount} items pending. Scheduling next sync pass in 6s...`);
+                    logger.log(`[HighTechSync] [INFO] ${pendingCount} items pending. Scheduling next sync pass in 6s...`);
                     setTimeout(() => {
                         if (navigator.onLine && !_isSyncProcessing) processSyncQueue(getAppState, updateAppState, showToast, renderSyncStatus);
                     }, 6000);

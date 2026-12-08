@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import TopBar from '../components/TopBar.jsx';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, AlertCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
 import CloudBackup from '../components/CloudBackup.jsx';
 import { exportCSV, exportZIP, importCSV, exportToExcel, exportTrialObservations } from '../utils/exportUtils.js';
@@ -9,6 +10,7 @@ import { calculateDAA } from '../utils/dateUtils.js';
 import { analyzePhoto, generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { fbReclaimOrphanedUserData } from '../services/firebaseAuth.js';
+import { toastService } from '../services/toastService.js';
 
 
 // Module-scoped state for persistence across tab switches without polluting global window
@@ -22,6 +24,7 @@ import { useAuth } from '../hooks/useAuth.js';
 
 export default function DataManagement({ onMenuClick }) {
   const { state, updateState, getAppState, dispatch } = useAppState();
+  const { confirm } = useConfirm();
   const { isViewer, user } = useAuth();
   const [isReclaiming, setIsReclaiming] = useState(false);
   const canDownload = user?.tabPermissions?.['Allow Downloads'] !== false;
@@ -97,7 +100,7 @@ export default function DataManagement({ onMenuClick }) {
   const bulkAnalysisState = localBulkAnalysisState;
 
   const toast = (msg, type = 'success') =>
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+    toastService.show({ msg, type });
 
   const handleReclaimMyData = async () => {
     const firebaseEnabled = !!state.settings?.firebaseEnabled;
@@ -318,7 +321,7 @@ export default function DataManagement({ onMenuClick }) {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = async (ev) => {
       try {
         const parsed = JSON.parse(ev.target.result);
         const updates = {};
@@ -328,7 +331,7 @@ export default function DataManagement({ onMenuClick }) {
         if (Array.isArray(parsed.ingredients))   updates.ingredients = parsed.ingredients;
         if (Array.isArray(parsed.organisations)) updates.organisations = parsed.organisations;
         if (Object.keys(updates).length === 0) { toast('No recognizable data in file', 'error'); return; }
-        if (!window.confirm(`This will overwrite your current local data with:\n• ${updates.trials?.length ?? 0} trials\n• ${updates.projects?.length ?? 0} projects\n• ${updates.formulations?.length ?? 0} formulations\n\nContinue?`)) return;
+        if (!(await confirm(`This will overwrite your current local data with:\n• ${updates.trials?.length ?? 0} trials\n• ${updates.projects?.length ?? 0} projects\n• ${updates.formulations?.length ?? 0} formulations\n\nContinue?`, { title: 'Import JSON Backup', confirmLabel: 'Overwrite & Import', variant: 'danger' }))) return;
         updateState({ ...updates, hasLoadedInitialData: true });
         toast(`Imported ${Object.values(updates).flat().length} records successfully`);
       } catch {
@@ -522,7 +525,7 @@ export default function DataManagement({ onMenuClick }) {
       toast("Viewers cannot perform data repairs", "error");
       return;
     }
-    if (!window.confirm(`This will sequentially re-run all ${targetLabel} Linking and Tracking repair steps on every trial. Continue?`)) return;
+    if (!(await confirm(`This will sequentially re-run all ${targetLabel} Linking and Tracking repair steps on every trial. Continue?`, { title: 'Run Full Re-Repair', confirmLabel: 'Continue' }))) return;
     setRepairProgress('');
     setScanSummary('');
 
@@ -806,7 +809,7 @@ export default function DataManagement({ onMenuClick }) {
       toast("Viewers cannot perform data repairs", "error");
       return;
     }
-    if (!window.confirm(`⚠️ This will run a complete sequential data repair on ALL trials in your database. It will sync Dates, DAAs, ${targetLabel}, Primary Metrics, Efficacy, Grid Covers, and Ratings in one go.\n\nWould you like to proceed?`)) return;
+    if (!(await confirm(`⚠️ This will run a complete sequential data repair on ALL trials in your database. It will sync Dates, DAAs, ${targetLabel}, Primary Metrics, Efficacy, Grid Covers, and Ratings in one go.\n\nWould you like to proceed?`, { title: 'One-Click Complete Repair', confirmLabel: 'Proceed' }))) return;
 
     const trials = [...(state.trials || [])];
     if (!trials.length) {
@@ -1061,15 +1064,15 @@ export default function DataManagement({ onMenuClick }) {
     let isSubset = false;
 
     if (selectedTrials.length > 0) {
-      const useSelected = window.confirm(`You have ${selectedTrials.length} trials selected in the Trials tab. Do you want to re-analyze ONLY these ${selectedTrials.length} selected trials?\n\n- Click OK to analyze ONLY the ${selectedTrials.length} selected trials.\n- Click Cancel to analyze ALL ${allTrials.length} trials.`);
+      const useSelected = await confirm(`You have ${selectedTrials.length} trials selected in the Trials tab. Do you want to re-analyze ONLY these ${selectedTrials.length} selected trials?\n\n- Click Re-analyze Selected to analyze ONLY the ${selectedTrials.length} selected trials.\n- Click Cancel to analyze ALL ${allTrials.length} trials.`, { title: 'Re-analyze Selected Trials?', confirmLabel: 'Re-analyze Selected' });
       if (useSelected) {
         trialsToProcess = allTrials.filter(t => selectedTrials.includes(t.ID));
         isSubset = true;
       } else {
-        if (!window.confirm(`⚠️ This will sequentially re-analyze all photos in ALL ${allTrials.length} trials using Gemini AI to correct the estimates. This will consume a lot of Gemini API key credits. Do you want to proceed?`)) return;
+        if (!(await confirm(`⚠️ This will sequentially re-analyze all photos in ALL ${allTrials.length} trials using Gemini AI to correct the estimates. This will consume a lot of Gemini API key credits. Do you want to proceed?`, { title: 'Re-analyze All Trials', confirmLabel: 'Proceed' }))) return;
       }
     } else {
-      if (!window.confirm(`⚠️ This will sequentially re-analyze all photos in ALL ${allTrials.length} trials using Gemini AI to correct the estimates. This will consume a lot of Gemini API key credits. Do you want to proceed?`)) return;
+      if (!(await confirm(`⚠️ This will sequentially re-analyze all photos in ALL ${allTrials.length} trials using Gemini AI to correct the estimates. This will consume a lot of Gemini API key credits. Do you want to proceed?`, { title: 'Re-analyze All Trials', confirmLabel: 'Proceed' }))) return;
     }
 
     setRepairProgress('');
@@ -1495,13 +1498,13 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
   };
 
   // ── Clear All Data ────────────────────────────────────────────────────────
-  const handleClearAllData = () => {
+  const handleClearAllData = async () => {
     if (isViewer) {
       toast("Viewers cannot clear data", "error");
       return;
     }
-    if (!window.confirm('⚠️ This will permanently delete ALL local data including trials, formulations, projects, and ingredients.\n\nThis action CANNOT be undone.\n\nAre you absolutely sure?')) return;
-    if (!window.confirm('Final confirmation: Delete everything?')) return;
+    if (!(await confirm('⚠️ This will permanently delete ALL local data including trials, formulations, projects, and ingredients.\n\nThis action CANNOT be undone.\n\nAre you absolutely sure?', { title: 'Clear All Local Data', confirmLabel: 'Delete All', variant: 'danger' }))) return;
+    if (!(await confirm('Final confirmation: Delete everything?', { title: 'Final Confirmation', confirmLabel: 'Delete Everything', variant: 'danger' }))) return;
     updateState({
       trials: [], projects: [], formulations: [], ingredients: [],
       organisations: [], syncQueue: [], hasLoadedInitialData: false,
@@ -1982,8 +1985,8 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
             </h3>
             {state.syncQueue && state.syncQueue.length > 0 && (
               <button
-                onClick={() => {
-                  if (window.confirm("Are you sure you want to clear the entire sync queue? Pending uploads/changes will be deleted.")) {
+                onClick={async () => {
+                  if (await confirm("Are you sure you want to clear the entire sync queue? Pending uploads/changes will be deleted.", { title: 'Clear Sync Queue', confirmLabel: 'Clear Queue', variant: 'danger' })) {
                     dispatch({ type: 'SET_SYNC_QUEUE', payload: [] });
                   }
                 }}

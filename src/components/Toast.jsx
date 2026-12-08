@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, Loader2, X } from 'lucide-react';
+import { toastService } from '../services/toastService.js';
 
 const DURATIONS = {
   success: 3200,
@@ -22,8 +23,8 @@ export default function Toast() {
   }, []);
 
   useEffect(() => {
-    const handleToast = (e) => {
-      const detail = e.detail || {};
+    const enqueueToast = (rawDetail) => {
+      const detail = rawDetail || {};
       const msg = detail.msg || detail.message;
       if (!msg || detail.silent) return;
 
@@ -87,9 +88,12 @@ export default function Toast() {
       });
     };
 
-    window.addEventListener('app:toast', handleToast);
+    const unsubscribe = toastService.subscribe(enqueueToast);
+    const handleWindowToast = (e) => enqueueToast(e?.detail);
+    window.addEventListener('app:toast', handleWindowToast);
     return () => {
-      window.removeEventListener('app:toast', handleToast);
+      unsubscribe();
+      window.removeEventListener('app:toast', handleWindowToast);
       timersRef.current.forEach(timer => clearTimeout(timer));
       timersRef.current.clear();
     };

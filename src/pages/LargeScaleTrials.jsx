@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -8,6 +9,11 @@ import CameraCapture from '../components/CameraCapture.jsx';
 import CropperModal from '../components/CropperModal.jsx';
 import TrialCard from '../components/TrialCard.jsx';
 import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.jsx';
+import LargeScaleProjectModal from '../components/largeScale/LargeScaleProjectModal.jsx';
+import LargeScaleSubTrialModal from '../components/largeScale/LargeScaleSubTrialModal.jsx';
+import LargeScaleVisitModal from '../components/largeScale/LargeScaleVisitModal.jsx';
+import LargeScaleApplicationModal from '../components/largeScale/LargeScaleApplicationModal.jsx';
+import LargeScaleHarvestModal from '../components/largeScale/LargeScaleHarvestModal.jsx';
 import {
   addProject,
   deleteProject,
@@ -39,6 +45,8 @@ import { exportToARM, importARMCSV } from '../services/armExporter.js';
 import { fetchWeather as fetchWeatherService, fetchSoilData, fetchObservationWeather } from '../services/weather.js';
 import { fbGetLargeScaleData } from '../services/largeScaleService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
+import { logger } from '../utils/logger.js';
+import { toastService } from '../services/toastService.js';
 
 let _directUploadLockLS = Promise.resolve();
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
@@ -275,11 +283,12 @@ const emptyVisitForm = () => ({
 
 export default function LargeScaleTrials({ onMenuClick }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm, prompt } = useConfirm();
   const { isViewer, user } = useAuth();
   const canDownload = !isViewer && user?.tabPermissions?.['Allow Downloads'] !== false;
 
   const toast = (msg, type = 'success') =>
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+    toastService.show({ msg, type });
 
   const checkDownload = (fn, ...args) => {
     if (!canDownload) {
@@ -417,7 +426,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     });
 
     if (newQueueItems.length > 0) {
-      console.log(`[DriveReconciler-LargeScale] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
+      logger.log(`[DriveReconciler-LargeScale] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
       const updatedQueue = [...currentQueue, ...newQueueItems];
       updateState({ syncQueue: updatedQueue });
       saveSyncQueueOffline(updatedQueue).catch(console.error);
@@ -928,11 +937,11 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }
     const activeProjects = (state.projects || []).filter(p => p.Design === 'LargeScale');
     if (activeProjects.length <= 1) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'No other large field workspaces to move to.', type: 'info' } }));
+      toastService.show({ msg: 'No other large field workspaces to move to.', type: 'info' });
       return;
     }
     const projectList = activeProjects.map((p, i) => `${i + 1}. ${p.Name}`).join('\n');
-    const choice = window.prompt(`Move sub-trial to workspace:\n\n${projectList}\n\nEnter number:`);
+    const choice = await prompt(`Move sub-trial to workspace:\n\n${projectList}\n\nEnter number:`, { title: 'Move Sub-Trial to Workspace', placeholder: '1', inputType: 'number' });
     if (!choice) return;
     const idx = parseInt(choice) - 1;
     if (idx < 0 || idx >= activeProjects.length) return;
@@ -941,9 +950,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
       await updateTrial(updated, getAppState);
       updateState({ trials: state.trials.map(t => t.ID === trial.ID ? updated : t) });
       if (selectedSubTrialId === trial.ID) setSelectedSubTrialId('');
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Moved to workspace "${activeProjects[idx].Name}"`, type: 'success' } }));
+      toastService.show({ msg: `Moved to workspace "${activeProjects[idx].Name}"`, type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to move sub-trial.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to move sub-trial.', type: 'error' });
     }
   }, [state.projects, state.trials, selectedSubTrialId, getAppState, updateState]);
 
@@ -956,9 +965,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
     try {
       await updateTrial(updated, getAppState);
       updateState({ trials: state.trials.map(t => t.ID === trial.ID ? updated : t) });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Sub-trial ${updated.IsLive ? 'activated' : 'deactivated'}`, type: 'success' } }));
+      toastService.show({ msg: `Sub-trial ${updated.IsLive ? 'activated' : 'deactivated'}`, type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to update activation status.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to update activation status.', type: 'error' });
     }
   }, [state.trials, getAppState, updateState]);
 
@@ -967,7 +976,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     if (photos.length === 0) return;
     setAiHarvestLoading(true);
     try {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI is analyzing your harvest photos...', type: 'info' } }));
+      toastService.show({ msg: 'AI is analyzing your harvest photos...', type: 'info' });
       const primaryPhoto = photos[0];
       const result = await analyzePhoto(primaryPhoto, { isHarvest: true, category: activeCategory });
       if (result.success && result.data) {
@@ -980,11 +989,11 @@ export default function LargeScaleTrials({ onMenuClick }) {
           sourcePhoto: primaryPhoto
         });
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: result.error || 'Failed to analyze harvest photo', type: 'error' } }));
+        toastService.show({ msg: result.error || 'Failed to analyze harvest photo', type: 'error' });
       }
     } catch (e) {
       console.error(e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Error analyzing harvest photos: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'Error analyzing harvest photos: ' + e.message, type: 'error' });
     } finally {
       setAiHarvestLoading(false);
     }
@@ -994,7 +1003,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     if (!harvestDictationText.trim()) return;
     setAiNotesParsing(true);
     try {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Parsing harvest notes...', type: 'info' } }));
+      toastService.show({ msg: 'Parsing harvest notes...', type: 'info' });
       const parsed = await parseHarvestTextLog(harvestDictationText, activeCategory);
       setPendingHarvestAiResult({
         harvestDate: parsed.harvestDate || '',
@@ -1006,7 +1015,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
       });
     } catch (e) {
       console.error(e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to parse notes: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'Failed to parse notes: ' + e.message, type: 'error' });
     } finally {
       setAiNotesParsing(false);
     }
@@ -1094,15 +1103,15 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: updated.ID, ApplicationLogJSON: updated.ApplicationLogJSON, AgronomicInputsJSON: updated.AgronomicInputsJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Application saved successfully', type: 'success' } }));
+      toastService.show({ msg: 'Application saved successfully', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save application', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save application', type: 'error' });
     }
   };
 
   const handleDeleteApp = async (idx) => {
-    if (!activeSubTrial || !window.confirm('Delete this application entry? This cannot be undone.')) return;
+    if (!activeSubTrial || !(await confirm('Delete this application entry? This cannot be undone.', { title: 'Delete Application Entry', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     const currentApps = safeJsonParse(activeSubTrial.ApplicationLogJSON, []);
     currentApps.splice(idx, 1);
@@ -1116,10 +1125,10 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: updated.ID, ApplicationLogJSON: updated.ApplicationLogJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Application deleted', type: 'success' } }));
+      toastService.show({ msg: 'Application deleted', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete application', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete application', type: 'error' });
     }
   };
 
@@ -1129,7 +1138,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     const dateStr = appForm.date;
 
     if (!lat || !lon) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Trial location coordinates (GPS) are missing.', type: 'warning' } }));
+      toastService.show({ msg: 'Trial location coordinates (GPS) are missing.', type: 'warning' });
       return;
     }
 
@@ -1144,11 +1153,11 @@ export default function LargeScaleTrials({ onMenuClick }) {
           windspeed: weather.windSpeed !== undefined ? weather.windSpeed : prev.windspeed,
           rain: (weather.precipitation && weather.precipitation > 0) ? 'Yes' : prev.rain
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather fetched successfully!', type: 'success' } }));
+        toastService.show({ msg: 'Weather fetched successfully!', type: 'success' });
       }
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to fetch weather', type: 'error' } }));
+      toastService.show({ msg: 'Failed to fetch weather', type: 'error' });
     } finally {
       setIsFetchingAppWeather(false);
     }
@@ -1244,15 +1253,15 @@ export default function LargeScaleTrials({ onMenuClick }) {
         YieldValue: updatedTrial.YieldValue,
         YieldUnit: updatedTrial.YieldUnit,
       }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Harvest Picking #${newPicking.pickingNumber} saved!`, type: 'success' } }));
+      toastService.show({ msg: `Harvest Picking #${newPicking.pickingNumber} saved!`, type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save harvest picking', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save harvest picking', type: 'error' });
     }
   };
 
   const handleDeletePicking = async (idx) => {
-    if (!activeSubTrial || !window.confirm('Delete this harvest picking entry?')) return;
+    if (!activeSubTrial || !(await confirm('Delete this harvest picking entry?', { title: 'Delete Harvest Picking', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
     const currentPickings = (harvestForm.pickings || []).filter((_, i) => i !== idx);
     const totals = calculateHarvestTotals(currentPickings);
@@ -1273,10 +1282,10 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
     try {
       await updateTrial({ ID: updatedTrial.ID, HarvestDataJSON: updatedTrial.HarvestDataJSON }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest picking deleted', type: 'success' } }));
+      toastService.show({ msg: 'Harvest picking deleted', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete harvest picking', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete harvest picking', type: 'error' });
     }
   };
 
@@ -1289,9 +1298,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
     try {
       await updateTrial(updated, getAppState);
       updateState({ trials: state.trials.map(t => t.ID === trial.ID ? updated : t) });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sub-trial finalized.', type: 'success' } }));
+      toastService.show({ msg: 'Sub-trial finalized.', type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to finalize sub-trial.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to finalize sub-trial.', type: 'error' });
     }
   }, [state.trials, getAppState, updateState]);
 
@@ -1305,9 +1314,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
     try {
       await updateTrial(updated, getAppState);
       updateState({ trials: state.trials.map(t => t.ID === trial.ID ? updated : t) });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Rating updated!', type: 'success' } }));
+      toastService.show({ msg: 'Rating updated!', type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to update rating.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to update rating.', type: 'error' });
     }
   }, [state.trials, getAppState, updateState]);
 
@@ -1344,7 +1353,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
                              duplicateFormulation?.toLowerCase().includes('control');
     const formMatch = state.formulations?.find(f => f.Name === duplicateFormulation);
     if (!isControlOrCheck && (!formMatch || !isFormulationEligibleForTrial(formMatch))) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select an approved formulation or standard check from the list.', type: 'error' } }));
+      toastService.show({ msg: 'Please select an approved formulation or standard check from the list.', type: 'error' });
       return;
     }
     const isCompleted = duplicateModal.IsCompleted === true || duplicateModal.IsCompleted === 'true';
@@ -1367,9 +1376,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
       await addTrial(payload, getAppState);
       updateState({ trials: [...(state.trials || []), payload] });
       setDuplicateModal(null);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sub-trial duplicated successfully!', type: 'success' } }));
+      toastService.show({ msg: 'Sub-trial duplicated successfully!', type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to duplicate sub-trial.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to duplicate sub-trial.', type: 'error' });
     }
   };
 
@@ -1520,7 +1529,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
           daa,
           rep: targetTrial.Replication || 'R1'
         }, (msg) => {
-          console.log(`[AI Status] ${msg}`);
+          logger.log(`[AI Status] ${msg}`);
         });
 
         if (result.success) {
@@ -1533,7 +1542,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
       }
     } catch (e) {
       console.error(e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save and analyze photo', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save and analyze photo', type: 'error' });
     } finally {
       setAiGenRunning(false);
       setPendingPhotoAnalysis(null);
@@ -1765,12 +1774,10 @@ export default function LargeScaleTrials({ onMenuClick }) {
     };
 
     if (isInvalidImage) {
-      window.dispatchEvent(new CustomEvent('app:toast', { 
-        detail: { 
+      toastService.show({ 
           msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.', 
           type: 'warning' 
-        } 
-      }));
+        });
     }
 
     // Save all dynamic metrics fields directly into the observation
@@ -1984,7 +1991,7 @@ Rules:
         Result: updated.Result,
         WeedSpecies: updated.WeedSpecies
       }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis and observation logged!', type: 'success' } }));
+      toastService.show({ msg: 'AI analysis and observation logged!', type: 'success' });
     } catch (e) {
       console.error(e);
     }
@@ -2143,10 +2150,10 @@ Rules:
           weatherWind: c.wind_speed_10m ?? prev.weatherWind,
           weatherRain: c.precipitation ?? prev.weatherRain,
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather synced for observation', type: 'success' } }));
+        toastService.show({ msg: 'Weather synced for observation', type: 'success' });
       }
     } catch(e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather fetch failed', type: 'info' } }));
+      toastService.show({ msg: 'Weather fetch failed', type: 'info' });
     }
   }, [activeSubTrial]);
 
@@ -2187,7 +2194,7 @@ Rules:
       updateState({ trials: state.trials.map(t => t.ID === updated.ID ? updated : t) });
       if (selectedSubTrialId === activeSubTrial.ID) setSelectedSubTrialId(updated.ID);
       try { await updateTrial({ ID: updated.ID, PhotoURLs: updated.PhotoURLs }, getAppState); } catch (e) {}
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Photo cropped & saved', type: 'success' } }));
+      toastService.show({ msg: 'Photo cropped & saved', type: 'success' });
     });
   };
 
@@ -2196,7 +2203,7 @@ Rules:
       toast('Viewer role cannot delete photos.', 'error');
       return;
     }
-    if (!activeSubTrial || !window.confirm('Delete this photo?')) return;
+    if (!activeSubTrial || !(await confirm('Delete this photo?', { title: 'Delete Photo', confirmLabel: 'Delete', variant: 'danger' }))) return;
     const photos = safeJsonParse(activeSubTrial.PhotoURLs, []);
     const activePhotos = photos.filter(p => !p.deleted);
     const deletedPhoto = activePhotos[idx];
@@ -2318,7 +2325,7 @@ Rules:
       setQrGenerated(true);
     } catch (e) {
       console.error('QR gen error', e);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'QR generation failed: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'QR generation failed: ' + e.message, type: 'error' });
     }
   };
 
@@ -2344,17 +2351,17 @@ Rules:
         treatment: activeSubTrial.FormulationName,
         daa,
         rep: activeSubTrial.Replication || 1
-      }, (msg) => console.log(`[AI Status] ${msg}`));
+      }, (msg) => logger.log(`[AI Status] ${msg}`));
 
       if (result.success) {
         await createObservationFromAI(activeSubTrial, daa, result.data, photoDate, photoSrc);
         const detectedCount = activeCategory === 'herbicide' ? (result.data.weeds?.length || 0) : (result.data.targets?.length || 0);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI complete! Detected ${detectedCount} ${config.targetLabel.toLowerCase()}(s) at DAA ${daa}. Observation saved.`, type: 'success' } }));
+        toastService.show({ msg: `AI complete! Detected ${detectedCount} ${config.targetLabel.toLowerCase()}(s) at DAA ${daa}. Observation saved.`, type: 'success' });
       } else {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis failed: ' + (result.error || 'Unknown error'), type: 'error' } }));
+        toastService.show({ msg: 'AI analysis failed: ' + (result.error || 'Unknown error'), type: 'error' });
       }
     } catch (e) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis error: ' + e.message, type: 'error' } }));
+      toastService.show({ msg: 'AI analysis error: ' + e.message, type: 'error' });
     } finally {
       setAiGenRunning(false);
     }
@@ -2369,11 +2376,11 @@ Rules:
     if (!targetTrial) return;
     const efficacyData = validateEfficacyData(safeJsonParse(targetTrial.EfficacyDataJSON, []), targetTrial.Category || 'herbicide', true);
     if (efficacyData.length < 2) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Need at least 2 observations to generate summary', type: 'warning' } }));
+      toastService.show({ msg: 'Need at least 2 observations to generate summary', type: 'warning' });
       return;
     }
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating AI trial summary...', type: 'info' } }));
+    toastService.show({ msg: 'Generating AI trial summary...', type: 'info' });
 
     const sorted = [...efficacyData].sort((a, b) => (a.daa ?? 0) - (b.daa ?? 0));
     const baseline = sorted[0];
@@ -2419,7 +2426,7 @@ Rules:
 
     try {
       await updateTrial({ ID: updated.ID, Conclusion: summaryText }, getAppState);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI summary generated!', type: 'success' } }));
+      toastService.show({ msg: 'AI summary generated!', type: 'success' });
     } catch (e) {
       console.error(e);
     }
@@ -2436,7 +2443,7 @@ Rules:
     setIsCameraOpen(false);
     if (cameraMode === 'harvest') {
       openCropperFor(dataUrl, async (url) => {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Adding harvest photo...', type: 'info' } }));
+        toastService.show({ msg: 'Adding harvest photo...', type: 'info' });
         // Compress harvest photo before upload/storage
         try { url = await compressImage(url, 1920, 0.95); } catch (e) { console.warn('Harvest compress failed:', e); }
         let finalUrl = url;
@@ -2466,7 +2473,7 @@ Rules:
           ...prev,
           photos: [...(prev.photos || []), finalUrl]
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest photo added successfully!', type: 'success' } }));
+        toastService.show({ msg: 'Harvest photo added successfully!', type: 'success' });
       });
     } else {
       openCropperFor(dataUrl, (url) => promptPhotoDate(url, targetTrial));
@@ -2487,7 +2494,7 @@ Rules:
       e.target.value = '';
       if (cameraMode === 'harvest') {
         openCropperFor(ev.target.result, async (url) => {
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Adding harvest photo...', type: 'info' } }));
+          toastService.show({ msg: 'Adding harvest photo...', type: 'info' });
           // Compress harvest photo before upload/storage
           try { url = await compressImage(url, 1920, 0.95); } catch (e) { console.warn('Harvest compress failed:', e); }
           let finalUrl = url;
@@ -2517,7 +2524,7 @@ Rules:
             ...prev,
             photos: [...(prev.photos || []), finalUrl]
           }));
-          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest photo added successfully!', type: 'success' } }));
+          toastService.show({ msg: 'Harvest photo added successfully!', type: 'success' });
         });
       } else {
         openCropperFor(ev.target.result, (url) => promptPhotoDate(url, targetTrial));
@@ -2668,10 +2675,10 @@ Rules:
         await Promise.all(mappedTrials.map(t => addTrial(t, getAppState)));
         updateState({ trials: [...(state.trials || []), ...mappedTrials] });
 
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Imported ${mappedTrials.length} trials from ARM CSV!`, type: 'success' } }));
+        toastService.show({ msg: `Imported ${mappedTrials.length} trials from ARM CSV!`, type: 'success' });
       } catch (err) {
         console.error(err);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to import ARM CSV: ' + err.message, type: 'error' } }));
+        toastService.show({ msg: 'Failed to import ARM CSV: ' + err.message, type: 'error' });
       }
     };
     reader.readAsText(file);
@@ -2681,7 +2688,7 @@ Rules:
   // Fetch coordinates
   const handleGetGPS = () => {
     if (!navigator.geolocation) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Geolocation not supported by this browser.', type: 'error' } }));
+      toastService.show({ msg: 'Geolocation not supported by this browser.', type: 'error' });
       return;
     }
     setGpsFetching(true);
@@ -2692,7 +2699,7 @@ Rules:
         setSubTrialForm(prev => ({ ...prev, Lat: latitude.toFixed(8), Lon: longitude.toFixed(8) }));
         setGpsAccuracy(accuracy);
         setGpsFetching(false);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `GPS coordinates updated! (Accuracy: ±${accuracy.toFixed(1)}m)`, type: 'success' } }));
+        toastService.show({ msg: `GPS coordinates updated! (Accuracy: ±${accuracy.toFixed(1)}m)`, type: 'success' });
       },
       (err) => {
         setGpsFetching(false);
@@ -2704,7 +2711,7 @@ Rules:
         } else if (err.code === err.TIMEOUT) {
           errorMsg = 'GPS Timeout. Trying again might help.';
         }
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: errorMsg, type: 'error' } }));
+        toastService.show({ msg: errorMsg, type: 'error' });
       },
       {
         enableHighAccuracy: true,
@@ -2719,7 +2726,7 @@ Rules:
     const lat = parseFloat(subTrialForm.Lat);
     const lon = parseFloat(subTrialForm.Lon);
     if (isNaN(lat) || isNaN(lon)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Enter GPS coordinates to fetch weather.', type: 'error' } }));
+      toastService.show({ msg: 'Enter GPS coordinates to fetch weather.', type: 'error' });
       return;
     }
     try {
@@ -2746,10 +2753,10 @@ Rules:
         }
         return updated;
       });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather & microclimate synced!', type: 'success' } }));
+      toastService.show({ msg: 'Weather & microclimate synced!', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather & soil sync failed.', type: 'error' } }));
+      toastService.show({ msg: 'Weather & soil sync failed.', type: 'error' });
     }
   };
 
@@ -2770,10 +2777,10 @@ Rules:
           weatherWind: c.wind_speed_10m?.toString() || '',
           weatherRain: c.precipitation?.toString() || ''
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather synced for visit!', type: 'success' } }));
+        toastService.show({ msg: 'Weather synced for visit!', type: 'success' });
       }
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Weather sync failed.', type: 'error' } }));
+      toastService.show({ msg: 'Weather sync failed.', type: 'error' });
     }
   };
 
@@ -2798,7 +2805,7 @@ Rules:
       return;
     }
     if (!activeProject) return;
-    if (!window.confirm(`Are you absolutely sure you want to delete the Master Workspace "${activeProject.Name}"?\n\nThis will permanently delete this workspace and ALL its (${subTrials.length}) sub-trial spots and observation logs. This action cannot be undone.`)) return;
+    if (!(await confirm(`Are you absolutely sure you want to delete the Master Workspace "${activeProject.Name}"?\n\nThis will permanently delete this workspace and ALL its (${subTrials.length}) sub-trial spots and observation logs. This action cannot be undone.`, { title: 'Delete Master Workspace', confirmLabel: 'Delete Workspace', variant: 'danger' }))) return;
     try {
       for (const st of subTrials) {
         await deleteTrial({ ID: st.ID }, getAppState);
@@ -2810,10 +2817,10 @@ Rules:
       });
       setActiveProjectId('');
       setSelectedSubTrialId('');
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Master Workspace and all sub-trials deleted.', type: 'success' } }));
+      toastService.show({ msg: 'Master Workspace and all sub-trials deleted.', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete workspace.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete workspace.', type: 'error' });
     }
   };
 
@@ -2838,17 +2845,17 @@ Rules:
       const res = await addProject(payload, getAppState);
       if (isEdit) {
         updateState({ projects: state.projects.map(p => p.ID === payload.ID ? payload : p) });
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Master Workspace Updated!', type: 'success' } }));
+        toastService.show({ msg: 'Master Workspace Updated!', type: 'success' });
       } else {
         const updatedList = [...(state.projects || []), res];
         updateState({ projects: updatedList });
         setActiveProjectId(res.ID);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Large Field Trial Workspace Created!', type: 'success' } }));
+        toastService.show({ msg: 'Large Field Trial Workspace Created!', type: 'success' });
       }
       setIsProjectModalOpen(false);
       setProjectForm({ Name: '', Crop: '', Location: '', Investigator: '', TargetWeed: '', GPSBounds: '' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Failed to ${isEdit ? 'update' : 'save'} workspace.`, type: 'error' } }));
+      toastService.show({ msg: `Failed to ${isEdit ? 'update' : 'save'} workspace.`, type: 'error' });
     }
   };
 
@@ -2871,11 +2878,11 @@ Rules:
 
     if (!isEdit && !isControlOrCheck) {
       if (!subTrialForm.FormulationName) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select a formulation or control check.', type: 'error' } }));
+        toastService.show({ msg: 'Please select a formulation or control check.', type: 'error' });
         return;
       }
       if (!formMatch || !isFormulationEligibleForTrial(formMatch)) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please select an approved formulation or standard check from the list.', type: 'error' } }));
+        toastService.show({ msg: 'Please select an approved formulation or standard check from the list.', type: 'error' });
         return;
       }
     }
@@ -2907,10 +2914,10 @@ Rules:
       setIsSubTrialModalOpen(false);
       setEditingSubTrial(null);
       setSubTrialForm(emptySubTrialForm());
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Sub-trial ${isEdit ? 'updated' : 'created'} successfully!`, type: 'success' } }));
+      toastService.show({ msg: `Sub-trial ${isEdit ? 'updated' : 'created'} successfully!`, type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save sub-trial.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save sub-trial.', type: 'error' });
     }
   };
 
@@ -2921,21 +2928,21 @@ Rules:
       return;
     }
     e?.stopPropagation();
-    if (!window.confirm('Delete this sub-trial and all its logs?')) return;
+    if (!(await confirm('Delete this sub-trial and all its logs?', { title: 'Delete Sub-Trial', confirmLabel: 'Delete', variant: 'danger' }))) return;
     try {
       await deleteTrial({ ID: stId }, getAppState);
       updateState({ trials: state.trials.filter(t => t.ID !== stId) });
       if (selectedSubTrialId === stId) setSelectedSubTrialId('');
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Sub-trial deleted.', type: 'success' } }));
+      toastService.show({ msg: 'Sub-trial deleted.', type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete sub-trial.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete sub-trial.', type: 'error' });
     }
   };
 
   // Photo Capture
   const handleCapturePhoto = (dataUrl) => {
     setVisitForm(prev => ({ ...prev, photoUrl: dataUrl }));
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Photo captured! Run AI to analyze.', type: 'success' } }));
+    toastService.show({ msg: 'Photo captured! Run AI to analyze.', type: 'success' });
   };
 
   // Image upload fallback
@@ -2957,7 +2964,7 @@ Rules:
       // Find Gemini API Key
       const keys = getAPIKeys('gemini');
       if (!keys.length) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please configure Gemini API key in Settings.', type: 'error' } }));
+        toastService.show({ msg: 'Please configure Gemini API key in Settings.', type: 'error' });
         setLoading(false);
         return;
       }
@@ -3012,13 +3019,13 @@ Rules:
           [primaryObsField]: Math.min(100, totalCover),
           weedDetails: weeds
         }));
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `AI ${config.targetLabel} Analysis Successful (${matchedModel})!`, type: 'success' } }));
+        toastService.show({ msg: `AI ${config.targetLabel} Analysis Successful (${matchedModel})!`, type: 'success' });
       } else {
         throw new Error('Failed to parse JSON response');
       }
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI analysis failed: ' + err.message, type: 'error' } }));
+      toastService.show({ msg: 'AI analysis failed: ' + err.message, type: 'error' });
     } finally {
       setLoading(false);
     }
@@ -3055,7 +3062,7 @@ Rules:
 
     if (missingFields.length > 0) {
       const fieldLabels = missingFields.map(f => f.label).join(', ');
-      const confirmSave = window.confirm(`You previously recorded data for the following fields in this trial, but they are currently missing:\n\n${fieldLabels}\n\nAre you sure you want to save without this data?`);
+      const confirmSave = await confirm(`You previously recorded data for the following fields in this trial, but they are currently missing:\n\n${fieldLabels}\n\nAre you sure you want to save without this data?`, { title: 'Missing Previously Recorded Fields', confirmLabel: 'Save Anyway' });
       if (!confirmSave) return;
     }
 
@@ -3166,10 +3173,10 @@ Rules:
       setIsVisitModalOpen(false);
       setEditingVisitIdx(null);
       setVisitForm(emptyVisitForm());
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'DAA observation log saved!', type: 'success' } }));
+      toastService.show({ msg: 'DAA observation log saved!', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save observation.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save observation.', type: 'error' });
     } finally {
       setLoading(false);
     }
@@ -3181,7 +3188,7 @@ Rules:
       toast('Viewer role cannot delete observations.', 'error');
       return;
     }
-    if (!activeSubTrial || !window.confirm('Delete this observation visit record?')) return;
+    if (!activeSubTrial || !(await confirm('Delete this observation visit record?', { title: 'Delete Observation Visit', confirmLabel: 'Delete', variant: 'danger' }))) return;
     const efficacyData = validateEfficacyData(safeJsonParse(activeSubTrial.EfficacyDataJSON, []));
     efficacyData.splice(idx, 1);
 
@@ -3194,9 +3201,9 @@ Rules:
     try {
       await updateTrial(payload, getAppState);
       updateState({ trials: state.trials.map(t => t.ID === payload.ID ? payload : t) });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Visit log deleted.', type: 'success' } }));
+      toastService.show({ msg: 'Visit log deleted.', type: 'success' });
     } catch {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete visit log.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete visit log.', type: 'error' });
     }
   };
 
@@ -3207,12 +3214,12 @@ Rules:
       return;
     }
     if (subTrials.length === 0) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please add sub-trials to synthesize a report.', type: 'error' } }));
+      toastService.show({ msg: 'Please add sub-trials to synthesize a report.', type: 'error' });
       return;
     }
     const keys = getAPIKeys('gemini');
     if (!keys.length) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Configure Gemini API key in Settings.', type: 'error' } }));
+      toastService.show({ msg: 'Configure Gemini API key in Settings.', type: 'error' });
       return;
     }
 
@@ -3260,10 +3267,10 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
       };
       await addProject(updatedProject, getAppState);
       updateState({ projects: state.projects.map(p => p.ID === activeProjectId ? updatedProject : p) });
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Master AI Synthesis Complete!', type: 'success' } }));
+      toastService.show({ msg: 'Master AI Synthesis Complete!', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI synthesis failed: ' + err.message, type: 'error' } }));
+      toastService.show({ msg: 'AI synthesis failed: ' + err.message, type: 'error' });
     } finally {
       setAiReportRunning(false);
     }
@@ -3357,37 +3364,37 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
       };
 
       if (format === 'pdf-comprehensive') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Master Comprehensive PDF...', type: 'info' } }));
+        toastService.show({ msg: 'Generating Master Comprehensive PDF...', type: 'info' });
         await generateMasterComprehensivePdf(activeProject, subTrials, reportOptions);
         return;
       }
       if (format === 'pdf-scientific') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Master Scientific Report...', type: 'info' } }));
+        toastService.show({ msg: 'Generating Master Scientific Report...', type: 'info' });
         await generateMasterScientificReport(activeProject, subTrials, reportOptions);
         return;
       }
       if (format === 'ppt') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Master PowerPoint deck...', type: 'info' } }));
+        toastService.show({ msg: 'Generating Master PowerPoint deck...', type: 'info' });
         await generateMasterPpt(activeProject, subTrials);
         return;
       }
       if (format === 'csv') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Exporting Master CSV dataset...', type: 'info' } }));
+        toastService.show({ msg: 'Exporting Master CSV dataset...', type: 'info' });
         await exportMasterCSV(activeProject, subTrials);
         return;
       }
       if (format === 'docx') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Master Word document...', type: 'info' } }));
+        toastService.show({ msg: 'Generating Master Word document...', type: 'info' });
         await exportMasterDocx(activeProject, subTrials);
         return;
       }
       if (format === 'html') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating standalone HTML dossier...', type: 'info' } }));
+        toastService.show({ msg: 'Generating standalone HTML dossier...', type: 'info' });
         await exportMasterHtml(activeProject, subTrials);
         return;
       }
       if (format === 'arm') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating ARM exchange file...', type: 'info' } }));
+        toastService.show({ msg: 'Generating ARM exchange file...', type: 'info' });
         const blob = exportToARM(subTrials, activeCategory, activeProject);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -3397,19 +3404,19 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'ARM file exported successfully!', type: 'success' } }));
+        toastService.show({ msg: 'ARM file exported successfully!', type: 'success' });
         return;
       }
       if (format === 'excel') {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Building Master Excel Workbook...', type: 'info' } }));
+        toastService.show({ msg: 'Building Master Excel Workbook...', type: 'info' });
         const reportData = await buildReportData(activeProjectId, subTrials, reportOptions, getAppState());
         await generateProjectExcel(reportData, reportOptions);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Master Excel Workbook downloaded!', type: 'success' } }));
+        toastService.show({ msg: 'Master Excel Workbook downloaded!', type: 'success' });
         return;
       }
     } catch (err) {
       console.error('[LargeScaleTrials] Quick export error:', err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: `Export failed: ${err.message}`, type: 'error' } }));
+      toastService.show({ msg: `Export failed: ${err.message}`, type: 'error' });
     }
   };
 
@@ -3419,7 +3426,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
       return;
     }
     if (!selectedForBulk.size) return;
-    if (!window.confirm(`Delete ${selectedForBulk.size} selected sub-trial spot(s) and all their observations?`)) return;
+    if (!(await confirm(`Delete ${selectedForBulk.size} selected sub-trial spot(s) and all their observations?`, { title: 'Delete Selected Sub-Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
     try {
       const ids = Array.from(selectedForBulk);
       for (const id of ids) {
@@ -3428,10 +3435,10 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
       updateState({ trials: state.trials.filter(t => !selectedForBulk.has(t.ID)) });
       setSelectedForBulk(new Set());
       setSelectedSubTrialId('');
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Selected sub-trials deleted.', type: 'success' } }));
+      toastService.show({ msg: 'Selected sub-trials deleted.', type: 'success' });
     } catch (err) {
       console.error(err);
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to delete some sub-trials.', type: 'error' } }));
+      toastService.show({ msg: 'Failed to delete some sub-trials.', type: 'error' });
     }
   };
 
@@ -4230,7 +4237,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                               actualMarketableWeight: avgMark,
                               actualUnmarketableWeight: avgUnmark,
                             }));
-                            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Prefilled from AI averages!', type: 'success' } }));
+                            toastService.show({ msg: 'Prefilled from AI averages!', type: 'success' });
                           }}
                           className="flex items-center gap-1 text-xs bg-amber-500 hover:bg-amber-600 text-white px-2.5 py-1.5 rounded-lg font-bold transition shadow-sm"
                         >
@@ -4512,8 +4519,8 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                               {!isViewer && (
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    if(window.confirm('Remove this harvest photo?')) {
+                                  onClick={async () => {
+                                    if (await confirm('Remove this harvest photo?', { title: 'Remove Harvest Photo', confirmLabel: 'Remove', variant: 'danger' })) {
                                       setHarvestForm(prev => ({
                                         ...prev,
                                         photos: prev.photos.filter((_, idx) => idx !== pIdx)
@@ -4547,9 +4554,9 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                         if (selectedSubTrialId === activeSubTrial.ID) setSelectedSubTrialId(updated.ID);
                         try {
                           await updateTrial({ ID: updated.ID, HarvestDataJSON: updated.HarvestDataJSON }, getAppState);
-                          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Harvest & Yield data saved successfully!', type: 'success' } }));
+                          toastService.show({ msg: 'Harvest & Yield data saved successfully!', type: 'success' });
                         } catch (e) {
-                          window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save harvest data', type: 'error' } }));
+                          toastService.show({ msg: 'Failed to save harvest data', type: 'error' });
                         }
                       }}
                       className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition"
@@ -4734,7 +4741,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                             <button
                               onClick={async () => {
                                 if (obsData.sorted.length < 2) {
-                                  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Need at least 2 observations to calculate statistics', type: 'error' } }));
+                                  toastService.show({ msg: 'Need at least 2 observations to calculate statistics', type: 'error' });
                                   return;
                                 }
                                 const wceRows = obsData.sorted.map(obs => {
@@ -4754,7 +4761,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                                 try {
                                   await updateTrial(updated, getAppState);
                                   updateState({ trials: state.trials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
-                                  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Calculated successfully!', type: 'success' } }));
+                                  toastService.show({ msg: 'Calculated successfully!', type: 'success' });
                                 } catch {}
                               }}
                               className={`px-4 py-2 ${theme.bg} text-white rounded-lg text-xs font-bold transition shadow`}
@@ -4891,7 +4898,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                           try {
                             await updateTrial({ ID: updatedTrial.ID, LiveQRSettings: updatedTrial.LiveQRSettings }, getAppState);
                           } catch (e) {
-                            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Could not save: ' + e.message, type: 'error' } }));
+                            toastService.show({ msg: 'Could not save: ' + e.message, type: 'error' });
                           }
                         };
 
@@ -4969,7 +4976,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                               toast('Download permission is disabled for your account.', 'error');
                               return;
                             }
-                            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating ARM exchange file...', type: 'info' } }));
+                            toastService.show({ msg: 'Generating ARM exchange file...', type: 'info' });
                             try {
                               const blob = exportToARM(activeSubTrial, activeCategory, activeProject);
                               const url = URL.createObjectURL(blob);
@@ -4980,10 +4987,10 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                               a.click();
                               document.body.removeChild(a);
                               URL.revokeObjectURL(url);
-                              window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'ARM file exported successfully!', type: 'success' } }));
+                              toastService.show({ msg: 'ARM file exported successfully!', type: 'success' });
                             } catch (err) {
                               console.error(err);
-                              window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to generate ARM file.', type: 'error' } }));
+                              toastService.show({ msg: 'Failed to generate ARM file.', type: 'error' });
                             }
                           }}
                           className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-2"
@@ -5239,7 +5246,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                                 toast('Download permission is disabled for your account.', 'error');
                                 return;
                               }
-                              window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating ARM exchange file...', type: 'info' } }));
+                              toastService.show({ msg: 'Generating ARM exchange file...', type: 'info' });
                               try {
                                 const blob = exportToARM(subTrials, activeCategory, activeProject);
                                 const url = URL.createObjectURL(blob);
@@ -5250,10 +5257,10 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                                 a.click();
                                 document.body.removeChild(a);
                                 URL.revokeObjectURL(url);
-                                window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'ARM file exported successfully!', type: 'success' } }));
+                                toastService.show({ msg: 'ARM file exported successfully!', type: 'success' });
                               } catch (err) {
                                 console.error(err);
-                                window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to generate ARM file.', type: 'error' } }));
+                                toastService.show({ msg: 'Failed to generate ARM file.', type: 'error' });
                               }
                             }}
                             className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
@@ -5768,672 +5775,53 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
       />
 
       {/* Modal: Create/Edit Project Workspace */}
-      <Modal isOpen={isProjectModalOpen} onClose={() => setIsProjectModalOpen(false)} title={projectForm.ID ? "Edit Master Field Study" : "New Master Field Study"}>
-        <form onSubmit={handleSaveProject} className="space-y-4 font-sans text-xs">
-          <div>
-            <label className="block text-slate-600 font-bold mb-1">Study Workspace Name</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. 50-Acre Soy Herbicide Master Demo"
-              value={projectForm.Name}
-              onChange={e => setProjectForm(p => ({ ...p, Name: e.target.value }))}
-              className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 ${theme.ring}`}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Target Crop</label>
-              <input
-                type="text"
-                placeholder="e.g. Soybeans"
-                value={projectForm.Crop}
-                onChange={e => setProjectForm(p => ({ ...p, Crop: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">General Location</label>
-              <input
-                type="text"
-                placeholder="e.g. Sector 4, Northern Farms"
-                value={projectForm.Location}
-                onChange={e => setProjectForm(p => ({ ...p, Location: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-slate-600 font-bold mb-1">Target {config.targetLabel}s (comma separated)</label>
-            <input
-              type="text"
-              placeholder={`e.g. Target ${config.targetLabel}s`}
-              value={projectForm.TargetWeed}
-              onChange={e => setProjectForm(p => ({ ...p, TargetWeed: e.target.value }))}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-slate-600 font-bold mb-1">Study boundary coordinates (optional)</label>
-            <textarea
-              placeholder="[[lat, lon], [lat, lon]...]"
-              value={projectForm.GPSBounds}
-              onChange={e => setProjectForm(p => ({ ...p, GPSBounds: e.target.value }))}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none h-16"
-            />
-          </div>
-          <button
-            type="submit"
-            className={`w-full py-2 bg-emerald-700 text-white font-bold rounded-lg ${theme.hoverBg} transition`}
-          >
-            {projectForm.ID ? "Save Workspace Changes" : "Create Master Workspace"}
-          </button>
-        </form>
-      </Modal>
+      <LargeScaleProjectModal
+        isOpen={isProjectModalOpen}
+        onClose={() => setIsProjectModalOpen(false)}
+        config={config}
+        handleSaveProject={handleSaveProject}
+        projectForm={projectForm}
+        setProjectForm={setProjectForm}
+        theme={theme}
+      />
 
       {/* Modal: Create / Edit Sub-Trial Spot */}
-      <Modal isOpen={isSubTrialModalOpen} onClose={() => setIsSubTrialModalOpen(false)} title={editingSubTrial ? "Edit Sub-Trial Spot" : "New Sub-Trial Spot"}>
-        <form onSubmit={handleSaveSubTrial} className="space-y-4 font-sans text-xs max-h-[80vh] overflow-y-auto pr-1">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Treatment Formulation</label>
-              <select
-                value={subTrialForm.FormulationName}
-                onChange={e => {
-                  const val = e.target.value;
-                  const isCheck = val.toLowerCase().includes('check') || val.toLowerCase().includes('control');
-                  setSubTrialForm(p => ({
-                    ...p,
-                    FormulationName: val,
-                    IsControl: isCheck || p.IsControl
-                  }));
-                }}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none bg-white text-xs"
-              >
-                <option value="">-- Choose Formulation --</option>
-                <option value="Untreated Check">Untreated Check (Control)</option>
-                <option value="Commercial Standard Check">Commercial Standard Check</option>
-                {(editingSubTrial ? state.formulations : state.formulations?.filter(isFormulationEligibleForTrial))?.map(f => <option key={f.ID} value={f.Name}>{f.Name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Dosage rate</label>
-              <input
-                type="text"
-                placeholder="e.g. 1.5 L/ha"
-                value={subTrialForm.Dosage}
-                onChange={e => setSubTrialForm(p => ({ ...p, Dosage: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Plot Number</label>
-              <input
-                type="text"
-                placeholder="e.g. 101"
-                value={subTrialForm.PlotNumber}
-                onChange={e => setSubTrialForm(p => ({ ...p, PlotNumber: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Timing</label>
-              <select
-                value={subTrialForm.ApplicationTiming}
-                onChange={e => setSubTrialForm(p => ({ ...p, ApplicationTiming: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none bg-white text-xs"
-              >
-                <option value="">-- Choose Timing --</option>
-                {activeCategory === 'herbicide' ? (
-                  ['PRE', 'E-POST', 'POST', 'L-POST'].map(t => <option key={t} value={t}>{t}</option>)
-                ) : (
-                  config.applicationTimings.map(t => <option key={t.value} value={t.value}>{t.label}</option>)
-                )}
-              </select>
-            </div>
-          </div>
-
-          {/* Coordinates Block */}
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <div className="flex justify-between items-center mb-2">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-slate-700 text-[10px] uppercase">GPS Coordinates</span>
-                <span className="text-[9px] text-slate-400 font-normal">(Optional)</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {(subTrialForm.Lat || subTrialForm.Lon) && (
-                  <button
-                    type="button"
-                    onClick={() => setSubTrialForm(p => ({ ...p, Lat: '', Lon: '' }))}
-                    className="text-[9px] text-slate-400 hover:text-red-500 underline"
-                  >
-                    Clear GPS
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleGetGPS}
-                  className={`text-[10px] ${theme.textDark} font-bold bg-white px-2 py-0.5 rounded border flex items-center gap-0.5 cursor-pointer`}
-                >
-                  {gpsFetching ? 'Fetching...' : 'Get GPS Point'}
-                </button>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[9px] text-slate-500 font-bold flex justify-between">
-                  <span>Latitude</span>
-                  <span className="text-slate-400 font-normal">Optional</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 20.5937 (optional)"
-                  value={subTrialForm.Lat}
-                  onChange={e => setSubTrialForm(p => ({ ...p, Lat: e.target.value }))}
-                  className="w-full px-2 py-1.5 bg-white border rounded text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500 font-bold flex justify-between">
-                  <span>Longitude</span>
-                  <span className="text-slate-400 font-normal">Optional</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 78.9629 (optional)"
-                  value={subTrialForm.Lon}
-                  onChange={e => setSubTrialForm(p => ({ ...p, Lon: e.target.value }))}
-                  className="w-full px-2 py-1.5 bg-white border rounded text-xs"
-                />
-              </div>
-            </div>
-            <p className="text-[9px] text-slate-400 mt-1.5 italic">
-              GPS coordinates are optional. You can save this spot now and assign or update GPS points anytime.
-            </p>
-            {gpsAccuracy !== null && (
-              <div className={`mt-2 text-[10px] ${theme.textDark} font-bold ${theme.bgLight} px-2 py-1 rounded border ${theme.border}/50 flex items-center justify-between`}>
-                <span>Accuracy:</span>
-                <span>±{gpsAccuracy.toFixed(1)} meters</span>
-              </div>
-            )}
-          </div>
-
-          {/* Weather Block */}
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-            <div className="flex justify-between items-center mb-2">
-              <span className="font-bold text-slate-700 text-[10px] uppercase">Meteorological Parameters</span>
-              <button
-                type="button"
-                onClick={fetchWeather}
-                className={`text-[10px] ${theme.textDark} font-bold bg-white px-2 py-0.5 rounded border`}
-              >
-                Sync Weather API
-              </button>
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              <div>
-                <label className="text-[9px] text-slate-500">Temp (°C)</label>
-                <input
-                  type="text"
-                  value={subTrialForm.Temperature}
-                  onChange={e => setSubTrialForm(p => ({ ...p, Temperature: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500">Humidity (%)</label>
-                <input
-                  type="text"
-                  value={subTrialForm.Humidity}
-                  onChange={e => setSubTrialForm(p => ({ ...p, Humidity: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500">Wind (km/h)</label>
-                <input
-                  type="text"
-                  value={subTrialForm.Windspeed}
-                  onChange={e => setSubTrialForm(p => ({ ...p, Windspeed: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500">Precip (mm)</label>
-                <input
-                  type="text"
-                  value={subTrialForm.Rain}
-                  onChange={e => setSubTrialForm(p => ({ ...p, Rain: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Soil Parameters */}
-          <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
-            <span className="font-bold text-slate-700 text-[10px] uppercase">Soil Characteristics</span>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-[9px] text-slate-500">Soil pH</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 6.5"
-                  value={subTrialForm.SoilPH}
-                  onChange={e => setSubTrialForm(p => ({ ...p, SoilPH: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500">Clay (%)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 35"
-                  value={subTrialForm.SoilClay}
-                  onChange={e => setSubTrialForm(p => ({ ...p, SoilClay: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500">Sand (%)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 40"
-                  value={subTrialForm.SoilSand}
-                  onChange={e => setSubTrialForm(p => ({ ...p, SoilSand: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-[9px] text-slate-500">Organic Carbon (%)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 1.2"
-                  value={subTrialForm.SoilOC}
-                  onChange={e => setSubTrialForm(p => ({ ...p, SoilOC: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-              <div>
-                <label className="text-[9px] text-slate-500">Soil Texture</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Clay loam"
-                  value={subTrialForm.SoilTexture}
-                  onChange={e => setSubTrialForm(p => ({ ...p, SoilTexture: e.target.value }))}
-                  className="w-full px-2 py-1 bg-white border rounded"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="relative">
-              <label className="block text-slate-600 font-bold mb-1">Target {config.targetLabel} (EPPO)</label>
-              <input
-                type="text"
-                placeholder={`Search EPPO code or type...`}
-                value={subTrialForm.WeedSpecies || ''}
-                onChange={e => {
-                  setSubTrialForm(p => ({ ...p, WeedSpecies: e.target.value }));
-                  setEppoSearchQuery(e.target.value);
-                  setShowEppoDropdown('WeedSpecies');
-                }}
-                onFocus={() => {
-                  setEppoSearchQuery(subTrialForm.WeedSpecies || '');
-                  setShowEppoDropdown('WeedSpecies');
-                }}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none text-xs"
-              />
-              {showEppoDropdown === 'WeedSpecies' && (
-                <div className="absolute z-10 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-                  {EPPO_CODES.filter(item => 
-                    item.type === (activeCategory === 'herbicide' ? 'weed' : activeCategory === 'fungicide' ? 'disease' : 'pest') &&
-                    (item.commonName.toLowerCase().includes(eppoSearchQuery.toLowerCase()) || 
-                     item.scientificName.toLowerCase().includes(eppoSearchQuery.toLowerCase()) ||
-                     item.code.toLowerCase().includes(eppoSearchQuery.toLowerCase()))
-                  ).map(item => (
-                    <div 
-                      key={item.code} 
-                      onClick={() => {
-                        setSubTrialForm(prev => ({...prev, WeedSpecies: `${item.commonName} (${item.scientificName}) [${item.code}]`}));
-                        setShowEppoDropdown(false);
-                      }}
-                      className="px-3 py-2 text-xs hover:bg-slate-100 cursor-pointer flex justify-between text-slate-700"
-                    >
-                      <span className="font-semibold">{item.commonName}</span>
-                      <span className="text-slate-400 italic text-[10px]">{item.scientificName} ({item.code})</span>
-                    </div>
-                  ))}
-                  <div 
-                    onClick={() => setShowEppoDropdown(false)}
-                    className="px-3 py-1.5 text-[10px] text-center text-slate-400 bg-slate-50 border-t cursor-pointer"
-                  >
-                    Close Options
-                  </div>
-                </div>
-              )}
-            </div>
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Growth Stage (BBCH)</label>
-              <select
-                value={subTrialForm.WeedGrowthStage || ''}
-                onChange={e => setSubTrialForm(p => ({ ...p, WeedGrowthStage: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none bg-white text-xs"
-              >
-                <option value="">-- Choose Growth Stage --</option>
-                {BBCH_STAGES.map(s => (
-                  <option key={s.value} value={s.label}>{s.label}</option>
-                ))}
-              </select>
-            </div>
-            {activeCategory !== 'herbicide' && config.specificFields.map(field => {
-              if (field.key === config.targetField) return null;
-              return (
-                <div key={field.key}>
-                  <label className="block text-slate-600 font-bold mb-1">{field.label}</label>
-                  {field.type === 'select' ? (
-                    <select
-                      value={subTrialForm[field.key] || ''}
-                      onChange={e => setSubTrialForm(p => ({ ...p, [field.key]: e.target.value }))}
-                      className="w-full px-3 py-2 border rounded-lg focus:outline-none bg-white text-xs"
-                    >
-                      <option value="">-- Choose {field.label} --</option>
-                      {field.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                    </select>
-                  ) : (
-                    <input
-                      type={field.type}
-                      placeholder={field.placeholder || ''}
-                      value={subTrialForm[field.key] || ''}
-                      onChange={e => setSubTrialForm(p => ({ ...p, [field.key]: e.target.value }))}
-                      className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-                    />
-                  )}
-                </div>
-              );
-            })}
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Spot Location Description</label>
-              <input
-                type="text"
-                placeholder="e.g. East Boundary Fence"
-                value={subTrialForm.Location || ''}
-                onChange={e => setSubTrialForm(p => ({ ...p, Location: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-slate-600 font-bold mb-1">Investigator Name</label>
-            <input
-              type="text"
-              value={subTrialForm.InvestigatorName}
-              onChange={e => setSubTrialForm(p => ({ ...p, InvestigatorName: e.target.value }))}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-slate-600 font-bold mb-1">Notes</label>
-            <textarea
-              placeholder="Spot configuration notes..."
-              value={subTrialForm.Notes}
-              onChange={e => setSubTrialForm(p => ({ ...p, Notes: e.target.value }))}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none h-16 text-xs"
-            />
-          </div>
-
-          <button
-            type="submit"
-            className={`w-full py-2.5 bg-emerald-700 text-white font-bold rounded-lg ${theme.hoverBg} transition`}
-          >
-            Save Spot Configuration
-          </button>
-        </form>
-      </Modal>
+      <LargeScaleSubTrialModal
+        isOpen={isSubTrialModalOpen}
+        onClose={() => setIsSubTrialModalOpen(false)}
+        activeCategory={activeCategory}
+        config={config}
+        editingSubTrial={editingSubTrial}
+        eppoSearchQuery={eppoSearchQuery}
+        setEppoSearchQuery={setEppoSearchQuery}
+        showEppoDropdown={showEppoDropdown}
+        setShowEppoDropdown={setShowEppoDropdown}
+        gpsAccuracy={gpsAccuracy}
+        gpsFetching={gpsFetching}
+        handleGetGPS={handleGetGPS}
+        handleSaveSubTrial={handleSaveSubTrial}
+        subTrialForm={subTrialForm}
+        setSubTrialForm={setSubTrialForm}
+        theme={theme}
+      />
 
       {/* Modal: Log DAA Observation Visit */}
-      <Modal isOpen={isVisitModalOpen} onClose={() => setIsVisitModalOpen(false)} title={editingVisitIdx !== null ? "Edit DAA Observation log" : "Log DAA Observation log"}>
-        <form onSubmit={handleSaveVisit} className="space-y-4 font-sans text-xs max-h-[80vh] overflow-y-auto pr-1">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Days After Treatment (DAA)</label>
-              <input
-                type="number"
-                required
-                placeholder="e.g. 14"
-                value={visitForm.daa}
-                onChange={e => setVisitForm(p => ({ ...p, daa: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Assessment Date</label>
-              <input
-                type="date"
-                required
-                value={visitForm.date}
-                onChange={e => setVisitForm(p => ({ ...p, date: e.target.value }))}
-                className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Dynamic Observation Fields */}
-          <div className="grid grid-cols-2 gap-4">
-            {config.observationFields?.map(field => {
-              if (field.key === 'weedDetails') return null;
-              return (
-                <div key={field.key}>
-                  <label className="block text-slate-600 font-bold mb-1">{field.label}</label>
-                  <input
-                    type="number"
-                    min={field.min !== undefined ? field.min : undefined}
-                    max={field.max !== undefined ? field.max : undefined}
-                    step="0.1"
-                    placeholder="e.g. 10"
-                    value={visitForm[field.key] ?? ''}
-                    onChange={e => setVisitForm(p => ({ ...p, [field.key]: e.target.value }))}
-                    className="w-full px-3 py-2 border rounded-lg focus:outline-none"
-                  />
-                </div>
-              );
-            })}
-            <div>
-              <label className="block text-slate-600 font-bold mb-1">Visit Weather Parameters</label>
-              <button
-                type="button"
-                onClick={fetchVisitWeather}
-                className="w-full py-2 bg-slate-100 hover:bg-slate-200 border rounded-lg font-bold"
-              >
-                Sync Weather API
-              </button>
-            </div>
-          </div>
-
-          {/* Visit Weather Preview/Input */}
-          <div className="grid grid-cols-4 gap-2 bg-slate-50 p-2.5 rounded-xl border">
-            <div>
-              <label className="text-[9px] text-slate-500">Temp (°C)</label>
-              <input
-                type="text"
-                value={visitForm.weatherTemp}
-                onChange={e => setVisitForm(p => ({ ...p, weatherTemp: e.target.value }))}
-                className="w-full px-2 py-1 bg-white border rounded"
-              />
-            </div>
-            <div>
-              <label className="text-[9px] text-slate-500">Hum (%)</label>
-              <input
-                type="text"
-                value={visitForm.weatherHumidity}
-                onChange={e => setVisitForm(p => ({ ...p, weatherHumidity: e.target.value }))}
-                className="w-full px-2 py-1 bg-white border rounded"
-              />
-            </div>
-            <div>
-              <label className="text-[9px] text-slate-500">Wind (km/h)</label>
-              <input
-                type="text"
-                value={visitForm.weatherWind}
-                onChange={e => setVisitForm(p => ({ ...p, weatherWind: e.target.value }))}
-                className="w-full px-2 py-1 bg-white border rounded"
-              />
-            </div>
-            <div>
-              <label className="text-[9px] text-slate-500">Rain (mm)</label>
-              <input
-                type="text"
-                value={visitForm.weatherRain}
-                onChange={e => setVisitForm(p => ({ ...p, weatherRain: e.target.value }))}
-                className="w-full px-2 py-1 bg-white border rounded"
-              />
-            </div>
-          </div>
-
-          {/* Photo Capture Section */}
-          <div className="space-y-2">
-            <span className="font-bold text-slate-700 text-[10px] uppercase block">Field Spot Photo</span>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setIsCameraOpen(true)}
-                className="flex-1 py-2.5 border rounded-xl flex items-center justify-center gap-1.5 hover:bg-slate-50 text-xs font-bold text-slate-700"
-              >
-                <Camera className={`w-4 h-4 ${theme.text}`} /> Snap from Camera
-              </button>
-
-              <label className="flex-1 py-2.5 border rounded-xl flex items-center justify-center gap-1.5 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer text-center">
-                <Plus className={`w-4 h-4 ${theme.text}`} /> Choose File
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {visitForm.photoUrl && (
-              <div className="relative rounded-xl overflow-hidden max-h-48 border bg-black">
-                <img src={visitForm.photoUrl} alt="Field Observation" className="w-full h-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setVisitForm(prev => ({ ...prev, photoUrl: '' }))}
-                  className="absolute top-2 right-2 bg-black/60 text-white rounded-full p-1"
-                >
-                  <X className="w-4.5 h-4.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleAnalyzePhoto}
-                  disabled={loading}
-                  className="absolute bottom-2 left-2 right-2 py-1.5 bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-md"
-                >
-                  <Sparkles className="w-4 h-4" /> {loading ? 'Analyzing...' : (activeCategory === 'herbicide' ? 'Run AI Weed Identification' : `Run AI ${config.targetLabel} Identification`)}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Weed Details list */}
-          <div>
-            <div className="flex justify-between items-center mb-1.5">
-              <label className="text-slate-600 font-bold">{activeCategory === 'herbicide' ? 'Weed Observations list' : `${config.targetLabel} Observations list`}</label>
-              <button
-                type="button"
-                onClick={() => {
-                  setVisitForm(prev => ({
-                    ...prev,
-                    weedDetails: [...(prev.weedDetails || []), { species: '', cover: '', status: 'Active' }]
-                  }));
-                }}
-                className={`text-[10px] ${theme.textDark} font-bold flex items-center gap-0.5`}
-              >
-                <Plus className="w-3.5 h-3.5" /> Add {activeCategory === 'herbicide' ? 'Weed' : config.targetLabel}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {(visitForm.weedDetails || []).map((weed, idx) => (
-                <div key={idx} className="flex gap-2 items-center bg-slate-50 p-2 rounded-lg border">
-                  <input
-                    type="text"
-                    placeholder={activeCategory === 'herbicide' ? 'Weed species (Scientific/Common)' : `${config.targetLabel} (Scientific/Common)`}
-                    value={weed.species}
-                    onChange={e => {
-                      const updated = [...visitForm.weedDetails];
-                      updated[idx].species = e.target.value;
-                      setVisitForm(prev => ({ ...prev, weedDetails: updated }));
-                    }}
-                    className="flex-1 px-2.5 py-1.5 bg-white border rounded text-xs"
-                  />
-                  <input
-                    type="number"
-                    placeholder={config.primaryMetric.unit ? `Value (${config.primaryMetric.unit})` : 'Value'}
-                    value={weed.cover}
-                    onChange={e => {
-                      const updated = [...visitForm.weedDetails];
-                      updated[idx].cover = Number(e.target.value);
-                      setVisitForm(prev => ({ ...prev, weedDetails: updated }));
-                    }}
-                    className="w-16 px-2.5 py-1.5 bg-white border rounded text-xs"
-                  />
-                  <select
-                    value={weed.status}
-                    onChange={e => {
-                      const updated = [...visitForm.weedDetails];
-                      updated[idx].status = e.target.value;
-                      setVisitForm(prev => ({ ...prev, weedDetails: updated }));
-                    }}
-                    className="w-24 px-1 py-1.5 bg-white border rounded text-[11px]"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Slight Injury">Slight Injury</option>
-                    <option value="Moderate Injury">Mod Injury</option>
-                    <option value="Severe Injury">Sev Injury</option>
-                    <option value="Dead/Desiccated">Dead</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const updated = visitForm.weedDetails.filter((_, i) => i !== idx);
-                      setVisitForm(prev => ({ ...prev, weedDetails: updated }));
-                    }}
-                    className="text-red-500 hover:text-red-700"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-slate-600 font-bold mb-1">Notes</label>
-            <textarea
-              placeholder="Visit logs notes..."
-              value={visitForm.notes}
-              onChange={e => setVisitForm(p => ({ ...p, notes: e.target.value }))}
-              className="w-full px-3 py-2 border rounded-lg focus:outline-none h-16 text-xs"
-            />
-          </div>
-
-          <button
-            type="submit"
-            className={`w-full py-2.5 bg-emerald-700 text-white font-bold rounded-lg ${theme.hoverBg} transition`}
-          >
-            Save DAA Visit Log
-          </button>
-        </form>
-      </Modal>
+      <LargeScaleVisitModal
+        isOpen={isVisitModalOpen}
+        onClose={() => setIsVisitModalOpen(false)}
+        activeCategory={activeCategory}
+        config={config}
+        editingVisitIdx={editingVisitIdx}
+        fetchVisitWeather={fetchVisitWeather}
+        handleAnalyzePhoto={handleAnalyzePhoto}
+        handleImageUpload={handleImageUpload}
+        handleSaveVisit={handleSaveVisit}
+        loading={loading}
+        setIsCameraOpen={setIsCameraOpen}
+        visitForm={visitForm}
+        setVisitForm={setVisitForm}
+        theme={theme}
+      />
 
       {/* Hidden file input for quick action gallery uploads */}
       <input
@@ -6675,7 +6063,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                     updateState({ trials: state.trials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
                     updateTrial({ ID: updatedTrial.ID, HarvestDataJSON: updatedTrial.HarvestDataJSON }, getAppState).catch(console.error);
                   }
-                  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'AI values added as new harvest picking!', type: 'success' } }));
+                  toastService.show({ msg: 'AI values added as new harvest picking!', type: 'success' });
                 }}
                 className="flex-1 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow transition"
               >
@@ -6687,464 +6075,29 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
       )}
 
       {/* ── TREATMENT APPLICATION MODAL ── */}
-      <Modal
+      <LargeScaleApplicationModal
         isOpen={isAppModalOpen}
         onClose={() => setIsAppModalOpen(false)}
-        title={editingAppIdx !== null ? 'Edit Application Entry' : 'Log Treatment Application'}
-      >
-        <form onSubmit={handleSaveApp} className="space-y-4 max-h-[80vh] overflow-y-auto pr-1">
-          {/* Quick Presets */}
-          {editingAppIdx === null && (
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3">
-              <div className="text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                Quick Field Presets ({activeCategory.toUpperCase()})
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(CATEGORY_INPUT_PRESETS[activeCategory] || CATEGORY_INPUT_PRESETS['nutrition']).map((preset, pIdx) => (
-                  <button
-                    key={pIdx}
-                    type="button"
-                    onClick={() => {
-                      setAppForm(prev => ({
-                        ...prev,
-                        inputType: preset.inputType || prev.inputType,
-                        productName: preset.productName || prev.productName,
-                        activeIngredient: preset.activeIngredient || prev.activeIngredient,
-                        dosage: preset.dosage || prev.dosage,
-                        dosageUnit: preset.dosageUnit || prev.dosageUnit,
-                        method: preset.method || prev.method,
-                        targetPurpose: preset.targetPurpose || prev.targetPurpose,
-                        cropStage: preset.cropStage || prev.cropStage,
-                        notes: preset.notes ? (prev.notes ? `${prev.notes} | ${preset.notes}` : preset.notes) : prev.notes
-                      }));
-                    }}
-                    className="text-[11px] px-2 py-1 rounded-md bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 text-slate-700 font-medium transition"
-                  >
-                    {preset.productName} ({preset.dosage} {preset.dosageUnit})
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Input Category *</label>
-              <select
-                value={appForm.inputType || 'fertilizer'}
-                onChange={e => setAppForm({ ...appForm, inputType: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              >
-                {INPUT_CATEGORIES.map(cat => (
-                  <option key={cat.value} value={cat.value}>{cat.label}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Application Code/Name *</label>
-              <input
-                type="text"
-                required
-                value={appForm.code}
-                onChange={e => setAppForm({ ...appForm, code: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. App A"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Product / Chemical Name *</label>
-              <input
-                type="text"
-                required
-                value={appForm.productName || ''}
-                onChange={e => setAppForm({ ...appForm, productName: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. NPK 10-26-26 or Azoxystrobin"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Active Ingredient / Composition</label>
-              <input
-                type="text"
-                value={appForm.activeIngredient || ''}
-                onChange={e => setAppForm({ ...appForm, activeIngredient: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. 10% N, 26% P2O5, 26% K2O"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Date & Time *</label>
-              <input
-                type="datetime-local"
-                required
-                value={appForm.date}
-                onChange={e => setAppForm({ ...appForm, date: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Dosage / Rate *</label>
-              <input
-                type="text"
-                required
-                value={appForm.dosage}
-                onChange={e => setAppForm({ ...appForm, dosage: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. 100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Dosage Unit *</label>
-              <select
-                value={appForm.dosageUnit || 'L/ha'}
-                onChange={e => setAppForm({ ...appForm, dosageUnit: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              >
-                {DOSAGE_UNITS.map(u => (
-                  <option key={u.value} value={u.value}>{u.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Application Method</label>
-              <select
-                value={appForm.method}
-                onChange={e => setAppForm({ ...appForm, method: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              >
-                {APPLICATION_METHODS.map(m => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Target Purpose / Disease</label>
-              <input
-                type="text"
-                value={appForm.targetPurpose || ''}
-                onChange={e => setAppForm({ ...appForm, targetPurpose: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. Downy mildew prophylactic, Basal nutrition"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Crop Growth Stage (BBCH)</label>
-              <input
-                type="text"
-                value={appForm.cropStage}
-                onChange={e => setAppForm({ ...appForm, cropStage: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. BBCH 12"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Target / Pest Growth Stage</label>
-              <input
-                type="text"
-                value={appForm.targetStage}
-                onChange={e => setAppForm({ ...appForm, targetStage: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. 10 cm height / 2nd instar"
-              />
-            </div>
-          </div>
-
-          {/* Tank Mix & Adjuvant */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Adjuvant</label>
-              <input
-                type="text"
-                value={appForm.adjuvant}
-                onChange={e => setAppForm({ ...appForm, adjuvant: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. Silwet 0.05%, Hasten 0.5 L/ha"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Tank Mix Partners</label>
-              <input
-                type="text"
-                value={appForm.tankMix}
-                onChange={e => setAppForm({ ...appForm, tankMix: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="e.g. Partner chemicals..."
-              />
-            </div>
-          </div>
-
-          {/* Weather Details Box */}
-          <div className="border rounded-xl p-3 bg-slate-50 space-y-3">
-            <div className="flex justify-between items-center border-b pb-2">
-              <span className="text-xs font-bold text-slate-700 uppercase">Weather Conditions at Application</span>
-              <button
-                type="button"
-                onClick={handleFetchAppWeather}
-                disabled={isFetchingAppWeather}
-                className="text-xs text-emerald-600 hover:text-emerald-700 font-bold flex items-center gap-1 disabled:opacity-50"
-              >
-                {isFetchingAppWeather ? (
-                  <>
-                    <Loader2 className="w-3 h-3 animate-spin" /> Fetching...
-                  </>
-                ) : (
-                  <>
-                    <MapPin className="w-3 h-3" /> Auto-fetch weather
-                  </>
-                )}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div>
-                <label className="block text-slate-500 font-semibold mb-1">Temp (°C)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={appForm.temp}
-                  onChange={e => setAppForm({ ...appForm, temp: e.target.value })}
-                  className="w-full px-2 py-1.5 border rounded-lg bg-white"
-                  placeholder="25"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-500 font-semibold mb-1">Humidity (%)</label>
-                <input
-                  type="number"
-                  value={appForm.humidity}
-                  onChange={e => setAppForm({ ...appForm, humidity: e.target.value })}
-                  className="w-full px-2 py-1.5 border rounded-lg bg-white"
-                  placeholder="60"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-500 font-semibold mb-1">Wind (km/h)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={appForm.windspeed}
-                  onChange={e => setAppForm({ ...appForm, windspeed: e.target.value })}
-                  className="w-full px-2 py-1.5 border rounded-lg bg-white"
-                  placeholder="10"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-500 font-semibold mb-1">Rain within 2h?</label>
-                <select
-                  value={appForm.rain}
-                  onChange={e => setAppForm({ ...appForm, rain: e.target.value })}
-                  className="w-full px-2 py-1.5 border rounded-lg bg-white"
-                >
-                  <option value="No">No</option>
-                  <option value="Yes">Yes</option>
-                </select>
-              </div>
-            </div>
-            <div className="mt-3">
-              <SprayWeatherRiskBadge
-                weather={{
-                  temp: appForm.temp,
-                  humidity: appForm.humidity,
-                  wind: appForm.windspeed,
-                  rain: appForm.rain
-                }}
-                formulation={activeSubTrial?.FormulationName || activeSubTrial?.FormulationID}
-                activeCategory={activeSubTrial?.Category || state?.activeCategory}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Application Notes / Details</label>
-            <textarea
-              rows="3"
-              value={appForm.notes}
-              onChange={e => setAppForm({ ...appForm, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              placeholder="Record any specific details such as nozzle type, pressure, spray volume, soil moisture, etc."
-            />
-          </div>
-
-          <div className="pt-4 flex justify-end gap-3 border-t">
-            <button
-              type="button"
-              onClick={() => setIsAppModalOpen(false)}
-              className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition"
-            >
-              Save Application
-            </button>
-          </div>
-        </form>
-      </Modal>
+        activeCategory={activeCategory}
+        activeSubTrial={activeSubTrial}
+        appForm={appForm}
+        setAppForm={setAppForm}
+        editingAppIdx={editingAppIdx}
+        handleFetchAppWeather={handleFetchAppWeather}
+        handleSaveApp={handleSaveApp}
+        isFetchingAppWeather={isFetchingAppWeather}
+      />
 
       {/* ── MULTI-HARVEST / PICKING MODAL ── */}
-      <Modal
+      <LargeScaleHarvestModal
         isOpen={isPickingModalOpen}
         onClose={() => setIsPickingModalOpen(false)}
-        title={editingPickingIdx !== null ? `Edit Harvest Picking #${pickingForm.pickingNumber || (editingPickingIdx + 1)}` : `Record Harvest Picking #${pickingForm.pickingNumber || ((harvestForm.pickings || []).length + 1)}`}
-      >
-        <form onSubmit={handleSavePicking} className="space-y-4 max-h-[80vh] overflow-y-auto pr-1">
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Picking Number *</label>
-              <input
-                type="number"
-                min="1"
-                required
-                value={pickingForm.pickingNumber}
-                onChange={e => setPickingForm({ ...pickingForm, pickingNumber: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-                placeholder="1"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Harvest Date *</label>
-              <input
-                type="date"
-                required
-                value={pickingForm.harvestDate}
-                onChange={e => setPickingForm({ ...pickingForm, harvestDate: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Yield Unit</label>
-              <select
-                value={pickingForm.yieldUnit || 'g/plant'}
-                onChange={e => setPickingForm({ ...pickingForm, yieldUnit: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              >
-                {HARVEST_YIELD_UNITS.map(u => (
-                  <option key={u.value} value={u.value}>{u.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Marketable Yield *</label>
-              <input
-                type="number"
-                step="any"
-                min="0"
-                placeholder="e.g. 850"
-                value={pickingForm.actualMarketableWeight}
-                onChange={e => setPickingForm({ ...pickingForm, actualMarketableWeight: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white font-semibold"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Unmarketable / Culls</label>
-              <input
-                type="number"
-                step="any"
-                min="0"
-                placeholder="e.g. 90"
-                value={pickingForm.actualUnmarketableWeight}
-                onChange={e => setPickingForm({ ...pickingForm, actualUnmarketableWeight: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Cull Reason</label>
-              <select
-                value={pickingForm.cullReason || 'None / Normal'}
-                onChange={e => setPickingForm({ ...pickingForm, cullReason: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              >
-                {CULL_REASONS.map(r => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Fruit / Pod Count</label>
-              <input
-                type="number"
-                min="0"
-                placeholder="e.g. 35"
-                value={pickingForm.actualFruitCount}
-                onChange={e => setPickingForm({ ...pickingForm, actualFruitCount: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Moisture %</label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                max="100"
-                placeholder="e.g. 14.5"
-                value={pickingForm.moisturePct || ''}
-                onChange={e => setPickingForm({ ...pickingForm, moisturePct: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Brix Score (°Bx)</label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                placeholder="e.g. 12.0"
-                value={pickingForm.brixScore || ''}
-                onChange={e => setPickingForm({ ...pickingForm, brixScore: e.target.value })}
-                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Harvest Notes / Remarks</label>
-            <textarea
-              rows="3"
-              value={pickingForm.notes}
-              onChange={e => setPickingForm({ ...pickingForm, notes: e.target.value })}
-              className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
-              placeholder="Fruit sizing, quality grading, color, blemish notes for this picking..."
-            />
-          </div>
-
-          <div className="pt-4 flex justify-end gap-3 border-t">
-            <button
-              type="button"
-              onClick={() => setIsPickingModalOpen(false)}
-              className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition"
-            >
-              Save Harvest Picking
-            </button>
-          </div>
-        </form>
-      </Modal>
+        editingPickingIdx={editingPickingIdx}
+        handleSavePicking={handleSavePicking}
+        harvestForm={harvestForm}
+        pickingForm={pickingForm}
+        setPickingForm={setPickingForm}
+      />
     </div>
   );
 }

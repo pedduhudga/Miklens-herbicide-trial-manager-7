@@ -6,6 +6,7 @@ import { calculateFormulationCost } from '../utils/costUtils.js';
 import { _callGeminiApiWithRetries } from '../services/ai.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { useAppState } from '../hooks/useAppState.jsx';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { addFormulation, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
 import { analyzeFormulationSynergy } from '../utils/hracSynergy.js';
@@ -16,6 +17,7 @@ import {
   computeCandidateMetrics,
   autoOptimizeCandidate
 } from '../services/ai/formulaOptimizer.js';
+import { toastService } from '../services/toastService.js';
 
 const FORMULATION_CLASSES = [
   { id: 'all', label: 'All Classes (Chem + Org + Hybrid)', desc: 'Generate 3 distinct recipes: Chemical, Organic, and Hybrid' },
@@ -40,6 +42,7 @@ export default function AiFormulaGeneratorModal({
   allTrials = []
 }) {
   const { state, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const navigate = useNavigate();
   const config = getCategoryConfig(activeCategory);
   const isViewer = state.auth?.user?.role === 'viewer';
@@ -294,7 +297,7 @@ CRITICAL RULES:
 
   const handleSaveCandidate = async (candidate) => {
     if (isViewer) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Viewer role cannot save formulations.', type: 'error' } }));
+      toastService.show({ msg: 'Viewer role cannot save formulations.', type: 'error' });
       return;
     }
 
@@ -305,8 +308,9 @@ CRITICAL RULES:
       activeCategory
     );
     if (duplicate) {
-      const proceed = window.confirm(
-        `⚠️ DUPLICATE RECIPE WARNING!\n\nThis candidate has the EXACT same ingredients and quantities as existing formulation "${duplicate.Name}" (${duplicate.Code || 'No Code'}).\n\nSaving duplicates will lead to redundant field trials.\n\nDo you still want to save this candidate as a new formulation?`
+      const proceed = await confirm(
+        `⚠️ DUPLICATE RECIPE WARNING!\n\nThis candidate has the EXACT same ingredients and quantities as existing formulation "${duplicate.Name}" (${duplicate.Code || 'No Code'}).\n\nSaving duplicates will lead to redundant field trials.\n\nDo you still want to save this candidate as a new formulation?`,
+        { title: 'Duplicate Recipe Warning', confirmLabel: 'Save Anyway' }
       );
       if (!proceed) return;
     }
@@ -341,11 +345,9 @@ CRITICAL RULES:
     try {
       await addFormulation(payload, getAppState);
       setSavedFormulas(prev => ({ ...prev, [candidate.Code]: true }));
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: { msg: `Saved novel formulation "${payload.Name}" (${payload.Code})!`, type: 'success' }
-      }));
+      toastService.show({ msg: `Saved novel formulation "${payload.Name}" (${payload.Code})!`, type: 'success' });
     } catch (err) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to save formulation', type: 'error' } }));
+      toastService.show({ msg: 'Failed to save formulation', type: 'error' });
     }
   };
 

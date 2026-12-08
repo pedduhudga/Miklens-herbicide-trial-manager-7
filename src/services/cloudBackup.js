@@ -5,6 +5,7 @@
 
 import { safeJsonParse } from '../utils/helpers.js';
 import { apiCall } from './db.js';
+import { toastService } from './toastService.js';
 
 export const AUTO_BACKUP_INTERVAL_DAYS = 5;
 export const AUTO_BACKUP_INTERVAL_MS = AUTO_BACKUP_INTERVAL_DAYS * 24 * 60 * 60 * 1000;
@@ -565,12 +566,10 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
     }
 
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('app:toast', {
-        detail: {
+      toastService.show({
           msg: `☁️ Auto-backup saved to Google Drive (${AUTO_BACKUP_FOLDER_NAME}/${entry.filename})`,
           type: 'success'
-        }
-      }));
+        });
     }
     return { triggered: true, ...entry };
   } catch (err) {

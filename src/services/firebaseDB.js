@@ -20,6 +20,7 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import { getFirebaseDB, COLLECTIONS, getCategoryCollection } from "./firebase.js";
+import { logger } from '../utils/logger.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -834,7 +835,7 @@ export async function fbReclaimOrphanedUserData(emailOrUsername, targetUid, prev
   }
 
   const oldUidList = [...discoveredOldUids];
-  console.log(`[DataRecovery] Successfully reclaimed ${totalUpdated} records for ${emailOrUsername} -> ${targetUid}. Discovered Old UIDs:`, oldUidList);
+  logger.log(`[DataRecovery] Successfully reclaimed ${totalUpdated} records for ${emailOrUsername} -> ${targetUid}. Discovered Old UIDs:`, oldUidList);
   return { success: true, count: totalUpdated, collectionsUpdated, discoveredUids: oldUidList };
 }
 

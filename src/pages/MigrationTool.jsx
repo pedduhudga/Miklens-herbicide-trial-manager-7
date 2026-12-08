@@ -14,6 +14,8 @@ import {
   Database, ArrowRight, CheckCircle, XCircle, RefreshCw,
   AlertTriangle, Download, Upload, ShieldCheck
 } from 'lucide-react';
+import { logger } from '../utils/logger.js';
+import { toastService } from '../services/toastService.js';
 
 const STEPS = ['preflight', 'fetch', 'review', 'migrate', 'done'];
 
@@ -43,7 +45,7 @@ export default function MigrationTool({ onMenuClick }) {
   const [fbAccountMsg, setFbAccountMsg] = useState(null);
 
   const toast = (msg, type = 'success') =>
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
+    toastService.show({ msg, type });
 
   const s = state.settings || {};
   const firebaseReady = isFirebaseReady();
@@ -113,9 +115,9 @@ export default function MigrationTool({ onMenuClick }) {
 
     try {
       // The Apps Script only exposes a single getAllData action that returns everything
-      console.log('[Migration] Calling getAllData on Google Sheet...');
+      logger.log('[Migration] Calling getAllData on Google Sheet...');
       const raw = await apiCall('getAllData', {}, false, sheetGetAppState);
-      console.log('[Migration] getAllData raw response keys:', raw ? Object.keys(raw) : 'null/undefined');
+      logger.log('[Migration] getAllData raw response keys:', raw ? Object.keys(raw) : 'null/undefined');
 
       if (raw?._errType) {
         throw new Error(raw.message || raw._errType);
@@ -129,7 +131,7 @@ export default function MigrationTool({ onMenuClick }) {
                  : raw?.payload?.trials ? raw.payload
                  : raw;
 
-      console.log('[Migration] Parsed root keys:', root ? Object.keys(root) : 'none');
+      logger.log('[Migration] Parsed root keys:', root ? Object.keys(root) : 'none');
 
       const newFetched = {};
       const newStatus = {};
@@ -137,7 +139,7 @@ export default function MigrationTool({ onMenuClick }) {
         const arr = Array.isArray(root?.[e.key]) ? root[e.key] : [];
         newFetched[e.key] = arr;
         newStatus[e.key] = 'ok';
-        console.log(`[Migration] ✓ ${e.key}: ${arr.length} records`);
+        logger.log(`[Migration] ✓ ${e.key}: ${arr.length} records`);
       });
 
       setFetched(newFetched);
@@ -175,11 +177,11 @@ export default function MigrationTool({ onMenuClick }) {
           throw new Error('Enter your Firebase email password above and try again.');
         }
 
-        console.log('[Migration] Attempting Firebase sign-in as:', email, '| password length:', resolvedPassword.length);
+        logger.log('[Migration] Attempting Firebase sign-in as:', email, '| password length:', resolvedPassword.length);
         try {
           const cred = await signInWithEmailAndPassword(fbAuth, email, resolvedPassword);
           currentUser = cred.user;
-          console.log('[Migration] ✓ Firebase Auth OK, UID:', currentUser.uid);
+          logger.log('[Migration] ✓ Firebase Auth OK, UID:', currentUser.uid);
         } catch (authErr) {
           console.error('[Migration] Sign-in failed:', authErr.code, authErr.message);
           // Fallback: if auth keeps failing, try with open rules (user should have set allow all)
@@ -191,7 +193,7 @@ export default function MigrationTool({ onMenuClick }) {
           );
         }
       } else {
-        console.log('[Migration] Firebase Auth already active, UID:', currentUser.uid);
+        logger.log('[Migration] Firebase Auth already active, UID:', currentUser.uid);
       }
 
       const uid = currentUser?.uid || appState.auth?.uid || 'migrated';
@@ -254,7 +256,7 @@ export default function MigrationTool({ onMenuClick }) {
             status: 'ok',
             count: totalWritten,
           };
-          console.log(`[Migration] ✓ Wrote ${newStatus[entity.key].count} ${entity.key} to Firestore`);
+          logger.log(`[Migration] ✓ Wrote ${newStatus[entity.key].count} ${entity.key} to Firestore`);
         } catch (err) {
           newStatus[entity.key] = { status: 'error', count: 0, message: err.message };
           console.error('Migrate error for', entity.key, err);

@@ -6,6 +6,7 @@ import {
 import QRCode from 'qrcode';
 import { useAppState } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
 import {
   fsGetMfaConfig,
   fsSaveMfaConfig,
@@ -26,10 +27,12 @@ import {
   generateBackupCodes,
   getOrCreateDeviceIdentity,
 } from '../utils/totp.js';
+import { toastService } from '../services/toastService.js';
 
 export default function SecuritySettings() {
   const { state } = useAppState();
   const { user } = useAuth();
+  const { confirm } = useConfirm();
   const fbEnabled = !!state.settings?.firebaseEnabled;
   const scriptUrl = state.settings?.scriptUrl || '';
   const appSecretToken = state.settings?.appSecretToken || '';
@@ -62,7 +65,7 @@ export default function SecuritySettings() {
 
   const notify = (msg, type = 'info') => {
     setBanner({ msg, type });
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type: type === 'error' ? 'error' : 'success' } }));
+    toastService.show({ msg, type: type === 'error' ? 'error' : 'success' });
   };
 
   useEffect(() => {
@@ -139,7 +142,7 @@ export default function SecuritySettings() {
   };
 
   const handleRegenerateBackupCodes = async () => {
-    if (!window.confirm('Generate 8 new backup codes? Your previous unused backup codes will stop working.')) return;
+    if (!(await confirm('Generate 8 new backup codes? Your previous unused backup codes will stop working.', { title: 'Regenerate Backup Codes', confirmLabel: 'Generate', variant: 'danger' }))) return;
     const { plainCodes, hashedCodes } = await generateBackupCodes(8);
     await fsSaveMfaConfig({ backupCodeHashes: hashedCodes }, uid);
     setMfa((prev) => ({ ...prev, backupCodeHashes: hashedCodes }));
@@ -220,7 +223,7 @@ export default function SecuritySettings() {
   };
 
   const handleRevokeAll = async () => {
-    if (!window.confirm('Revoke trust for ALL devices? Every device will require 2FA/OTP on next sign-in.')) return;
+    if (!(await confirm('Revoke trust for ALL devices? Every device will require 2FA/OTP on next sign-in.', { title: 'Revoke All Trusted Devices', confirmLabel: 'Revoke All', variant: 'danger' }))) return;
     await revokeAllTrustedDevices(uid);
     setMfa((prev) => ({ ...prev, trustedDevices: [] }));
     notify('All trusted devices revoked.', 'info');
@@ -244,7 +247,7 @@ export default function SecuritySettings() {
   };
 
   const handleRemovePasskey = async (credentialId) => {
-    if (!window.confirm('Remove this Passkey / Biometric from your account?')) return;
+    if (!(await confirm('Remove this Passkey / Biometric from your account?', { title: 'Remove Passkey', confirmLabel: 'Remove', variant: 'danger' }))) return;
     const updated = await removePasskeyInMfa(credentialId, uid);
     setMfa((prev) => ({ ...prev, passkeys: updated }));
     notify('Passkey removed.', 'info');

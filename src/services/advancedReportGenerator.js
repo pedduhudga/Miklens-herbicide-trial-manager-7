@@ -8,32 +8,13 @@ import Chart from 'chart.js/auto';
 import jStat from 'jstat';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { getAPIKeys, generateTextWithAI } from './multiProviderAI.js';
-import { getPlotAreaHectares } from '../utils/helpers.js';
+import { getPlotAreaHectares, safeJsonParse } from '../utils/helpers.js';
+import { getBackupProjects } from './reportDataBuilder.js';
 import { performTypeIIIANOVA, getStudentTCritical } from '../utils/statsUtils.js';
 import { calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 
-// Local helper for safe JSON parsing
-function safeJsonParse(val, fallback = []) {
-  if (!val) return fallback;
-  if (typeof val === 'object') return val;
-  try { return JSON.parse(val); } catch { return fallback; }
-}
-
-function getBackupProjects() {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const backupRaw = localStorage.getItem('backupState');
-      if (backupRaw) {
-        const state = JSON.parse(backupRaw);
-        return state.projects || [];
-      }
-    }
-  } catch (e) {
-    console.warn('Failed to parse backupState from localStorage', e);
-  }
-  return [];
-}
+// Shared helpers `safeJsonParse` and `getBackupProjects` imported above.
 
 // Helper to convert 1-based column index to Excel column letters (e.g. 7 -> G)
 function getColumnLetter(col) {

@@ -20,7 +20,7 @@ import {
   RefreshCw, Cloud, CloudOff, GitMerge,
   ChevronRight, X, FileJson, Download, Upload
 } from 'lucide-react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useSyncQueue, useAppActions } from '../hooks/useAppState.jsx';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 
 export default function SyncStatus() {
@@ -34,15 +34,16 @@ export default function SyncStatus() {
 
   let appSyncQueue = [];
   let dispatch = null;
-  let trialsList = [];
+  let getAppState = null;
   try {
-    const app = useAppState();
-    appSyncQueue = app.state?.syncQueue || [];
-    dispatch = app.dispatch;
-    trialsList = app.state?.trials || [];
+    appSyncQueue = useSyncQueue() || [];
+    const actions = useAppActions();
+    dispatch = actions.dispatch;
+    getAppState = actions.getAppState;
   } catch {
     // Graceful fallback if rendered outside AppStateProvider in unit tests
   }
+  const trialsList = showQueueDetails && getAppState ? (getAppState()?.trials || []) : [];
 
   const appPendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || !s.status).length;
   const effectivePendingCount = Math.max(details?.pendingCount || 0, appPendingCount);

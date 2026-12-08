@@ -1,15 +1,14 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { LayoutDashboard, FlaskConical, ListChecks, PlusCircle, MoreHorizontal, QrCode } from 'lucide-react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useActiveCategory } from '../hooks/useAppState.jsx';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 import { prefetchRoute } from '../utils/routePrefetch.js';
 
 export default function BottomNav({ onMoreClick }) {
-  const { state } = useAppState();
-  const activeCategory = state.activeCategory || 'herbicide';
+  const activeCategory = useActiveCategory() || 'herbicide';
   const catConfig = getCategoryConfig(activeCategory);
 
   // Auto-hide bottom nav completely when camera or full-screen batch review modals are open

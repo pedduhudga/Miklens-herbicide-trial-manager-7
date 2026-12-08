@@ -11,6 +11,7 @@ import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph, solveFactQueryLoc
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
 import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
+import { logger } from '../../utils/logger.js';
 
 // In-Memory Active Category Cache
 const activeIndexCache = new Map();
@@ -108,7 +109,7 @@ export async function initRAGIndex({
   if (!forceReindex && storedHash === corpusHash) {
     chunks = await getStoredChunks(cat);
     if (chunks && chunks.length > 0) {
-      console.log(`[RAG Engine] Loaded ${chunks.length} cached chunks from IndexedDB for ${cat} in <5ms`);
+      logger.log(`[RAG Engine] Loaded ${chunks.length} cached chunks from IndexedDB for ${cat} in <5ms`);
     }
   }
 
@@ -119,7 +120,7 @@ export async function initRAGIndex({
 
   // If no valid cached chunks, generate fresh chunks from in-memory data
   if (!chunks || chunks.length === 0) {
-    console.log(`[RAG Engine] Building fresh multi-dimensional RAG chunks for ${cat}...`);
+    logger.log(`[RAG Engine] Building fresh multi-dimensional RAG chunks for ${cat}...`);
     chunks = generateCategoryChunks({
       trials,
       formulations,
@@ -243,7 +244,7 @@ export async function initRAGIndex({
   };
 
   activeIndexCache.set(cat, indexData);
-  console.log(`[RAG Engine] Ready: ${chunks.length} chunks indexed for ${cat} (${activeModelVersion === LOCAL_VECTOR_VERSION ? 'BM25 + concept-cluster retrieval' : `BM25 + ${activeModelVersion}`})`);
+  logger.log(`[RAG Engine] Ready: ${chunks.length} chunks indexed for ${cat} (${activeModelVersion === LOCAL_VECTOR_VERSION ? 'BM25 + concept-cluster retrieval' : `BM25 + ${activeModelVersion}`})`);
   return indexData;
 }
 
@@ -811,7 +812,7 @@ export function invalidateRAGCache(category = null) {
     activeIndexCache.clear();
   }
   queryCache.clear();
-  console.log('[RAG Engine 2.0] Cache invalidated');
+  logger.log('[RAG Engine 2.0] Cache invalidated');
 }
 
 /**

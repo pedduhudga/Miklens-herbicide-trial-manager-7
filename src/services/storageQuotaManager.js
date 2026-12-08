@@ -1,3 +1,4 @@
+import { logger } from '../utils/logger.js';
 /**
  * Storage quota management utilities
  * Monitors localStorage and IndexedDB usage, manages cleanup
@@ -104,7 +105,7 @@ export async function pruneLocalStorageIfNeeded(syncQueue = []) {
       }
     });
     
-    console.log('[StorageQuota] Pruned localStorage, usage now at', getStorageUsagePercent() + '%');
+    logger.log('[StorageQuota] Pruned localStorage, usage now at', getStorageUsagePercent() + '%');
     return true;
   } catch (e) {
     console.error('[StorageQuota] Prune failed:', e);
@@ -178,7 +179,7 @@ export async function cleanupOldPhotos(olderThanDays = 90) {
           }
         }
         
-        console.log(`[StorageQuota] Cleaned up ${removedCount} old photos`);
+        logger.log(`[StorageQuota] Cleaned up ${removedCount} old photos`);
         resolve(removedCount);
       };
     });
@@ -218,7 +219,7 @@ export async function cleanupCompletedSyncItems(olderThanDays = 30) {
           }
         }
         
-        console.log(`[StorageQuota] Cleaned up ${removedCount} old sync items`);
+        logger.log(`[StorageQuota] Cleaned up ${removedCount} old sync items`);
         resolve(removedCount);
       };
     });

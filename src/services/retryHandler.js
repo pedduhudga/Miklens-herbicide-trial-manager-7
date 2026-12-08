@@ -1,3 +1,4 @@
+import { logger } from '../utils/logger.js';
 /**
  * Retry handler with exponential backoff
  * Provides reliable retry logic for failed operations
@@ -51,7 +52,7 @@ export async function retryWithBackoff(fn, options = {}) {
       const jitter = delay * (0.5 + Math.random() * 0.5);
       const actualDelay = Math.floor(jitter);
       
-      console.log(`[RetryHandler] Attempt ${attempt} failed, retrying in ${Math.round(actualDelay/1000)}s...`, error.message);
+      logger.log(`[RetryHandler] Attempt ${attempt} failed, retrying in ${Math.round(actualDelay/1000)}s...`, error.message);
       
       // Call onRetry callback if provided
       if (onRetry) {

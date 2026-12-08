@@ -85,6 +85,24 @@ export function calculateEffectiveControlDays(trial, controlTrial = null) {
 }
 
 /**
+ * Computes the FinalControlDuration string for completing a trial.
+ * Uses calculateEffectiveControlDays for herbicide trials; keeps elapsed monitoring days
+ * for non-herbicide categories (nutrition, biostimulant, fungicide, pesticide).
+ */
+export function getTrialCompletionDuration(trial, fallbackCategory = 'herbicide', now = new Date()) {
+  if (trial?.FinalControlDuration) {
+    return String(trial.FinalControlDuration);
+  }
+  const category = String(trial?.Category || fallbackCategory || 'herbicide').toLowerCase();
+  if (category === 'herbicide') {
+    return String(calculateEffectiveControlDays(trial));
+  }
+  const start = trial?.Date ? (parseDateRobust(trial.Date) || new Date(trial.Date)) : now;
+  const elapsedDays = Math.max(0, Math.round((now - start) / 86400000));
+  return String(elapsedDays);
+}
+
+/**
  * Returns a detailed analytical breakdown of sustained control duration.
  */
 export function getDetailedControlDaysInfo(trial, controlTrial = null) {

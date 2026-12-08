@@ -9,6 +9,7 @@ import { formatPhotoDate, formatDate, formatDateTime, calculateDAA, parseCustomD
 import { getCategoryConfig, calculateEfficacy, getPrimaryObservationField, getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
+import { getBackupProjects, parseNonDeletedJson as safeJsonParse } from './reportDataBuilder.js';
 import {
   performANOVA,
   performTukeyHSD,
@@ -20,6 +21,7 @@ import {
   checkLeveneTest,
   performKruskalWallis
 } from '../utils/statsUtils.js';
+import { toastService } from './toastService.js';
 
 // ── COLORS ────────────────────────────────────────────────────────────────────
 const TEAL    = [13, 148, 136];
@@ -234,19 +236,6 @@ function italicCellHook(data) {
   if (data.section === 'body' && data.cell && containsScientificName(data.cell.raw)) {
     data.cell.styles.fontStyle = 'italic';
   }
-}
-
-function getBackupProjects() {
-  try {
-    const backupRaw = localStorage.getItem('backupState');
-    if (backupRaw) {
-      const state = JSON.parse(backupRaw);
-      return state.projects || [];
-    }
-  } catch (e) {
-    console.warn('Failed to parse backupState from localStorage', e);
-  }
-  return [];
 }
 
 function getBackupTrials() {
@@ -467,23 +456,7 @@ export function getTimelineData(efficacy, categoryId = 'herbicide', trial = null
 
 // ── UTILS ─────────────────────────────────────────────────────────────────────
 function toast(msg, type = 'success') {
-  window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg, type } }));
-}
-function safeJsonParse(val, fallback = []) {
-  if (!val) return fallback;
-  if (typeof val === 'object') {
-    if (Array.isArray(val)) {
-      return val.filter(item => !item || item.deleted !== true);
-    }
-    return val;
-  }
-  try {
-    const parsed = JSON.parse(val);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(item => !item || item.deleted !== true);
-    }
-    return parsed;
-  } catch { return fallback; }
+  toastService.show({ msg, type });
 }
 function validateEfficacy(data, categoryId = null) {
   if (!Array.isArray(data)) return [];

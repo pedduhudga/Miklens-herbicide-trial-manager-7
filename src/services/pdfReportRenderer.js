@@ -11,30 +11,14 @@
 
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { buildExecutiveSummary } from './reportDataBuilder.js';
+import {
+  buildExecutiveSummary,
+  getCategoryBrandColor as getPrimaryColor,
+  sanitizeReportFilename as safeName,
+} from './reportDataBuilder.js';
+import { toastService } from './toastService.js';
 
-// ─── Local helpers ─────────────────────────────────────────────────────────────
-
-/**
- * Returns the primary [r,g,b] brand color for a given category.
- */
-function getPrimaryColor(category) {
-  switch ((category || '').toLowerCase()) {
-    case 'fungicide':    return [79, 70, 229];
-    case 'pesticide':    return [220, 38, 38];
-    case 'nutrition':
-    case 'biostimulant': return [217, 119, 6];
-    case 'herbicide':
-    default:             return [13, 148, 136];
-  }
-}
-
-/**
- * Sanitises a string for use in a filename.
- */
-function safeName(s) {
-  return (s || 'report').replace(/[^a-z0-9_\-]/gi, '_');
-}
+// ─── Shared helpers imported from reportDataBuilder.js ─────────────────────────
 
 /**
  * Loads an image URL into a base64 data-URI via an off-screen canvas.
@@ -2912,12 +2896,10 @@ export async function paginate16Photos(doc, photos, y, ph, color, mode) {
         const heapUsed = performance?.memory?.usedJSHeapSize;
         if (!urlOnlyMode && heapUsed !== undefined && heapUsed > HEAP_LIMIT) {
           urlOnlyMode = true;
-          window.dispatchEvent(new CustomEvent('app:toast', {
-            detail: {
+          toastService.show({
               msg: 'Memory limit reached — switching to URL-only photo mode',
               type: 'warning',
-            },
-          }));
+            },);
         }
       } catch (_memErr) {
         // performance.memory not available in this browser — continue without guard

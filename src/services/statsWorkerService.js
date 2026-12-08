@@ -1,3 +1,4 @@
+import { logger } from '../utils/logger.js';
 /**
  * Stats Worker Service
  * Manages communication with the stats Web Worker
@@ -32,7 +33,7 @@ function initWorker() {
       switch (type) {
         case 'READY':
           isReady = true;
-          console.log('[StatsWorker] Ready');
+          logger.log('[StatsWorker] Ready');
           if (resolveReady) resolveReady();
           break;
           

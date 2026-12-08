@@ -38,6 +38,67 @@ import { resolvePhotoSrc } from '../utils/photoUtils.js';
 // CROP but the reduction logic would produce a misleadingly positive number.
 const EXCLUDED_FROM_EFFICACY = new Set(['phytotoxicity', 'cropPhytotoxicity', 'phytotoxicityPct']);
 
+/**
+ * Reads cached projects from localStorage `backupState` when live state is unavailable.
+ */
+export function getBackupProjects() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const backupRaw = localStorage.getItem('backupState');
+      if (backupRaw) {
+        const state = JSON.parse(backupRaw);
+        return state.projects || [];
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to parse backupState from localStorage', e);
+  }
+  return [];
+}
+
+/**
+ * Returns the primary [r, g, b] brand color for a given trial category.
+ */
+export function getCategoryBrandColor(category) {
+  switch ((category || '').toLowerCase()) {
+    case 'fungicide':    return [79, 70, 229];
+    case 'pesticide':    return [220, 38, 38];
+    case 'nutrition':
+    case 'biostimulant': return [217, 119, 6];
+    case 'herbicide':
+    default:             return [13, 148, 136];
+  }
+}
+
+/**
+ * Sanitises a string for safe use in a report filename.
+ */
+export function sanitizeReportFilename(str) {
+  return (str || 'report').replace(/[^a-z0-9_\-]/gi, '_');
+}
+
+/**
+ * Parses JSON safely and filters out soft-deleted (`deleted === true`) array entries.
+ */
+export function parseNonDeletedJson(val, fallback = []) {
+  if (!val) return fallback;
+  if (typeof val === 'object') {
+    if (Array.isArray(val)) {
+      return val.filter(item => !item || item.deleted !== true);
+    }
+    return val;
+  }
+  try {
+    const parsed = JSON.parse(val);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(item => !item || item.deleted !== true);
+    }
+    return parsed;
+  } catch {
+    return fallback;
+  }
+}
+
 // ─── small math helpers ────────────────────────────────────────────────────────
 
 function toNum(v) {

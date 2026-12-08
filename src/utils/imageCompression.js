@@ -1,3 +1,4 @@
+import { logger } from './logger.js';
 /**
  * Image compression utilities for reducing memory footprint
  * Compresses images to max dimension with configurable quality
@@ -54,7 +55,7 @@ export async function compressImage(base64, maxDimension = 1920, quality = 0.95)
         const base64Length = compressed.length - ('data:image/jpeg;base64,'.length);
         const sizeInKB = Math.round((base64Length * 3) / 4 / 1024);
         
-        console.log(`[ImageCompression] Compressed from ~${Math.round((base64.length * 3) / 4 / 1024)}KB to ${sizeInKB}KB (${width}x${height})`);
+        logger.log(`[ImageCompression] Compressed from ~${Math.round((base64.length * 3) / 4 / 1024)}KB to ${sizeInKB}KB (${width}x${height})`);
         
         resolve(compressed);
       } catch (err) {

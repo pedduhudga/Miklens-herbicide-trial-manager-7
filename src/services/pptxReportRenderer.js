@@ -6,6 +6,7 @@
  */
 
 import pptxgen from 'pptxgenjs';
+import { toastService } from './toastService.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -200,9 +201,7 @@ export async function generateProjectPPTX(reportData, options = {}) {
 
   // Guard: need at least 2 treatments
   if (treatmentNames.length < 2) {
-    window.dispatchEvent(new CustomEvent('app:toast', {
-      detail: { msg: 'Cannot generate PPTX: fewer than 2 treatment groups found.', type: 'error' }
-    }));
+    toastService.show({ msg: 'Cannot generate PPTX: fewer than 2 treatment groups found.', type: 'error' });
     return;
   }
 

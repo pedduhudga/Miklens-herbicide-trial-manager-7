@@ -23,6 +23,7 @@ import {
 import { compressImage } from '../utils/photoUtils.js';
 import { hasAccess } from '../utils/categoryConfig.js';
 import { syncIncrementalRecord } from './rag/ragEngine.js';
+import { logger } from '../utils/logger.js';
 
 function triggerIncrementalRAGSync({ action = 'upsert', entityType = null, record = null, category = 'herbicide', getAppState }) {
   try {
@@ -376,13 +377,13 @@ export async function getAllData(payload, getAppState) {
     const state = getAppState ? getAppState() : {};
     const user = state.auth?.user;
     const canSeeLibrary = isAdmin(getAppState) || hasAccess(user, category, 'read') || hasAccess(user, 'herbicide', 'read');
-    console.log(`[DataLayer] Loading all data for category: ${category} (canSeeIngredients: ${canSeeLibrary})`);
+    logger.log(`[DataLayer] Loading all data for category: ${category} (canSeeIngredients: ${canSeeLibrary})`);
     return fbDB.fbGetAllData(allowedUids, category, sharedWithUid, canSeeLibrary);
   }
   // For Google Sheets, apply category filtering on the response
   const data = await sheetDB.getAllData(payload, getAppState);
   const filtered = filterDataByCategory(data, category);
-  console.log(`[DataLayer] Filtered Google Sheets data for category: ${category}`);
+  logger.log(`[DataLayer] Filtered Google Sheets data for category: ${category}`);
   return filtered;
 }
 
@@ -395,13 +396,13 @@ export async function getTrials(payload, getAppState) {
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
     const sharedWithUid = getSharedWithUid(getAppState);
-    console.log(`[DataLayer] Loading trials for category: ${category} (category-specific collection)`);
+    logger.log(`[DataLayer] Loading trials for category: ${category} (category-specific collection)`);
     return fbDB.fbCatGetTrials(category, allowedUids, sharedWithUid);
   }
   // For Google Sheets, apply category filtering
   const data = await sheetDB.getTrials(payload, getAppState);
   const filtered = filterDataByCategory({ trials: data }, category).trials;
-  console.log(`[DataLayer] Filtered ${filtered.length} trials for category: ${category}`);
+  logger.log(`[DataLayer] Filtered ${filtered.length} trials for category: ${category}`);
   return filtered;
 }
 
@@ -418,7 +419,7 @@ export async function addTrial(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    console.log(`[DataLayer] Adding trial to category-specific collection: ${category}`);
+    logger.log(`[DataLayer] Adding trial to category-specific collection: ${category}`);
     const result = await fbDB.fbCatAddTrial(category, trialData, uid);
     mirror('addTrial', trialData, getAppState);
     triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: trialData, category, getAppState });
@@ -509,7 +510,7 @@ export async function importAllData(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    console.log(`[DataLayer] Importing all data to category: ${category} (category-specific collections)`);
+    logger.log(`[DataLayer] Importing all data to category: ${category} (category-specific collections)`);
     const result = await fbDB.fbCatImportAll(category, dataMap, uid);
     mirror('importAllData', dataMap, getAppState);
     triggerIncrementalRAGSync({ action: 'bulk', entityType: null, record: null, category, getAppState });
@@ -567,13 +568,13 @@ export async function getFormulations(payload, getAppState) {
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
     const sharedWithUid = getSharedWithUid(getAppState);
-    console.log(`[DataLayer] Loading formulations for category: ${category} (category-specific collection)`);
+    logger.log(`[DataLayer] Loading formulations for category: ${category} (category-specific collection)`);
     return fbDB.fbCatGetFormulations(category, allowedUids, sharedWithUid);
   }
   // For Google Sheets, apply category filtering
   const data = await sheetDB.getFormulations(payload, getAppState);
   const filtered = filterDataByCategory({ formulations: data }, category).formulations;
-  console.log(`[DataLayer] Filtered ${filtered.length} formulations for category: ${category}`);
+  logger.log(`[DataLayer] Filtered ${filtered.length} formulations for category: ${category}`);
   return filtered;
 }
 
@@ -708,13 +709,13 @@ export async function getProjects(payload, getAppState) {
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
     const sharedWithUid = getSharedWithUid(getAppState);
-    console.log(`[DataLayer] Loading projects for category: ${category} (category-specific collection)`);
+    logger.log(`[DataLayer] Loading projects for category: ${category} (category-specific collection)`);
     return fbDB.fbCatGetProjects(category, allowedUids, sharedWithUid);
   }
   // For Google Sheets, apply category filtering
   const data = await sheetDB.getProjects(payload, getAppState);
   const filtered = filterDataByCategory({ projects: data }, category).projects;
-  console.log(`[DataLayer] Filtered ${filtered.length} projects for category: ${category}`);
+  logger.log(`[DataLayer] Filtered ${filtered.length} projects for category: ${category}`);
   return filtered;
 }
 
@@ -731,7 +732,7 @@ export async function addProject(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    console.log(`[DataLayer] Adding project to category-specific collection: ${category}`);
+    logger.log(`[DataLayer] Adding project to category-specific collection: ${category}`);
     const result = await fbDB.fbCatAddProject(category, projectData, uid);
     mirror('addProject', projectData, getAppState);
     return result;
@@ -785,11 +786,11 @@ export async function getBlocks(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
-    console.log(`[DataLayer] Loading blocks for category: ${category} (category-specific collection)`);
+    logger.log(`[DataLayer] Loading blocks for category: ${category} (category-specific collection)`);
     return fbDB.fbCatGetBlocks(category, allowedUids);
   }
   // Google Sheets doesn't support blocks collection yet
-  console.log(`[DataLayer] Blocks not supported in Google Sheets backend, returning empty array for category: ${category}`);
+  logger.log(`[DataLayer] Blocks not supported in Google Sheets backend, returning empty array for category: ${category}`);
   return [];
 }
 
@@ -918,7 +919,7 @@ export async function upsertEmbedding(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    console.log(`[DataLayer] Adding embedding for category: ${category} (category-specific AI data)`);
+    logger.log(`[DataLayer] Adding embedding for category: ${category} (category-specific AI data)`);
     return fbDB.fbAdd('embeddingsAll', embeddingData, uid);
   }
   return sheetDB.upsertEmbedding(embeddingData, getAppState);
@@ -931,7 +932,7 @@ export async function loadSmartIndex(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
-    console.log(`[DataLayer] Loading smart index for category: ${category} (category-filtered AI embeddings)`);
+    logger.log(`[DataLayer] Loading smart index for category: ${category} (category-filtered AI embeddings)`);
     const embeddings = await fbDB.fbGetAll('embeddingsAll', allowedUids);
     // Filter embeddings by category to ensure AI analysis uses only relevant data
     const filtered = embeddings.filter(embedding => {
@@ -939,7 +940,7 @@ export async function loadSmartIndex(payload, getAppState) {
       // Include embeddings that match the category, or legacy embeddings without category (assume herbicide)
       return embeddingCategory === category || (!embeddingCategory && category === 'herbicide');
     });
-    console.log(`[DataLayer] Filtered ${filtered.length}/${embeddings.length} embeddings for category: ${category}`);
+    logger.log(`[DataLayer] Filtered ${filtered.length}/${embeddings.length} embeddings for category: ${category}`);
     return filtered;
   }
   const data = await sheetDB.loadSmartIndex(payload, getAppState);
@@ -953,7 +954,7 @@ export async function clearSmartEmbeddings(payload, getAppState) {
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    console.log(`[DataLayer] Clear embeddings operation requested for category: ${category}. Use Firebase console to clear category-specific embeddings.`);
+    logger.log(`[DataLayer] Clear embeddings operation requested for category: ${category}. Use Firebase console to clear category-specific embeddings.`);
     return { success: true, message: `Use Firebase console to clear embeddings for category: ${category}. Ensure only ${category} category embeddings are removed to maintain category isolation.` };
   }
   return sheetDB.clearSmartEmbeddings(payload, getAppState);
@@ -992,7 +993,7 @@ export async function uploadPhoto(payload, getAppState) {
     }
   }
 
-  console.log(`[DataLayer] Uploading photo for category: ${category} (category-aware trial association)`);
+  logger.log(`[DataLayer] Uploading photo for category: ${category} (category-aware trial association)`);
 
   // Resilient retry loop: retry up to 7 times on transient network/timeout/503 errors
   // Guarantees zero dropped photos during rapid clicking or heavy network fluctuations
@@ -1041,7 +1042,7 @@ export async function getAiChatSessions(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    console.log(`[DataLayer] Loading AI chat sessions for category: ${category} (category-specific AI context)`);
+    logger.log(`[DataLayer] Loading AI chat sessions for category: ${category} (category-specific AI context)`);
     const sessions = await fbDB.fbGetAiChatSessions(uid);
     // Filter AI chat sessions by category to ensure context isolation
     const filtered = sessions.filter(session => {
@@ -1049,7 +1050,7 @@ export async function getAiChatSessions(payload, getAppState) {
       // Include sessions that match the category, or legacy sessions without category (assume herbicide)
       return sessionCategory === category || (!sessionCategory && category === 'herbicide');
     });
-    console.log(`[DataLayer] Filtered ${filtered.length}/${sessions.length} AI chat sessions for category: ${category}`);
+    logger.log(`[DataLayer] Filtered ${filtered.length}/${sessions.length} AI chat sessions for category: ${category}`);
     return filtered;
   }
   return []; // Not supported in sheets for now
@@ -1065,7 +1066,7 @@ export async function saveAiChatSession(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    console.log(`[DataLayer] Saving AI chat session for category: ${category} (category-specific AI context)`);
+    logger.log(`[DataLayer] Saving AI chat session for category: ${category} (category-specific AI context)`);
     return fbDB.fbSaveAiChatSession(sessionData, uid);
   }
   return sessionData; // Fallback to local storage for sheets
@@ -1089,7 +1090,7 @@ export async function deleteAiChatSession(payload, getAppState) {
       }
     }
     
-    console.log(`[DataLayer] Deleting AI chat session for category: ${category} (category-validated deletion)`);
+    logger.log(`[DataLayer] Deleting AI chat session for category: ${category} (category-validated deletion)`);
     return fbDB.fbDeleteAiChatSession(payload.id);
   }
   return { success: true };

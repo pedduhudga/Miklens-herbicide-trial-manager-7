@@ -7,6 +7,7 @@ import { safeJsonParse } from '../../utils/helpers.js';
 import { validateEfficacyData } from '../../utils/analysisUtils.js';
 import { getPrimaryObservationField } from '../../utils/categoryConfig.js';
 import { resolvePhotoSrc } from '../../utils/photoUtils.js';
+import { toastService } from '../../services/toastService.js';
 
 export default function ProjectRapidEntryTable({
   trialsList = [],
@@ -86,7 +87,7 @@ export default function ProjectRapidEntryTable({
     }
     const num = parseFloat(inlineValue);
     if (isNaN(num)) {
-      window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Please enter a valid numeric value', type: 'warning' } }));
+      toastService.show({ msg: 'Please enter a valid numeric value', type: 'warning' });
       return;
     }
     setSavingPlotId(trial.ID);

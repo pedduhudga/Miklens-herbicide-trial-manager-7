@@ -6,6 +6,7 @@ import { formatDate, formatDateTime } from './dateUtils.js';
 import { resolveProjectAnalysisContext } from './analysisUtils.js';
 import { resolvePhotoSrc } from './photoUtils.js';
 import { SOFTWARE_BUILD_ID } from './version.js';
+import { toastService } from '../services/toastService.js';
 
 // Helper utilities for DOCX exports
 async function toBase64(url, maxWidth = 600) {
@@ -67,7 +68,7 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
     const trial = state.trials.find(t => t.ID === (scope.trialId || scope.trials?.[0]));
     if (!trial) return;
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Word Document...', type: 'info' } }));
+    toastService.show({ msg: 'Generating Word Document...', type: 'info' });
 
     try {
         const category = trial.Category || 'herbicide';
@@ -234,16 +235,16 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
                 margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 }
             });
             saveAs(converted, `Scientific_Report_${trial.FormulationName.replace(/[^a-z0-9]/gi, '_')}.docx`);
-            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'DOC Downloaded!', type: 'success' } }));
+            toastService.show({ msg: 'DOC Downloaded!', type: 'success' });
         } else {
             const blob = new Blob(['\ufeff' + fullHtml], { type: 'application/msword;charset=utf-8' });
             saveAs(blob, `Scientific_Report_${trial.FormulationName.replace(/[^a-z0-9]/gi, '_')}.doc`);
-            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Word Document Downloaded!', type: 'success' } }));
+            toastService.show({ msg: 'Word Document Downloaded!', type: 'success' });
         }
 
     } catch (err) {
         console.error('DOC Export Error:', err);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to export DOC', type: 'error' } }));
+        toastService.show({ msg: 'Failed to export DOC', type: 'error' });
     }
 }
 
@@ -251,7 +252,7 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
 export async function exportRegulatoryReportAsDOC(project, state, options = {}) {
     if (!project) return;
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Generating Regulatory Report...', type: 'info' } }));
+    toastService.show({ msg: 'Generating Regulatory Report...', type: 'info' });
 
     try {
         // Gather project data
@@ -465,16 +466,16 @@ export async function exportRegulatoryReportAsDOC(project, state, options = {}) 
                 margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 }
             });
             saveAs(converted, `Regulatory_Report_${(project.Name || 'Project').replace(/[^a-z0-9]/gi, '_')}.docx`);
-            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Regulatory Report exported!', type: 'success' } }));
+            toastService.show({ msg: 'Regulatory Report exported!', type: 'success' });
         } else {
             const blob = new Blob(['\ufeff' + fullHtml], { type: 'application/msword;charset=utf-8' });
             saveAs(blob, `Regulatory_Report_${(project.Name || 'Project').replace(/[^a-z0-9]/gi, '_')}.doc`);
-            window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Regulatory Word Report exported!', type: 'success' } }));
+            toastService.show({ msg: 'Regulatory Word Report exported!', type: 'success' });
         }
 
     } catch (err) {
         console.error('Regulatory Report Export Error:', err);
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'Failed to export regulatory report', type: 'error' } }));
+        toastService.show({ msg: 'Failed to export regulatory report', type: 'error' });
     }
 }
 
@@ -553,7 +554,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
     // pptxgenjs bundled via npm package
     const PptxGenClass = pptxgen || window.PptxGenJS;
     if (!PptxGenClass) {
-        window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'PPTX library not loaded. Please check your connection.', type: 'error' } }));
+        toastService.show({ msg: 'PPTX library not loaded. Please check your connection.', type: 'error' });
         return;
     }
 
@@ -716,7 +717,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
     const filename = `Trial_Report_${(trial.FormulationName || 'Unknown').replace(/[^a-z0-9]/gi, '_')}_${trial.Date || 'nodate'}.pptx`;
     await pptx.writeFile({ fileName: filename });
 
-    window.dispatchEvent(new CustomEvent('app:toast', { detail: { msg: 'PowerPoint exported successfully!', type: 'success' } }));
+    toastService.show({ msg: 'PowerPoint exported successfully!', type: 'success' });
 }
 
 export function exportCSV(data, filename, category = null) {

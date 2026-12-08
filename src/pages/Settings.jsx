@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import TopBar from "../components/TopBar.jsx";
 import { useAppState } from "../hooks/useAppState.jsx";
+import { useConfirm } from "../components/ConfirmDialogProvider.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { initFirebase, isFirebaseReady, getFirebaseDB } from "../services/firebase.js";
 import { getDBStats, clearAllStores } from "../services/offlineDB.js";
@@ -35,6 +36,7 @@ import {
   Zap,
   FolderSync,
 } from "lucide-react";
+import { toastService } from '../services/toastService.js';
 const LegacyDataMigrationModal = React.lazy(() => import("../components/LegacyDataMigrationModal.jsx"));
 const DriveMigrationModal = React.lazy(() => import("../components/DriveMigrationModal.jsx"));
 import { quickMigrationAnalysis } from "../utils/legacyDataMigration.js";
@@ -87,6 +89,7 @@ const DEFAULT_ONLINE_QR_SETTINGS = {
 
 export default function Settings({ onMenuClick }) {
   const { state, updateSettings, updateState, getAppState } = useAppState();
+  const { confirm } = useConfirm();
   const { logout, user, isViewer } = useAuth();
   const [newKey, setNewKey] = useState("");
   const [testingKey, setTestingKey] = useState(null);
@@ -213,9 +216,9 @@ export default function Settings({ onMenuClick }) {
     toast("Groq API Key added");
   };
 
-  const handleRemoveGroqKey = (id, keyVal) => {
+  const handleRemoveGroqKey = async (id, keyVal) => {
     if (isViewer) return;
-    if (!window.confirm("Remove this Groq API key?")) return;
+    if (!(await confirm("Remove this Groq API key?", { title: 'Remove Groq API Key', confirmLabel: 'Remove', variant: 'danger' }))) return;
 
     const currentKeys = s.groqApiKeys && Array.isArray(s.groqApiKeys)
       ? s.groqApiKeys
@@ -234,9 +237,7 @@ export default function Settings({ onMenuClick }) {
   };
 
   const toast = (msg, type = "success") =>
-    window.dispatchEvent(
-      new CustomEvent("app:toast", { detail: { msg, type } }),
-    );
+    toastService.show({ msg, type });
 
   // isAdminUser and s are declared above (before useEffect that depends on them)
 
@@ -249,9 +250,9 @@ export default function Settings({ onMenuClick }) {
     toast("API Key Added");
   };
 
-  const handleRemoveKey = (index) => {
+  const handleRemoveKey = async (index) => {
     if (isViewer) return;
-    if (!window.confirm("Remove this API key?")) return;
+    if (!(await confirm("Remove this API key?", { title: 'Remove API Key', confirmLabel: 'Remove', variant: 'danger' }))) return;
     const updatedKeys = [...(s.apiKeys || [])];
     updatedKeys.splice(index, 1);
     let newIndex = s.currentApiKeyIndex || 0;
@@ -521,11 +522,11 @@ export default function Settings({ onMenuClick }) {
       toast(`Local settings saved, but sync failed: ${err.message}`, "warning");
     }
   };
-  const handleLogout = () => {
-    if (window.confirm("Log out of this account?")) logout();
+  const handleLogout = async () => {
+    if (await confirm("Log out of this account?", { title: 'Log Out', confirmLabel: 'Log Out', variant: 'danger' })) logout();
   };
-  const handleClearCacheReload = () => {
-    if (!window.confirm("Clear all cached data and reload the app?")) return;
+  const handleClearCacheReload = async () => {
+    if (!(await confirm("Clear all cached data and reload the app?", { title: 'Clear Cache & Reload', confirmLabel: 'Clear & Reload', variant: 'danger' }))) return;
     if ("caches" in window)
       caches.keys().then((names) => names.forEach((n) => caches.delete(n)));
     window.location.reload(true);
@@ -1520,7 +1521,7 @@ export default function Settings({ onMenuClick }) {
             </button>
             <button
               onClick={async () => {
-                if (!window.confirm("CRITICAL WARNING: This will clear all locally saved trials, projects, and formulations from this browser. Any unsynced changes in the queue will be lost. Proceed?")) return;
+                if (!(await confirm("CRITICAL WARNING: This will clear all locally saved trials, projects, and formulations from this browser. Any unsynced changes in the queue will be lost. Proceed?", { title: 'Clear Local Database', confirmLabel: 'Clear All', variant: 'danger' }))) return;
                 try {
                   await clearAllStores();
                   toast("IndexedDB database reset successful", "success");
@@ -1588,7 +1589,7 @@ export default function Settings({ onMenuClick }) {
                   {migrationAnalysis.highConfidenceCount > 0 && (
                     <button
                       onClick={async () => {
-                        if (!window.confirm(`Auto-migrate ${migrationAnalysis.highConfidenceCount} high-confidence records?`)) return;
+                        if (!(await confirm(`Auto-migrate ${migrationAnalysis.highConfidenceCount} high-confidence records?`, { title: 'Auto-Migrate Records', confirmLabel: 'Migrate' }))) return;
                         
                         try {
                           const { LegacyMigrationService } = await import('../services/legacyMigrationService.js');

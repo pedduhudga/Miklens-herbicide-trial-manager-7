@@ -3,13 +3,15 @@ import { Menu, Sun, SunMedium, Download, LogOut, Key, User, X } from 'lucide-rea
 import SyncStatus from './SyncStatus.jsx';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 import { useAuth } from '../hooks/useAuth.js';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useActiveCategory } from '../hooks/useAppState.jsx';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
 
 export default function TopBar({ title, onMenuClick }) {
   const { user, logout } = useAuth();
-  const { state } = useAppState();
-  const catConfig = getCategoryConfig(state?.activeCategory || 'herbicide');
+  const activeCategory = useActiveCategory();
+  const { confirm } = useConfirm();
+  const catConfig = getCategoryConfig(activeCategory || 'herbicide');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const profileMenuRef = useRef(null);
 
@@ -173,9 +175,9 @@ export default function TopBar({ title, onMenuClick }) {
 
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     setShowProfileMenu(false);
-                    if (window.confirm('Log out of this account?')) {
+                    if (await confirm('Log out of this account?', { title: 'Log Out', confirmLabel: 'Log Out', variant: 'danger' })) {
                       logout();
                     }
                   }}
