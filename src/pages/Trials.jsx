@@ -9729,8 +9729,12 @@ If none are present, write "None".`;
           trials={trials}
           canDownload={canDownload}
           isViewer={isViewer}
+          location={location}
           navigate={navigate}
+          state={state}
+          getAppState={getAppState}
           updateState={updateState}
+          confirm={confirm}
           exportMenuOpen={exportMenuOpen}
           setExportMenuOpen={setExportMenuOpen}
           exportMenuRef={exportMenuRef}
