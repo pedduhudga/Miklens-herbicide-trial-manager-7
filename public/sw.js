@@ -297,7 +297,7 @@ async function cacheFirst(request, cacheName = STATIC_CACHE) {
         if (fallbackPhoto) return fallbackPhoto;
       }
     } catch {}
-    throw error;
+    return Response.error();
   }
 }
 
