@@ -46,6 +46,7 @@ import { fetchWeather as fetchWeatherService, fetchSoilData, fetchObservationWea
 import { fbGetLargeScaleData } from '../services/largeScaleService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { logger } from '../utils/logger.js';
+import { buildReactivationPatch } from '../utils/trialLifecycle.js';
 import { toastService } from '../services/toastService.js';
 
 let _directUploadLockLS = Promise.resolve();
@@ -3761,11 +3762,13 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                         ) : (
                           <button
                             onClick={async () => {
-                              const updated = { ...activeSubTrial, IsCompleted: false };
+                              const updated = { ...activeSubTrial, ...buildReactivationPatch({ manual: true }) };
                               try {
                                 await updateTrial(updated, getAppState);
                                 updateState({ trials: state.trials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
-                              } catch {}
+                              } catch (err) {
+                                toastService.show({ msg: 'Failed to reactivate spot: ' + (err?.message || 'Error'), type: 'error' });
+                              }
                             }}
                             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
                           >

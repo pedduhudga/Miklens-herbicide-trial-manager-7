@@ -41,7 +41,7 @@ import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.j
 import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
 import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
-import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration } from '../utils/trialLifecycle.js';
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
 import TrialTimelineView from '../components/trials/TrialTimelineView.jsx';
 import TrialKanbanBoard from '../components/trials/TrialKanbanBoard.jsx';
@@ -1955,11 +1955,11 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     if (!activeTrial || !(await confirm('Finalize this trial?', { title: 'Finalize Trial', confirmLabel: 'Finalize' }))) return;
-    const updated = { ...activeTrial, IsCompleted: true };
+    const updated = { ...activeTrial, IsCompleted: true, IsLive: false, ManuallyReactivated: false };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
-      await updateTrial({ ID: updated.ID, IsCompleted: true }, getAppState);
+      await updateTrial({ ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false }, getAppState);
       toastService.show({ msg: 'Trial finalized', type: 'success' });
     } catch (e) {
       toastService.show({ msg: 'Failed to finalize', type: 'error' });
@@ -1976,13 +1976,18 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     if (!activeTrial || !(await confirm('Reactivate this trial?', { title: 'Reactivate Trial', confirmLabel: 'Reactivate' }))) return;
-    const updated = { ...activeTrial, IsCompleted: false };
+    const patch = buildReactivationPatch({ manual: true });
+    const updated = { ...activeTrial, ...patch };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
-      await updateTrial({ ID: updated.ID, IsCompleted: false }, getAppState);
+      await updateTrial({ ID: updated.ID, ...patch }, getAppState);
+      syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
       toastService.show({ msg: 'Trial reactivated', type: 'success' });
-    } catch (e) {}
+    } catch (e) {
+      console.error('Failed to reactivate trial:', e);
+      toastService.show({ msg: 'Failed to reactivate trial: ' + (e?.message || 'Error'), type: 'error' });
+    }
   };
 
   const handleScanHarvestPhotos = async () => {
@@ -6020,12 +6025,12 @@ export default function Trials({ onMenuClick }) {
     if (!(await confirm(`Finalize ${selectedForBulk.size} trial(s)?`, { title: 'Finalize Selected Trials', confirmLabel: 'Finalize' }))) return;
     const ids = Array.from(selectedForBulk);
     const today = new Date().toISOString();
-    const updated = (getAppState().trials || state.trials || []).map(t => ids.includes(t.ID) ? { ...t, IsCompleted: true, FinalizationDate: today } : t);
+    const updated = (getAppState().trials || state.trials || []).map(t => ids.includes(t.ID) ? { ...t, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today } : t);
     updateState({ trials: updated });
     clearBulk();
     for (const id of ids) {
       try {
-        await updateTrial({ ID: id, IsCompleted: true, FinalizationDate: today }, getAppState);
+        await updateTrial({ ID: id, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today }, getAppState);
       } catch (e) {}
     }
     toastService.show({ msg: `${ids.length} trial(s) finalized`, type: 'success' });
@@ -6620,11 +6625,11 @@ export default function Trials({ onMenuClick }) {
     if (!(await confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`, { title: 'Complete Trial', confirmLabel: 'Mark Complete' }))) return;
     const finDate = toDatetimeLocal(new Date());
     const finalDuration = getTrialCompletionDuration(trial, activeCategory);
-    const updated = { ...trial, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    const updated = { ...trial, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     toastService.show({ msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' });
-    const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateTrial(patch, getAppState).catch(() => {});
     syncTrialToQrScript(patch).catch(() => {});
   }, [activeCategory, getAppState, updateState, syncTrialToQrScript]);
@@ -6634,11 +6639,11 @@ export default function Trials({ onMenuClick }) {
     if (newStage === 'completed') {
       const finDate = toDatetimeLocal(new Date());
       const finalDuration = getTrialCompletionDuration(trial, activeCategory);
-      patch = { IsCompleted: true, IsLive: false, Status: 'Completed', FinalizationDate: finDate, FinalControlDuration: finalDuration };
+      patch = { IsCompleted: true, IsLive: false, ManuallyReactivated: false, Status: 'Completed', FinalizationDate: finDate, FinalControlDuration: finalDuration };
     } else if (newStage === 'archived') {
       patch = { Status: 'Archived', IsArchived: true, IsLive: false };
     } else if (newStage === 'ongoing') {
-      patch = { IsLive: true, IsCompleted: false, Status: 'Ongoing', IsArchived: false };
+      patch = { ...buildReactivationPatch({ manual: true }), Status: 'Ongoing', IsArchived: false };
     } else if (newStage === 'planned') {
       patch = { IsLive: false, IsCompleted: false, Status: 'Planned', IsArchived: false };
     } else if (newStage === 'evaluated') {
@@ -6729,21 +6734,15 @@ export default function Trials({ onMenuClick }) {
     const isCurrentlyLive = String(trial.IsLive) !== 'false' && !isCompleted;
     const patch = isCurrentlyLive
       ? { IsLive: false }
-      : { 
-          IsLive: true, 
-          IsCompleted: false, 
-          ControlFinalized: false, 
-          AutoFinalized: false, 
-          AutoFinalizedReason: '', 
-          AutoFinalizedAt: '',
-          FinalizationDate: '', 
-          FinalControlDuration: '' 
-        };
+      : buildReactivationPatch({ manual: true });
     const updated = { ...trial, ...patch };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     if (!isCurrentlyLive) toastService.show({ msg: 'Trial reactivated — set to Live active status', type: 'success' });
-    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(() => {});
+    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch((err) => {
+      console.error('Failed to persist trial activation status:', err);
+      toastService.show({ msg: 'Could not save trial status: ' + (err?.message || 'Permission or network error'), type: 'error' });
+    });
     syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
   }, [updateState, getAppState, syncTrialToQrScript]);
 

@@ -27,6 +27,8 @@ export async function executeAutoFinalization(trialItems, getAppState, reason = 
 
   let count = 0;
 
+  const finalizedUpdates = [];
+
   for (const item of trialItems) {
     const trial = item.trial || item;
     const itemCat = (trial.Category || activeCategory || 'herbicide').toLowerCase();
@@ -34,6 +36,11 @@ export async function executeAutoFinalization(trialItems, getAppState, reason = 
     // Auto-finalization rules strictly apply ONLY to herbicide trials
     if (itemCat !== 'herbicide') {
       console.warn(`[AutoFinalize] Skipping non-herbicide trial ${trial.ID} (${itemCat}): photo auto-finalization is exclusive to herbicide.`);
+      continue;
+    }
+
+    // Do not auto-finalize trials that a scientist explicitly reactivated
+    if (trial.ManuallyReactivated === true || trial.ManuallyReactivated === 'true') {
       continue;
     }
 
@@ -59,6 +66,8 @@ export async function executeAutoFinalization(trialItems, getAppState, reason = 
 
     try {
       await fbCatUpdateTrial(trial.Category || activeCategory, updatePayload);
+      Object.assign(trial, updatePayload);
+      finalizedUpdates.push(updatePayload);
       count++;
 
       // Trigger custom toast with direct navigation link
@@ -74,6 +83,13 @@ export async function executeAutoFinalization(trialItems, getAppState, reason = 
     } catch (err) {
       console.error(`[AutoFinalize] Failed to auto-finalize trial ${trial.ID}:`, err);
     }
+  }
+
+  if (finalizedUpdates.length > 0 && state.trials) {
+    const updateMap = new Map(finalizedUpdates.map(p => [String(p.ID), p]));
+    const nextTrials = state.trials.map(t => updateMap.has(String(t.ID)) ? { ...t, ...updateMap.get(String(t.ID)) } : t);
+    state.trials = nextTrials;
+    updateBridgedAppState({ trials: nextTrials });
   }
 
   return count;

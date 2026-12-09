@@ -61,7 +61,33 @@ export function getTrialLastActivityDate(trial) {
     }
   }
 
+  // Also check ReactivatedAt timestamp so manually reactivated trials have a fresh activity window
+  if (trial.ReactivatedAt) {
+    const reactivatedD = parseDateRobust(trial.ReactivatedAt);
+    if (reactivatedD && (!latestDate || reactivatedD > latestDate)) {
+      latestDate = reactivatedD;
+    }
+  }
+
   return latestDate || new Date();
+}
+
+/**
+ * Builds the canonical patch object for reactivating a finalized or inactive trial.
+ */
+export function buildReactivationPatch({ manual = true, now = new Date() } = {}) {
+  return {
+    IsLive: true,
+    IsCompleted: false,
+    ControlFinalized: false,
+    AutoFinalized: false,
+    AutoFinalizedReason: '',
+    AutoFinalizedAt: '',
+    FinalizationDate: '',
+    FinalControlDuration: '',
+    ReactivatedAt: now.toISOString(),
+    ...(manual ? { ManuallyReactivated: true } : {}),
+  };
 }
 
 /**
@@ -327,7 +353,7 @@ export function getDaysSinceDate(dateObj) {
  * - 'stale_bulk' (no photo for 7+ days -> bulk cleanup candidate)
  */
 export function getTrialLifecycleStatus(trial) {
-  const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true;
+  const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true || trial.ControlFinalized === 'true';
   if (isCompleted) {
     return { status: 'finalized', daysSince: 0, lastActivityDate: getTrialLastActivityDate(trial) };
   }
@@ -337,6 +363,11 @@ export function getTrialLifecycleStatus(trial) {
 
   const lastActivityDate = getTrialLastActivityDate(trial);
   const daysSince = getDaysSinceDate(lastActivityDate);
+
+  // Respect explicit scientist reactivation so auto-finalization does not immediately re-lock the trial
+  if (trial.ManuallyReactivated === true || trial.ManuallyReactivated === 'true') {
+    return { status: 'healthy', daysSince, lastActivityDate };
+  }
 
   // Photo-inactivity auto-finalization (3+ days, 7+ days) and 2-day reminders apply ONLY to herbicide trials.
   // Nutrition, fungicide, pesticide, and biostimulant trials have distinct crop cycles and must never auto-finalize.
@@ -373,8 +404,13 @@ export function partitionTrialsByLifecycle(trials, userEmail = null, isAdmin = f
       continue;
     }
 
-    const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true;
+    const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true || trial.ControlFinalized === 'true';
     if (isCompleted) continue;
+
+    if (trial.ManuallyReactivated === true || trial.ManuallyReactivated === 'true') {
+      healthy.push({ trial, status: 'healthy', daysSince: 0, lastActivityDate: getTrialLastActivityDate(trial) });
+      continue;
+    }
 
     // Filter by ownership if userEmail is provided and user is not admin
     if (userEmail && !isAdmin) {
