@@ -14,6 +14,7 @@ import { fbCatUpdateTrial } from './firebaseDB.js';
 import { logger } from '../utils/logger.js';
 import { getBridgedAppState, updateBridgedAppState } from './appStateBridge.js';
 import { toastService } from './toastService.js';
+import { sendPwaNotification } from './pwaNotificationService.js';
 
 /**
  * Executes auto-finalization on a list of trials and dispatches notifications.
@@ -185,11 +186,13 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
   const { reminders, autoFinalize, bulkStale } = partitionTrialsByLifecycle(herbicideTrials, userEmail, isAdmin);
 
   // 3. Dispatch Reminders for herbicide trials missing photos for 2 days
-  reminders.forEach(({ trial, daysSince }) => {
+  const unnotifiedReminders = [];
+  reminders.forEach(({ trial }) => {
     if (typeof window !== 'undefined') {
       const remKey = `reminder_shown_${trial.ID}_${new Date().toISOString().split('T')[0]}`;
       if (!localStorage.getItem(remKey)) {
         localStorage.setItem(remKey, 'true');
+        unnotifiedReminders.push(trial);
         toastService.show({
             msg: `⚠️ Photo reminder: "${trial.FormulationName || 'Trial'}" has no photo for 2 days! Add a photo today or it will auto-finalize tomorrow.`,
             type: 'info',
@@ -199,12 +202,36 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
       }
     }
   });
+  if (unnotifiedReminders.length > 0) {
+    const firstTrial = unnotifiedReminders[0];
+    sendPwaNotification({
+      title: 'Photo Observation Reminder',
+      body: unnotifiedReminders.length === 1
+        ? `"${firstTrial.FormulationName || 'Trial'}" has no photo for 2 days. Capture a photo today to prevent auto-finalization.`
+        : `${unnotifiedReminders.length} trials have no photos for 2 days. Capture photos today to prevent auto-finalization.`,
+      tag: `photo-reminder-${new Date().toISOString().split('T')[0]}`,
+      url: './index.html#/alerts',
+      cooldownMs: 12 * 60 * 60 * 1000
+    });
+  }
 
   // 4. Execute Auto-Finalize for 3-day stale and 7-day bulk stale herbicide trials
   const trialsToFinalize = [...autoFinalize, ...bulkStale];
   if (trialsToFinalize.length > 0) {
     logger.log(`[AutoFinalize] Auto-finalizing ${trialsToFinalize.length} inactive herbicide trials...`);
-    await executeAutoFinalization(trialsToFinalize, getAppState, 'No photo captured for 3+ days');
+    const finalizedCount = await executeAutoFinalization(trialsToFinalize, getAppState, 'No photo captured for 3+ days');
+    if (finalizedCount > 0) {
+      const firstName = trialsToFinalize[0]?.trial?.FormulationName || trialsToFinalize[0]?.FormulationName || 'Trial';
+      sendPwaNotification({
+        title: 'Trial Auto-Finalized',
+        body: finalizedCount === 1
+          ? `"${firstName}" was automatically finalized due to 3+ days without photo activity.`
+          : `${finalizedCount} herbicide trials were automatically finalized due to 3+ days without photo activity.`,
+        tag: `auto-finalized-${new Date().toISOString().split('T')[0]}`,
+        url: './index.html#/alerts',
+        cooldownMs: 12 * 60 * 60 * 1000
+      });
+    }
   }
 
   // 5. Herbicide Self-Correction: Reactivate any herbicide trial that was auto-finalized by mistake but actually has recent activity (< 3 days)

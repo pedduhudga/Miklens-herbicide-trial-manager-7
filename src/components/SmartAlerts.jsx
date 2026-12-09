@@ -37,18 +37,46 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     setAlerts(allAlerts);
     setLoading(false);
 
-    // Send PWA notification for interrupted/failed/broken photo alerts if permission is granted
-    const photoAlerts = allAlerts.filter(a =>
-      a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED || a.type === ALERT_TYPES.BROKEN_PHOTO
-    );
-    if (photoAlerts.length > 0 && getNotificationPermission() === 'granted') {
-      const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || a.details?.brokenCount || 1), 0);
-      sendPwaNotification({
-        title: 'Photo Issue / Observation Alert',
-        body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) have issues or need AI analysis.`,
-        tag: `photo-analysis-alert-${photoAlerts.map(a => a.trialId).join('-')}`,
-        url: './index.html#/alerts'
-      });
+    // Send PWA notifications for photo issues, photo reminders, and auto-finalized trials
+    if (getNotificationPermission() === 'granted') {
+      const photoAlerts = allAlerts.filter(a =>
+        a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED || a.type === ALERT_TYPES.BROKEN_PHOTO
+      );
+      if (photoAlerts.length > 0) {
+        const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || a.details?.brokenCount || 1), 0);
+        sendPwaNotification({
+          title: 'Photo Issue / Observation Alert',
+          body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) have issues or need AI analysis.`,
+          tag: `photo-analysis-alert-${photoAlerts.map(a => a.trialId).join('-')}`,
+          url: './index.html#/alerts'
+        });
+      }
+
+      const reminderAlerts = allAlerts.filter(a => a.type === ALERT_TYPES.PHOTO_REMINDER);
+      if (reminderAlerts.length > 0) {
+        sendPwaNotification({
+          title: 'Photo Observation Reminder',
+          body: reminderAlerts.length === 1
+            ? reminderAlerts[0].message
+            : `${reminderAlerts.length} trials need a photo today to prevent auto-finalization.`,
+          tag: `photo-reminder-smart-${new Date().toISOString().split('T')[0]}`,
+          url: './index.html#/alerts',
+          cooldownMs: 12 * 60 * 60 * 1000
+        });
+      }
+
+      const autoFinalizedAlerts = allAlerts.filter(a => a.type === ALERT_TYPES.AUTO_FINALIZED);
+      if (autoFinalizedAlerts.length > 0) {
+        sendPwaNotification({
+          title: 'Trial Auto-Finalized',
+          body: autoFinalizedAlerts.length === 1
+            ? autoFinalizedAlerts[0].message
+            : `${autoFinalizedAlerts.length} trials were automatically finalized due to inactivity.`,
+          tag: `auto-finalized-smart-${new Date().toISOString().split('T')[0]}`,
+          url: './index.html#/alerts',
+          cooldownMs: 12 * 60 * 60 * 1000
+        });
+      }
     }
   }, [getAppState]);
 
@@ -124,6 +152,30 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
           title: 'Photo Observation Alert',
           body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) need AI analysis to capture observations.`,
           tag: `photo-analysis-alert-${photoAlerts.map(a => a.trialId).join('-')}`,
+          url: './index.html#/alerts',
+          force: true
+        });
+      }
+      const reminderAlerts = alerts.filter(a => a.type === ALERT_TYPES.PHOTO_REMINDER);
+      if (reminderAlerts.length > 0) {
+        sendPwaNotification({
+          title: 'Photo Observation Reminder',
+          body: reminderAlerts.length === 1
+            ? reminderAlerts[0].message
+            : `${reminderAlerts.length} trials need a photo today to prevent auto-finalization.`,
+          tag: `photo-reminder-smart-${new Date().toISOString().split('T')[0]}`,
+          url: './index.html#/alerts',
+          force: true
+        });
+      }
+      const autoFinalizedAlerts = alerts.filter(a => a.type === ALERT_TYPES.AUTO_FINALIZED);
+      if (autoFinalizedAlerts.length > 0) {
+        sendPwaNotification({
+          title: 'Trial Auto-Finalized',
+          body: autoFinalizedAlerts.length === 1
+            ? autoFinalizedAlerts[0].message
+            : `${autoFinalizedAlerts.length} trials were automatically finalized due to inactivity.`,
+          tag: `auto-finalized-smart-${new Date().toISOString().split('T')[0]}`,
           url: './index.html#/alerts',
           force: true
         });
