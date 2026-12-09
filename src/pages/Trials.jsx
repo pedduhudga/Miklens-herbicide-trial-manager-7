@@ -24,7 +24,7 @@ import {
 import jStat from 'jstat';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
-import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
+import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, isPhotoMarkedBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
 import { normalizeObservation } from '../utils/categoryObservationUtils.js';
@@ -5634,8 +5634,8 @@ export default function Trials({ onMenuClick }) {
         });
 
         const isCompleted = pObj.aiStatus === 'completed';
-        if (isCompleted) {
-          // Photo has already been successfully analyzed by AI — do not re-process!
+        if (isCompleted || pObj.isNonPlot || isPhotoMarkedBroken(pObj)) {
+          // Photo has already been successfully analyzed, is non-plot, or has a broken/unreachable Drive link
           continue;
         }
 

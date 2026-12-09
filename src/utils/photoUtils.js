@@ -306,4 +306,65 @@ export function getCorsSafePhotoUrl(photoOrUrl, width = 640) {
   return null;
 }
 
+const BROKEN_PHOTOS_STORAGE_KEY = 'miklens_broken_photos';
+const BROKEN_PHOTO_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function readBrokenPhotosMap() {
+  try {
+    const raw = localStorage.getItem(BROKEN_PHOTOS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isInvalidDriveId(driveId) {
+  if (!driveId || typeof driveId !== 'string') return false;
+  const trimmed = driveId.trim();
+  return trimmed.length > 55 || trimmed.length < 15;
+}
+
+export function markPhotoUrlBroken(idOrUrl, reason = 'Photo unreachable on Google Drive (HTTP 400/404)') {
+  if (!idOrUrl || typeof idOrUrl !== 'string') return;
+  const key = getDriveFileId(idOrUrl) || idOrUrl.trim();
+  if (!key || key.startsWith('data:') || key.startsWith('blob:')) return;
+  try {
+    const map = readBrokenPhotosMap();
+    map[key] = { reason, timestamp: Date.now() };
+    localStorage.setItem(BROKEN_PHOTOS_STORAGE_KEY, JSON.stringify(map));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('miklens:broken-photo-detected', { detail: { key, reason } }));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getBrokenPhotoReason(photoOrUrl) {
+  if (!photoOrUrl) return null;
+  const driveId = getDriveFileId(photoOrUrl);
+  if (driveId && isInvalidDriveId(driveId)) {
+    return 'Malformed/invalid Google Drive file ID';
+  }
+  const rawUrl = typeof photoOrUrl === 'string'
+    ? photoOrUrl.trim()
+    : (photoOrUrl.url || photoOrUrl.src || photoOrUrl.fileUrl || photoOrUrl.photoUrl || '');
+  const key = driveId || rawUrl;
+  if (!key) return null;
+
+  const map = readBrokenPhotosMap();
+  const entry = map[key];
+  if (entry && entry.timestamp && (Date.now() - entry.timestamp) < BROKEN_PHOTO_TTL_MS) {
+    return entry.reason || 'Photo unreachable on Google Drive (deleted, private, or invalid ID)';
+  }
+  return null;
+}
+
+export function isPhotoMarkedBroken(photoOrUrl) {
+  return Boolean(getBrokenPhotoReason(photoOrUrl));
+}
+
+
 

@@ -7,7 +7,7 @@ import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../ut
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, getEWRSScale, getRatingFromEfficacy } from '../utils/categoryConfig.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
 import { useAuth } from '../hooks/useAuth.js';
-import { resolvePhotoSrc, getPhotoThumbnailSrc, getDriveFileId } from '../utils/photoUtils.js';
+import { resolvePhotoSrc, getPhotoThumbnailSrc, getDriveFileId, isPhotoMarkedBroken, markPhotoUrlBroken } from '../utils/photoUtils.js';
 import PhotoComparisonModal from './PhotoComparisonModal.jsx';
 
 const RESULT_COLORS = {
@@ -1088,16 +1088,14 @@ const TrialCard = memo(function TrialCard({
                 const driveId = getDriveFileId(primarySrc) || getDriveFileId(p.rawItem);
                 const step = photoFallbackSteps[photoKey] || 0;
 
-                let resolvedSrc = primarySrc;
-                if (step === 1 && driveId) {
+                let resolvedSrc = isPhotoMarkedBroken(driveId || primarySrc || p.rawItem) ? null : primarySrc;
+                if (resolvedSrc && step === 1 && driveId) {
                   resolvedSrc = `https://drive.google.com/thumbnail?id=${driveId}&sz=w400`;
-                } else if (step === 2 && driveId) {
-                  resolvedSrc = `https://lh3.googleusercontent.com/d/${driveId}`;
-                } else if (step === 3 && driveId) {
+                } else if (resolvedSrc && step === 2 && driveId) {
                   resolvedSrc = `https://drive.google.com/uc?export=view&id=${driveId}`;
-                } else if (step === 4 && driveId) {
+                } else if (resolvedSrc && step === 3 && driveId) {
                   resolvedSrc = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/thumbnail?id=${driveId}&sz=w400`)}&output=webp`;
-                } else if (step >= 5 || (step >= 1 && !driveId)) {
+                } else if (step >= 4 || (step >= 1 && !driveId)) {
                   resolvedSrc = null;
                 }
 
@@ -1115,7 +1113,10 @@ const TrialCard = memo(function TrialCard({
                         onError={() => {
                           setPhotoFallbackSteps(prev => {
                             const cur = prev[photoKey] || 0;
-                            const next = driveId ? Math.min(cur + 1, 5) : 5;
+                            const next = driveId ? Math.min(cur + 1, 4) : 4;
+                            if (next >= 4) {
+                              markPhotoUrlBroken(driveId || primarySrc, 'Photo unreachable on Google Drive (HTTP 400/404)');
+                            }
                             if (cur === next) return prev;
                             return { ...prev, [photoKey]: next };
                           });

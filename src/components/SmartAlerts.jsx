@@ -37,13 +37,15 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     setAlerts(allAlerts);
     setLoading(false);
 
-    // Send PWA notification for interrupted/failed photo analyses if permission is granted
-    const photoAlerts = allAlerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED);
+    // Send PWA notification for interrupted/failed/broken photo alerts if permission is granted
+    const photoAlerts = allAlerts.filter(a =>
+      a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED || a.type === ALERT_TYPES.BROKEN_PHOTO
+    );
     if (photoAlerts.length > 0 && getNotificationPermission() === 'granted') {
-      const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || 1), 0);
+      const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || a.details?.brokenCount || 1), 0);
       sendPwaNotification({
-        title: 'Photo Observation Alert',
-        body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) need AI analysis to capture observations.`,
+        title: 'Photo Issue / Observation Alert',
+        body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) have issues or need AI analysis.`,
         tag: `photo-analysis-alert-${photoAlerts.map(a => a.trialId).join('-')}`,
         url: './index.html#/alerts'
       });
@@ -54,9 +56,14 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
   useEffect(() => {
     loadAlerts();
     
-    // Refresh every 5 minutes
+    // Refresh every 5 minutes or when a broken photo is detected
     const interval = setInterval(loadAlerts, 5 * 60 * 1000);
-    return () => clearInterval(interval);
+    const handleBrokenPhoto = () => loadAlerts();
+    window.addEventListener('miklens:broken-photo-detected', handleBrokenPhoto);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('miklens:broken-photo-detected', handleBrokenPhoto);
+    };
   }, [state.trials, state.projects, state.activeCategory, loadAlerts]);
 
   // Get alert counts
@@ -86,7 +93,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
         filtered = filtered.filter(a => a.type === 'anomaly');
         break;
       case 'photo_ai':
-        filtered = filtered.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED);
+        filtered = filtered.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED || a.type === ALERT_TYPES.BROKEN_PHOTO);
         break;
     }
     
@@ -193,6 +200,8 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
         return <AlertTriangle className={iconClass} />;
       case ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED:
         return <Sparkles className={iconClass} />;
+      case ALERT_TYPES.BROKEN_PHOTO:
+        return <AlertTriangle className={iconClass} />;
       case ALERT_TYPES.OBSERVATION_DUE:
       case 'stagnant':
         return <Clock className={iconClass} />;
@@ -315,7 +324,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
       <div className="flex border-b border-slate-200 overflow-x-auto">
         {[
           { id: 'all', label: 'All', count: alerts.length - dismissed.size },
-          { id: 'photo_ai', label: 'Photo AI', count: alerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED && !dismissed.has(a.id)).length },
+          { id: 'photo_ai', label: 'Photo AI', count: alerts.filter(a => (a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED || a.type === ALERT_TYPES.BROKEN_PHOTO) && !dismissed.has(a.id)).length },
           { id: 'critical', label: 'High Priority', count: counts.critical + counts.high },
           { id: 'observation', label: 'Observation Due', count: alerts.filter(a => (a.type === ALERT_TYPES.OBSERVATION_DUE || a.type === ALERT_TYPES.PHOTO_REMINDER) && !dismissed.has(a.id)).length },
           { id: 'regrowth', label: 'Regrowth', count: alerts.filter(a => a.type === ALERT_TYPES.REGROWTH_DETECTED && !dismissed.has(a.id)).length },
@@ -401,6 +410,11 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
                       {/* Actionable details */}
                       {alert.details && (
                         <div className="mt-2 text-xs text-slate-600 bg-white/50 p-2 rounded">
+                          {Array.isArray(alert.details.errorReasons) && alert.details.errorReasons.length > 0 && (
+                            <div>
+                              <strong>Issue:</strong> {alert.details.errorReasons.join(' • ')}
+                            </div>
+                          )}
                           {alert.type === ALERT_TYPES.REGROWTH_DETECTED && (
                             <>
                               Weed cover increased from {alert.details.minCover?.toFixed(1)}% to {alert.details.currentCover?.toFixed(1)}% over {alert.details.daysSinceMin} days

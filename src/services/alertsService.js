@@ -6,7 +6,7 @@
 import { safeJsonParse } from '../utils/helpers.js';
 import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
 import { getObservationPrimaryValue } from '../utils/categoryConfig.js';
-import { resolvePhotoSrc, getDriveFileId } from '../utils/photoUtils.js';
+import { resolvePhotoSrc, getDriveFileId, getBrokenPhotoReason } from '../utils/photoUtils.js';
 
 // Alert types and severity
 export const ALERT_TYPES = {
@@ -16,6 +16,7 @@ export const ALERT_TYPES = {
   OBSERVATION_DUE: 'observation_due',
   PHOTO_REMINDER: 'photo_reminder',
   PHOTO_ANALYSIS_INTERRUPTED: 'photo_analysis_interrupted',
+  BROKEN_PHOTO: 'broken_photo',
   AUTO_FINALIZED: 'auto_finalized',
   WEATHER_RISK: 'weather_risk',
   TRIAL_INCOMPLETE: 'trial_incomplete',
@@ -439,12 +440,22 @@ export function generateAllAlerts(state) {
       let interruptedCount = 0;
       let failedCount = 0;
       let pendingCount = 0;
+      let brokenCount = 0;
+      const errorReasons = new Set();
+      const brokenReasons = new Set();
 
       allPhotos.forEach(rawP => {
         const pObj = typeof rawP === 'string' ? { url: rawP } : rawP;
         if (!pObj || pObj.isNonPlot || pObj.aiStatus === 'completed') return;
         const src = resolvePhotoSrc(pObj);
         if (!src) return;
+
+        const brokenReason = getBrokenPhotoReason(pObj);
+        if (brokenReason) {
+          brokenCount++;
+          brokenReasons.add(brokenReason);
+          return;
+        }
 
         const pDriveId = pObj.driveId || pObj.fileId || getDriveFileId(pObj.url || pObj.src || src);
         const pDateKey = pObj.date ? toDateKey(pObj.date) : null;
@@ -461,13 +472,34 @@ export function generateAllAlerts(state) {
         if (pObj.aiStatus === 'processing') {
           if (!pObj.aiProcessingAt || (now - pObj.aiProcessingAt) > 120000) {
             interruptedCount++;
+            errorReasons.add('Analysis interrupted before completion');
           }
         } else if (pObj.aiStatus === 'failed') {
           failedCount++;
+          errorReasons.add(pObj.aiError ? String(pObj.aiError).slice(0, 120) : 'AI analysis failed');
         } else if (pObj.aiStatus === 'pending' || !pObj.aiStatus) {
           pendingCount++;
+          errorReasons.add('Pending AI observation extraction');
         }
       });
+
+      if (brokenCount > 0) {
+        const reasonsList = [...brokenReasons];
+        alerts.push({
+          id: `${t.ID}-broken-photo`,
+          type: ALERT_TYPES.BROKEN_PHOTO,
+          severity: ALERT_SEVERITY.HIGH,
+          title: 'Broken / Unreachable Photo Ignored',
+          message: `${brokenCount} photo(s) in "${t.FormulationName || 'Trial'}" were skipped because the image could not be loaded (${reasonsList.join('; ')}).`,
+          trialId: t.ID,
+          trialName: t.FormulationName || 'Unknown Formulation',
+          timestamp: new Date().toISOString(),
+          actionable: true,
+          canDirectAnalyze: false,
+          actionLabel: 'View Trial',
+          details: { brokenCount, errorReasons: reasonsList }
+        });
+      }
 
       const totalUnanalyzed = interruptedCount + failedCount + pendingCount;
       if (totalUnanalyzed > 0) {
@@ -475,6 +507,7 @@ export function generateAllAlerts(state) {
         if (interruptedCount > 0) statusParts.push(`${interruptedCount} interrupted`);
         if (failedCount > 0) statusParts.push(`${failedCount} failed`);
         if (pendingCount > 0) statusParts.push(`${pendingCount} pending`);
+        const reasonsList = [...errorReasons];
 
         alerts.push({
           id: `${t.ID}-photo-analysis-interrupted`,
@@ -488,7 +521,7 @@ export function generateAllAlerts(state) {
           actionable: true,
           canDirectAnalyze: true,
           actionLabel: 'View Trial',
-          details: { interruptedCount, failedCount, pendingCount, totalUnanalyzed }
+          details: { interruptedCount, failedCount, pendingCount, totalUnanalyzed, errorReasons: reasonsList }
         });
       }
     }

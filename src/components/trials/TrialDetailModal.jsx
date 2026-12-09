@@ -12,7 +12,7 @@ import SprayWeatherRiskBadge from '../SprayWeatherRiskBadge.jsx';
 import { formatDate, formatDateTime, formatPhotoDate, toDateKey, toDatetimeLocal } from '../../utils/dateUtils.js';
 import { safeJsonParse } from '../../utils/helpers.js';
 import { validateEfficacyData } from '../../utils/analysisUtils.js';
-import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId } from '../../utils/photoUtils.js';
+import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId, isPhotoMarkedBroken, markPhotoUrlBroken } from '../../utils/photoUtils.js';
 import { getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../../utils/categoryConfig.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../../utils/weedUtils.js';
 import { getDetailedControlDaysInfo } from '../../utils/trialLifecycle.js';
@@ -1335,17 +1335,15 @@ export default function TrialDetailModal({
                                   const img = e.target;
                                   const driveId = getDriveFileId(photo);
                                   const stage = Number(img.dataset.errStage || 0);
-                                  if (driveId && stage === 0) {
+                                  if (driveId && stage === 0 && !isPhotoMarkedBroken(driveId)) {
                                     img.dataset.errStage = '1';
                                     img.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`;
-                                  } else if (driveId && stage === 1) {
+                                  } else if (stage < 2 && rawSrc && img.src !== rawSrc && !isPhotoMarkedBroken(rawSrc)) {
                                     img.dataset.errStage = '2';
-                                    img.src = `https://lh3.googleusercontent.com/d/${driveId}=w600`;
-                                  } else if (stage < 3 && rawSrc && img.src !== rawSrc) {
-                                    img.dataset.errStage = '3';
                                     img.src = rawSrc;
                                   } else {
                                     img.onerror = null;
+                                    markPhotoUrlBroken(driveId || rawSrc, 'Photo unreachable on Google Drive (HTTP 400/404)');
                                   }
                                 }}
                               />
