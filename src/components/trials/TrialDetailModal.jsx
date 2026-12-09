@@ -4,12 +4,14 @@ import {
   Activity, Archive, BarChart3, BrainCircuit, Calendar, Camera, Clock, CloudRain,
   Crop, Download, Droplets, Edit, Eye, FileCode, FileDown, FileSpreadsheet, FileText,
   FlaskConical, FolderOpen, FolderPlus, Grid, Hash, Image as ImageIcon, Info, Leaf,
-  MonitorPlay, Pencil, Plus, QrCode, RefreshCw, ScanLine, Share2, Shield, ShieldCheck,
+  Lock, MonitorPlay, Navigation, Pencil, Plus, QrCode, RefreshCw, ScanLine, Share2, Shield, ShieldCheck,
   SlidersHorizontal, Sparkles, Thermometer, Trash2, TrendingDown, Unlock, User, Wind, X, Zap,
 } from 'lucide-react';
 import ErrorBoundary from '../ErrorBoundary.jsx';
 import SprayWeatherRiskBadge from '../SprayWeatherRiskBadge.jsx';
 import { formatDate, formatDateTime, formatPhotoDate, toDateKey, toDatetimeLocal } from '../../utils/dateUtils.js';
+import { safeJsonParse } from '../../utils/helpers.js';
+import { validateEfficacyData } from '../../utils/analysisUtils.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId } from '../../utils/photoUtils.js';
 import { getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../../utils/categoryConfig.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../../utils/weedUtils.js';
@@ -34,8 +36,12 @@ export default function TrialDetailModal({
   trials,
   canDownload,
   isViewer,
+  location,
   navigate,
+  state,
+  getAppState,
   updateState,
+  confirm,
   exportMenuOpen,
   setExportMenuOpen,
   exportMenuRef,
@@ -242,7 +248,7 @@ export default function TrialDetailModal({
                 <button
                   type="button"
                   onClick={() => {
-                    const retId = location.state?.returnSessionId || sessionStorage.getItem('last_ai_session_id');
+                    const retId = location?.state?.returnSessionId || sessionStorage.getItem('last_ai_session_id');
                     if (retId) updateState({ currentAiChatSessionId: retId });
                     sessionStorage.setItem('return_to_ai_assistant', 'true');
                     navigate('/ai-assistant');
@@ -1031,7 +1037,7 @@ export default function TrialDetailModal({
                                              )}
                                              {bio.regrowthRisk && (
                                                <span className="text-[9px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-1 py-0.2 rounded" title="Perennial or tuberous regrowth risk">
-                                                 âš ï¸ Perennial
+                                                 ⚠️ Perennial
                                                </span>
                                              )}
                                            </div>
@@ -1351,7 +1357,9 @@ export default function TrialDetailModal({
                                   <span className="text-[9px] font-bold bg-green-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow">AI OK</span>
                                 ) : null}
                                 {photo.aiStatus === 'processing' && (
-                                  <span className="text-[9px] font-bold bg-blue-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow animate-pulse">Analyzing</span>
+                                  aiGenRunning
+                                    ? <span className="text-[9px] font-bold bg-blue-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow animate-pulse">Analyzing</span>
+                                    : <span className="text-[9px] font-bold bg-amber-600/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow" title="Previous analysis was interrupted; click Sparkles to re-run">Interrupted</span>
                                 )}
                                 {photo.aiStatus === 'pending' && (
                                   <span className="text-[9px] font-bold bg-amber-500/90 backdrop-blur text-white px-1.5 py-0.5 rounded shadow">Pending</span>
@@ -1908,7 +1916,7 @@ export default function TrialDetailModal({
                       showAISummary: false,
                       showReplication: false,
                     };
-                    const globalOnlineRaw = state.settings?.qrOnlineFields;
+                    const globalOnlineRaw = state?.settings?.qrOnlineFields;
                     const globalOnlineDefaults = Array.isArray(globalOnlineRaw)
                       ? {
                           ...defaultOn,
@@ -1939,7 +1947,7 @@ export default function TrialDetailModal({
                       const updated = { ...liveSettings, [fieldKey]: !liveSettings[fieldKey] };
                       const updatedTrial = { ...detailTrial, LiveQRSettings: JSON.stringify(updated) };
                       // Optimistic UI update
-                      updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
+                      updateState({ trials: ((getAppState ? getAppState().trials : null) || state?.trials || []).map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
                       setActiveTrial(updatedTrial);
                       try {
                         await updateTrial({ ID: updatedTrial.ID, LiveQRSettings: updatedTrial.LiveQRSettings }, getAppState);
@@ -2070,7 +2078,7 @@ export default function TrialDetailModal({
                         <BrainCircuit className="w-10 h-10 mx-auto mb-3 opacity-30" />
                         <p>No AI summary yet</p>
                         <p className="text-xs mt-1">Click Generate Summary to create an AI narrative for this trial</p>
-                        {!state.settings?.apiKeys?.[0] && (
+                        {!state?.settings?.apiKeys?.[0] && (
                           <p className="text-xs mt-2 text-amber-500 font-medium">⚠ Add a Gemini API key in Settings first</p>
                         )}
                       </div>
@@ -2575,7 +2583,7 @@ export default function TrialDetailModal({
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    if (await confirm('Remove this harvest photo?', { title: 'Remove Harvest Photo', confirmLabel: 'Remove', variant: 'danger' })) {
+                                    if (!confirm || await confirm('Remove this harvest photo?', { title: 'Remove Harvest Photo', confirmLabel: 'Remove', variant: 'danger' })) {
                                       setHarvestForm(prev => ({
                                         ...prev,
                                         photos: prev.photos.filter((_, idx) => idx !== pIdx)
@@ -2610,7 +2618,7 @@ export default function TrialDetailModal({
                           ...detailTrial,
                           HarvestDataJSON: JSON.stringify(updatedForm)
                         };
-                        updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
+                        updateState({ trials: ((getAppState ? getAppState().trials : null) || state?.trials || []).map(t => t.ID === updated.ID ? updated : t) });
                         setActiveTrial(updated);
                         try {
                           await updateTrial({ ID: updated.ID, HarvestDataJSON: updated.HarvestDataJSON }, getAppState);

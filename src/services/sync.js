@@ -10,6 +10,7 @@ import { autoMergeConflict } from './syncManager.js';
 import { logger } from '../utils/logger.js';
 import { confirmDialog } from '../components/ConfirmDialogProvider.jsx';
 import { updateBridgedAppState } from './appStateBridge.js';
+import { buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 
 function safeRefreshRelevantUI(trialId, type) {
     if (typeof refreshRelevantUI === 'function') {
@@ -542,8 +543,12 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                 });
                             }
 
+                            const syncReactivationPatch = isTrialInactiveOrFinalized(freshTrial)
+                                ? buildReactivationPatch({ manual: false })
+                                : {};
                             const updatedTrial = {
                                 ...freshTrial,
+                                ...syncReactivationPatch,
                                 [isWeed ? 'WeedPhotosJSON' : 'PhotoURLs']: JSON.stringify(photos)
                             };
                             updateAppState({ trials: currentTrials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
@@ -554,7 +559,8 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                             await updateTrial({
                                 ID: updatedTrial.ID,
-                                [isWeed ? 'WeedPhotosJSON' : 'PhotoURLs']: updatedTrial[isWeed ? 'WeedPhotosJSON' : 'PhotoURLs']
+                                [isWeed ? 'WeedPhotosJSON' : 'PhotoURLs']: updatedTrial[isWeed ? 'WeedPhotosJSON' : 'PhotoURLs'],
+                                ...syncReactivationPatch
                             }, getAppState);
 
                             const handshakeTime = ((Date.now() - handshakeStart) / 1000).toFixed(2);

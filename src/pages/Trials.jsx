@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import jStat from 'jstat';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
+import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
@@ -41,7 +42,7 @@ import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.j
 import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
 import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
-import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration } from '../utils/trialLifecycle.js';
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
 import TrialTimelineView from '../components/trials/TrialTimelineView.jsx';
 import TrialKanbanBoard from '../components/trials/TrialKanbanBoard.jsx';
@@ -1955,11 +1956,11 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     if (!activeTrial || !(await confirm('Finalize this trial?', { title: 'Finalize Trial', confirmLabel: 'Finalize' }))) return;
-    const updated = { ...activeTrial, IsCompleted: true };
+    const updated = { ...activeTrial, IsCompleted: true, IsLive: false, ManuallyReactivated: false };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
-      await updateTrial({ ID: updated.ID, IsCompleted: true }, getAppState);
+      await updateTrial({ ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false }, getAppState);
       toastService.show({ msg: 'Trial finalized', type: 'success' });
     } catch (e) {
       toastService.show({ msg: 'Failed to finalize', type: 'error' });
@@ -1976,13 +1977,18 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     if (!activeTrial || !(await confirm('Reactivate this trial?', { title: 'Reactivate Trial', confirmLabel: 'Reactivate' }))) return;
-    const updated = { ...activeTrial, IsCompleted: false };
+    const patch = buildReactivationPatch({ manual: true });
+    const updated = { ...activeTrial, ...patch };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
-      await updateTrial({ ID: updated.ID, IsCompleted: false }, getAppState);
+      await updateTrial({ ID: updated.ID, ...patch }, getAppState);
+      syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
       toastService.show({ msg: 'Trial reactivated', type: 'success' });
-    } catch (e) {}
+    } catch (e) {
+      console.error('Failed to reactivate trial:', e);
+      toastService.show({ msg: 'Failed to reactivate trial: ' + (e?.message || 'Error'), type: 'error' });
+    }
   };
 
   const handleScanHarvestPhotos = async () => {
@@ -2940,8 +2946,11 @@ export default function Trials({ onMenuClick }) {
       });
     }
 
+    const shouldReactivateFromPhoto = Array.isArray(obsForm.photos) && obsForm.photos.length > 0 && isTrialInactiveOrFinalized(activeTrial);
+    const obsReactivationPatch = shouldReactivateFromPhoto ? buildReactivationPatch({ manual: false }) : {};
     const updated = {
       ...activeTrial,
+      ...obsReactivationPatch,
       EfficacyDataJSON: JSON.stringify(efficacyData),
       PhotoURLs: JSON.stringify(photosList),
       Result: newResult
@@ -2954,7 +2963,7 @@ export default function Trials({ onMenuClick }) {
       localStorage.removeItem(`obs_draft_${activeTrial.ID}`);
     }
     try {
-      await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, PhotoURLs: updated.PhotoURLs, Result: updated.Result }, getAppState);
+      await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, PhotoURLs: updated.PhotoURLs, Result: updated.Result, ...obsReactivationPatch }, getAppState);
       toastService.show({ msg: 'Observation saved', type: 'success' });
     } catch (err) {
       toastService.show({ msg: 'Failed to save observation', type: 'error' });
@@ -3770,10 +3779,13 @@ export default function Trials({ onMenuClick }) {
     }
 
     // Optimistically add a placeholder with tempId so the photo appears immediately
+    // and immediately reactivate the trial if it was finalized or inactive
     const photoEntry = { tempId, fileData: dataUrl, date: photoDate, label: cameraMode === 'weed' ? 'Weed Photo' : 'Field Observation', tag: photoTag, identifications: [], aiStatus: 'pending', ...photoTagFields };
     const currentLiveTrial = getAppState().trials.find(t => t.ID === targetTrial.ID) || targetTrial;
+    const wasInactiveAtStart = isTrialInactiveOrFinalized(currentLiveTrial);
+    const immediateReactivationPatch = wasInactiveAtStart ? buildReactivationPatch({ manual: false }) : {};
     const photosOptimistic = [...safeJsonParse(currentLiveTrial.PhotoURLs, []), photoEntry];
-    const optimisticTrial = { ...currentLiveTrial, PhotoURLs: JSON.stringify(photosOptimistic) };
+    const optimisticTrial = { ...currentLiveTrial, ...immediateReactivationPatch, PhotoURLs: JSON.stringify(photosOptimistic) };
     updateState({ trials: getAppState().trials.map(t => t.ID === optimisticTrial.ID ? optimisticTrial : t) });
     if (activeTrial?.ID === targetTrial.ID) setActiveTrial(optimisticTrial);
 
@@ -3885,33 +3897,38 @@ export default function Trials({ onMenuClick }) {
         currentPhotos.push(finalEntry);
       }
 
-      const updatedTrial = {
-        ...latestTrial,
-        PhotoURLs: JSON.stringify(currentPhotos),
-        IsCompleted: false,
-        ControlFinalized: false,
-        FinalizationDate: '',
-        FinalControlDuration: '',
-        AutoFinalized: false,
-        IsLive: true
-      };
-      updateState({ trials: getAppState().trials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
-      if (activeTrial?.ID === targetTrial.ID) setActiveTrial(updatedTrial);
-
-      if (driveUrl) {
-        try {
-          await updateTrial({
-            ID: updatedTrial.ID,
-            PhotoURLs: updatedTrial.PhotoURLs,
+      const reactivationPatch = (wasInactiveAtStart || isTrialInactiveOrFinalized(latestTrial))
+        ? buildReactivationPatch({ manual: false })
+        : {
             IsCompleted: false,
             ControlFinalized: false,
             FinalizationDate: '',
             FinalControlDuration: '',
             AutoFinalized: false,
-            IsLive: true
+            AutoFinalizedReason: '',
+            AutoFinalizedAt: '',
+            Status: latestTrial.Status === 'Completed' ? 'Ongoing' : (latestTrial.Status || 'Ongoing'),
+            ReactivatedAt: new Date().toISOString(),
+            IsLive: true,
+          };
+
+      const updatedTrial = {
+        ...latestTrial,
+        PhotoURLs: JSON.stringify(currentPhotos),
+        ...reactivationPatch
+      };
+      updateState({ trials: getAppState().trials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
+      if (activeTrial?.ID === targetTrial.ID) setActiveTrial(updatedTrial);
+
+      if (driveUrl || wasInactiveAtStart) {
+        try {
+          await updateTrial({
+            ID: updatedTrial.ID,
+            ...(driveUrl ? { PhotoURLs: updatedTrial.PhotoURLs } : {}),
+            ...reactivationPatch
           }, getAppState);
         } catch (saveErr) {
-          console.warn('Initial photo link save to backend:', saveErr);
+          console.warn('Initial photo link / reactivation save to backend:', saveErr);
         }
       }
 
@@ -3978,7 +3995,8 @@ export default function Trials({ onMenuClick }) {
         treatment: targetTrial.FormulationName,
         daa,
         rep: targetTrial.Replication || 1,
-        photoTag: photoTag
+        photoTag: photoTag,
+        trial: targetTrial
       }, (msg) => {
         logger.log(`[AI Status] ${msg}`);
       });
@@ -4359,7 +4377,7 @@ export default function Trials({ onMenuClick }) {
       return s !== 'not detected' && s !== 'absent' && parseFloat(coverVal || 0) > 0;
     };
 
-    const normalizedWeeds = aiTargetsList.map(w => {
+    const normalizedWeedsRaw = aiTargetsList.map(w => {
       let rawStatus = String(w.status || '').trim();
       if (!isHerbicide && (rawStatus === 'Unaffected' || !rawStatus)) {
         rawStatus = 'Healthy';
@@ -4392,7 +4410,10 @@ export default function Trials({ onMenuClick }) {
         };
       }
 
-      const coverVal = typeof w.cover === 'number' ? w.cover : parseFloat(w.cover || w.value || 0);
+      const rawNum = typeof w.cover === 'number'
+        ? w.cover
+        : (typeof w.value === 'number' ? w.value : parseFloat(w.cover ?? w.value ?? 0));
+      const coverVal = Number.isFinite(rawNum) ? rawNum : 0;
       const det = isDetectedVal(coverVal, rawStatus) ? 1 : 0;
       return {
         species: cleanSpecies,
@@ -4417,6 +4438,12 @@ export default function Trials({ onMenuClick }) {
     const hasCanopyMetrics = aiData.metrics && typeof aiData.metrics === 'object' && Object.values(aiData.metrics).some(v => typeof v === 'number' && v > 0);
 
     const isInvalidImage = (explicitlyInvalid || explicitPreclusionPhrase) && (!hasTargetsOrWeeds && !hasCanopyMetrics);
+
+    const normalizedWeeds = !isInvalidImage
+      ? (isHerbicide
+          ? reconcileHerbicideWeedsWithHistory(normalizedWeedsRaw, efficacyData, daa)
+          : reconcileNonHerbicideTargetsWithHistory(normalizedWeedsRaw, efficacyData, daa, trialCat))
+      : normalizedWeedsRaw;
 
     // Calculate primary values
     const primaryObsField = getPrimaryObservationField(trialCat);
@@ -5469,14 +5496,19 @@ export default function Trials({ onMenuClick }) {
     toastService.show({ msg: `Analyzing photo with AI (DAA ${daa})...`, type: 'info' });
     try {
       await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'processing');
-      const result = await analyzePhoto(photoSrc, {
+      const analyzePromise = analyzePhoto(photoSrc, {
         category: activeTrial.Category || activeCategory, // Ensure category context for AI analysis
         treatment: activeTrial.FormulationName,
         trialDesign: activeTrial.TrialDesign || (activeTrial.PotLabel ? 'PotTrial' : 'FieldTrial'),
         crop: activeTrial.Crop || activeTrial.CropName || '',
         daa,
         rep: activeTrial.Replication || 1,
+        trial: activeTrial,
       }, (msg) => toastService.show({ msg, type: 'info' }));
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
+      );
+      const result = await Promise.race([analyzePromise, timeoutPromise]);
 
       if (result.success) {
         let singleWx = null;
@@ -5518,15 +5550,20 @@ export default function Trials({ onMenuClick }) {
 
     await updatePhotoAiStatus(trial.ID, photoSrc, 'processing');
     try {
-      const result = await analyzePhoto(photoSrc, {
+      const analyzePromise = analyzePhoto(photoSrc, {
         category: trial.Category || activeCategory,
         treatment: trial.FormulationName,
         trialDesign: trial.TrialDesign || (trial.PotLabel ? 'PotTrial' : 'FieldTrial'),
         crop: trial.Crop || trial.CropName || '',
         daa,
         rep: trial.Replication || 1,
-        photoTag: photo.tag || ''
+        photoTag: photo.tag || '',
+        trial
       });
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
+      );
+      const result = await Promise.race([analyzePromise, timeoutPromise]);
 
       if (result.success && result.data) {
         let singleWx = null;
@@ -6020,12 +6057,12 @@ export default function Trials({ onMenuClick }) {
     if (!(await confirm(`Finalize ${selectedForBulk.size} trial(s)?`, { title: 'Finalize Selected Trials', confirmLabel: 'Finalize' }))) return;
     const ids = Array.from(selectedForBulk);
     const today = new Date().toISOString();
-    const updated = (getAppState().trials || state.trials || []).map(t => ids.includes(t.ID) ? { ...t, IsCompleted: true, FinalizationDate: today } : t);
+    const updated = (getAppState().trials || state.trials || []).map(t => ids.includes(t.ID) ? { ...t, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today } : t);
     updateState({ trials: updated });
     clearBulk();
     for (const id of ids) {
       try {
-        await updateTrial({ ID: id, IsCompleted: true, FinalizationDate: today }, getAppState);
+        await updateTrial({ ID: id, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today }, getAppState);
       } catch (e) {}
     }
     toastService.show({ msg: `${ids.length} trial(s) finalized`, type: 'success' });
@@ -6620,11 +6657,11 @@ export default function Trials({ onMenuClick }) {
     if (!(await confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`, { title: 'Complete Trial', confirmLabel: 'Mark Complete' }))) return;
     const finDate = toDatetimeLocal(new Date());
     const finalDuration = getTrialCompletionDuration(trial, activeCategory);
-    const updated = { ...trial, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    const updated = { ...trial, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     toastService.show({ msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' });
-    const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateTrial(patch, getAppState).catch(() => {});
     syncTrialToQrScript(patch).catch(() => {});
   }, [activeCategory, getAppState, updateState, syncTrialToQrScript]);
@@ -6634,11 +6671,11 @@ export default function Trials({ onMenuClick }) {
     if (newStage === 'completed') {
       const finDate = toDatetimeLocal(new Date());
       const finalDuration = getTrialCompletionDuration(trial, activeCategory);
-      patch = { IsCompleted: true, IsLive: false, Status: 'Completed', FinalizationDate: finDate, FinalControlDuration: finalDuration };
+      patch = { IsCompleted: true, IsLive: false, ManuallyReactivated: false, Status: 'Completed', FinalizationDate: finDate, FinalControlDuration: finalDuration };
     } else if (newStage === 'archived') {
       patch = { Status: 'Archived', IsArchived: true, IsLive: false };
     } else if (newStage === 'ongoing') {
-      patch = { IsLive: true, IsCompleted: false, Status: 'Ongoing', IsArchived: false };
+      patch = { ...buildReactivationPatch({ manual: true }), Status: 'Ongoing', IsArchived: false };
     } else if (newStage === 'planned') {
       patch = { IsLive: false, IsCompleted: false, Status: 'Planned', IsArchived: false };
     } else if (newStage === 'evaluated') {
@@ -6729,21 +6766,15 @@ export default function Trials({ onMenuClick }) {
     const isCurrentlyLive = String(trial.IsLive) !== 'false' && !isCompleted;
     const patch = isCurrentlyLive
       ? { IsLive: false }
-      : { 
-          IsLive: true, 
-          IsCompleted: false, 
-          ControlFinalized: false, 
-          AutoFinalized: false, 
-          AutoFinalizedReason: '', 
-          AutoFinalizedAt: '',
-          FinalizationDate: '', 
-          FinalControlDuration: '' 
-        };
+      : buildReactivationPatch({ manual: true });
     const updated = { ...trial, ...patch };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     if (!isCurrentlyLive) toastService.show({ msg: 'Trial reactivated — set to Live active status', type: 'success' });
-    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(() => {});
+    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch((err) => {
+      console.error('Failed to persist trial activation status:', err);
+      toastService.show({ msg: 'Could not save trial status: ' + (err?.message || 'Permission or network error'), type: 'error' });
+    });
     syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
   }, [updateState, getAppState, syncTrialToQrScript]);
 
@@ -7156,10 +7187,17 @@ export default function Trials({ onMenuClick }) {
         let analysis = `  ${sp}: ${trajectory}`;
 
         if (presentAtBaseline && spInit > 0) {
-          const spWce = Math.max(0, ((spInit - spFinal) / spInit) * 100).toFixed(1);
-          const spMin = Math.min(...spSorted.map(p => p.cover));
-          const spMinDaa = spSorted.find(p => p.cover === spMin)?.daa ?? 0;
-          analysis += ` | WCE ${spWce}% | Best suppression ${spMin}% at DAA${spMinDaa} | Final ${spFinal}%`;
+          const isGainCat = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
+          const effLbl = activeCategory === 'herbicide' ? 'WCE' : isGainCat ? 'Gain' : 'Control';
+          const spEff = isGainCat
+            ? Math.max(-100, ((spFinal - spInit) / spInit) * 100).toFixed(1)
+            : Math.max(0, ((spInit - spFinal) / spInit) * 100).toFixed(1);
+          const spBest = isGainCat
+            ? Math.max(...spSorted.map(p => p.cover))
+            : Math.min(...spSorted.map(p => p.cover));
+          const spBestDaa = spSorted.find(p => p.cover === spBest)?.daa ?? 0;
+          const bestLbl = isGainCat ? 'Best improvement' : 'Best suppression';
+          analysis += ` | ${effLbl} ${spEff}% | ${bestLbl} ${spBest}% at DAA${spBestDaa} | Final ${spFinal}%`;
         } else if (!presentAtBaseline) {
           const deadStatuses = ['dead', 'desiccated', 'dead/desiccated', 'top-kill', 'necrotic', 'killed', 'controlled'];
           const allDead = spSorted.every(p => (p.cover ?? 0) <= 2 && deadStatuses.some(ds => (p.status || '').toLowerCase().includes(ds)));
@@ -9729,8 +9767,12 @@ If none are present, write "None".`;
           trials={trials}
           canDownload={canDownload}
           isViewer={isViewer}
+          location={location}
           navigate={navigate}
+          state={state}
+          getAppState={getAppState}
           updateState={updateState}
+          confirm={confirm}
           exportMenuOpen={exportMenuOpen}
           setExportMenuOpen={setExportMenuOpen}
           exportMenuRef={exportMenuRef}

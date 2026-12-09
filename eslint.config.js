@@ -16,6 +16,7 @@ export default defineConfig([
     languageOptions: {
       globals: {
         ...globals.browser,
+        __APP_BUILD_ID__: 'readonly',
         // CDN Libraries
         jsPDF: 'readonly',
         JSZip: 'readonly',

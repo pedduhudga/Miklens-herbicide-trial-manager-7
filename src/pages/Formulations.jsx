@@ -1517,11 +1517,25 @@ export default function Formulations({ onMenuClick }) {
             </div>
             <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
               <span className="text-[#154734] font-semibold">
-                {formulationsWithStats.filter(f => (f._stats?.avgEfficacy || 0) >= 90).length} High Kill
+                {formulationsWithStats.filter(f => (f._stats?.avgEfficacy || 0) >= (activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 15 : 90)).length}{' '}
+                {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                  ? 'Top Vigor'
+                  : activeCategory === 'fungicide'
+                  ? 'High Control'
+                  : activeCategory === 'pesticide'
+                  ? 'High Mort.'
+                  : 'High Kill'}
               </span>
               <span>•</span>
               <span>
-                {formulationsWithStats.filter(f => (f._stats?.avgControlDays || 0) >= 10).length} Residual
+                {formulationsWithStats.filter(f => (f._stats?.avgControlDays || 0) >= 10).length}{' '}
+                {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                  ? 'Sustained'
+                  : activeCategory === 'fungicide'
+                  ? 'Protective'
+                  : activeCategory === 'pesticide'
+                  ? 'Persistent'
+                  : 'Residual'}
               </span>
             </div>
           </div>

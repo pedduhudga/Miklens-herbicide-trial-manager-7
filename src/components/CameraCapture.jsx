@@ -60,7 +60,9 @@ export default function CameraCapture({
   // Stable refs so parent re-renders (e.g. background AI updates, pot auto-advance, inline onClose)
   // NEVER restart or blink the hardware camera stream
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
   const streamRef = useRef(null);
   const isRestartingRef = useRef(false);
   const imageCaptureRef = useRef(null);

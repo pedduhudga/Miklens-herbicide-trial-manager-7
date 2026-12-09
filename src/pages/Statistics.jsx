@@ -140,10 +140,11 @@ export default function Statistics() {
         case 'ancova':
           result = performANCOVA(projectTrials, covariateMetric, options);
           break;
-        case 'meta':
+        case 'meta': {
           const metaProjects = projects.filter(p => selectedMetaProjects.includes(p.ID));
           result = performMetaAnalysis(metaProjects, trials, options);
           break;
+        }
         case 'kruskal':
           result = performKruskalWallis(projectTrials, options);
           break;

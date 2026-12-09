@@ -764,7 +764,8 @@ export function exportToExcel(dataByEntity, filename = 'Miklens_Export', categor
     }
     
     // Use SheetJS (xlsx) if available globally
-    if (typeof XLSX === 'undefined') {
+    const xlsxLib = globalThis.XLSX;
+    if (!xlsxLib) {
         console.error('SheetJS (XLSX) not loaded. Load it from CDN first.');
         // Fallback to CSV export
         const entries = Object.entries(dataByEntity).filter(([_, arr]) => Array.isArray(arr) && arr.length);
@@ -775,7 +776,7 @@ export function exportToExcel(dataByEntity, filename = 'Miklens_Export', categor
         return;
     }
     
-    const workbook = XLSX.utils.book_new();
+    const workbook = xlsxLib.utils.book_new();
     
     // Define column widths for each entity type
     const colWidths = {
@@ -885,7 +886,7 @@ export function exportToExcel(dataByEntity, filename = 'Miklens_Export', categor
         });
         
         // Create worksheet
-        const worksheet = XLSX.utils.json_to_sheet(transformedData);
+        const worksheet = xlsxLib.utils.json_to_sheet(transformedData);
         
         // Set column widths if available
         if (colWidths[entityKey]) {
@@ -894,11 +895,11 @@ export function exportToExcel(dataByEntity, filename = 'Miklens_Export', categor
         
         // Add sheet to workbook
         const sheetName = entityKey.charAt(0).toUpperCase() + entityKey.slice(1);
-        XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+        xlsxLib.utils.book_append_sheet(workbook, worksheet, sheetName);
     });
     
     // Generate and download
-    const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+    const excelBuffer = xlsxLib.write(workbook, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     saveAs(blob, `${filename}_${new Date().toISOString().split('T')[0]}.xlsx`);
 }
@@ -907,12 +908,13 @@ export function exportToExcel(dataByEntity, filename = 'Miklens_Export', categor
 export function exportTrialObservations(trials, category, filename = 'TrialObservations') {
     if (!trials || !trials.length) return;
     
-    if (typeof XLSX === 'undefined') {
+    const xlsxLib = globalThis.XLSX;
+    if (!xlsxLib) {
         console.error('SheetJS (XLSX) not loaded');
         return;
     }
     
-    const workbook = XLSX.utils.book_new();
+    const workbook = xlsxLib.utils.book_new();
     
     // Prepare observation data - one row per observation
     const observations = [];
@@ -966,7 +968,7 @@ export function exportTrialObservations(trials, category, filename = 'TrialObser
         }
     });
     
-    const worksheet = XLSX.utils.json_to_sheet(observations);
+    const worksheet = xlsxLib.utils.json_to_sheet(observations);
     worksheet['!cols'] = [
         { wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 20 }, { wch: 12 },
         { wch: 8 }, { wch: 8 }, { wch: 15 }, { wch: 10 }, { wch: 10 },
@@ -974,9 +976,9 @@ export function exportTrialObservations(trials, category, filename = 'TrialObser
         { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 30 }
     ];
     
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Observations');
+    xlsxLib.utils.book_append_sheet(workbook, worksheet, 'Observations');
     
-    const excelBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+    const excelBuffer = xlsxLib.write(workbook, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     saveAs(blob, `${filename}_${new Date().toISOString().split('T')[0]}.xlsx`);
 }

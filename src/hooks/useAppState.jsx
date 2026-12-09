@@ -323,9 +323,10 @@ export function useSettings() {
   return context;
 }
 
-export function useSyncQueue() {
+export function useSyncQueue({ optional = false } = {}) {
   const context = useContext(SyncQueueContext);
   if (context === undefined) {
+    if (optional) return [];
     throw new Error('useSyncQueue must be used within AppStateProvider');
   }
   return context;
@@ -364,17 +365,18 @@ export function useHasLoadedInitialData() {
 }
 
 // Core app methods (dispatch, etc)
-export function useAppCore() {
+export function useAppCore({ optional = false } = {}) {
   const context = useContext(AppCoreContext);
   if (context === undefined) {
+    if (optional) return null;
     throw new Error('useAppCore must be used within AppStateProvider');
   }
   return context;
 }
 
 // Stable action methods (never triggers re-renders on data or UI state changes)
-export function useAppActions() {
-  return useAppCore();
+export function useAppActions({ optional = false } = {}) {
+  return useAppCore({ optional });
 }
 
 // High-frequency UI / filter / navigation / sync status state (isolated from heavy domain datasets)

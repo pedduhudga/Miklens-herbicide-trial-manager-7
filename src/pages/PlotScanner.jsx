@@ -23,6 +23,7 @@ import { useNavigate } from "react-router-dom";
 import QRScanner from "../components/QRScanner.jsx";
 import TopBar from "../components/TopBar.jsx";
 import { useAppState } from "../hooks/useAppState.jsx";
+import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from "../utils/weedTrackingReconciler.js";
 import CameraCapture from "../components/CameraCapture.jsx";
 import CropperModal from "../components/CropperModal.jsx";
 import {
@@ -685,7 +686,7 @@ export default function PlotScanner({ onMenuClick }) {
       return s !== 'not detected' && s !== 'absent' && parseFloat(coverVal || 0) > 0;
     };
 
-    const normalizedWeeds = aiTargetsList.map(w => {
+    const normalizedWeedsRaw = aiTargetsList.map(w => {
       let rawStatus = String(w.status || '').trim();
       if (!isHerbicide && (rawStatus === 'Unaffected' || !rawStatus)) {
         rawStatus = 'Healthy';
@@ -718,7 +719,10 @@ export default function PlotScanner({ onMenuClick }) {
         };
       }
 
-      const coverVal = typeof w.cover === 'number' ? w.cover : parseFloat(w.cover || w.value || 0);
+      const rawNum = typeof w.cover === 'number'
+        ? w.cover
+        : (typeof w.value === 'number' ? w.value : parseFloat(w.cover ?? w.value ?? 0));
+      const coverVal = Number.isFinite(rawNum) ? rawNum : 0;
       const det = isDetectedVal(coverVal, rawStatus) ? 1 : 0;
       return {
         species: cleanSpecies,
@@ -743,6 +747,12 @@ export default function PlotScanner({ onMenuClick }) {
     const hasCanopyMetrics = aiData.metrics && typeof aiData.metrics === 'object' && Object.values(aiData.metrics).some(v => typeof v === 'number' && v > 0);
 
     const isInvalidImage = (explicitlyInvalid || explicitPreclusionPhrase) && (!hasTargetsOrWeeds && !hasCanopyMetrics);
+
+    const normalizedWeeds = !isInvalidImage
+      ? (isHerbicide
+          ? reconcileHerbicideWeedsWithHistory(normalizedWeedsRaw, efficacyData, daa)
+          : reconcileNonHerbicideTargetsWithHistory(normalizedWeedsRaw, efficacyData, daa, trialCat))
+      : normalizedWeedsRaw;
 
     // Calculate primary values
     const primaryObsField = getPrimaryObservationField(trialCat);
@@ -1299,15 +1309,20 @@ Rules:
 
         // Run Gemini AI analysis
         await updatePhotoAiStatus(trial.ID, driveUrl || finalDataUrl, 'processing', '', null, photoKey);
-        const result = await analyzePhoto(finalDataUrl, {
+        const analyzePromise = analyzePhoto(finalDataUrl, {
           treatment: trial.FormulationName,
           daa,
           rep: trial.Replication || 1,
           category: trial.Category || activeCategory,
-          photoTag: photoTagValue
+          photoTag: photoTagValue,
+          trial
         }, (msg) => {
           setUploadStatus({ msg, type: "info" });
         });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
+        );
+        const result = await Promise.race([analyzePromise, timeoutPromise]);
 
         if (result.success) {
           await createObservationFromAI(trial, daa, result.data, photoDate, driveUrl || finalDataUrl, weatherInfo);

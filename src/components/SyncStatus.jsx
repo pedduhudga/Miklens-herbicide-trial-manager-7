@@ -32,17 +32,10 @@ export default function SyncStatus() {
   const [isExpanded, setIsExpanded] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
 
-  let appSyncQueue = [];
-  let dispatch = null;
-  let getAppState = null;
-  try {
-    appSyncQueue = useSyncQueue() || [];
-    const actions = useAppActions();
-    dispatch = actions.dispatch;
-    getAppState = actions.getAppState;
-  } catch {
-    // Graceful fallback if rendered outside AppStateProvider in unit tests
-  }
+  const appSyncQueue = useSyncQueue({ optional: true }) || [];
+  const actions = useAppActions({ optional: true });
+  const dispatch = actions?.dispatch ?? null;
+  const getAppState = actions?.getAppState ?? null;
   const trialsList = showQueueDetails && getAppState ? (getAppState()?.trials || []) : [];
 
   const appPendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || !s.status).length;
@@ -58,6 +51,12 @@ export default function SyncStatus() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
+  }, []);
+
+  // Load unresolved conflicts
+  const loadConflicts = useCallback(async () => {
+    const unresolved = await checkForConflicts();
+    setConflicts(unresolved);
   }, []);
 
   // Initialize and listen for status changes
@@ -78,13 +77,7 @@ export default function SyncStatus() {
     loadConflicts();
     
     return unsubscribe;
-  }, []);
-
-  // Load unresolved conflicts
-  const loadConflicts = useCallback(async () => {
-    const unresolved = await checkForConflicts();
-    setConflicts(unresolved);
-  }, []);
+  }, [loadConflicts]);
 
   // Force sync
   const handleForceSync = useCallback(async () => {

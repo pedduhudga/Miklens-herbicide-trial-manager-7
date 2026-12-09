@@ -14,7 +14,7 @@ import {
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
 import { _callGeminiApiWithRetries, callGeminiApiStream, resetGeminiState } from '../services/ai.js';
-import { generateTextWithAI } from '../services/multiProviderAI.js';
+import { generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, deleteTrial, addProject, deleteProject, addTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
@@ -1461,8 +1461,8 @@ export default function AIAssistant({ onMenuClick }) {
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
       let ragResult = null;
       let ragContextText = '';
-      const apiKeys = typeof getAPIKeys === 'function' ? getAPIKeys() : {};
-      const geminiKey = apiKeys?.gemini || '';
+      const geminiKeys = getAPIKeys('gemini');
+      const geminiKey = (Array.isArray(geminiKeys) ? geminiKeys[0] : '') || state.settings?.geminiApiKey || '';
       const embeddingConfig = (state.settings?.enableSemanticEmbeddings && geminiKey)
         ? { enabled: true, apiKey: geminiKey, model: 'gemini-embedding-001' }
         : null;
@@ -3356,7 +3356,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                       onClick={async () => {
                                         await handleApplyDataFix(msg.pendingDataFix.type === 'batch_all' ? msg.pendingDataFix : msg.pendingDataFix.repairedTrialPayload);
                                         const nextSessions = [...allSessions];
-                                        const sIdx = nextSessions.findIndex(s => s.id === activeSessionId);
+                                        const sIdx = nextSessions.findIndex(s => s.id === currentSessionId);
                                         if (sIdx !== -1 && nextSessions[sIdx].messages[originalIndex]) {
                                           const msgsCopy = [...nextSessions[sIdx].messages];
                                           msgsCopy[originalIndex] = {
@@ -3375,7 +3375,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                       type="button"
                                       onClick={() => {
                                         const nextSessions = [...allSessions];
-                                        const sIdx = nextSessions.findIndex(s => s.id === activeSessionId);
+                                        const sIdx = nextSessions.findIndex(s => s.id === currentSessionId);
                                         if (sIdx !== -1 && nextSessions[sIdx].messages[originalIndex]) {
                                           const msgsCopy = [...nextSessions[sIdx].messages];
                                           msgsCopy[originalIndex] = {

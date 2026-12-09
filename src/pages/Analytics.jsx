@@ -516,7 +516,15 @@ export default function Analytics({ onMenuClick }) {
                   onChange={(e) => setRecPriority(e.target.value)}
                   className="bg-transparent text-xs text-slate-700 font-medium focus:outline-none"
                 >
-                  <option value="efficacy">Priority: Maximum Kill %</option>
+                  <option value="efficacy">
+                    {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                      ? 'Priority: Maximum Growth / Gain %'
+                      : activeCategory === 'fungicide'
+                      ? 'Priority: Maximum Disease Control %'
+                      : activeCategory === 'pesticide'
+                      ? 'Priority: Maximum Pest Control %'
+                      : 'Priority: Maximum Kill %'}
+                  </option>
                   <option value="consistency">Priority: High Consistency (Low σ)</option>
                   <option value="persistence">Priority: Sustained Persistence</option>
                   <option value="weather">Priority: Heat & Weather Resilience</option>

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { initFirebase, getCategoryCollection } from "../services/firebase.js";
-import { getObservationPrimaryValue } from '../utils/categoryConfig.js';
+import { getObservationPrimaryValue, getCategoryConfig } from '../utils/categoryConfig.js';
 import { fbGetById, fbGetGlobalQRSettings } from "../services/firebaseDB.js";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -26,9 +26,17 @@ function fmtDate(d) {
     return d || "—";
   }
 }
-function calcWce(baseline, cover) {
-  if (!baseline || baseline <= 0) return null;
-  return Math.max(0, Math.min(100, ((baseline - cover) / baseline) * 100));
+function calcCategoryEfficacy(categoryId, baseline, current) {
+  const cat = String(categoryId || 'herbicide').toLowerCase();
+  const b = parseFloat(baseline);
+  const c = parseFloat(current);
+  if (isNaN(c)) return null;
+  if (cat === 'nutrition' || cat === 'biostimulant') {
+    if (isNaN(b) || b <= 0) return c > 0 ? 100 : null;
+    return Math.max(-100, Math.min(200, ((c - b) / b) * 100));
+  }
+  if (isNaN(b) || b <= 0) return null;
+  return Math.max(0, Math.min(100, ((b - c) / b) * 100));
 }
 
 const LEGACY_ONLINE_QR_DEFAULTS = {
@@ -289,10 +297,17 @@ export default function LiveTrialPage() {
   );
   const photos = safeJson(trial.PhotoURLs, []);
   const aiData = safeJson(trial.AISummariesJSON, {});
-  const baseline = parseFloat(efficacy[0]?.weedCover ?? 0) || 0;
+  const trialCatId = (trial.Category || 'herbicide').toLowerCase();
+  const catCfg = getCategoryConfig(trialCatId);
+  const isGainCategory = trialCatId === 'nutrition' || trialCatId === 'biostimulant';
+  const effShortLabel = trialCatId === 'herbicide' ? 'WCE' : isGainCategory ? 'Gain' : 'Control';
+  const primaryUnit = catCfg?.primaryMetric?.unit ?? '%';
+  const baselineRaw = efficacy.length ? getObservationPrimaryValue(trialCatId, efficacy[0]) : null;
+  const baseline = baselineRaw !== null && baselineRaw !== undefined ? (parseFloat(baselineRaw) || 0) : 0;
   const latest = efficacy.length ? efficacy[efficacy.length - 1] : null;
-  const finalWce = latest
-    ? calcWce(baseline, parseFloat(latest.weedCover ?? 0))
+  const latestRaw = latest ? getObservationPrimaryValue(trialCatId, latest) : null;
+  const finalWce = latest && latestRaw !== null && latestRaw !== undefined
+    ? calcCategoryEfficacy(trialCatId, baseline, parseFloat(latestRaw))
     : null;
   // QR scan grace period logic: Allow scanning if trial is active OR within 7 days of finalization
   const isCurrentlyLive = String(trial.IsLive).toLowerCase() !== "false";
@@ -514,16 +529,16 @@ export default function LiveTrialPage() {
               </div>
               <div className="flex-1 bg-slate-50 rounded-xl p-3 text-center">
                 <p className="text-xs text-slate-400 font-semibold">
-                  Latest Cover
+                  Latest {catCfg?.primaryMetric?.label || 'Metric'}
                 </p>
                 <p className="text-2xl font-bold text-slate-800">
-                  {(getObservationPrimaryValue(trial?.Category || 'herbicide', latest) ?? "—")}%
+                  {latestRaw !== null && latestRaw !== undefined ? `${latestRaw}${primaryUnit}` : "—"}
                 </p>
               </div>
               <div className="flex-1 bg-emerald-50 rounded-xl p-3 text-center">
-                <p className="text-xs text-slate-400 font-semibold">WCE</p>
+                <p className="text-xs text-slate-400 font-semibold">{effShortLabel}</p>
                 <p className="text-2xl font-bold text-emerald-700">
-                  {finalWce !== null ? `${finalWce.toFixed(1)}%` : "—"}
+                  {finalWce !== null ? `${finalWce > 0 && isGainCategory ? '+' : ''}${finalWce.toFixed(1)}%` : "—"}
                 </p>
               </div>
             </div>
@@ -534,8 +549,9 @@ export default function LiveTrialPage() {
             </h3>
             <div className="space-y-2">
               {efficacy.map((obs, i) => {
-                const cover = parseFloat(getObservationPrimaryValue(trial?.Category || 'herbicide', obs) ?? 0);
-                const wce = i === 0 ? null : calcWce(baseline, cover);
+                const rawVal = getObservationPrimaryValue(trialCatId, obs);
+                const cover = parseFloat(rawVal ?? 0);
+                const wce = i === 0 ? null : calcCategoryEfficacy(trialCatId, baseline, cover);
                 const species = (obs.weedDetails || [])
                   .map((w) => w.species)
                   .filter(Boolean)
@@ -551,19 +567,19 @@ export default function LiveTrialPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-slate-700 text-sm">
-                          {cover}% cover
+                          {rawVal !== null && rawVal !== undefined ? `${cover}${primaryUnit}` : '—'}
                         </span>
                         {wce !== null && (
                           <span
                             className={`text-xs rounded-full px-2 py-0.5 font-semibold ${
-                              wce >= 80
+                              (isGainCategory ? wce >= 20 : wce >= 80)
                                 ? "bg-emerald-100 text-emerald-700"
-                                : wce >= 50
+                                : (isGainCategory ? wce >= 0 : wce >= 50)
                                   ? "bg-yellow-100 text-yellow-700"
                                   : "bg-red-100 text-red-700"
                             }`}
                           >
-                            WCE {wce.toFixed(1)}%
+                            {effShortLabel} {wce > 0 && isGainCategory ? '+' : ''}{wce.toFixed(1)}%
                           </span>
                         )}
                         {i === 0 && (
@@ -690,7 +706,7 @@ export default function LiveTrialPage() {
           <p>
             Powered by{" "}
             <span className="font-semibold text-teal-600">
-              Miklens Herbicide Trial Platform
+              Miklens Agronomic Trial Platform
             </span>
           </p>
           <p className="mt-1">

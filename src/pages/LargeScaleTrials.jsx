@@ -24,6 +24,7 @@ import {
   apiCall
 } from '../services/dataLayer.js';
 import { getDriveFileId } from '../utils/photoUtils.js';
+import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
 import {
   Plus, Trash2, MapPin, Calendar, Camera, Info, Sparkles, X,
   Compass, Map as MapIcon, RefreshCw, Layers, Thermometer, Wind, Droplets, CloudRain,
@@ -46,9 +47,15 @@ import { fetchWeather as fetchWeatherService, fetchSoilData, fetchObservationWea
 import { fbGetLargeScaleData } from '../services/largeScaleService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { logger } from '../utils/logger.js';
+import { buildReactivationPatch } from '../utils/trialLifecycle.js';
 import { toastService } from '../services/toastService.js';
 
 let _directUploadLockLS = Promise.resolve();
+function enqueueDirectUploadLS(task) {
+  const next = _directUploadLockLS.catch(() => {}).then(task);
+  _directUploadLockLS = next;
+  return next;
+}
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 import {
   INPUT_CATEGORIES,
@@ -1457,7 +1464,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     if (selectedSubTrialId === targetTrial.ID) setSelectedSubTrialId(optimisticTrial.ID);
 
     try {
-      const uploadResult = await (_directUploadLockLS = _directUploadLockLS.catch(() => {}).then(async () => {
+      const uploadResult = await enqueueDirectUploadLS(async () => {
         return await uploadPhoto({
           trialId: targetTrial.ID,
           fileData: dataUrl,
@@ -1468,7 +1475,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
           date: photoDate,
           folderPath,
         }, getAppState);
-      }));
+      });
 
       if (uploadResult?._errType) {
         console.warn(`[LargeScaleTrials] Direct upload failed (${uploadResult._errType}): ${uploadResult.message}. Queuing in background sync...`);
@@ -1524,13 +1531,19 @@ export default function LargeScaleTrials({ onMenuClick }) {
       // AI Analysis
       const keys = getAPIKeys('gemini');
       if (keys.length) {
-        const result = await analyzePhoto(dataUrl, {
+        const analyzePromise = analyzePhoto(dataUrl, {
+          category: targetTrial.Category || activeCategory,
           treatment: targetTrial.FormulationName,
           daa,
-          rep: targetTrial.Replication || 'R1'
+          rep: targetTrial.Replication || 'R1',
+          trial: targetTrial
         }, (msg) => {
           logger.log(`[AI Status] ${msg}`);
         });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
+        );
+        const result = await Promise.race([analyzePromise, timeoutPromise]);
 
         if (result.success) {
           let photoWeather = null;
@@ -1615,7 +1628,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
       return s !== 'not detected' && s !== 'absent' && parseFloat(coverVal || 0) > 0;
     };
 
-    const normalizedWeeds = aiTargetsList.map(w => {
+    const normalizedWeedsRaw = aiTargetsList.map(w => {
       let rawStatus = String(w.status || '').trim();
       if (!isHerbicide && (rawStatus === 'Unaffected' || !rawStatus)) {
         rawStatus = 'Healthy';
@@ -1648,7 +1661,10 @@ export default function LargeScaleTrials({ onMenuClick }) {
         };
       }
 
-      const coverVal = typeof w.cover === 'number' ? w.cover : parseFloat(w.cover || w.value || 0);
+      const rawNum = typeof w.cover === 'number'
+        ? w.cover
+        : (typeof w.value === 'number' ? w.value : parseFloat(w.cover ?? w.value ?? 0));
+      const coverVal = Number.isFinite(rawNum) ? rawNum : 0;
       const det = isDetectedVal(coverVal, rawStatus) ? 1 : 0;
       return {
         species: cleanSpecies,
@@ -1673,6 +1689,12 @@ export default function LargeScaleTrials({ onMenuClick }) {
     const hasCanopyMetrics = aiData.metrics && typeof aiData.metrics === 'object' && Object.values(aiData.metrics).some(v => typeof v === 'number' && v > 0);
 
     const isInvalidImage = (explicitlyInvalid || explicitPreclusionPhrase) && (!hasTargetsOrWeeds && !hasCanopyMetrics);
+
+    const normalizedWeeds = !isInvalidImage
+      ? (isHerbicide
+          ? reconcileHerbicideWeedsWithHistory(normalizedWeedsRaw, efficacyData, daa)
+          : reconcileNonHerbicideTargetsWithHistory(normalizedWeedsRaw, efficacyData, daa, trialCat))
+      : normalizedWeedsRaw;
 
     // Calculate primary values
     const primaryObsField = getPrimaryObservationField(trialCat);
@@ -2347,11 +2369,17 @@ Rules:
     const daa = calculateDAA(photoDate, activeSubTrial.Date);
 
     try {
-      const result = await analyzePhoto(photoSrc, {
+      const analyzePromise = analyzePhoto(photoSrc, {
+        category: activeSubTrial.Category || activeCategory,
         treatment: activeSubTrial.FormulationName,
         daa,
-        rep: activeSubTrial.Replication || 1
+        rep: activeSubTrial.Replication || 1,
+        trial: activeSubTrial
       }, (msg) => logger.log(`[AI Status] ${msg}`));
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
+      );
+      const result = await Promise.race([analyzePromise, timeoutPromise]);
 
       if (result.success) {
         await createObservationFromAI(activeSubTrial, daa, result.data, photoDate, photoSrc);
@@ -3761,11 +3789,13 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
                         ) : (
                           <button
                             onClick={async () => {
-                              const updated = { ...activeSubTrial, IsCompleted: false };
+                              const updated = { ...activeSubTrial, ...buildReactivationPatch({ manual: true }) };
                               try {
                                 await updateTrial(updated, getAppState);
                                 updateState({ trials: state.trials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
-                              } catch {}
+                              } catch (err) {
+                                toastService.show({ msg: 'Failed to reactivate spot: ' + (err?.message || 'Error'), type: 'error' });
+                              }
                             }}
                             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
                           >

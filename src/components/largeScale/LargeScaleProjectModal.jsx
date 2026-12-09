@@ -21,7 +21,7 @@ export default function LargeScaleProjectModal({
             <input
               type="text"
               required
-              placeholder="e.g. 50-Acre Soy Herbicide Master Demo"
+              placeholder={`e.g. 50-Acre Soy ${config?.name || 'Trial'} Master Demo`}
               value={projectForm.Name}
               onChange={e => setProjectForm(p => ({ ...p, Name: e.target.value }))}
               className={`w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 ${theme.ring}`}

@@ -268,6 +268,107 @@ function incrementUsage(provider, keyIndex, usage) {
   return updated;
 }
 
+function buildWeedTrackingHistoryPrompt(trial, currentDaa) {
+  if (!trial || typeof trial !== 'object') return '';
+  const category = String(trial.Category || 'herbicide').trim().toLowerCase();
+
+  let obsList = [];
+  try {
+    obsList = typeof trial.EfficacyDataJSON === 'string'
+      ? JSON.parse(trial.EfficacyDataJSON)
+      : (Array.isArray(trial.EfficacyDataJSON) ? trial.EfficacyDataJSON : []);
+  } catch {
+    obsList = [];
+  }
+  if (!Array.isArray(obsList)) obsList = [];
+
+  const sortedObs = [...obsList]
+    .filter(o => o && typeof o === 'object' && !o.isInvalid)
+    .sort((a, b) => Number(a.daa ?? 0) - Number(b.daa ?? 0));
+
+  const seen = new Map();
+  for (const obs of sortedObs) {
+    const obsDaa = Number(obs.daa ?? 0);
+    if (currentDaa !== undefined && currentDaa !== null && obsDaa > Number(currentDaa)) continue;
+    const targets = Array.isArray(obs.weedDetails)
+      ? obs.weedDetails
+      : (Array.isArray(obs.weeds) ? obs.weeds : (Array.isArray(obs.targets) ? obs.targets : []));
+    for (const w of targets) {
+      const sp = String(w?.species || w?.name || '').trim();
+      const spLow = sp.toLowerCase();
+      if (!sp || spLow === 'unknown' || spLow === 'no weeds detected' || spLow.startsWith('healthy crop')) continue;
+      const key = spLow;
+      const prev = seen.get(key);
+      const val = w.cover ?? w.value ?? w.weedCover ?? null;
+      seen.set(key, {
+        species: prev?.species || sp,
+        baselineCover: prev ? prev.baselineCover : val,
+        latestCover: val,
+        latestStatus: w.status || 'Recorded',
+        firstDaa: prev ? prev.firstDaa : obsDaa,
+        latestDaa: obsDaa,
+      });
+    }
+  }
+
+  // Also include trial-level starting target if not already present
+  const rawTargets = [
+    trial.WeedSpecies,
+    trial.Target,
+    trial.WeedTarget,
+    trial.DiseaseTarget,
+    trial.PestTarget,
+    trial.NutrientTarget,
+  ]
+    .filter(Boolean)
+    .flatMap(v => String(v).split(/[,;|]+/))
+    .map(s => s.trim())
+    .filter(Boolean);
+  for (const tName of rawTargets) {
+    const key = tName.toLowerCase();
+    if (!seen.has(key)) {
+      seen.set(key, {
+        species: tName,
+        baselineCover: null,
+        latestCover: null,
+        latestStatus: 'Baseline target',
+        firstDaa: 0,
+        latestDaa: 0,
+      });
+    }
+  }
+
+  if (seen.size === 0) return '';
+
+  const lines = Array.from(seen.values()).map(item => {
+    const coverInfo = item.latestCover !== null && item.latestCover !== undefined
+      ? `latest value ${item.latestCover} at DAA ${item.latestDaa}`
+      : `recorded at DAA ${item.firstDaa}`;
+    return `- ${item.species} (${coverInfo}, status: ${item.latestStatus})`;
+  });
+
+  if (category !== 'herbicide') {
+    const resolvedStatus = category === 'nutrition' ? 'Sufficient' : (category === 'biostimulant' ? 'Vigorous' : 'Healthy');
+    return `BASELINE & PREVIOUSLY RECOGNIZED TARGETS (MANDATORY LONGITUDINAL TRACKING):
+The following ${category} targets were recognized in starting/earlier observations of this trial:
+${lines.join('\n')}
+
+LONGITUDINAL TRACKING RULES FOR THIS DAA ${currentDaa ?? 0} PHOTO (ANGLE & CONTINUITY AWARE):
+1. CAMERA ANGLE VARIATION: Daily follow-up photos may be captured from a different camera angle, zoom, or leaf orientation than DAA 0. Match previously recognized diseases/pests/deficiencies/indicators to the EXACT SAME target name above rather than renaming them.
+2. RESOLVED / ABSENT TARGETS: If a previously recognized target has resolved or is no longer active in this photo, include it with value: 0 and status "${resolvedStatus}".
+3. NEWLY SPOTTED / PREVIOUSLY MISSED TARGETS: If a distinct new target/symptom is clearly visible in this photo that was missed earlier, include it normally in "targets" without suppressing or flagging it.`;
+  }
+
+  return `BASELINE & PREVIOUSLY RECOGNIZED WEEDS (MANDATORY LONGITUDINAL TRACKING):
+The following weed species were recognized in starting/earlier observations of this trial:
+${lines.join('\n')}
+
+LONGITUDINAL TRACKING RULES FOR THIS DAA ${currentDaa ?? 0} PHOTO (ANGLE & CONTINUITY AWARE):
+1. CAMERA ANGLE VARIATION: Daily follow-up photos may be captured from a different camera angle, zoom, or orientation than DAA 0. Do NOT split or rename an already-recognized species because it looks slightly different from another angle — match it to the EXACT SAME species name above when morphology/habit is consistent.
+2. CONTROLLED / DESICCATED / OBSCURED SPECIES: If a previously recognized weed is now controlled, brown/desiccated, or only faintly visible in this angle, DO NOT omit it — include it with its current living green cover (0 or trace %) and status "Controlled" or "Dead/Desiccated".
+3. NEWLY SPOTTED / PREVIOUSLY MISSED WEEDS: If a distinct weed species is clearly visible in this photo that was missed or not visible in earlier photos, include it normally in "weeds" with its accurate cover and status — do NOT suppress or flag it as invalid just because it was absent earlier.`;
+}
+
 function buildPrompt(context) {
   if (context.isHarvest) {
     return `You are an agricultural AI yield expert analyzing a crop harvest photo.
@@ -289,7 +390,8 @@ OUTPUT FORMAT - JSON ONLY (no extra text, no markdown wrapper around the JSON):
 }`;
   }
 
-  const historyNote = context.historyPrompt ? `\n${context.historyPrompt}\n` : '';
+  const resolvedHistory = context.historyPrompt || buildWeedTrackingHistoryPrompt(context.trial, context.daa);
+  const historyNote = resolvedHistory ? `\n${resolvedHistory}\n` : '';
   const photoTag = context.photoTag || 'Whole Canopy';
   let tagInstruction = '';
   const cleanTag = photoTag.toLowerCase();
@@ -397,8 +499,9 @@ RULES FOR SCIENTIFIC ASSESSMENT (CRITICAL - ZERO FALSE INFO & AVOID HALLUCINATIO
 4. STRICT VERIFICATION & CONFIDENCE: Only report disease lesions, insect pests, nutrient deficiencies, or vigor differences that you are 100% sure exist based on visual evidence. If a symptom is ambiguous or invisible, set its estimated metric value to 0 or leave it out of targets.
 5. CONCISE, FACTUAL NARRATIVES: Keep the "overallAssessment" and "notes" fields extremely brief, direct, and factual (1-2 sentences maximum). Do not use fluff, advice, or recommendations.
 6. TARGET LEVEL CONFIDENCE: For each item in the "targets" list, you MUST include a "confidence" field containing an estimated percentage confidence (integer 0-100) based on visual clarity and characteristic symptom presentation.
-7. OPEN DYNAMIC UNCONSTRAINED IDENTIFICATION (ZERO HARDCODING & NO FIXED LISTS):
-   - Do NOT restrict, constrain, or limit your identification to any hardcoded list, preset options, or fixed choices.
+7. OPEN DYNAMIC UNCONSTRAINED MULTI-TARGET IDENTIFICATION (ZERO HARDCODING & NO FIXED LISTS):
+   - Do NOT restrict, constrain, or limit your identification to any hardcoded list, preset options, or fixed choices, and NEVER stop at only 1 dominant target if multiple targets/symptoms co-occur!
+   - Scan upper foliage, lower/older leaves, stems, margins, and fruits across the entire frame to capture ALL visible diseases, insect pests, nutrient deficiencies, or vigor indicators in the "targets" array.
    - You have 100% open-domain vision capability to dynamically identify ANY plant disease pathogen (fungal, bacterial, viral), ANY crop pest insect (nymph, larva, adult, mite), ANY weed species, or ANY nutrient deficiency visually present in the photo worldwide.
    - Use visual diagnostic keys (lesion morphology, concentric rings, spore pustules, chewing damage, stippling, honeydew) to accurately determine the true target species.
    - Always format detected target names dynamically as "Common Name (Scientific name)" (e.g. "Fall Armyworm (Spodoptera frugiperda)", "Late Blight (Phytophthora infestans)", "Cercospora Leaf Spot (Cercospora beticola)", "Mealybug (Planococcus citri)", etc.).
@@ -411,7 +514,8 @@ OUTPUT FORMAT - JSON ONLY (no extra text, no markdown wrapper around the JSON):
   "invalidationReason": null,
   "metrics": ${JSON.stringify(metricsPlaceholder, null, 2)},
   "targets": [
-    {"name": "Standardized Target Name", "value": 0, "status": "Sufficient/Deficient/Marginal/Healthy/Symptomatic/Stressed/Vigorous", "confidence": 95, "notes": "Brief observation details"}
+    {"name": "Primary Target Name (Scientific name)", "value": 15, "status": "Sufficient/Deficient/Marginal/Healthy/Symptomatic/Stressed/Vigorous", "confidence": 95, "notes": "Brief observation details"},
+    {"name": "Secondary Target Name (if co-occurring)", "value": 5, "status": "Symptomatic", "confidence": 88, "notes": "Additional co-occurring symptom if present"}
   ],
   "overallAssessment": "Factual scientific assessment of the plot",
   "confidence": "HIGH/MEDIUM/LOW",
@@ -538,10 +642,12 @@ STEP 5 — SPECIES IDENTIFICATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Write each species as: "Common Name (Scientific name)" — Genus capitalised, species lowercase.
 Examples: "Bermuda Grass (Cynodon dactylon)", "Barnyard Grass (Echinochloa crus-galli)", "Horse Purslane (Trianthema portulacastrum)"
-Rules:
-  - Only identify species you are highly confident about from visual diagnostic features.
-  - If a species cannot be confidently identified, write "Unknown Grass Species (Poaceae spp.)" or "Unknown Broadleaf (Unknown spp.)"
-  - Do NOT add a species if its presence is minor (<2% cover) or ambiguous.
+Rules (MULTI-SPECIES FULL-FRAME INVENTORY — CRITICAL):
+  - Scan ALL 9 grid zones (edges, corners, foreground, background, and under/between canopies) and identify EVERY distinct weed species visible in the photo (grasses, broadleaves, sedges, and creeping vines) — NEVER stop at just 1 dominant weed!
+  - Include secondary and minor co-occurring species (>= 1% cover, or distinct desiccated/injured weeds) as separate entries in "weeds" so the trial's full weed spectrum is accurately recorded.
+  - When multiple distinct morphotypes are visible (e.g., narrow grass blades alongside broadleaf leaves or triangular sedges), list each as a separate species entry.
+  - Only identify species you are confident about from visual diagnostic features (leaf shape, venation, stem, habit).
+  - If a distinct weed morphotype cannot be named to species level, STILL include it as "Unknown Grass Species (Poaceae spp.)", "Unknown Sedge (Cyperaceae spp.)", or "Unknown Broadleaf (Unknown spp.)" with its own cover and status.
   - Rank species by their cover, listing dominant species first.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -564,7 +670,8 @@ OUTPUT FORMAT — JSON ONLY (no markdown, no text before or after the JSON):
   "isValidPlotPhoto": true,
   "invalidationReason": null,
   "weeds": [
-    {"species": "Common Name (Scientific name)", "cover": 8, "status": "Controlled", "growthStage": "Mature", "notes": "Predominantly tan/straw dead thatch with isolated green flecks; no active new shoot emergence observed."}
+    {"species": "Bermuda Grass (Cynodon dactylon)", "cover": 22, "status": "Regrowth", "growthStage": "Tillering", "notes": "Active green grass shoots emerging across foreground and center zones."},
+    {"species": "Parthenium Weed (Parthenium hysterophorus)", "cover": 8, "status": "Severe Injury", "growthStage": "Vegetative", "notes": "Broadleaf rosettes with >50% marginal chlorosis and necrosis in right quadrant."}
   ],
   "totalWeedCover": 8,
   "infestationLevel": "Low",
@@ -692,15 +799,29 @@ function getDriveFileId(url) {
   return null;
 }
 
-function encodeImageViaCanvas(src) {
+function encodeImageViaCanvas(src, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const MAX = 1024;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
+      reject(new Error(`Image load timed out after ${timeoutMs / 1000}s`));
+    }, timeoutMs);
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
     img.onload = () => {
       const canvas = document.createElement('canvas');
       let w = img.naturalWidth || img.width;
       let h = img.naturalHeight || img.height;
-      if (!w || !h) return reject(new Error('Image has zero dimensions'));
+      if (!w || !h) return done(reject, new Error('Image has zero dimensions'));
       if (w > MAX || h > MAX) {
         if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
         else { w = Math.round(w * MAX / h); h = MAX; }
@@ -710,18 +831,28 @@ function encodeImageViaCanvas(src) {
       try {
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
         const jpeg = canvas.toDataURL('image/jpeg', 0.85);
-        if (!jpeg || jpeg === 'data:,') return reject(new Error('Canvas produced empty image'));
-        resolve(jpeg.split(',')[1]);
+        if (!jpeg || jpeg === 'data:,') return done(reject, new Error('Canvas produced empty image'));
+        done(resolve, jpeg.split(',')[1]);
       } catch (e) {
-        reject(new Error('Canvas draw failed (possible CORS taint): ' + e.message));
+        done(reject, new Error('Canvas draw failed (possible CORS taint): ' + e.message));
       }
     };
-    img.onerror = () => reject(new Error('Image failed to load: ' + String(src || '').slice(0, 80)));
+    img.onerror = () => done(reject, new Error('Image failed to load: ' + String(src || '').slice(0, 80)));
     if (typeof src === 'string' && src.startsWith('http')) {
       img.crossOrigin = 'anonymous';
     }
     img.src = src;
   });
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function imageToBase64(dataUrlOrUrl) {
@@ -751,7 +882,7 @@ async function imageToBase64(dataUrlOrUrl) {
     // Attempt 1: Fetch via CORS -> Blob -> FileReader -> Canvas resize
     for (const url of cdnCandidates) {
       try {
-        const resp = await fetch(url, { mode: 'cors' });
+        const resp = await fetchWithTimeout(url, { mode: 'cors' }, 8000);
         if (resp.ok) {
           const blob = await resp.blob();
           if (blob && blob.size > 100) {
@@ -816,7 +947,7 @@ async function imageToBase64(dataUrlOrUrl) {
     // Attempt 5: CORS proxy fallback (images.weserv.nl)
     try {
       const proxyUrl = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/uc?export=view&id=${driveId}`)}&output=jpg&w=1024`;
-      const resp = await fetch(proxyUrl, { mode: 'cors' });
+      const resp = await fetchWithTimeout(proxyUrl, { mode: 'cors' }, 8000);
       if (resp.ok) {
         const blob = await resp.blob();
         const dataUrl = await new Promise((res, rej) => {
@@ -835,7 +966,7 @@ async function imageToBase64(dataUrlOrUrl) {
 
   // Regular remote URL — try fetch with CORS
   try {
-    const response = await fetch(dataUrlOrUrl, { mode: 'cors' });
+    const response = await fetchWithTimeout(dataUrlOrUrl, { mode: 'cors' }, 8000);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
     const dataUrl = await new Promise((res, rej) => {
@@ -1298,7 +1429,7 @@ SPECIAL FOCUS: Identify weed species (broadleaves, grasses, sedges), assesses ph
   }
 
   const promptText = `Analyze this agricultural herbicide plot photo scientifically like a Senior Weed Scientist.
-You MUST search the entire image frame thoroughly. Detect, identify, and draw bounding boxes around all visible weeds and symptomatic crop leaves.
+You MUST search ALL quadrants and edges of the entire image frame thoroughly. Detect, identify, and draw bounding boxes around EVERY distinct weed species visible (grasses, broadleaves, sedges, and minor/secondary species alongside the dominant weed — never stop at only 1 weed), plus symptomatic crop leaves if present.
 ${categoryInstructions}
 
 Coordinates MUST be in normalized 0-1000 format [ymin, xmin, ymax, xmax].

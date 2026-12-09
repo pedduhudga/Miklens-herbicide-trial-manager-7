@@ -96,9 +96,11 @@ export default function Settings({ onMenuClick }) {
   const [keyTestResult, setKeyTestResult] = useState({});
   const logoInputRef = useRef(null);
   const originalTokenRef = useRef(null);
-  if (originalTokenRef.current === null && state.settings?.appSecretToken) {
-    originalTokenRef.current = state.settings.appSecretToken;
-  }
+  useEffect(() => {
+    if (originalTokenRef.current === null && state.settings?.appSecretToken) {
+      originalTokenRef.current = state.settings.appSecretToken;
+    }
+  }, [state.settings?.appSecretToken]);
 
   // Database Diagnostics state
   const [dbStats, setDbStats] = useState({

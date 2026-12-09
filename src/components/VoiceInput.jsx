@@ -56,13 +56,13 @@ export default function VoiceInput({ value, onChange, placeholder, className, ..
         value={displayValue}
         onChange={(e) => onChange(e.target.value)}
         placeholder={isListening ? "Listening... Speak now." : placeholder}
-        className={\`\${className} \${isListening ? 'ring-4 ring-emerald-300 bg-emerald-50 border-emerald-400' : ''}\`}
+        className={`${className} ${isListening ? 'ring-4 ring-emerald-300 bg-emerald-50 border-emerald-400' : ''}`}
         {...props}
       />
       <button
         type="button"
         onClick={handleToggleListen}
-        className={\`absolute bottom-3 right-3 p-2 rounded-full transition-all shadow-sm \${isListening ? 'bg-red-500 text-white animate-pulse' : 'bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700'}\`}
+        className={`absolute bottom-3 right-3 p-2 rounded-full transition-all shadow-sm ${isListening ? 'bg-red-500 text-white animate-pulse' : 'bg-slate-100 text-slate-500 hover:bg-emerald-100 hover:text-emerald-700'}`}
         title="Voice Dictation"
       >
         {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
