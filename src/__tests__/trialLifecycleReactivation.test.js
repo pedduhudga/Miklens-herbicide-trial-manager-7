@@ -84,4 +84,36 @@ describe('Trial reactivation & photo-upload auto-activation', () => {
     expect(autoFinalize).toHaveLength(0);
     expect(bulkStale).toHaveLength(0);
   });
+
+  it('never finalizes on Saturday, Sunday, or Monday morning and finalizes Monday afternoon after 2 PM', () => {
+    // Last photo taken Wednesday Dec 2, 2026 at 10:00 AM
+    const trial = {
+      ID: 'T-WKND',
+      Category: 'herbicide',
+      Date: '2026-12-02T10:00:00',
+      IsCompleted: false,
+      Status: 'Ongoing',
+    };
+
+    const saturday = new Date(2026, 11, 5, 11, 0, 0); // Sat Dec 5, 2026
+    const satStatus = getTrialLifecycleStatus(trial, saturday);
+    expect(satStatus.status).toBe('reminder');
+    expect(satStatus.isWeekendGrace).toBe(true);
+
+    const sunday = new Date(2026, 11, 6, 15, 0, 0); // Sun Dec 6, 2026
+    const sunStatus = getTrialLifecycleStatus(trial, sunday);
+    expect(sunStatus.status).toBe('reminder');
+    expect(sunStatus.isWeekendGrace).toBe(true);
+
+    const mondayMorning = new Date(2026, 11, 7, 10, 0, 0); // Mon Dec 7, 10:00 AM
+    const monAmStatus = getTrialLifecycleStatus(trial, mondayMorning);
+    expect(monAmStatus.status).toBe('reminder');
+    expect(monAmStatus.isMondayMorningGrace).toBe(true);
+    expect(monAmStatus.mondayFinalizeAtMinute).toBeGreaterThanOrEqual(14 * 60);
+    expect(monAmStatus.mondayFinalizeAtMinute).toBeLessThan(15 * 60);
+
+    const mondayAfternoon = new Date(2026, 11, 7, 15, 15, 0); // Mon Dec 7, 3:15 PM
+    const monPmStatus = getTrialLifecycleStatus(trial, mondayAfternoon);
+    expect(monPmStatus.status).toBe('auto_finalize_due');
+  });
 });

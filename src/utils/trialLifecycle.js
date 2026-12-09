@@ -378,21 +378,43 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
 /**
  * Calculates days elapsed between a given date and now (in full days).
  */
-export function getDaysSinceDate(dateObj) {
+export function getDaysSinceDate(dateObj, now = new Date()) {
   if (!dateObj || isNaN(dateObj.getTime())) return 0;
-  const diffMs = Date.now() - dateObj.getTime();
+  const diffMs = now.getTime() - dateObj.getTime();
   return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+}
+
+function hasWeekendBetween(startDate, endDate) {
+  if (!startDate || !endDate || isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return false;
+  const cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+  const end = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
+  while (cur < end) {
+    cur.setDate(cur.getDate() + 1);
+    const d = cur.getDay();
+    if (d === 0 || d === 6) return true;
+  }
+  return false;
+}
+
+function getMondayAfternoonFinalizeMinute(trialId, now) {
+  const seed = `${trialId || 'trial'}-${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+  }
+  // Random minute between 14:00 (2:00 PM) and 14:59 (2:59 PM)
+  return 14 * 60 + (Math.abs(hash) % 60);
 }
 
 /**
  * Determines trial health & lifecycle status:
  * - 'finalized'
  * - 'healthy' (last photo <= 1 day)
- * - 'reminder' (no photo for 2 days -> send reminder)
+ * - 'reminder' (no photo for 2 days, or weekend / Monday morning grace before 2 PM)
  * - 'auto_finalize_due' (no photo for 3+ days -> auto-finalize)
  * - 'stale_bulk' (no photo for 7+ days -> bulk cleanup candidate)
  */
-export function getTrialLifecycleStatus(trial) {
+export function getTrialLifecycleStatus(trial, now = new Date()) {
   const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true || trial.ControlFinalized === 'true';
   if (isCompleted) {
     return { status: 'finalized', daysSince: 0, lastActivityDate: getTrialLastActivityDate(trial) };
@@ -402,7 +424,7 @@ export function getTrialLifecycleStatus(trial) {
   const isHerbicide = category === 'herbicide';
 
   const lastActivityDate = getTrialLastActivityDate(trial);
-  const daysSince = getDaysSinceDate(lastActivityDate);
+  const daysSince = getDaysSinceDate(lastActivityDate, now);
 
   // Respect explicit scientist reactivation so auto-finalization does not immediately re-lock the trial
   if (trial.ManuallyReactivated === true || trial.ManuallyReactivated === 'true') {
@@ -413,6 +435,31 @@ export function getTrialLifecycleStatus(trial) {
   // Nutrition, fungicide, pesticide, and biostimulant trials have distinct crop cycles and must never auto-finalize.
   if (!isHerbicide) {
     return { status: 'healthy', daysSince, lastActivityDate };
+  }
+
+  const dayOfWeek = now.getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+  const weekendInBetween = hasWeekendBetween(lastActivityDate, now);
+
+  // Weekend grace: never auto-finalize on Saturday or Sunday; send reminder both days
+  if (isWeekend && daysSince >= 2) {
+    return { status: 'reminder', daysSince, lastActivityDate, isWeekendGrace: true };
+  }
+
+  // Monday grace: if a Saturday/Sunday fell in between, send Monday morning reminder
+  // and wait until a random afternoon time after 2:00 PM (14:00) before finalizing.
+  if (dayOfWeek === 1 && weekendInBetween && daysSince >= 3) {
+    const finalizeMinute = getMondayAfternoonFinalizeMinute(trial.ID, now);
+    const minutesNow = now.getHours() * 60 + now.getMinutes();
+    if (minutesNow < finalizeMinute) {
+      return {
+        status: 'reminder',
+        daysSince,
+        lastActivityDate,
+        isMondayMorningGrace: true,
+        mondayFinalizeAtMinute: finalizeMinute
+      };
+    }
   }
 
   if (daysSince >= 7) {
@@ -429,7 +476,7 @@ export function getTrialLifecycleStatus(trial) {
 /**
  * Scans active trials and returns partitioned lifecycle buckets.
  */
-export function partitionTrialsByLifecycle(trials, userEmail = null, isAdmin = false) {
+export function partitionTrialsByLifecycle(trials, userEmail = null, isAdmin = false, now = new Date()) {
   const healthy = [];
   const reminders = [];
   const autoFinalize = [];
@@ -461,7 +508,7 @@ export function partitionTrialsByLifecycle(trials, userEmail = null, isAdmin = f
       }
     }
 
-    const info = getTrialLifecycleStatus(trial);
+    const info = getTrialLifecycleStatus(trial, now);
     if (info.status === 'healthy') {
       healthy.push({ trial, ...info });
     } else if (info.status === 'reminder') {

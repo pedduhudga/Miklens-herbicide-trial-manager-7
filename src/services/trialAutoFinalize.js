@@ -185,34 +185,70 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
 
   const { reminders, autoFinalize, bulkStale } = partitionTrialsByLifecycle(herbicideTrials, userEmail, isAdmin);
 
-  // 3. Dispatch Reminders for herbicide trials missing photos for 2 days
+  // 3. Dispatch Reminders for herbicide trials missing photos (2-day, weekend grace, or Monday morning grace)
   const unnotifiedReminders = [];
-  reminders.forEach(({ trial }) => {
+  let earliestMondayFinalizeMs = null;
+  const nowDate = new Date();
+  const currentMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+
+  reminders.forEach(({ trial, isWeekendGrace, isMondayMorningGrace, mondayFinalizeAtMinute }) => {
+    if (isMondayMorningGrace && typeof mondayFinalizeAtMinute === 'number' && mondayFinalizeAtMinute > currentMinutes) {
+      const delayMs = (mondayFinalizeAtMinute - currentMinutes) * 60 * 1000;
+      if (earliestMondayFinalizeMs === null || delayMs < earliestMondayFinalizeMs) {
+        earliestMondayFinalizeMs = delayMs;
+      }
+    }
     if (typeof window !== 'undefined') {
       const remKey = `reminder_shown_${trial.ID}_${new Date().toISOString().split('T')[0]}`;
       if (!localStorage.getItem(remKey)) {
         localStorage.setItem(remKey, 'true');
-        unnotifiedReminders.push(trial);
+        unnotifiedReminders.push({ trial, isWeekendGrace, isMondayMorningGrace });
+        const reminderMsg = isMondayMorningGrace
+          ? `⚠️ Monday morning reminder: "${trial.FormulationName || 'Trial'}" has no recent photo. Add a photo before 2:00 PM today or it will auto-finalize this afternoon.`
+          : isWeekendGrace
+            ? `⚠️ Weekend photo reminder: "${trial.FormulationName || 'Trial'}" needs a photo. Weekend grace is active — add a photo before Monday 2:00 PM.`
+            : `⚠️ Photo reminder: "${trial.FormulationName || 'Trial'}" has no photo for 2 days! Add a photo today or it will auto-finalize tomorrow.`;
         toastService.show({
-            msg: `⚠️ Photo reminder: "${trial.FormulationName || 'Trial'}" has no photo for 2 days! Add a photo today or it will auto-finalize tomorrow.`,
-            type: 'info',
-            trialId: trial.ID,
-            actionLabel: 'View Trial'
-          });
+          msg: reminderMsg,
+          type: 'info',
+          trialId: trial.ID,
+          actionLabel: 'View Trial'
+        });
       }
     }
   });
   if (unnotifiedReminders.length > 0) {
-    const firstTrial = unnotifiedReminders[0];
+    const first = unnotifiedReminders[0];
+    const hasMondayGrace = unnotifiedReminders.some(r => r.isMondayMorningGrace);
+    const hasWeekendGrace = unnotifiedReminders.some(r => r.isWeekendGrace);
     sendPwaNotification({
       title: 'Photo Observation Reminder',
       body: unnotifiedReminders.length === 1
-        ? `"${firstTrial.FormulationName || 'Trial'}" has no photo for 2 days. Capture a photo today to prevent auto-finalization.`
-        : `${unnotifiedReminders.length} trials have no photos for 2 days. Capture photos today to prevent auto-finalization.`,
+        ? (hasMondayGrace
+          ? `"${first.trial.FormulationName || 'Trial'}" needs a photo before 2:00 PM today or it will auto-finalize this afternoon.`
+          : hasWeekendGrace
+            ? `"${first.trial.FormulationName || 'Trial'}" needs a photo (weekend grace active until Monday 2:00 PM).`
+            : `"${first.trial.FormulationName || 'Trial'}" has no photo for 2 days. Capture a photo today to prevent auto-finalization.`)
+        : (hasMondayGrace
+          ? `${unnotifiedReminders.length} trials need photos before 2:00 PM today or they will auto-finalize this afternoon.`
+          : `${unnotifiedReminders.length} trials need photos today to prevent auto-finalization.`),
       tag: `photo-reminder-${new Date().toISOString().split('T')[0]}`,
       url: './index.html#/alerts',
       cooldownMs: 12 * 60 * 60 * 1000
     });
+  }
+
+  // Schedule Monday afternoon check at the random post-2:00 PM time if app stays open
+  if (typeof window !== 'undefined' && earliestMondayFinalizeMs !== null) {
+    if (window.__mondayAutoFinalizeTimer) {
+      clearTimeout(window.__mondayAutoFinalizeTimer);
+    }
+    window.__mondayAutoFinalizeTimer = setTimeout(() => {
+      const latestState = getAppState ? getAppState() : (getBridgedAppState() || {});
+      if (Array.isArray(latestState.trials)) {
+        runDailyLifecycleCheck(latestState.trials, user, getAppState);
+      }
+    }, earliestMondayFinalizeMs + 5000);
   }
 
   // 4. Execute Auto-Finalize for 3-day stale and 7-day bulk stale herbicide trials
