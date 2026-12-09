@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAppState } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
-import { generateAllAlerts, getAlertCounts, ALERT_TYPES, ALERT_SEVERITY } from '../services/alertsService.js';
+import { generateAllAlerts, getAlertCounts, ALERT_TYPES } from '../services/alertsService.js';
 import { 
   AlertTriangle, AlertCircle, CheckCircle, Info,
   TrendingDown, Sprout, Clock, MapPin, ChevronRight,
@@ -52,15 +52,16 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     }
   }, [getAppState]);
 
-  // Load alerts
+  // Load alerts (deferred via microtask/timeout to avoid synchronous setState in effect)
   useEffect(() => {
-    loadAlerts();
-    
+    const initTimer = setTimeout(loadAlerts, 0);
+
     // Refresh every 5 minutes or when a broken photo is detected
     const interval = setInterval(loadAlerts, 5 * 60 * 1000);
     const handleBrokenPhoto = () => loadAlerts();
     window.addEventListener('miklens:broken-photo-detected', handleBrokenPhoto);
     return () => {
+      clearTimeout(initTimer);
       clearInterval(interval);
       window.removeEventListener('miklens:broken-photo-detected', handleBrokenPhoto);
     };
@@ -157,7 +158,9 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     } else {
       try {
         sessionStorage.setItem('miklens_auto_analyze_trial_id', String(alert.trialId));
-      } catch {}
+      } catch {
+        // ignore storage errors
+      }
       window.dispatchEvent(new CustomEvent('app:navigate_to_trial', { detail: { trialId: alert.trialId, autoAnalyze: true } }));
       if (onViewTrial) onViewTrial(alert.trialId);
       else window.location.hash = '#/trials';
@@ -182,7 +185,9 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     } else {
       try {
         sessionStorage.setItem('miklens_auto_heal_all', '1');
-      } catch {}
+      } catch {
+        // ignore storage errors
+      }
       window.location.hash = '#/trials';
     }
   }, [isViewer, loadAlerts]);

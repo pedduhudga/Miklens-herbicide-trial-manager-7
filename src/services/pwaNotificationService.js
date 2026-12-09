@@ -101,7 +101,9 @@ export async function sendPwaNotification({
         if (url && url.includes('#')) {
           window.location.hash = url.slice(url.indexOf('#'));
         }
-      } catch {}
+      } catch {
+        // ignore focus/hash errors
+      }
       notif.close();
     };
     markNotified(tag);
