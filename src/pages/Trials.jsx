@@ -42,7 +42,11 @@ import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.j
 import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
 import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
+<<<<<<< HEAD
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
+=======
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch } from '../utils/trialLifecycle.js';
+>>>>>>> ffac8f34fd7a57296bac7a6bbf8279bd86b5614d
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
 import TrialTimelineView from '../components/trials/TrialTimelineView.jsx';
 import TrialKanbanBoard from '../components/trials/TrialKanbanBoard.jsx';

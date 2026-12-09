@@ -73,6 +73,7 @@ export function getTrialLastActivityDate(trial) {
 }
 
 /**
+<<<<<<< HEAD
  * Returns true if a trial is currently finalized, completed, or inactive.
  */
 export function isTrialInactiveOrFinalized(trial) {
@@ -90,6 +91,8 @@ export function isTrialInactiveOrFinalized(trial) {
 }
 
 /**
+=======
+>>>>>>> ffac8f34fd7a57296bac7a6bbf8279bd86b5614d
  * Builds the canonical patch object for reactivating a finalized or inactive trial.
  */
 export function buildReactivationPatch({ manual = true, now = new Date() } = {}) {
@@ -102,7 +105,10 @@ export function buildReactivationPatch({ manual = true, now = new Date() } = {})
     AutoFinalizedAt: '',
     FinalizationDate: '',
     FinalControlDuration: '',
+<<<<<<< HEAD
     Status: 'Ongoing',
+=======
+>>>>>>> ffac8f34fd7a57296bac7a6bbf8279bd86b5614d
     ReactivatedAt: now.toISOString(),
     ...(manual ? { ManuallyReactivated: true } : {}),
   };
