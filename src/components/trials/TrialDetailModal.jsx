@@ -4,7 +4,7 @@ import {
   Activity, Archive, BarChart3, BrainCircuit, Calendar, Camera, Clock, CloudRain,
   Crop, Download, Droplets, Edit, Eye, FileCode, FileDown, FileSpreadsheet, FileText,
   FlaskConical, FolderOpen, FolderPlus, Grid, Hash, Image as ImageIcon, Info, Leaf,
-  MonitorPlay, Pencil, Plus, QrCode, RefreshCw, ScanLine, Share2, Shield, ShieldCheck,
+  Lock, MonitorPlay, Navigation, Pencil, Plus, QrCode, RefreshCw, ScanLine, Share2, Shield, ShieldCheck,
   SlidersHorizontal, Sparkles, Thermometer, Trash2, TrendingDown, Unlock, User, Wind, X, Zap,
 } from 'lucide-react';
 import ErrorBoundary from '../ErrorBoundary.jsx';
