@@ -5808,12 +5808,17 @@ export default function Trials({ onMenuClick }) {
   runAutoPhotoHealerRef.current = runAutoPhotoHealer;
 
   useEffect(() => {
-    // Check if user clicked "Analyze Now" from Smart Alerts before Trials mounted
+    // Check if user clicked "Analyze Now" or "Retry All" from Smart Alerts before Trials mounted
     let pendingDirectTrialId = null;
+    let pendingHealAll = false;
     try {
       pendingDirectTrialId = sessionStorage.getItem('miklens_auto_analyze_trial_id');
       if (pendingDirectTrialId) {
         sessionStorage.removeItem('miklens_auto_analyze_trial_id');
+      }
+      pendingHealAll = sessionStorage.getItem('miklens_auto_heal_all') === '1';
+      if (pendingHealAll) {
+        sessionStorage.removeItem('miklens_auto_heal_all');
       }
     } catch {}
 
@@ -5824,6 +5829,15 @@ export default function Trials({ onMenuClick }) {
         }
       }, 800);
       return () => clearTimeout(directTimer);
+    }
+
+    if (pendingHealAll) {
+      const healAllTimer = setTimeout(() => {
+        if (runAutoPhotoHealerRef.current) {
+          runAutoPhotoHealerRef.current(true, { includeAllProcessing: true });
+        }
+      }, 800);
+      return () => clearTimeout(healAllTimer);
     }
 
     // Only run once on page mount after initial data load has settled

@@ -27,6 +27,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
   const [filter, setFilter] = useState('all'); // all, critical, rescue, observation
   const [dismissed, setDismissed] = useState(new Set());
   const [analyzingTrialId, setAnalyzingTrialId] = useState(null);
+  const [retryingAll, setRetryingAll] = useState(false);
   const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
 
   const loadAlerts = useCallback(() => {
@@ -156,6 +157,29 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     }
   }, [isViewer, loadAlerts, onViewTrial]);
 
+  const handleRetryAllPhotos = useCallback(async () => {
+    if (isViewer) {
+      toastService.show({ msg: 'Viewer role cannot run AI photo analysis.', type: 'error' });
+      return;
+    }
+    if (typeof window.autoHealTrialPhotos === 'function') {
+      setRetryingAll(true);
+      try {
+        await window.autoHealTrialPhotos();
+        loadAlerts();
+      } catch (err) {
+        toastService.show({ msg: `Retry failed: ${err?.message || 'Unknown error'}`, type: 'error' });
+      } finally {
+        setRetryingAll(false);
+      }
+    } else {
+      try {
+        sessionStorage.setItem('miklens_auto_heal_all', '1');
+      } catch {}
+      window.location.hash = '#/trials';
+    }
+  }, [isViewer, loadAlerts]);
+
   // Get alert icon
   const getAlertIcon = (type, severity) => {
     const iconClass = `w-5 h-5 ${severity.color === 'red' ? 'text-red-500' : severity.color === 'orange' ? 'text-orange-500' : severity.color === 'amber' ? 'text-amber-500' : 'text-blue-500'}`;
@@ -249,7 +273,18 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
             <Bell className="w-6 h-6" />
             <h3 className="font-bold text-lg">Smart Alerts</h3>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {!isViewer && alerts.some(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED && !dismissed.has(a.id)) && (
+              <button
+                onClick={handleRetryAllPhotos}
+                disabled={retryingAll}
+                className="bg-purple-700 hover:bg-purple-800 disabled:opacity-60 px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-sm"
+                title="Retry AI analysis for all interrupted, failed, and pending photos"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retryingAll ? 'animate-spin' : ''}`} />
+                {retryingAll ? 'Retrying All...' : `Retry All (${alerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED && !dismissed.has(a.id)).length})`}
+              </button>
+            )}
             {isNotificationSupported() && notifPermission !== 'granted' && (
               <button
                 onClick={handleEnableNotifications}
