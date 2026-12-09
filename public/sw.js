@@ -399,10 +399,25 @@ self.addEventListener('push', (event) => {
 // Notification click handling
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  
+  const targetUrl = event.notification.data?.url || './index.html#/alerts';
+
   if (event.action === 'open' || !event.action) {
     event.waitUntil(
-      clients.openWindow(event.notification.data?.url || '/')
+      (async () => {
+        const allClients = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of allClients) {
+          if ('focus' in client) {
+            await client.focus();
+            if ('navigate' in client && targetUrl) {
+              try {
+                await client.navigate(targetUrl);
+              } catch {}
+            }
+            return;
+          }
+        }
+        return clients.openWindow(targetUrl);
+      })()
     );
   }
 });

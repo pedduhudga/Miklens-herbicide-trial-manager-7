@@ -4,8 +4,9 @@
  */
 
 import { safeJsonParse } from '../utils/helpers.js';
-import { calculateDAA } from '../utils/dateUtils.js';
+import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
 import { getObservationPrimaryValue } from '../utils/categoryConfig.js';
+import { resolvePhotoSrc, getDriveFileId } from '../utils/photoUtils.js';
 
 // Alert types and severity
 export const ALERT_TYPES = {
@@ -14,6 +15,7 @@ export const ALERT_TYPES = {
   RESCUE_RECOMMENDED: 'rescue_recommended',
   OBSERVATION_DUE: 'observation_due',
   PHOTO_REMINDER: 'photo_reminder',
+  PHOTO_ANALYSIS_INTERRUPTED: 'photo_analysis_interrupted',
   AUTO_FINALIZED: 'auto_finalized',
   WEATHER_RISK: 'weather_risk',
   TRIAL_INCOMPLETE: 'trial_incomplete',
@@ -422,10 +424,74 @@ export function generateAllAlerts(state) {
   // 1. Filter trials by the active category
   const categoryTrials = trials.filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'));
   
-  // 1b. Check for stagnant trials and data anomalies on individual trials
+  // 1b. Check for stagnant trials, data anomalies, and interrupted/failed photo analyses on individual trials
   categoryTrials.forEach(t => {
     const individualAlerts = checkStagnationAndAnomalies(t, activeCategory);
     alerts.push(...individualAlerts);
+
+    const p1 = safeJsonParse(t.PhotoURLs, []);
+    const p2 = safeJsonParse(t.WeedPhotosJSON, []);
+    const allPhotos = [...(Array.isArray(p1) ? p1 : []), ...(Array.isArray(p2) ? p2 : [])];
+    if (allPhotos.length > 0) {
+      const obsList = safeJsonParse(t.EfficacyDataJSON, []);
+      const validObs = Array.isArray(obsList) ? obsList.filter(o => !o?.isInvalid) : [];
+      const now = Date.now();
+      let interruptedCount = 0;
+      let failedCount = 0;
+      let pendingCount = 0;
+
+      allPhotos.forEach(rawP => {
+        const pObj = typeof rawP === 'string' ? { url: rawP } : rawP;
+        if (!pObj || pObj.isNonPlot || pObj.aiStatus === 'completed') return;
+        const src = resolvePhotoSrc(pObj);
+        if (!src) return;
+
+        const pDriveId = pObj.driveId || pObj.fileId || getDriveFileId(pObj.url || pObj.src || src);
+        const pDateKey = pObj.date ? toDateKey(pObj.date) : null;
+        const hasMatchingObs = validObs.some(obs => {
+          const obsUrls = String(obs.photoUrl || '');
+          if (src && (obsUrls.includes(src) || src.includes(obsUrls))) return true;
+          if (pDriveId && obsUrls.includes(pDriveId)) return true;
+          const obsDateKey = obs.date ? toDateKey(obs.date) : null;
+          if (pDateKey && obsDateKey && pDateKey === obsDateKey) return true;
+          return false;
+        });
+        if (hasMatchingObs) return;
+
+        if (pObj.aiStatus === 'processing') {
+          if (!pObj.aiProcessingAt || (now - pObj.aiProcessingAt) > 120000) {
+            interruptedCount++;
+          }
+        } else if (pObj.aiStatus === 'failed') {
+          failedCount++;
+        } else if (pObj.aiStatus === 'pending' || !pObj.aiStatus) {
+          pendingCount++;
+        }
+      });
+
+      const totalUnanalyzed = interruptedCount + failedCount + pendingCount;
+      if (totalUnanalyzed > 0) {
+        const statusParts = [];
+        if (interruptedCount > 0) statusParts.push(`${interruptedCount} interrupted`);
+        if (failedCount > 0) statusParts.push(`${failedCount} failed`);
+        if (pendingCount > 0) statusParts.push(`${pendingCount} pending`);
+
+        alerts.push({
+          id: `${t.ID}-photo-analysis-interrupted`,
+          type: ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED,
+          severity: failedCount > 0 || interruptedCount > 0 ? ALERT_SEVERITY.HIGH : ALERT_SEVERITY.MEDIUM,
+          title: 'Photo Observation Not Captured',
+          message: `${totalUnanalyzed} photo(s) in "${t.FormulationName || 'Trial'}" (${statusParts.join(', ')}) have no captured observation.`,
+          trialId: t.ID,
+          trialName: t.FormulationName || 'Unknown Formulation',
+          timestamp: new Date().toISOString(),
+          actionable: true,
+          canDirectAnalyze: true,
+          actionLabel: 'View Trial',
+          details: { interruptedCount, failedCount, pendingCount, totalUnanalyzed }
+        });
+      }
+    }
   });
   
   // 2. Group trials by ProjectID

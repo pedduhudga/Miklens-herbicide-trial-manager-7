@@ -10,9 +10,15 @@ import { generateAllAlerts, getAlertCounts, ALERT_TYPES, ALERT_SEVERITY } from '
 import { 
   AlertTriangle, AlertCircle, CheckCircle, Info,
   TrendingDown, Sprout, Clock, MapPin, ChevronRight,
-  X, Bell, Filter
+  X, Bell, BellRing, Filter, Sparkles, RefreshCw
 } from 'lucide-react';
 import { toastService } from '../services/toastService.js';
+import {
+  isNotificationSupported,
+  getNotificationPermission,
+  requestNotificationPermission,
+  sendPwaNotification
+} from '../services/pwaNotificationService.js';
 
 export default function SmartAlerts({ onViewTrial, compact = false }) {
   const { state, getAppState } = useAppState();
@@ -20,23 +26,37 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // all, critical, rescue, observation
   const [dismissed, setDismissed] = useState(new Set());
+  const [analyzingTrialId, setAnalyzingTrialId] = useState(null);
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
+
+  const loadAlerts = useCallback(() => {
+    setLoading(true);
+    const currentState = getAppState();
+    const allAlerts = generateAllAlerts(currentState);
+    setAlerts(allAlerts);
+    setLoading(false);
+
+    // Send PWA notification for interrupted/failed photo analyses if permission is granted
+    const photoAlerts = allAlerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED);
+    if (photoAlerts.length > 0 && getNotificationPermission() === 'granted') {
+      const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || 1), 0);
+      sendPwaNotification({
+        title: 'Photo Observation Alert',
+        body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) need AI analysis to capture observations.`,
+        tag: `photo-analysis-alert-${photoAlerts.map(a => a.trialId).join('-')}`,
+        url: './index.html#/alerts'
+      });
+    }
+  }, [getAppState]);
 
   // Load alerts
   useEffect(() => {
-    const loadAlerts = () => {
-      setLoading(true);
-      const currentState = getAppState();
-      const allAlerts = generateAllAlerts(currentState);
-      setAlerts(allAlerts);
-      setLoading(false);
-    };
-
     loadAlerts();
     
     // Refresh every 5 minutes
     const interval = setInterval(loadAlerts, 5 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [state.trials, state.projects, state.activeCategory, getAppState]);
+  }, [state.trials, state.projects, state.activeCategory, loadAlerts]);
 
   // Get alert counts
   const counts = useMemo(() => getAlertCounts(alerts), [alerts]);
@@ -64,6 +84,9 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
       case 'anomaly':
         filtered = filtered.filter(a => a.type === 'anomaly');
         break;
+      case 'photo_ai':
+        filtered = filtered.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED);
+        break;
     }
     
     return filtered;
@@ -80,6 +103,59 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     setDismissed(prev => new Set([...prev, alertId]));
   }, [isViewer]);
 
+  const handleEnableNotifications = useCallback(async () => {
+    const perm = await requestNotificationPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      toastService.show({ msg: 'PWA notifications enabled for Smart Alerts!', type: 'success' });
+      const photoAlerts = alerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED);
+      if (photoAlerts.length > 0) {
+        const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || 1), 0);
+        sendPwaNotification({
+          title: 'Photo Observation Alert',
+          body: `${totalPhotos} photo(s) across ${photoAlerts.length} trial(s) need AI analysis to capture observations.`,
+          tag: `photo-analysis-alert-${photoAlerts.map(a => a.trialId).join('-')}`,
+          url: './index.html#/alerts',
+          force: true
+        });
+      }
+    } else if (perm === 'denied') {
+      toastService.show({ msg: 'Notifications are blocked in browser settings.', type: 'error' });
+    }
+  }, [alerts]);
+
+  const handleDirectAnalyze = useCallback(async (alert) => {
+    if (isViewer) {
+      toastService.show({ msg: 'Viewer role cannot run AI photo analysis.', type: 'error' });
+      return;
+    }
+    if (typeof window.analyzeTrialPhotosById === 'function') {
+      setAnalyzingTrialId(alert.trialId);
+      try {
+        const res = await window.analyzeTrialPhotosById(alert.trialId);
+        if (res?.completed > 0) {
+          toastService.show({ msg: `✓ Captured observations for ${res.completed} photo(s)!`, type: 'success' });
+        } else if (res?.error) {
+          toastService.show({ msg: `AI analysis failed: ${res.error}`, type: 'error' });
+        } else {
+          toastService.show({ msg: 'No pending/interrupted photos left to analyze.', type: 'info' });
+        }
+        loadAlerts();
+      } catch (err) {
+        toastService.show({ msg: `Analysis error: ${err?.message || 'Unknown error'}`, type: 'error' });
+      } finally {
+        setAnalyzingTrialId(null);
+      }
+    } else {
+      try {
+        sessionStorage.setItem('miklens_auto_analyze_trial_id', String(alert.trialId));
+      } catch {}
+      window.dispatchEvent(new CustomEvent('app:navigate_to_trial', { detail: { trialId: alert.trialId, autoAnalyze: true } }));
+      if (onViewTrial) onViewTrial(alert.trialId);
+      else window.location.hash = '#/trials';
+    }
+  }, [isViewer, loadAlerts, onViewTrial]);
+
   // Get alert icon
   const getAlertIcon = (type, severity) => {
     const iconClass = `w-5 h-5 ${severity.color === 'red' ? 'text-red-500' : severity.color === 'orange' ? 'text-orange-500' : severity.color === 'amber' ? 'text-amber-500' : 'text-blue-500'}`;
@@ -91,6 +167,8 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
         return <TrendingDown className={iconClass} />;
       case ALERT_TYPES.RESCUE_RECOMMENDED:
         return <AlertTriangle className={iconClass} />;
+      case ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED:
+        return <Sparkles className={iconClass} />;
       case ALERT_TYPES.OBSERVATION_DUE:
       case 'stagnant':
         return <Clock className={iconClass} />;
@@ -171,11 +249,27 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
             <Bell className="w-6 h-6" />
             <h3 className="font-bold text-lg">Smart Alerts</h3>
           </div>
-          {alerts.length > 0 && (
-            <span className="bg-white/20 px-3 py-1 rounded-full text-sm font-semibold">
-              {alerts.length} active
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {isNotificationSupported() && notifPermission !== 'granted' && (
+              <button
+                onClick={handleEnableNotifications}
+                className="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+                title="Enable PWA push notifications for Smart Alerts"
+              >
+                <BellRing className="w-3.5 h-3.5" /> Enable Notifications
+              </button>
+            )}
+            {isNotificationSupported() && notifPermission === 'granted' && (
+              <span className="bg-emerald-500/30 px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1">
+                <BellRing className="w-3.5 h-3.5" /> Notifications On
+              </span>
+            )}
+            {alerts.length > 0 && (
+              <span className="bg-white/20 px-3 py-1 rounded-full text-sm font-semibold">
+                {alerts.length} active
+              </span>
+            )}
+          </div>
         </div>
         <p className="text-amber-100 text-sm mt-1">
           Automated scientific monitoring for weed regrowth, trial lifecycle reminders, and observation checks
@@ -186,6 +280,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
       <div className="flex border-b border-slate-200 overflow-x-auto">
         {[
           { id: 'all', label: 'All', count: alerts.length - dismissed.size },
+          { id: 'photo_ai', label: 'Photo AI', count: alerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED && !dismissed.has(a.id)).length },
           { id: 'critical', label: 'High Priority', count: counts.critical + counts.high },
           { id: 'observation', label: 'Observation Due', count: alerts.filter(a => (a.type === ALERT_TYPES.OBSERVATION_DUE || a.type === ALERT_TYPES.PHOTO_REMINDER) && !dismissed.has(a.id)).length },
           { id: 'regrowth', label: 'Regrowth', count: alerts.filter(a => a.type === ALERT_TYPES.REGROWTH_DETECTED && !dismissed.has(a.id)).length },
@@ -298,7 +393,20 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
                       
                       {/* Action buttons */}
                       {alert.actionable && (
-                        <div className="flex gap-2 mt-3">
+                        <div className="flex flex-wrap gap-2 mt-3">
+                          {alert.canDirectAnalyze && !isViewer && (
+                            <button
+                              onClick={() => handleDirectAnalyze(alert)}
+                              disabled={analyzingTrialId === alert.trialId}
+                              className="px-3 py-1.5 bg-purple-600 text-white rounded-lg text-sm font-medium hover:bg-purple-700 disabled:opacity-60 transition cursor-pointer flex items-center gap-1.5"
+                            >
+                              {analyzingTrialId === alert.trialId ? (
+                                <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Analyzing...</>
+                              ) : (
+                                <><Sparkles className="w-3.5 h-3.5" /> Analyze Now</>
+                              )}
+                            </button>
+                          )}
                           <button
                             onClick={() => {
                               window.dispatchEvent(new CustomEvent('app:navigate_to_trial', { detail: { trialId: alert.trialId } }));

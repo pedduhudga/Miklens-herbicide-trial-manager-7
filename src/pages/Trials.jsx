@@ -63,6 +63,7 @@ import TrialBulkQrPrintModal from '../components/trials/TrialBulkQrPrintModal.js
 import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
+import { sendPwaNotification } from '../services/pwaNotificationService.js';
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 import {
   generateComprehensivePdf,
@@ -5414,6 +5415,7 @@ export default function Trials({ onMenuClick }) {
           aiStatus: status,
           aiError: errorMsg || '',
           ...(isNonPlot ? { isNonPlot: true } : {}),
+          ...(status === 'processing' ? { aiProcessingAt: Date.now() } : {}),
           ...(status === 'failed' ? { aiFailedAt: Date.now() } : {}),
           ...(compactAiData ? { aiData: compactAiData } : {}),
           ...(photoWeather ? { weather: photoWeather } : {})
@@ -5446,6 +5448,8 @@ export default function Trials({ onMenuClick }) {
           ...pObj,
           aiStatus: status,
           aiError: errorMsg || '',
+          ...(status === 'processing' ? { aiProcessingAt: Date.now() } : {}),
+          ...(status === 'failed' ? { aiFailedAt: Date.now() } : {}),
           ...(isNonPlot ? { isNonPlot: true } : {})
         };
       }
@@ -5583,12 +5587,13 @@ export default function Trials({ onMenuClick }) {
     }
   }, [activeCategory, getAppState, createObservationFromAI, updatePhotoAiStatus]);
 
-  const findPhotosNeedingObservation = useCallback(() => {
+  const findPhotosNeedingObservation = useCallback(({ includeRecentFailed = false, includeAllProcessing = false, trialIdFilter = null } = {}) => {
     const trials = getAppState().trials || [];
     const candidates = [];
     const seen = new Set();
 
     for (const trial of trials) {
+      if (trialIdFilter && trial.ID !== trialIdFilter) continue;
       const trialCat = trial.Category || activeCategory;
       const p1 = safeJsonParse(trial.PhotoURLs, []);
       const p2 = safeJsonParse(trial.WeedPhotosJSON, []);
@@ -5634,21 +5639,26 @@ export default function Trials({ onMenuClick }) {
 
         const isFailed = pObj.aiStatus === 'failed';
         // Avoid auto-retrying photos that failed recently (within 10 minutes) during background scans
-        if (isFailed && pObj.aiFailedAt && (Date.now() - pObj.aiFailedAt) < 600000) {
+        if (isFailed && !includeRecentFailed && pObj.aiFailedAt && (Date.now() - pObj.aiFailedAt) < 600000) {
           continue;
         }
 
+        const isInterrupted = pObj.aiStatus === 'processing' && (
+          includeAllProcessing ||
+          !pObj.aiProcessingAt ||
+          (Date.now() - pObj.aiProcessingAt) > 120000
+        );
         const isPending = pObj.aiStatus === 'pending';
         // Old photos captured before AI status or never processed
         const isOldUnprocessedPhoto = !pObj.aiStatus && !hasMatchingObs;
 
-        if (isPending || isOldUnprocessedPhoto || isFailed) {
+        if (isPending || isOldUnprocessedPhoto || isFailed || isInterrupted) {
           seen.add(uniqueKey);
           candidates.push({
             trial,
             photo: pObj,
             hasMatchingObs,
-            reason: isFailed ? 'failed' : (isPending ? 'pending' : 'unprocessed')
+            reason: isInterrupted ? 'interrupted' : (isFailed ? 'failed' : (isPending ? 'pending' : 'unprocessed'))
           });
         }
       }
@@ -5664,14 +5674,18 @@ export default function Trials({ onMenuClick }) {
     return candidates;
   }, [activeCategory, getAppState]);
 
-  const runAutoPhotoHealer = useCallback(async (manual = false) => {
-    if (isAutoHealingRef.current) return;
-    const candidates = findPhotosNeedingObservation();
+  const runAutoPhotoHealer = useCallback(async (manual = false, { includeAllProcessing = false, trialIdFilter = null } = {}) => {
+    if (isAutoHealingRef.current) return { completed: 0, failed: 0 };
+    const candidates = findPhotosNeedingObservation({
+      includeRecentFailed: manual,
+      includeAllProcessing: manual || includeAllProcessing,
+      trialIdFilter
+    });
     if (candidates.length === 0) {
       if (manual) {
         toastService.show({ msg: '✓ All captured photos already have observations!', type: 'success' });
       }
-      return;
+      return { completed: 0, failed: 0 };
     }
 
     isAutoHealingRef.current = true;
@@ -5681,6 +5695,9 @@ export default function Trials({ onMenuClick }) {
     setAutoHealProgress({ current: 0, total: candidates.length });
     logger.log(`[AutoPhotoHealer] Starting background auto-analysis for ${candidates.length} photo(s)...`);
     let completed = 0;
+    let failedCount = 0;
+    let lastError = '';
+    let pausedByRateLimit = false;
 
     for (let i = 0; i < candidates.length; i++) {
       if (isCancelledRef.current) {
@@ -5744,9 +5761,12 @@ export default function Trials({ onMenuClick }) {
       if (res.success) {
         completed++;
       } else {
-        const errStr = String(res.error || '').toLowerCase();
+        failedCount++;
+        lastError = res.error || 'AI analysis failed';
+        const errStr = String(lastError).toLowerCase();
         if (errStr.includes('429') || errStr.includes('quota') || errStr.includes('exhausted') || errStr.includes('high demand') || errStr.includes('unavailable')) {
           console.warn('[AutoPhotoHealer] AI rate limit, quota, or service demand reached. Pausing background auto-analysis.');
+          pausedByRateLimit = true;
           break;
         }
       }
@@ -5762,20 +5782,54 @@ export default function Trials({ onMenuClick }) {
 
     if (completed > 0) {
       toastService.show({
-          msg: `✓ Auto-Analysis Complete! Added observations for ${completed} photo(s).`,
-          type: 'success'
-        });
+        msg: `✓ Auto-Analysis Complete! Added observations for ${completed} photo(s).`,
+        type: 'success'
+      });
     }
+
+    if (failedCount > 0 || pausedByRateLimit) {
+      const remaining = pausedByRateLimit ? Math.max(1, candidates.length - completed) : failedCount;
+      toastService.show({
+        msg: `⚠️ ${remaining} photo(s) could not be auto-analyzed (${lastError || 'check Smart Alerts to retry'}).`,
+        type: 'warning'
+      });
+      sendPwaNotification({
+        title: 'Photo Auto-Analysis Needs Attention',
+        body: `${remaining} photo(s) failed or were interrupted without capturing an observation. Open Smart Alerts to analyze directly.`,
+        tag: 'auto-photo-healer-attention',
+        url: './index.html#/alerts'
+      });
+    }
+
+    return { completed, failed: failedCount, error: lastError };
   }, [findPhotosNeedingObservation, analyzeTrialPhoto, getAppState, activeCategory]);
 
   const runAutoPhotoHealerRef = useRef(runAutoPhotoHealer);
   runAutoPhotoHealerRef.current = runAutoPhotoHealer;
 
   useEffect(() => {
+    // Check if user clicked "Analyze Now" from Smart Alerts before Trials mounted
+    let pendingDirectTrialId = null;
+    try {
+      pendingDirectTrialId = sessionStorage.getItem('miklens_auto_analyze_trial_id');
+      if (pendingDirectTrialId) {
+        sessionStorage.removeItem('miklens_auto_analyze_trial_id');
+      }
+    } catch {}
+
+    if (pendingDirectTrialId) {
+      const directTimer = setTimeout(() => {
+        if (runAutoPhotoHealerRef.current) {
+          runAutoPhotoHealerRef.current(true, { includeAllProcessing: true, trialIdFilter: pendingDirectTrialId });
+        }
+      }, 800);
+      return () => clearTimeout(directTimer);
+    }
+
     // Only run once on page mount after initial data load has settled
     const timer = setTimeout(() => {
       if (runAutoPhotoHealerRef.current) {
-        runAutoPhotoHealerRef.current(false);
+        runAutoPhotoHealerRef.current(false, { includeAllProcessing: true });
       }
     }, 6000);
     return () => clearTimeout(timer);
@@ -5797,8 +5851,13 @@ export default function Trials({ onMenuClick }) {
   }, [findPhotosNeedingObservation]);
 
   useEffect(() => {
-    window.autoHealTrialPhotos = () => runAutoPhotoHealer(true);
-    return () => { delete window.autoHealTrialPhotos; };
+    window.autoHealTrialPhotos = () => runAutoPhotoHealer(true, { includeAllProcessing: true });
+    window.analyzeTrialPhotosById = (trialId) =>
+      runAutoPhotoHealer(true, { includeAllProcessing: true, trialIdFilter: trialId });
+    return () => {
+      delete window.autoHealTrialPhotos;
+      delete window.analyzeTrialPhotosById;
+    };
   }, [runAutoPhotoHealer]);
 
   // ── AUTOMATIC DRIVE PHOTO RECONCILER (Fail-safe for continuous clicking) ──
