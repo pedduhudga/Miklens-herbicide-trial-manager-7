@@ -9824,4 +9824,1034 @@ If none are present, write "None".`;
           aiHarvestLoading={aiHarvestLoading}
           setAppForm={setAppForm}
           setEditingAppIdx={setEditingAppIdx}
-... [truncated for diff preview]
+          setIsAppModalOpen={setIsAppModalOpen}
+          setObsForm={setObsForm}
+          setQuickEditObs={setQuickEditObs}
+          setShowRepCompareModal={setShowRepCompareModal}
+          handleAutoReconcileTimeline={handleAutoReconcileTimeline}
+          handleSyncPhotosFromDrive={handleSyncPhotosFromDrive}
+          syncingPhotos={syncingPhotos}
+          syncHealOnly={syncHealOnly}
+          setSyncHealOnly={setSyncHealOnly}
+          fileInputRef={fileInputRef}
+          weedIdInputRef={weedIdInputRef}
+          identifyWeedFromPhoto={identifyWeedFromPhoto}
+          weedIdLoading={weedIdLoading}
+          weedIdResult={weedIdResult}
+          setCameraMode={setCameraMode}
+          setIsCameraOpen={setIsCameraOpen}
+          setIsGridOpen={setIsGridOpen}
+          setAiBatchModalOpen={setAiBatchModalOpen}
+          handleAnalyzeSinglePhoto={handleAnalyzeSinglePhoto}
+          handleCropExistingPhoto={handleCropExistingPhoto}
+          handleDeletePhoto={handleDeletePhoto}
+          handlePhotoHeightChange={handlePhotoHeightChange}
+          setPhotoEditModal={setPhotoEditModal}
+          setSelectedPhotoForDetails={setSelectedPhotoForDetails}
+          detectWeedCoverAI={detectWeedCoverAI}
+          detectingCover={detectingCover}
+          coverDetectResult={coverDetectResult}
+          aiLoading={aiLoading}
+          aiGenRunning={aiGenRunning}
+          aiSummary={aiSummary}
+          editedAiSummary={editedAiSummary}
+          setEditedAiSummary={setEditedAiSummary}
+          isEditingAiSummary={isEditingAiSummary}
+          setIsEditingAiSummary={setIsEditingAiSummary}
+          generateAISummary={generateAISummary}
+          generateAiSummary={generateAiSummary}
+          handleAiSingleGenerate={handleAiSingleGenerate}
+          handleSaveEditedAiSummary={handleSaveEditedAiSummary}
+          qrCanvasRef={qrCanvasRef}
+          qrGenerated={qrGenerated}
+          setQrGenerated={setQrGenerated}
+          qrMode={qrMode}
+          setQrMode={setQrMode}
+          generateQR={generateQR}
+          downloadQR={downloadQR}
+          buildPrintableTrialUrl={buildPrintableTrialUrl}
+          syncTrialToQrScript={syncTrialToQrScript}
+          getClimateRisks={getClimateRisks}
+        />
+      )}
+
+      {/* ── AI BATCH ANALYSIS MODAL ── */}
+      {aiBatchModalOpen && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 bg-black/50 z-[9999] flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[90dvh] overflow-y-auto">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center">
+                <Sparkles className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-800">AI Photo Analysis</h3>
+                <p className="text-xs text-slate-500">Automatically scan all trial photos</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl p-4 mb-4">
+              <p className="text-sm text-slate-700 mb-2">This will analyze all photos using AI vision models:</p>
+              <ul className="text-xs text-slate-600 space-y-1 list-disc list-inside">
+                {activeCategory === 'herbicide' ? (
+                  <>
+                    <li>Identify weed species and cover %</li>
+                    <li>Track burndown vs unaffected weeds</li>
+                  </>
+                ) : (
+                  (catConfig.aiFeatures || []).map((feature, idx) => (
+                    <li key={idx}>{feature}</li>
+                  ))
+                )}
+                <li>Auto-create observation entries</li>
+                <li>Calculates DAA from photo timestamps</li>
+              </ul>
+            </div>
+
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">
+              <p className="text-xs text-amber-800">
+                <strong>Note:</strong> Requires API keys (Gemini, Groq, etc.) configured in Settings. Analysis runs with 4-second delays between photos to respect rate limits.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setAiBatchModalOpen(false)} className="px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-lg">
+                Cancel
+              </button>
+              <button onClick={() => handleAnalyzeAllPhotos()} className="px-4 py-2 text-sm font-semibold bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-lg hover:from-purple-600 hover:to-pink-600 shadow-lg flex items-center gap-2">
+                <Sparkles className="w-4 h-4" /> Start AI Analysis
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      ) : null)}
+
+      {/* ── AI BATCH PROGRESS WIDGET ── */}
+      {aiBatchRunning && (
+        <div className="fixed top-4 right-4 bg-white shadow-xl rounded-xl p-4 z-50 min-w-[260px] border border-purple-200">
+          <div className="flex items-center gap-2 mb-3">
+            <div className="w-3 h-3 bg-purple-500 rounded-full animate-pulse" />
+            <span className="font-bold text-slate-800 text-sm">AI Analysis</span>
+            <button onClick={() => setAiBatchRunning(false)} className="ml-auto text-slate-400 hover:text-slate-600 text-lg leading-none">&times;</button>
+          </div>
+          <div className="text-xs text-slate-600 mb-2">{aiBatchProgress.message}</div>
+          <div className="w-full bg-slate-200 rounded-full h-2 mb-1">
+            <div
+              className="bg-gradient-to-r from-purple-500 to-pink-500 h-2 rounded-full transition-all duration-300"
+              style={{ width: `${aiBatchProgress.total > 0 ? (aiBatchProgress.current / aiBatchProgress.total) * 100 : 0}%` }}
+            />
+          </div>
+          <div className="text-[10px] text-slate-400 text-right">{aiBatchProgress.current} / {aiBatchProgress.total}</div>
+        </div>
+      )}
+
+      {/* ── APPLICATION LOG MODAL ── */}
+      <TrialApplicationModal
+        isOpen={isAppModalOpen}
+        onClose={() => setIsAppModalOpen(false)}
+        editingAppIdx={editingAppIdx}
+        appForm={appForm}
+        setAppForm={setAppForm}
+        handleSaveApp={handleSaveApp}
+        handleFetchAppWeather={handleFetchAppWeather}
+        isFetchingAppWeather={isFetchingAppWeather}
+        detailTrial={detailTrial}
+        activeTrial={activeTrial}
+        activeCategory={activeCategory}
+      />
+
+      {/* ── MULTI-HARVEST / PICKING MODAL ── */}
+      <TrialHarvestPickingModal
+        isOpen={isPickingModalOpen}
+        onClose={() => setIsPickingModalOpen(false)}
+        editingPickingIdx={editingPickingIdx}
+        pickingForm={pickingForm}
+        setPickingForm={setPickingForm}
+        harvestForm={harvestForm}
+        handleSavePicking={handleSavePicking}
+      />
+      {/* ── PHOTO AI DATA DETAILS DIAGNOSTICS MODAL ── */}
+      <Modal
+        isOpen={!!selectedPhotoForDetails}
+        onClose={() => setSelectedPhotoForDetails(null)}
+        title="Photo AI Diagnostics"
+        maxWidth="max-w-3xl"
+      >
+        {selectedPhotoForDetails && (
+          <div className="space-y-6">
+            <div className="flex flex-col md:flex-row gap-6">
+              {/* Photo Image Card */}
+              <div className="w-full md:w-1/3">
+                <img
+                  src={
+                    getPhotoThumbnailSrc(selectedPhotoForDetails, 600) ||
+                    resolvePhotoSrc(selectedPhotoForDetails, 600) ||
+                    (selectedPhotoForDetails.fileData || selectedPhotoForDetails.url || '')
+                  }
+                  alt={selectedPhotoForDetails.label || 'AI Diagnostics'}
+                  className="w-full aspect-square object-cover rounded-xl border border-slate-200 bg-slate-100 shadow-sm"
+                  onError={e => {
+                    const driveId = getDriveFileId(selectedPhotoForDetails);
+                    if (driveId && !e.currentTarget.dataset.fallbackTried) {
+                      e.currentTarget.dataset.fallbackTried = '1';
+                      e.currentTarget.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`;
+                    } else {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = selectedPhotoForDetails.fileData || selectedPhotoForDetails.url;
+                    }
+                  }}
+                />
+                <div className="mt-3 space-y-1 text-xs text-slate-500">
+                  <p><span className="font-semibold text-slate-600">Label:</span> {selectedPhotoForDetails.label || 'N/A'}</p>
+                  <p><span className="font-semibold text-slate-600">Date Taken:</span> {formatPhotoDate(selectedPhotoForDetails.date)}</p>
+                  {selectedPhotoForDetails.tag && (
+                    <p><span className="font-semibold text-slate-600">View Tag:</span> <span className="bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-extrabold uppercase">{selectedPhotoForDetails.tag}</span></p>
+                  )}
+                </div>
+              </div>
+
+              {/* AI Analysis Details */}
+              <div className="flex-grow space-y-4">
+                {/* Confidence Badge */}
+                <div className="flex items-center justify-between border-b pb-2">
+                  <h3 className="text-base font-bold text-slate-800">AI Assessment</h3>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500">Confidence:</span>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-extrabold shadow-sm ${
+                      (selectedPhotoForDetails.aiData?.confidence || '').toUpperCase() === 'HIGH' ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' :
+                      (selectedPhotoForDetails.aiData?.confidence || '').toUpperCase() === 'MEDIUM' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
+                      'bg-rose-100 text-rose-800 border border-rose-200'
+                    }`}>
+                      {selectedPhotoForDetails.aiData?.confidence || 'MEDIUM'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Overall Assessment */}
+                {selectedPhotoForDetails.aiData?.overallAssessment && (
+                  <div className="bg-purple-50/50 border border-purple-100 rounded-xl p-3.5 text-slate-700 text-sm italic">
+                    {selectedPhotoForDetails.aiData.overallAssessment}
+                  </div>
+                )}
+
+                {/* Estimated Metrics Checklist */}
+                {selectedPhotoForDetails.aiData?.metrics && Object.keys(selectedPhotoForDetails.aiData.metrics).length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Estimated Field Parameters</h4>
+                    <div className="grid grid-cols-2 gap-2">
+                      {Object.entries(selectedPhotoForDetails.aiData.metrics).map(([key, value]) => {
+                        const fieldDef = catConfig.observationFields?.find(f => f.key === key);
+                        const label = fieldDef?.label || key;
+                        const displayValue = value === null || value === undefined ? 'N/A' : value;
+                        return (
+                          <div key={key} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100">
+                            <span className="text-xs text-slate-600 font-medium">{label}</span>
+                            <span className="text-xs font-bold text-slate-800 bg-white px-2 py-0.5 rounded shadow-sm border">{displayValue}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Detected Targets Table */}
+                {(() => {
+                  const targets = selectedPhotoForDetails.aiData?.targets || selectedPhotoForDetails.aiData?.weeds || selectedPhotoForDetails.aiData?.weedDetails || [];
+                  if (targets.length === 0) return null;
+                  return (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                        {activeCategory === 'herbicide' ? 'Detected Weed Species' : `Detected ${catConfig.targetLabel || 'Parameters'}`}
+                      </h4>
+                      <div className="border border-slate-100 rounded-xl overflow-hidden shadow-sm">
+                        <table className="min-w-full divide-y divide-slate-100 text-xs">
+                          <thead className="bg-slate-50">
+                            <tr>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-500">Name / Parameter</th>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-500">Value / Pct</th>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-500">Status</th>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-500">Confidence</th>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-500">Observation Notes</th>
+                            </tr>
+                          </thead>
+                          <tbody className="bg-white divide-y divide-slate-100">
+                            {targets.map((t, tIdx) => {
+                              const name = t.name || t.species || 'Unknown';
+                              const value = t.value != null ? t.value : (t.cover != null ? t.cover : '-');
+                              const rawStatus = t.status || 'Healthy';
+                              const status = rawStatus === 'Unaffected' && activeCategory !== 'herbicide' ? 'Healthy' : rawStatus;
+                              const confidenceVal = t.confidence !== undefined && t.confidence !== null ? `${t.confidence}%` : '—';
+                              const notes = t.notes || '';
+                              return (
+                                <tr key={tIdx}>
+                                  <td className="px-3 py-2 font-medium text-slate-800">{name}</td>
+                                  <td className="px-3 py-2 text-slate-600 font-bold">{value}</td>
+                                  <td className="px-3 py-2">
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${STATUS_CLS[status] || 'bg-slate-100 text-slate-600 border'}`}>
+                                      {status}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2 text-slate-600 font-semibold">{confidenceVal}</td>
+                                  <td className="px-3 py-2 text-slate-500">{notes}</td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Additional Notes */}
+                {selectedPhotoForDetails.aiData?.notes && (
+                  <div className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-xl p-3">
+                    <span className="font-bold text-slate-600 uppercase block mb-1">Observation Notes:</span>
+                    {selectedPhotoForDetails.aiData.notes}
+                  </div>
+                )}
+              </div>
+            </div>
+            
+            <div className="pt-4 flex justify-end gap-3 border-t">
+              <button
+                type="button"
+                onClick={() => setSelectedPhotoForDetails(null)}
+                className="bg-slate-800 hover:bg-slate-900 text-white px-5 py-2 rounded-lg text-sm font-bold shadow-sm transition"
+              >
+                Close Diagnostics
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* ── CROSS-REPLICATE COMPARISON MODAL ── */}
+      <TrialRepCompareModal
+        isOpen={showRepCompareModal}
+        onClose={() => setShowRepCompareModal(false)}
+        detailTrial={detailTrial}
+        trials={getAppState().trials || state.trials || []}
+        activeCategory={activeCategory}
+        catConfig={catConfig}
+      />
+
+      {/* ── OBSERVATION MODAL ── */}
+      <TrialObservationModal
+        isOpen={isObsModalOpen}
+        onClose={() => setIsObsModalOpen(false)}
+        editingObsIdx={editingObsIdx}
+        handleSaveObs={handleSaveObs}
+        obsForm={obsForm}
+        setObsForm={setObsForm}
+        activeTrial={activeTrial}
+        setActiveTrial={setActiveTrial}
+        activeCategory={activeCategory}
+        catConfig={catConfig}
+        state={state}
+        getAppState={getAppState}
+        updateState={updateState}
+        projects={projects}
+        aiGenRunning={aiGenRunning}
+        setAiGenRunning={setAiGenRunning}
+        obsPhotoRef={obsPhotoRef}
+        detectWeedCoverAI={detectWeedCoverAI}
+        detectingCover={detectingCover}
+        coverDetectResult={coverDetectResult}
+        obsDragOver={obsDragOver}
+        setObsDragOver={setObsDragOver}
+        bulkObsPhotoInputRef={bulkObsPhotoInputRef}
+        handleBulkObsPhotoUpload={handleBulkObsPhotoUpload}
+        fetchObsWeather={fetchObsWeather}
+      />
+
+      {/* ── QUICK ENTRY PARAMETER MODAL ── */}
+      <Modal 
+        isOpen={quickEditObs !== null} 
+        onClose={() => setQuickEditObs(null)} 
+        title={`Enter ${quickEditObs?.label || 'Parameter'}`}
+      >
+        <form onSubmit={handleSaveQuickEdit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">
+              Value for DAA {quickEditObs?.obsIdx !== undefined && activeTrial ? (validateEfficacyData(safeJsonParse(activeTrial.EfficacyDataJSON, []), activeCategory, true)[quickEditObs.obsIdx]?.daa ?? '0') : ''}
+            </label>
+            <input
+              type="number"
+              step="0.1"
+              autoFocus
+              required
+              value={quickEditObs?.value ?? ''}
+              onChange={e => setQuickEditObs({ ...quickEditObs, value: e.target.value })}
+              className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
+            />
+          </div>
+          <div className="pt-3 flex justify-end gap-3 border-t">
+            <button type="button" onClick={() => setQuickEditObs(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
+            <button type="submit" className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">Save Parameter</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ── CROPPER MODAL ── */}
+      <CropperModal
+        isOpen={cropperOpen}
+        imageSrc={cropSource}
+        onClose={() => { setCropperOpen(false); setCropSource(null); cropCallbackRef.current = null; }}
+        onCropComplete={handleCropComplete}
+      />
+
+      {/* ── BASELINE WARNING DIALOG — Task 57 ── */}
+      {baselineWarningOpen && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => { setBaselineWarningOpen(false); setPendingObsSave(null); }} />
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
+                <span className="text-amber-600 text-xl">⚠</span>
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-800 text-base">No Pre-Spray Baseline Recorded</h3>
+                <p className="text-sm text-slate-600 mt-1">
+                  No pre-spray baseline observation (DAA = 0) has been recorded for this trial.
+                  Recording a baseline is <strong>strongly recommended</strong> for accurate efficacy calculation.
+                </p>
+                <p className="text-sm text-slate-500 mt-2">Proceed without baseline?</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-3 pt-2 border-t">
+              <button
+                type="button"
+                onClick={() => { setBaselineWarningOpen(false); setPendingObsSave(null); }}
+                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={finalizePendingObsSave}
+                className="px-4 py-2 text-sm font-semibold bg-amber-500 text-white rounded-lg hover:bg-amber-600"
+              >
+                Proceed Without Baseline
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── PHOTO EDIT MODAL ── */}
+      {photoEditModal && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-800 flex items-center gap-2"><Pencil className="w-4 h-4" /> Edit Photo</h3>
+              <button onClick={() => setPhotoEditModal(null)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Label / Caption</label>
+              <input type="text" value={photoEditModal.label} onChange={e => setPhotoEditModal(p => ({...p, label: e.target.value}))}
+                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" placeholder="e.g. Pre-application, DAA 14" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Photo Date</label>
+              <input type="datetime-local" value={photoEditModal.date} onChange={e => setPhotoEditModal(p => ({...p, date: e.target.value}))}
+                className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+            </div>
+            <div className="flex justify-end gap-3 pt-2 border-t">
+              <button onClick={() => setPhotoEditModal(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
+              <button onClick={handleSavePhotoEdit} className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold">Save</button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      ) : null)}
+
+      {/* ── PHOTO DATE PROMPT MODAL ── */}
+      {pendingPhotoAnalysis && (() => {
+        const targetTrialForPhoto = pendingPhotoAnalysis.targetTrial || activeTrial;
+        const proj = projects.find(p => String(p.ID) === String(targetTrialForPhoto?.ProjectID));
+        const isPotTrial = (targetTrialForPhoto?.TrialDesign === 'PotTrial' || targetTrialForPhoto?.TrialDesign === 'rcbd-pot' || !!targetTrialForPhoto?.PotLabel) || (proj?.Design === 'PotTrial' || proj?.Design === 'rcbd-pot');
+        
+        const SCIENTIFIC_FOCUS_TAGS = [
+          { value: 'Whole Canopy (Standard)', label: 'Whole Canopy (Standard)', hint: 'Hold the camera parallel to the ground to avoid perspective bias for ground cover.' },
+          { value: 'Leaf Close-up (Top / Adaxial)', label: 'Leaf Close-up (Top / Adaxial)', hint: 'Ensure leaf is centered and in focus. Avoid casting shadows with your hand or device.' },
+          { value: 'Leaf Close-up (Underside / Abaxial)', label: 'Leaf Close-up (Underside / Abaxial)', hint: 'Turn the leaf over and shield it from direct sunlight to capture spores, eggs, or mites clearly.' },
+          { value: 'Leaf Close-up (New Growth)', label: 'Leaf Close-up (New Growth)', hint: 'Take a high-detail close-up of young leaves at the top of the plant to detect immobile deficiencies (Iron/Calcium).' },
+          { value: 'Leaf Close-up (Old Growth)', label: 'Leaf Close-up (Old Growth)', hint: 'Take a high-detail close-up of mature leaves near the bottom of the plant to detect mobile deficiencies (Nitrogen/Potassium).' },
+          { value: 'Stem / Meristem Close-up', label: 'Stem / Meristem Close-up', hint: 'Focus directly on stems, node junctions, or growing tips. Avoid hand shadows.' },
+          { value: 'Fruit / Produce Close-up', label: 'Fruit / Produce Close-up', hint: 'Ensure fruits/produce are centered and in focus. Avoid extreme glare.' }
+        ];
+
+        const PREFIX_REGEX = /^(Plant \d+ \(Pot [A-Z]\)|Pot [a-zA-Z0-9_\-\s]+) - /;
+        const potObsMode = proj?.PotObsMode || targetTrialForPhoto?.PotObsMode || 'row-wise';
+        const autoPotPrefix = isPotTrial ? getAutomaticPotPrefix(targetTrialForPhoto, state.trials) : '';
+        const defaultTag = isPotTrial 
+          ? (autoPotPrefix 
+              ? `${autoPotPrefix} - Whole Canopy (Standard)` 
+              : (potObsMode === 'pot-wise' 
+                  ? `Pot ${targetTrialForPhoto?.PotLabel || 'Single Pot'} - Whole Canopy (Standard)`
+                  : 'Plant 1 (Pot A) - Whole Canopy (Standard)'))
+          : 'Whole Canopy (Standard)';
+        const currentTag = pendingPhotoAnalysis.tag || defaultTag;
+
+        const modalContent = (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-slate-800 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-violet-500" /> Photo details & setup
+                </h3>
+                <button onClick={() => setPendingPhotoAnalysis(null)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
+              </div>
+              <p className="text-xs text-slate-500 font-semibold">"For best results, upload photos from different representative plants within this observation unit."</p>
+              
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Photo Date</label>
+                <input type="datetime-local"
+                  value={pendingPhotoAnalysis.date}
+                  onChange={e => setPendingPhotoAnalysis(p => ({ ...p, date: e.target.value }))}
+                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+              </div>
+
+              {isPotTrial && potObsMode !== 'pot-wise' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Target Pot</label>
+                  <select
+                    value={(() => {
+                      const potMatch = currentTag.match(/Plant \d+ \(Pot [A-Z]\)/);
+                      return potMatch ? potMatch[0] : 'General';
+                    })()}
+                    onChange={e => {
+                      const selectedPot = e.target.value;
+                      const potMatch = currentTag.match(/Plant \d+ \(Pot [A-Z]\)/);
+                      const currentFocus = potMatch ? currentTag.replace(`${potMatch[0]} - `, '') : currentTag;
+                      const newTag = selectedPot === 'General' ? currentFocus : `${selectedPot} - ${currentFocus}`;
+                      setPendingPhotoAnalysis(p => ({ ...p, tag: newTag }));
+                    }}
+                    className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-800 font-medium"
+                  >
+                    <option value="General">General / All Pots</option>
+                    {(() => {
+                      let potCount = null;
+                      if (targetTrialForPhoto?.PotLabel) {
+                        const m = targetTrialForPhoto.PotLabel.match(/(\d+)\s*Pots?/i);
+                        if (m) potCount = parseInt(m[1], 10);
+                      }
+                      if (!potCount || isNaN(potCount)) {
+                        if (potObsMode === 'column-wise' && proj) {
+                          const blocksCount = parseInt(proj.PotBlocks) || 3;
+                          potCount = Math.floor((parseInt(proj.PotRows) || 9) / blocksCount);
+                        } else if (potObsMode === 'row-wise' && proj) {
+                          potCount = parseInt(proj.PotCols) || 4;
+                        }
+                      }
+                      if (!potCount || isNaN(potCount) || potCount < 1) {
+                        potCount = 3;
+                      }
+                      const options = [];
+                      for (let idx = 0; idx < potCount; idx++) {
+                        const potLetter = String.fromCharCode(65 + idx);
+                        const val = `Plant ${idx + 1} (Pot ${potLetter})`;
+                        options.push(
+                          <option key={val} value={val}>Plant {idx + 1} (Pot {potLetter})</option>
+                        );
+                      }
+                      return options;
+                    })()}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Photo Tag / Focus Type</label>
+                <select
+                  value={currentTag.replace(PREFIX_REGEX, '')}
+                  onChange={e => {
+                    const selectedFocus = e.target.value;
+                    const prefixMatch = currentTag.match(PREFIX_REGEX);
+                    const prefix = prefixMatch ? prefixMatch[0] : '';
+                    setPendingPhotoAnalysis(p => ({ ...p, tag: `${prefix}${selectedFocus}` }));
+                  }}
+                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-800 font-medium"
+                >
+                  {SCIENTIFIC_FOCUS_TAGS.map(f => (
+                    <option key={f.value} value={f.value}>{f.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              {(() => {
+                const matchingFocus = SCIENTIFIC_FOCUS_TAGS.find(f => currentTag.includes(f.value));
+                if (matchingFocus) {
+                  return (
+                    <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-800 space-y-1">
+                      <div className="font-bold text-blue-600 flex items-center gap-1">📸 Camera Capture Guide:</div>
+                      <div>{matchingFocus.hint}</div>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
+              {targetTrialForPhoto?.Date && pendingPhotoAnalysis.date ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-xs text-emerald-800">
+                  DAA: <strong>{Math.max(0, Math.round((new Date(pendingPhotoAnalysis.date) - new Date(targetTrialForPhoto.Date)) / 86400000))}</strong> days after application
+                  {targetTrialForPhoto?.Lat && targetTrialForPhoto?.Lon && <span className="ml-2 text-emerald-600">• Weather will be auto-fetched</span>}
+                </div>
+              ) : null}
+
+              <div className="flex justify-end gap-3 pt-2 border-t sticky bottom-0 bg-white pb-1">
+                <button onClick={() => setPendingPhotoAnalysis(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
+                <button
+                  onClick={() => {
+                    const { dataUrl, date, targetTrial, tag } = pendingPhotoAnalysis;
+                    setPendingPhotoAnalysis(null);
+                    saveAndAnalyzePhoto(dataUrl, date, targetTrial, tag || defaultTag);
+                  }}
+                  className="px-5 py-2 rounded-lg text-sm font-semibold bg-violet-600 text-white hover:bg-violet-700 flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5" /> Analyse Photo
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
+      })()}
+
+      {/* ── BATCH PHOTO REVIEW & SETUP MODAL (Multi-Pot Continuous Camera Captures) ── */}
+      {pendingBatchPhotos && pendingBatchPhotos.length > 0 && (
+        <TrialBatchPhotoReviewModal
+          pendingBatchPhotos={pendingBatchPhotos}
+          setPendingBatchPhotos={setPendingBatchPhotos}
+          activeTrial={activeTrial}
+          setActiveTrial={setActiveTrial}
+          projects={projects}
+          state={state}
+          saveAndAnalyzePhoto={saveAndAnalyzePhoto}
+          runAutoPhotoHealer={runAutoPhotoHealer}
+          confirm={confirm}
+          setRetakingBatchIndex={setRetakingBatchIndex}
+          quickActionTrialRef={quickActionTrialRef}
+          setIsCameraOpen={setIsCameraOpen}
+          openCropperFor={openCropperFor}
+          getAutomaticPotPrefix={getAutomaticPotPrefix}
+          SCIENTIFIC_FOCUS_TAGS={SCIENTIFIC_FOCUS_TAGS}
+          FOCUS_PREFIX_REGEX={FOCUS_PREFIX_REGEX}
+        />
+      )}
+
+      {/* ── BULK QR CARD PRINT MODAL ── */}
+      {isBulkQrModalOpen && (
+        <TrialBulkQrPrintModal
+          isOpen={isBulkQrModalOpen}
+          onClose={() => setIsBulkQrModalOpen(false)}
+          selectedForBulk={selectedForBulk}
+          qrCardSize={qrCardSize}
+          setQrCardSize={setQrCardSize}
+          qrPrintOrder={qrPrintOrder}
+          setQrPrintOrder={setQrPrintOrder}
+          qrFields={qrFields}
+          setQrFields={setQrFields}
+          generateBulkQrCardsLegacy={generateBulkQrCardsLegacy}
+        />
+      )}
+
+      {/* ── CAMERA ── */}
+      {isCameraOpen && (() => {
+        const currentTrial = quickActionTrialRef.current || activeTrial;
+        const liveSettings = currentTrial ? safeJsonParse(currentTrial.LiveQRSettings, {}) : {};
+        const initialAspect = liveSettings.cameraAspectRatio || '3:4';
+
+        // Find and sort project trials so user can seamlessly navigate pots inside the camera
+        const projectTrials = currentTrial?.ProjectID
+          ? (state.trials || []).filter(t => String(t.ProjectID) === String(currentTrial.ProjectID))
+          : [];
+
+        const sortedProjectTrials = [...projectTrials].sort((a, b) => {
+          const colA = a.PotCol != null ? parseInt(a.PotCol, 10) : 999;
+          const colB = b.PotCol != null ? parseInt(b.PotCol, 10) : 999;
+          if (colA !== colB) return colA - colB;
+          const rowA = a.PotRow != null ? parseInt(a.PotRow, 10) : (parseInt(a.PlotNumber, 10) || 0);
+          const rowB = b.PotRow != null ? parseInt(b.PotRow, 10) : (parseInt(b.PlotNumber, 10) || 0);
+          return rowA - rowB;
+        });
+
+        return (
+          <CameraCapture
+            trial={currentTrial}
+            trials={sortedProjectTrials}
+            onSelectTrial={(nextTrial) => {
+              // Update ref only while camera is open to avoid re-rendering 100+ trial cards behind the viewfinder on every snap
+              quickActionTrialRef.current = nextTrial;
+            }}
+            onCapture={handleCapturePhoto}
+            onClose={() => {
+              setIsCameraOpen(false);
+              setRetakingBatchIndex(null);
+            }}
+            initialAspectRatio={initialAspect}
+            allowBurst={true}
+            initialCaptures={
+              // When retaking a specific photo, open camera fresh in single mode (no previous captures loaded)
+              retakingBatchIndex !== null
+                ? []
+                : pendingBatchPhotos
+                  ? pendingBatchPhotos.map(p => ({
+                      id: p.id,
+                      dataUrl: p.dataUrl,
+                      targetTrial: p.targetTrial,
+                      trialId: p.targetTrial?.ID,
+                      potLabel: p.potLabel,
+                      timestamp: p.date
+                    }))
+                  : []
+            }
+            onMultiCaptureDone={(captures) => {
+              setIsCameraOpen(false);
+              handleBatchCapturesDone(captures);
+            }}
+            onBurstCapture={(burstDataUrl, count, targetTrial) => {
+              const trialToSave = targetTrial || currentTrial;
+              const label = trialToSave?.PotLabel || trialToSave?.PlotNumber ? `Pot ${trialToSave?.PotLabel || trialToSave?.PlotNumber}` : `Photo #${count}`;
+              toastService.show({ msg: `${label} captured!`, type: 'info' });
+              const now = new Date().toISOString();
+              saveAndAnalyzePhoto(burstDataUrl, now, trialToSave, `Plot Plant ${count}`);
+            }}
+            onAspectChange={async (ratio) => {
+              if (currentTrial) {
+                const updatedSettings = { ...safeJsonParse(currentTrial.LiveQRSettings, {}), cameraAspectRatio: ratio };
+                const updatedTrial = { ...currentTrial, LiveQRSettings: JSON.stringify(updatedSettings) };
+                
+                // Optimistic UI update
+                updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
+                if (activeTrial && activeTrial.ID === currentTrial.ID) {
+                  setActiveTrial(updatedTrial);
+                }
+                
+                try {
+                  await updateTrial({ ID: currentTrial.ID, LiveQRSettings: updatedTrial.LiveQRSettings }, getAppState);
+                } catch (e) {
+                  console.warn("Failed to sync aspect ratio to Firebase", e);
+                }
+              }
+            }}
+          />
+        );
+      })()}
+
+      {/* ── GRID WEED COVER TOOL ── */}
+      {isGridOpen && (() => {
+        const photos = safeJsonParse(activeTrial?.PhotoURLs, []);
+        const lastPhoto = photos.length ? photos[photos.length - 1] : null;
+        const imgUrl = lastPhoto?.url || lastPhoto?.fileData || null;
+        const gridModal = (
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 sm:p-4">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto flex flex-col">
+              <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+                <h2 className="font-bold text-slate-800 flex items-center gap-2">
+                  <Grid className="w-4 h-4 text-blue-600" /> Grid {activeCategory === 'herbicide' ? 'Weed Cover' : catConfig.primaryMetric.label} Tool
+                </h2>
+                <button onClick={() => setIsGridOpen(false)} className="text-slate-400 hover:text-slate-600">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-5 flex-1">
+                {!imgUrl && (
+                  <p className="text-sm text-amber-600 bg-amber-50 rounded-lg px-3 py-2 mb-4">
+                    No photo found for this trial. Upload a photo first, then use the Grid Tool to measure {activeCategory === 'herbicide' ? 'weed cover' : catConfig.primaryMetric.label.toLowerCase()}.
+                  </p>
+                )}
+                <GridWeedCoverTool
+                  imageUrl={imgUrl}
+                  onUpdate={(data) => setGridCoverPct(data.cover ?? 0)}
+                />
+              </div>
+              <div className="flex justify-end gap-2 px-5 py-4 border-t border-slate-200">
+                <button onClick={() => setIsGridOpen(false)} className="px-4 py-2 text-sm rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50">
+                  Cancel
+                </button>
+                <button
+                  onClick={() => { handleGridResult(gridCoverPct); setGridCoverPct(0); }}
+                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                >
+                  Confirm Cover ({gridCoverPct}%)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+        return typeof document !== 'undefined' ? createPortal(gridModal, document.body) : gridModal;
+      })()}
+
+      {/* Photo Analyzer – AI bounding box overlay */}
+      {/* ── Customise Report Columns Modal ── */}
+      <TrialReportColumnsModal
+        isOpen={customiseReportModalOpen}
+        onClose={() => setCustomiseReportModalOpen(false)}
+        detailTrial={detailTrial}
+        projects={projects}
+        activeCategory={activeCategory}
+        reportFieldSelection={reportFieldSelection}
+        setReportFieldSelection={setReportFieldSelection}
+        pendingReportExport={pendingReportExport}
+      />
+
+      <PhotoAnalyzerView
+        isOpen={photoAnalyzerOpen}
+        onClose={() => { setPhotoAnalyzerOpen(false); setPhotoAnalyzerResults([]); setPhotoAnalyzerUrl(null); }}
+        imageUrl={photoAnalyzerUrl}
+        allPhotos={safeJsonParse(activeTrial?.PhotoURLs, [])}
+        loading={photoAnalyzerLoading}
+        results={photoAnalyzerResults}
+        onApplyValue={(val) => {
+          const primaryField = getPrimaryObservationField(activeCategory);
+          setObsForm(prev => ({ ...prev, [primaryField]: val }));
+        }}
+        onSave={async (updatedBounds) => {
+          setPhotoAnalyzerResults(updatedBounds);
+          setWeedIdResult(updatedBounds);
+          
+          if (!activeTrial) return;
+          const photos = safeJsonParse(activeTrial.PhotoURLs, []);
+          const targetIdx = photos.findIndex(p => {
+            const pSrc = typeof p === 'string' ? p : (p.fileData || p.url);
+            return pSrc === photoAnalyzerUrl;
+          });
+          
+          if (targetIdx !== -1) {
+            const updatedPhotos = photos.map((p, idx) => {
+              if (idx === targetIdx) {
+                if (typeof p === 'string') {
+                  const isDrive = p.includes('drive.google.com');
+                  return {
+                    [isDrive ? 'url' : 'fileData']: p,
+                    bounds: updatedBounds
+                  };
+                } else {
+                  return { ...p, bounds: updatedBounds };
+                }
+              }
+              return p;
+            });
+            const updatedTrial = { ...activeTrial, PhotoURLs: JSON.stringify(updatedPhotos) };
+            updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
+            setActiveTrial(updatedTrial);
+            try {
+              await updateTrial({ ID: updatedTrial.ID, PhotoURLs: updatedTrial.PhotoURLs }, getAppState);
+            } catch (dbErr) {
+              console.error('Failed to save cached bounds:', dbErr);
+            }
+          }
+        }}
+        activeCategory={activeCategory}
+      />
+
+      <AppSharingModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        initialSharedWith={sharingTrial?.SharedWith || []}
+        initialSharedWithEdit={sharingTrial?.SharedWithEdit || []}
+        onSave={handleSaveSharing}
+      />
+
+      {pendingHarvestAiResult && (
+        <Modal
+          isOpen={true}
+          onClose={() => setPendingHarvestAiResult(null)}
+          title="AI Harvest Analysis Results"
+        >
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500">
+              AI has completed the analysis. Please review the suggested values and confirm if you want to apply them:
+            </p>
+            
+            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3 rounded-lg border">
+              {pendingHarvestAiResult.harvestDate && (
+                <div className="col-span-2 border--1.5 mb-1">
+                  <span className="font-semibold text-slate-500">Suggested Date:</span>{' '}
+                  <span className="font-bold text-slate-800">{pendingHarvestAiResult.harvestDate}</span>
+                </div>
+              )}
+              <div>
+                <span className="font-semibold text-slate-500">Fruit Count:</span>{' '}
+                <span className="font-bold text-slate-800">{pendingHarvestAiResult.fruitCount}</span>
+              </div>
+              <div>
+                <span className="font-semibold text-slate-500">Defects/Notes:</span>{' '}
+                <span className="font-bold text-slate-800 truncate block">{pendingHarvestAiResult.defects || 'None'}</span>
+              </div>
+              <div className="col-span-2 border-t pt-2 mt-1">
+                <p className="font-bold text-slate-700 mb-1 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 text-purple-600" /> Suggested Weights (Needs Confirmation)
+                </p>
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="bg-emerald-50 border border-emerald-100 p-2 rounded">
+                    <span className="block text-slate-500 font-semibold">Marketable Weight:</span>
+                    <span className="text-emerald-700 font-bold text-sm">{pendingHarvestAiResult.marketableWeight} g</span>
+                  </div>
+                  <div className="bg-red-50 border border-red-100 p-2 rounded">
+                    <span className="block text-slate-500 font-semibold">Unmarketable Weight:</span>
+                    <span className="text-red-700 font-bold text-sm">{pendingHarvestAiResult.unmarketableWeight} g</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingHarvestAiResult(null)}
+                className="flex-1 py-2 border rounded-xl text-xs font-bold text-slate-600 bg-white hover:bg-slate-50 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHarvestForm(prev => ({
+                    ...prev,
+                    harvestDate: pendingHarvestAiResult.harvestDate || prev.harvestDate || new Date().toISOString().split('T')[0],
+                    actualFruitCount: pendingHarvestAiResult.fruitCount ?? prev.actualFruitCount,
+                    actualMarketableWeight: pendingHarvestAiResult.marketableWeight ?? prev.actualMarketableWeight,
+                    actualUnmarketableWeight: pendingHarvestAiResult.unmarketableWeight ?? prev.actualUnmarketableWeight,
+                    notes: pendingHarvestAiResult.defects ? `${prev.notes ? prev.notes + ' | ' : ''}AI: ${pendingHarvestAiResult.defects}` : prev.notes
+                  }));
+                  setPendingHarvestAiResult(null);
+                  toastService.show({ msg: 'AI values applied successfully!', type: 'success' });
+                }}
+                className="flex-1 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow transition"
+              >
+                Accept Suggestions & Apply
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {quickPeekForm && (
+        <FormulationQuickPeekModal
+          isOpen={!!quickPeekForm}
+          onClose={() => setQuickPeekForm(null)}
+          formulation={quickPeekForm}
+          allTrials={state.trials}
+          ingredientsList={state.ingredients}
+          activeCategory={activeCategory}
+          onApplyTrialFilter={(filterVal) => setFilterFormulation(filterVal)}
+        />
+      )}
+
+      {isVoiceScoutOpen && (
+        <VoiceFieldScoutModal
+          isOpen={isVoiceScoutOpen}
+          onClose={() => setIsVoiceScoutOpen(false)}
+          onApply={handleApplyVoiceScout}
+          currentTrial={activeTrial}
+          knownFormulations={formulations}
+          activeCategory={activeCategory}
+          knownTargets={Array.from(new Set(trials.map(t => t?.WeedSpecies || t?.DiseaseTarget || t?.PestTarget || t?.Target).filter(Boolean)))}
+        />
+      )}
+
+      {activePhotoComparisonTrial && (
+        <PhotoComparisonModal
+          isOpen={!!activePhotoComparisonTrial}
+          onClose={() => setActivePhotoComparisonTrial(null)}
+          trial={activePhotoComparisonTrial}
+        />
+      )}
+
+      {batchObsModalProject && (() => {
+        const modalProj = batchObsModalProject.project || batchObsModalProject;
+        const modalProjId = modalProj?.ID;
+        const liveProjTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(modalProjId));
+        return (
+          <ProjectBatchObservationModal
+            isOpen={!!batchObsModalProject}
+            onClose={() => setBatchObsModalProject(null)}
+            project={modalProj}
+            trialsList={liveProjTrials.length > 0 ? liveProjTrials : (batchObsModalProject.trials || groupedRcbdTrials.groups[modalProjId] || [])}
+            activeCategory={modalProj?.Category || activeCategory}
+            catConfig={catConfig}
+            onSaveBatch={handleSaveBatchObservation}
+            getAppState={getAppState}
+          />
+        );
+      })()}
+
+      {/* ── Trial Data Quality Doctor Modal ── */}
+      {dataHealthModalData && (() => {
+        const modalProj = dataHealthModalData.project;
+        const modalProjId = modalProj?.ID;
+        const liveProjTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(modalProjId));
+        const modalCat = modalProj?.Category || activeCategory;
+        return (
+          <ProjectDataHealthModal
+            isOpen={!!dataHealthModalData}
+            onClose={() => setDataHealthModalData(null)}
+            project={modalProj}
+            trialsList={liveProjTrials.length > 0 ? liveProjTrials : (dataHealthModalData.trials || [])}
+            catConfig={getCategoryConfig(modalCat)}
+            onSaveCorrection={handleSaveDataHealthCorrection}
+            currentUserName={user?.displayName || user?.email || 'Agronomist'}
+          />
+        );
+      })()}
+
+      {batchAppModalData && (
+        <BatchApplicationModal
+          isOpen={!!batchAppModalData}
+          onClose={() => setBatchAppModalData(null)}
+          trialsList={batchAppModalData.trials || []}
+          project={batchAppModalData.project}
+          activeCategory={activeCategory}
+          onSaveBatchApplication={handleSaveBatchApplication}
+        />
+      )}
+
+      {/* ── AUTOMATIC BACKGROUND PHOTO AI HEALER STATUS ── */}
+      {autoHealProgress && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl border border-violet-500/40 flex items-center gap-3 animate-fade-in text-xs pointer-events-auto">
+          <Sparkles className={`w-5 h-5 text-violet-400 shrink-0 ${isAutoHealingPaused ? '' : 'animate-spin'}`} />
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-extrabold text-slate-100">
+                {isAutoHealingPaused ? 'Auto-Analysis Paused' : 'Auto-Analyzing Photos'}
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                {autoHealProgress.current} / {autoHealProgress.total}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-0.5 truncate max-w-[200px]">
+              {autoHealProgress.trialName ? `Analyzing ${autoHealProgress.trialName}...` : 'Auto-logging observations...'}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 ml-2">
+            <button
+              onClick={() => {
+                isPausedRef.current = !isPausedRef.current;
+                setIsAutoHealingPaused(isPausedRef.current);
+              }}
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+              title={isAutoHealingPaused ? 'Resume auto-analysis' : 'Pause auto-analysis'}
+            >
+              {isAutoHealingPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
+            </button>
+            <button
+              onClick={() => {
+                isCancelledRef.current = true;
+                setAutoHealProgress(null);
+              }}
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-red-400 transition"
+              title="Stop auto-analysis"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
+      <input ref={harvestFileRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
+    </div>
+  );
+}
