@@ -452,8 +452,27 @@ self.addEventListener('message', (event) => {
 self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'sync-data') {
     event.waitUntil(syncTrialData());
+  } else if (event.tag === 'app-update-check') {
+    event.waitUntil(checkAndApplySwUpdateInBackground());
   }
 });
+
+async function checkAndApplySwUpdateInBackground() {
+  try {
+    console.log('[SW] Background periodic update check running...');
+    await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => {});
+    if (self.registration && typeof self.registration.update === 'function') {
+      await self.registration.update();
+    }
+    const indexRes = await fetch('./index.html', { cache: 'no-store' }).catch(() => null);
+    if (indexRes && indexRes.ok) {
+      const staticCache = await caches.open(STATIC_CACHE);
+      await staticCache.put('./index.html', indexRes.clone()).catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[SW] Background update check failed:', err);
+  }
+}
 
 async function syncTrialData() {
   try {

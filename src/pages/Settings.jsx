@@ -816,6 +816,60 @@ export default function Settings({ onMenuClick }) {
               </div>
             </label>
           </div>
+
+          {/* Real-Time Background PWA Updates */}
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h4 className="text-sm font-semibold text-emerald-900">
+                Real-Time Background App Updates (PWA)
+              </h4>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (typeof window.checkNowForAppUpdate === "function") {
+                    toast("Checking for app updates...", "info");
+                    await window.checkNowForAppUpdate();
+                  } else {
+                    window.location.reload();
+                  }
+                }}
+                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+              >
+                Check for Update Now
+              </button>
+            </div>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={s.backgroundAutoUpdate !== false}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  updateSettings({ backgroundAutoUpdate: enabled });
+                  try {
+                    localStorage.setItem("miklens_bg_auto_update", String(enabled));
+                    window.dispatchEvent(new CustomEvent("miklens:bg-auto-update-changed"));
+                  } catch {
+                    // ignore storage errors
+                  }
+                  toast(
+                    enabled
+                      ? "Background real-time PWA updates enabled"
+                      : "Background PWA updates paused",
+                    "success"
+                  );
+                }}
+                className="h-5 w-5 rounded border-gray-300 text-emerald-600"
+              />
+              <div>
+                <span className="text-sm font-medium text-gray-800">
+                  Auto-Update Even When PWA Is Closed
+                </span>
+                <p className="text-xs text-gray-500">
+                  Uses Periodic Background Sync &amp; instant resume checks so new deployments download in the background and activate immediately when you open the app.
+                </p>
+              </div>
+            </label>
+          </div>
         </div>
 
         {/* ── Multi-Provider AI Keys ── */}

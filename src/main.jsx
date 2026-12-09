@@ -86,6 +86,47 @@ async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
   }
 }
 
+async function syncBackgroundUpdateRegistration(swReg) {
+  if (!swReg || !('periodicSync' in swReg)) return;
+  let enabled = true;
+  try {
+    enabled = localStorage.getItem('miklens_bg_auto_update') !== 'false';
+  } catch { /* ignore */ }
+
+  try {
+    if (enabled) {
+      let granted = true;
+      if (navigator.permissions?.query) {
+        try {
+          const status = await navigator.permissions.query({ name: 'periodic-background-sync' });
+          granted = status.state === 'granted';
+        } catch { /* some browsers don't expose permission name */ }
+      }
+      if (granted) {
+        await swReg.periodicSync.register('app-update-check', {
+          minInterval: 15 * 60 * 1000,
+        });
+      }
+    } else {
+      await swReg.periodicSync.unregister('app-update-check');
+    }
+  } catch {
+    // Periodic Background Sync not permitted or not installed as PWA yet
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.checkNowForAppUpdate = async () => {
+    await checkForNewDeployment(activeSwReg, { forceOnResume: true });
+  };
+  window.addEventListener('miklens:bg-auto-update-changed', () => {
+    syncBackgroundUpdateRegistration(activeSwReg);
+    if (localStorage.getItem('miklens_bg_auto_update') !== 'false') {
+      checkForNewDeployment(activeSwReg, { forceOnResume: true });
+    }
+  });
+}
+
 if (typeof window !== 'undefined' && import.meta.env.PROD) {
   if ('serviceWorker' in navigator) {
     const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
@@ -122,6 +163,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
           });
 
           checkForNewDeployment(registration);
+          syncBackgroundUpdateRegistration(registration);
         })
         .catch((err) => logger.log('SW registration note:', err));
     });

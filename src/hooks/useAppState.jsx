@@ -43,6 +43,7 @@ const initialState = {
     sheetId: '',
     folderId: '',
     autoAnalyzePhotos: true,
+    backgroundAutoUpdate: true,
     openWeatherMapKey: '',
     agAnalyticsKey: '',
     qrCodeFields: { FormulationName: true, InvestigatorName: true, Date: true, Dosage: true, Location: false, Result: false, WeedSpecies: false, Weather: false },
