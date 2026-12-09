@@ -5540,6 +5540,8 @@ export default function Trials({ onMenuClick }) {
   const isAutoHealingRef = useRef(false);
   const isPausedRef = useRef(false);
   const isCancelledRef = useRef(false);
+  const autoHealRetryCountRef = useRef(0);
+  const autoHealRetryTimerRef = useRef(null);
   const [autoHealProgress, setAutoHealProgress] = useState(null);
   const [isAutoHealingPaused, setIsAutoHealingPaused] = useState(false);
 
@@ -5674,10 +5676,14 @@ export default function Trials({ onMenuClick }) {
     return candidates;
   }, [activeCategory, getAppState]);
 
-  const runAutoPhotoHealer = useCallback(async (manual = false, { includeAllProcessing = false, trialIdFilter = null } = {}) => {
+  const runAutoPhotoHealer = useCallback(async (manual = false, { includeAllProcessing = false, includeRecentFailed = false, trialIdFilter = null } = {}) => {
     if (isAutoHealingRef.current) return { completed: 0, failed: 0 };
+    if (autoHealRetryTimerRef.current) {
+      clearTimeout(autoHealRetryTimerRef.current);
+      autoHealRetryTimerRef.current = null;
+    }
     const candidates = findPhotosNeedingObservation({
-      includeRecentFailed: manual,
+      includeRecentFailed: manual || includeRecentFailed,
       includeAllProcessing: manual || includeAllProcessing,
       trialIdFilter
     });
@@ -5789,16 +5795,32 @@ export default function Trials({ onMenuClick }) {
 
     if (failedCount > 0 || pausedByRateLimit) {
       const remaining = pausedByRateLimit ? Math.max(1, candidates.length - completed) : failedCount;
-      toastService.show({
-        msg: `⚠️ ${remaining} photo(s) could not be auto-analyzed (${lastError || 'check Smart Alerts to retry'}).`,
-        type: 'warning'
-      });
-      sendPwaNotification({
-        title: 'Photo Auto-Analysis Needs Attention',
-        body: `${remaining} photo(s) failed or were interrupted without capturing an observation. Open Smart Alerts to analyze directly.`,
-        tag: 'auto-photo-healer-attention',
-        url: './index.html#/alerts'
-      });
+      const retryAttempt = autoHealRetryCountRef.current;
+
+      if (!isCancelledRef.current && retryAttempt < 3) {
+        const backoffMs = [30000, 90000, 180000][retryAttempt] || 180000;
+        autoHealRetryCountRef.current = retryAttempt + 1;
+        logger.log(`[AutoPhotoHealer] Scheduling automatic retry #${retryAttempt + 1} in ${backoffMs / 1000}s for ${remaining} photo(s)...`);
+        autoHealRetryTimerRef.current = setTimeout(() => {
+          if (!isAutoHealingRef.current && navigator.onLine && runAutoPhotoHealerRef.current) {
+            runAutoPhotoHealerRef.current(false, { includeAllProcessing: true, includeRecentFailed: true, trialIdFilter });
+          }
+        }, backoffMs);
+      } else {
+        autoHealRetryCountRef.current = 0;
+        toastService.show({
+          msg: `⚠️ ${remaining} photo(s) could not be auto-analyzed (${lastError || 'check Smart Alerts to retry'}).`,
+          type: 'warning'
+        });
+        sendPwaNotification({
+          title: 'Photo Auto-Analysis Needs Attention',
+          body: `${remaining} photo(s) failed or were interrupted without capturing an observation. Open Smart Alerts to analyze directly.`,
+          tag: 'auto-photo-healer-attention',
+          url: './index.html#/alerts'
+        });
+      }
+    } else {
+      autoHealRetryCountRef.current = 0;
     }
 
     return { completed, failed: failedCount, error: lastError };
@@ -5855,13 +5877,33 @@ export default function Trials({ onMenuClick }) {
         return;
       }
       if (!isAutoHealingRef.current && navigator.onLine) {
-        const candidates = findPhotosNeedingObservation();
+        const candidates = findPhotosNeedingObservation({ includeRecentFailed: true, includeAllProcessing: true });
         if (candidates.length > 0 && runAutoPhotoHealerRef.current) {
-          runAutoPhotoHealerRef.current(false);
+          runAutoPhotoHealerRef.current(false, { includeAllProcessing: true, includeRecentFailed: true });
         }
       }
-    }, 300000);
-    return () => clearInterval(interval);
+    }, 90000);
+
+    const handleOnline = () => {
+      autoHealRetryCountRef.current = 0;
+      if (!isAutoHealingRef.current && runAutoPhotoHealerRef.current) {
+        setTimeout(() => {
+          if (!isAutoHealingRef.current && navigator.onLine && runAutoPhotoHealerRef.current) {
+            runAutoPhotoHealerRef.current(false, { includeAllProcessing: true, includeRecentFailed: true });
+          }
+        }, 2000);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('online', handleOnline);
+      if (autoHealRetryTimerRef.current) {
+        clearTimeout(autoHealRetryTimerRef.current);
+        autoHealRetryTimerRef.current = null;
+      }
+    };
   }, [findPhotosNeedingObservation]);
 
   useEffect(() => {
