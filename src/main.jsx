@@ -12,6 +12,20 @@ import { logger } from './utils/logger.js';
 
 setupGlobalQuotaListeners();
 
+// Auto-recover from stale hashed chunk 404s after a new Vercel deployment
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const key = 'miklens_preload_reload';
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, '1');
+      event.preventDefault();
+      window.location.reload();
+    }
+  } catch {
+    window.location.reload();
+  }
+});
+
 // ─── Real-Time PWA & Webapp Auto-Update Engine ───────────────────────────────
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'dev';
 const AUTO_RELOAD_BUILD_KEY = 'miklens_pwa_reloaded_build';
