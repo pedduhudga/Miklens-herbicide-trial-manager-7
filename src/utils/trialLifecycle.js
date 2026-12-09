@@ -10,10 +10,23 @@ import { parseCustomDate } from './dateUtils.js';
 function parseDateRobust(raw) {
   if (!raw) return null;
   if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+  const rawStr = typeof raw === 'string' ? raw.trim() : '';
+  const hasExplicitTime = rawStr.includes(':');
   const custom = parseCustomDate(raw);
-  if (custom && !isNaN(custom.getTime())) return custom;
+  if (custom && !isNaN(custom.getTime())) {
+    // Date-only strings (no time component) should count from end-of-day (23:59:59)
+    // so a trial/photo from 2 days ago isn't prematurely finalized at 48h+1m.
+    if (rawStr && !hasExplicitTime) {
+      return new Date(custom.getFullYear(), custom.getMonth(), custom.getDate(), 23, 59, 59, 999);
+    }
+    return custom;
+  }
   const std = new Date(raw);
-  return isNaN(std.getTime()) ? null : std;
+  if (isNaN(std.getTime())) return null;
+  if (rawStr && !hasExplicitTime) {
+    return new Date(std.getFullYear(), std.getMonth(), std.getDate(), 23, 59, 59, 999);
+  }
+  return std;
 }
 
 /**
@@ -61,7 +74,16 @@ export function getTrialLastActivityDate(trial) {
     }
   }
 
-  // Also check ReactivatedAt timestamp so manually reactivated trials have a fresh activity window
+  // Also check CreatedAt & ReactivatedAt so backdated application dates or reactivated trials
+  // always receive a full 3-day activity window before auto-finalization
+  const createdRaw = trial.CreatedAt || trial.createdAt;
+  if (createdRaw) {
+    const createdD = parseDateRobust(createdRaw);
+    if (createdD && (!latestDate || createdD > latestDate)) {
+      latestDate = createdD;
+    }
+  }
+
   if (trial.ReactivatedAt) {
     const reactivatedD = parseDateRobust(trial.ReactivatedAt);
     if (reactivatedD && (!latestDate || reactivatedD > latestDate)) {

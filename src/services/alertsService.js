@@ -7,6 +7,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
 import { getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { resolvePhotoSrc, getDriveFileId, getBrokenPhotoReason } from '../utils/photoUtils.js';
+import { getTrialLifecycleStatus } from '../utils/trialLifecycle.js';
 
 // Alert types and severity
 export const ALERT_TYPES = {
@@ -603,20 +604,9 @@ export function generateAllAlerts(state) {
           actionable: true,
           actionLabel: 'View Trial'
         });
-      } else if (!isCompleted && trial.Date) {
-        const observations = safeJsonParse(trial.EfficacyDataJSON || trial.observations, []);
-        let lastDate = new Date(trial.Date);
-        if (Array.isArray(observations)) {
-          observations.forEach(obs => {
-            const rawD = obs.date || obs.ObservationDate || obs.timestamp;
-            if (rawD) {
-              const d = new Date(rawD);
-              if (!isNaN(d.getTime()) && d > lastDate) lastDate = d;
-            }
-          });
-        }
-        const daysSince = Math.max(0, Math.floor((Date.now() - lastDate.getTime()) / (1000 * 60 * 60 * 24)));
-        if (daysSince === 2) {
+      } else if (!isCompleted) {
+        const lifecycle = getTrialLifecycleStatus(trial);
+        if (lifecycle.status === 'reminder') {
           alerts.push({
             id: `${trial.ID}-photo-reminder`,
             type: ALERT_TYPES.PHOTO_REMINDER,
