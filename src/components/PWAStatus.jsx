@@ -169,19 +169,25 @@ export default function PWAStatus() {
     }
   };
 
-  const handleUpdateClick = () => {
+  const handleUpdateClick = async () => {
     triggerHaptic('medium');
     if (updateRegistration && updateRegistration.waiting) {
       updateRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
     }
     // Also instruct SW directly via controller
-    if (navigator.serviceWorker.controller) {
+    if (navigator.serviceWorker?.controller) {
       navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
     }
     setShowUpdate(false);
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((k) => k !== 'trial-photos-v3.1.0').map((k) => caches.delete(k)));
+      }
+    } catch {}
     setTimeout(() => {
       window.location.reload();
-    }, 400);
+    }, 250);
   };
 
   const toggleWakeLock = async () => {

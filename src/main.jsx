@@ -32,20 +32,20 @@ const AUTO_RELOAD_BUILD_KEY = 'miklens_pwa_reloaded_build';
 let activeSwReg = null;
 const APP_BOOT_TIME = Date.now();
 
-async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId = '') {
-  // Never interrupt the user if camera is open or they have been actively working (> 8s since boot)
+async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId = '', { forceOnResume = false } = {}) {
+  // Never interrupt the user if camera is open
   const isCameraOpen = typeof document !== 'undefined' && document.body.classList.contains('camera-active');
   const isActivelyUsing = Date.now() - APP_BOOT_TIME > 8000;
 
-  if (isCameraOpen || isActivelyUsing) {
+  if (isCameraOpen || (!forceOnResume && isActivelyUsing)) {
     window.dispatchEvent(new CustomEvent('sw-update-available', { detail: registration }));
     return;
   }
 
   // Guard: never reload more than once for the same buildId in this tab session
   try {
-    const key = targetBuildId || 'sw-update';
-    if (sessionStorage.getItem(AUTO_RELOAD_BUILD_KEY) === key) {
+    const key = targetBuildId || String(Date.now());
+    if (targetBuildId && sessionStorage.getItem(AUTO_RELOAD_BUILD_KEY) === key) {
       window.dispatchEvent(new CustomEvent('sw-update-available', { detail: registration }));
       return;
     }
@@ -55,13 +55,13 @@ async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId =
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => k !== 'trial-photos-v3.1.0').map((k) => caches.delete(k)));
     }
   } catch { /* ignore */ }
   window.location.reload();
 }
 
-async function checkForNewDeployment(swReg) {
+async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
   if (!navigator.onLine || CURRENT_BUILD_ID === 'dev') return;
   try {
     if (swReg) {
@@ -79,7 +79,7 @@ async function checkForNewDeployment(swReg) {
       if (swReg?.waiting) {
         swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
       }
-      applyDeploymentUpdate(swReg, data.buildId);
+      applyDeploymentUpdate(swReg, data.buildId, { forceOnResume });
     }
   } catch {
     // Ignore transient network errors while offline/reconnecting
@@ -95,7 +95,7 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
       // Ignore the initial clients.claim() when no previous SW controller existed
       if (!hadControllerAtBoot || refreshing) return;
       refreshing = true;
-      applyDeploymentUpdate(activeSwReg, 'controllerchange');
+      applyDeploymentUpdate(activeSwReg, `sw-${Date.now()}`, { forceOnResume: true });
     });
 
     window.addEventListener('load', () => {
@@ -129,18 +129,19 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
     window.addEventListener('load', () => checkForNewDeployment(null));
   }
 
-  // Re-check when returning to the app/tab or reconnecting (shows update banner if user is active)
+  // Re-check immediately when returning to the PWA/tab, focusing, or reconnecting
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      checkForNewDeployment(activeSwReg);
+      checkForNewDeployment(activeSwReg, { forceOnResume: true });
     }
   });
-  window.addEventListener('online', () => checkForNewDeployment(activeSwReg));
+  window.addEventListener('focus', () => checkForNewDeployment(activeSwReg, { forceOnResume: true }));
+  window.addEventListener('online', () => checkForNewDeployment(activeSwReg, { forceOnResume: true }));
   setInterval(() => {
     if (document.visibilityState === 'visible') {
       checkForNewDeployment(activeSwReg);
     }
-  }, 3 * 60 * 1000);
+  }, 45 * 1000);
 }
 
 // Auto-heal stale PWA chunk mismatches

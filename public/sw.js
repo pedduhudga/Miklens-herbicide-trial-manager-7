@@ -51,13 +51,19 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then(async (cache) => {
       console.log(`[SW] Precaching ${STATIC_ASSETS.length} application assets for instant offline speed`);
-      for (const url of STATIC_ASSETS) {
-        try {
-          await cache.add(new Request(url, { cache: 'reload' }));
-        } catch (err) {
-          // Non-fatal: individual asset miss does not fail overall SW install
-          console.warn('[SW] Non-fatal precache item skipped:', url, err.message);
-        }
+      const BATCH_SIZE = 10;
+      for (let i = 0; i < STATIC_ASSETS.length; i += BATCH_SIZE) {
+        const batch = STATIC_ASSETS.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(
+          batch.map(async (url) => {
+            try {
+              await cache.add(new Request(url, { cache: 'reload' }));
+            } catch (err) {
+              // Non-fatal: individual asset miss does not fail overall SW install
+              console.warn('[SW] Non-fatal precache item skipped:', url, err.message);
+            }
+          })
+        );
       }
     })
   );
