@@ -13,6 +13,7 @@ import { partitionTrialsByLifecycle, getTrialLastActivityDate, calculateEffectiv
 import { fbCatUpdateTrial } from './firebaseDB.js';
 import { logger } from '../utils/logger.js';
 import { getBridgedAppState, updateBridgedAppState } from './appStateBridge.js';
+import safeStorage from '../utils/safeStorage.js';
 import { toastService } from './toastService.js';
 import { sendPwaNotification } from './pwaNotificationService.js';
 
@@ -200,8 +201,8 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
     }
     if (typeof window !== 'undefined') {
       const remKey = `reminder_shown_${trial.ID}_${new Date().toISOString().split('T')[0]}`;
-      if (!localStorage.getItem(remKey)) {
-        localStorage.setItem(remKey, 'true');
+      if (!safeStorage.getItem(remKey)) {
+        safeStorage.setItem(remKey, 'true');
         unnotifiedReminders.push({ trial, isWeekendGrace, isMondayMorningGrace });
         const reminderMsg = isMondayMorningGrace
           ? `⚠️ Monday morning reminder: "${trial.FormulationName || 'Trial'}" has no recent photo. Add a photo before 2:00 PM today or it will auto-finalize this afternoon.`

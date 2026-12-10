@@ -2194,24 +2194,6 @@ export function performKruskalWallis(trials, options = {}) {
   };
 }
 
-// Make functions available globally
-if (typeof window !== 'undefined') {
-  window.performANOVA = performANOVA;
-  window.performTukeyHSD = performTukeyHSD;
-  window.performDuncanMRT = performDuncanMRT;
-  window.performDunnettTest = performDunnettTest;
-  window.calculateStats = calculateStats;
-  window.performTwoWayANOVA = performTwoWayANOVA;
-  window.detectOutliers = detectOutliers;
-  window.performANCOVA = performANCOVA;
-  window.performMetaAnalysis = performMetaAnalysis;
-  window.performTypeIIIANOVA = performTypeIIIANOVA;
-  window.checkNormality = checkNormality;
-  window.checkLeveneTest = checkLeveneTest;
-  window.performKruskalWallis = performKruskalWallis;
-  window.performPCA = performPCA;
-}
-
 // ============================================================================
 // ADVANCED STATISTICAL METHODS - UPGRADE PACKAGE
 // ============================================================================
@@ -2546,30 +2528,30 @@ export function transformData(values, method = 'none') {
   let backTransform;
   
   switch (method) {
-    case 'log':
+    case 'log': {
       // Use log(x+1) to handle zeros
       const minVal = Math.min(...validValues);
       const offset = minVal <= 0 ? Math.abs(minVal) + 1 : 0;
       transformed = validValues.map(v => Math.log(v + offset));
       backTransform = (x) => Math.exp(x) - offset;
       break;
-      
-    case 'sqrt':
+    }
+    case 'sqrt': {
       // Square root transformation for count data
       const minSqrt = Math.min(...validValues);
       const offsetSqrt = minSqrt < 0 ? Math.abs(minSqrt) : 0;
       transformed = validValues.map(v => Math.sqrt(v + offsetSqrt));
       backTransform = (x) => Math.pow(x, 2) - offsetSqrt;
       break;
-      
-    case 'arcsine':
+    }
+    case 'arcsine': {
       // Arcsine sqrt for proportions/percentages
       const propValues = validValues.map(v => Math.min(100, Math.max(0, v)) / 100);
       transformed = propValues.map(v => Math.asin(Math.sqrt(v)));
       backTransform = (x) => Math.min(100, Math.max(0, Math.pow(Math.sin(x), 2) * 100));
       break;
-      
-    case 'logit':
+    }
+    case 'logit': {
       // Logit transformation for proportions
       const logitProps = validValues.map(v => {
         const p = Math.min(0.99, Math.max(0.01, v / 100));
@@ -2578,7 +2560,7 @@ export function transformData(values, method = 'none') {
       transformed = logitProps.filter(v => isFinite(v));
       backTransform = (x) => Math.min(100, Math.max(0, 1 / (1 + Math.exp(-x)) * 100));
       break;
-      
+    }
     default:
       transformed = values;
       backTransform = (x) => x;
@@ -3074,17 +3056,6 @@ export function performMixedModel(trials, options = {}) {
   };
 }
 
-// Make functions available globally
-if (typeof window !== 'undefined') {
-  window.calculateEffectSizes = calculateEffectSizes;
-  window.calculateConfidenceIntervals = calculateConfidenceIntervals;
-  window.calculatePower = calculatePower;
-  window.transformData = transformData;
-  window.performSplitPlotANOVA = performSplitPlotANOVA;
-  window.performRepeatedMeasuresANOVA = performRepeatedMeasuresANOVA;
-  window.performMixedModel = performMixedModel;
-}
-
 /**
  * Shapiro-Wilk normality test using the Royston (1992) polynomial approximation.
  * Supports n = 3..5000.
@@ -3303,11 +3274,6 @@ export function performBartlettsTest(groups, alpha = 0.05) {
   };
 }
 
-// Make functions available globally
-if (typeof window !== 'undefined') {
-  window.performBartlettsTest = performBartlettsTest;
-}
-
 /**
  * Student-Newman-Keuls (SNK) Step-Down Post-Hoc Test.
  * For each pair of treatments, uses the Studentized Range critical value
@@ -3413,10 +3379,6 @@ export function performSNKTest(trials, options = {}) {
     test: 'SNK',
     alpha
   };
-}
-
-if (typeof window !== 'undefined') {
-  window.performSNKTest = performSNKTest;
 }
 
 /**
@@ -3530,10 +3492,6 @@ export function performBonferroniTest(trials, options = {}) {
     alpha,
     advisory
   };
-}
-
-if (typeof window !== 'undefined') {
-  window.performBonferroniTest = performBonferroniTest;
 }
 
 /**
@@ -3658,10 +3616,6 @@ function buildDiagnosticsFromResiduals(residuals, treatmentMeans, fittedValues =
     meanResidual: meanR,
     sdResidual: sdR,
   };
-}
-
-if (typeof window !== 'undefined') {
-  window.calculateResidualsDiagnostics = calculateResidualsDiagnostics;
 }
 
 /**

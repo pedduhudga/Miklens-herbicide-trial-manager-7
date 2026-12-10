@@ -1,10 +1,11 @@
-import { useState, useMemo, useRef, useDeferredValue, useEffect } from 'react';
+import { useState, useMemo, useRef, useDeferredValue, useEffect, useCallback } from 'react';
 import { useAppState } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { useNavigate } from 'react-router-dom';
 import { Search, X, Activity, FolderOpen, FlaskConical, Leaf, Building2, Clock } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
+import safeStorage from '../utils/safeStorage.js';
 
 const TYPE_CONFIG = {
   trial:        { label: 'Trial',        icon: Activity,    color: 'bg-emerald-100 text-emerald-700', dot: 'bg-emerald-500' },
@@ -14,27 +15,19 @@ const TYPE_CONFIG = {
   organisation: { label: 'Organisation', icon: Building2,   color: 'bg-rose-100 text-rose-700',    dot: 'bg-rose-500' },
 };
 
-function escapeHtml(text) {
+function renderHighlightedText(text, query) {
   if (!text) return '';
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
-function highlight(text, query) {
-  if (!text) return '';
-  const safeText = escapeHtml(text);
-  if (!query) return safeText;
-  const escapedQuery = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const parts = safeText.split(new RegExp(`(${escapedQuery})`, 'gi'));
-  return parts.map((part) =>
-    part.toLowerCase() === escapeHtml(query).toLowerCase()
-      ? `<mark class="bg-yellow-200 text-yellow-900 rounded px-0.5">${part}</mark>`
+  const str = String(text);
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return str;
+  const escapedQuery = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const parts = str.split(new RegExp(`(${escapedQuery})`, 'gi'));
+  const lowerQuery = trimmed.toLowerCase();
+  return parts.map((part, idx) =>
+    part.toLowerCase() === lowerQuery
+      ? <mark key={idx} className="bg-yellow-200 text-yellow-900 rounded px-0.5">{part}</mark>
       : part
-  ).join('');
+  );
 }
 
 function buildIndex(state, activeCategory) {
@@ -120,14 +113,15 @@ export default function SmartSearch({ onMenuClick }) {
   const [typeFilter, setTypeFilter] = useState('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [recentSearches, setRecentSearches] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('smartSearch_recent') || '[]'); } catch { return []; }
+    const saved = safeStorage.getJson('smartSearch_recent', []);
+    return Array.isArray(saved) ? saved : [];
   });
   const inputRef = useRef(null);
 
   const activeCategory = state.activeCategory || 'herbicide';
   const catConfig = useMemo(() => getCategoryConfig(activeCategory), [activeCategory]);
 
-  const index = useMemo(() => buildIndex(state, activeCategory), [state.trials, state.projects, state.formulations, state.ingredients, state.organisations, activeCategory]);
+  const index = useMemo(() => buildIndex(state, activeCategory), [state, activeCategory]);
 
   useEffect(() => {
     const q = deferredQuery.trim();
@@ -136,7 +130,7 @@ export default function SmartSearch({ onMenuClick }) {
         setRecentSearches(prev => {
           if (prev[0] === q) return prev; // Avoid unnecessary state updates
           const updated = [q, ...prev.filter(s => s !== q)].slice(0, MAX_RECENT);
-          localStorage.setItem('smartSearch_recent', JSON.stringify(updated));
+          safeStorage.setJson('smartSearch_recent', updated);
           return updated;
         });
       }, 500); // Debounce to avoid setting state too often inside effect
@@ -160,10 +154,19 @@ export default function SmartSearch({ onMenuClick }) {
       .slice(0, 50);
   }, [deferredQuery, index, typeFilter]);
 
-  // Reset keyboard selected index when results change
-  useEffect(() => {
+  const handleNavigate = useCallback((item) => {
+    if (item.type === 'trial') {
+      navigate(`/trials?focus=${item.id}`);
+      return;
+    }
+    const routes = { trial: '/trials', project: '/projects', formulation: '/formulations', ingredient: '/ingredients', organisation: '/organisations' };
+    navigate(routes[item.type] || '/');
+  }, [navigate]);
+
+  const handleSearch = (q) => {
+    setQuery(q);
     setSelectedIndex(0);
-  }, [results]);
+  };
 
   // Keyboard navigation shortcuts
   useEffect(() => {
@@ -176,17 +179,19 @@ export default function SmartSearch({ onMenuClick }) {
         e.preventDefault();
         setSelectedIndex(prev => Math.max(prev - 1, 0));
       } else if (e.key === 'Enter') {
-        if (results[selectedIndex]) {
+        const clampedIdx = Math.min(selectedIndex, Math.max(0, results.length - 1));
+        if (results[clampedIdx]) {
           e.preventDefault();
-          handleNavigate(results[selectedIndex]);
+          handleNavigate(results[clampedIdx]);
         }
       } else if (e.key === 'Escape') {
         setQuery('');
+        setSelectedIndex(0);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [results, selectedIndex, query]);
+  }, [results, selectedIndex, query, handleNavigate]);
 
   const counts = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -199,19 +204,6 @@ export default function SmartSearch({ onMenuClick }) {
     });
     return c;
   }, [deferredQuery, index]);
-
-  const handleNavigate = (item) => {
-    if (item.type === 'trial') {
-      navigate(`/trials?focus=${item.id}`);
-      return;
-    }
-    const routes = { trial: '/trials', project: '/projects', formulation: '/formulations', ingredient: '/ingredients', organisation: '/organisations' };
-    navigate(routes[item.type] || '/');
-  };
-
-  const handleSearch = (q) => {
-    setQuery(q);
-  };
 
   const FILTERS = [
     { key: 'all', label: 'All' },
@@ -253,7 +245,7 @@ export default function SmartSearch({ onMenuClick }) {
             {query && (
               <div className="flex gap-2 mt-2 flex-wrap">
                 {FILTERS.map(f => (
-                  <button key={f.key} onClick={() => setTypeFilter(f.key)}
+                  <button key={f.key} onClick={() => { setTypeFilter(f.key); setSelectedIndex(0); }}
                     className={`text-xs px-3 py-1 rounded-full font-semibold transition border ${typeFilter === f.key ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200 hover:border-emerald-300'}`}>
                     {f.label}{f.key !== 'all' && counts[f.key] !== undefined ? ` (${counts[f.key]})` : f.key === 'all' && deferredQuery ? ` (${results.length})` : ''}
                   </button>
@@ -273,7 +265,7 @@ export default function SmartSearch({ onMenuClick }) {
                 <div className="mt-6 max-w-md mx-auto">
                   <div className="flex items-center justify-between mb-2">
                     <p className="text-xs font-bold text-slate-400 flex items-center gap-1"><Clock className="w-3 h-3" />Recent Searches</p>
-                    <button onClick={() => { setRecentSearches([]); localStorage.removeItem('smartSearch_recent'); }}
+                    <button onClick={() => { setRecentSearches([]); safeStorage.removeItem('smartSearch_recent'); }}
                       className="text-xs text-red-400 hover:text-red-600">Clear</button>
                   </div>
                   <div className="flex flex-wrap gap-2 justify-center">
@@ -330,11 +322,13 @@ export default function SmartSearch({ onMenuClick }) {
                       <div className="flex items-center gap-2 mb-0.5">
                         <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${cfg.color}`}>{cfg.label}</span>
                       </div>
-                      <p className="text-sm font-semibold text-slate-800 truncate"
-                        dangerouslySetInnerHTML={{ __html: highlight(item.title, deferredQuery.trim()) }} />
+                      <p className="text-sm font-semibold text-slate-800 truncate">
+                        {renderHighlightedText(item.title, deferredQuery.trim())}
+                      </p>
                       {item.sub && (
-                        <p className="text-xs text-slate-400 truncate mt-0.5"
-                          dangerouslySetInnerHTML={{ __html: highlight(item.sub, deferredQuery.trim()) }} />
+                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                          {renderHighlightedText(item.sub, deferredQuery.trim())}
+                        </p>
                       )}
                     </div>
                     <span className={`text-xs font-semibold shrink-0 transition ${isSelected ? 'text-emerald-600 opacity-100' : 'text-emerald-600 opacity-0 group-hover:opacity-100'}`}>View →</span>

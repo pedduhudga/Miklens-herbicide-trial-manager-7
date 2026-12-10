@@ -1,3 +1,5 @@
+import safeStorage from './safeStorage.js';
+
 /**
  * Extract Google Drive file ID from URL, Drive ID string, or photo object
  */
@@ -310,14 +312,8 @@ const BROKEN_PHOTOS_STORAGE_KEY = 'miklens_broken_photos';
 const BROKEN_PHOTO_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function readBrokenPhotosMap() {
-  try {
-    const raw = localStorage.getItem(BROKEN_PHOTOS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = safeStorage.getJson(BROKEN_PHOTOS_STORAGE_KEY, {});
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 export function isInvalidDriveId(driveId) {
@@ -333,7 +329,7 @@ export function markPhotoUrlBroken(idOrUrl, reason = 'Photo unreachable on Googl
   try {
     const map = readBrokenPhotosMap();
     map[key] = { reason, timestamp: Date.now() };
-    localStorage.setItem(BROKEN_PHOTOS_STORAGE_KEY, JSON.stringify(map));
+    safeStorage.setJson(BROKEN_PHOTOS_STORAGE_KEY, map);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('miklens:broken-photo-detected', { detail: { key, reason } }));
     }
@@ -364,6 +360,119 @@ export function getBrokenPhotoReason(photoOrUrl) {
 
 export function isPhotoMarkedBroken(photoOrUrl) {
   return Boolean(getBrokenPhotoReason(photoOrUrl));
+}
+
+function tryLoadImageCanvas(url, maxPx = 600, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const timer = setTimeout(() => {
+        img.onload = null;
+        img.onerror = null;
+        resolve(null);
+      }, timeoutMs);
+      img.onload = () => {
+        clearTimeout(timer);
+        try {
+          const nw = img.naturalWidth || img.width || maxPx;
+          const nh = img.naturalHeight || img.height || maxPx;
+          if (!nw || !nh) return resolve(null);
+          const scale = Math.min(1, maxPx / Math.max(nw, nh));
+          const w = Math.max(1, Math.round(nw * scale));
+          const h = Math.max(1, Math.round(nh * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.84));
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = url;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function tryFetchImageDataUrl(url, timeoutMs = 6000) {
+  if (typeof fetch !== 'function' || typeof FileReader === 'undefined') return null;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch(url, { mode: 'cors', signal: controller?.signal });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    if (!blob || !blob.type?.startsWith('image/')) return null;
+    return await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Load any trial/observation photo (base64, blob, Drive ID, Drive URL, or remote URL)
+ * into a JPEG data URI for PDF/DOCX/PPTX/Excel reports using an ordered CORS-safe fallback chain.
+ */
+export async function loadReportImageAsDataUrl(photoOrUrl, maxPx = 600) {
+  if (!photoOrUrl) return null;
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return null;
+
+  const directStr = typeof photoOrUrl === 'string' ? photoOrUrl.trim() : null;
+  if (directStr && directStr.startsWith('data:image/')) return directStr;
+
+  if (typeof photoOrUrl === 'object') {
+    const fd = photoOrUrl.fileData || photoOrUrl.dataUrl;
+    if (typeof fd === 'string' && fd.trim().startsWith('data:image/')) {
+      return fd.trim();
+    }
+  }
+
+  const driveId = getDriveFileId(photoOrUrl);
+  const resolved = resolvePhotoSrc(photoOrUrl, maxPx);
+  const candidates = [];
+  const pushUnique = (u) => {
+    if (u && !candidates.includes(u)) candidates.push(u);
+  };
+
+  if (resolved && (resolved.startsWith('data:image/') || resolved.startsWith('blob:'))) {
+    if (resolved.startsWith('data:image/')) return resolved;
+    pushUnique(resolved);
+  }
+
+  if (driveId) {
+    pushUnique(`https://lh3.googleusercontent.com/d/${driveId}=w${maxPx}`);
+    pushUnique(`https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/uc?export=view&id=${driveId}`)}&w=${maxPx}&output=jpg`);
+    pushUnique(`https://images.weserv.nl/?url=${encodeURIComponent(`https://lh3.googleusercontent.com/d/${driveId}=w${maxPx}`)}&w=${maxPx}&output=jpg`);
+    pushUnique(`https://drive.google.com/thumbnail?id=${driveId}&sz=w${maxPx}`);
+  } else if (resolved && /^https?:\/\//i.test(resolved)) {
+    pushUnique(`https://images.weserv.nl/?url=${encodeURIComponent(resolved)}&w=${maxPx}&output=jpg`);
+    pushUnique(resolved);
+  }
+
+  for (const url of candidates) {
+    const viaCanvas = await tryLoadImageCanvas(url, maxPx, 6000);
+    if (viaCanvas) return viaCanvas;
+    if (/^https?:\/\//i.test(url)) {
+      const viaFetch = await tryFetchImageDataUrl(url, 6000);
+      if (viaFetch) return viaFetch;
+    }
+  }
+
+  return null;
 }
 
 

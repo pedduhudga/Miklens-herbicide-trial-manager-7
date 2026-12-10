@@ -10,6 +10,7 @@ import { apiCall } from './db.js';
 import { stripPhotoArrayForMirror } from '../utils/photoUtils.js';
 import { db } from './dexieDB.js';
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 
 const MIRROR_QUEUE_KEY = 'sheetMirrorQueue';
 const MAX_CELL_CHARS = 45000; // safety margin below Sheets' 50K limit
@@ -26,12 +27,7 @@ let _memQueue = null;
 
 // Initialize queue from Dexie (primary) and localStorage (legacy fallback)
 if (typeof window !== 'undefined') {
-  try {
-    const raw = localStorage.getItem(MIRROR_QUEUE_KEY);
-    if (raw) _memQueue = JSON.parse(raw);
-  } catch {
-    _memQueue = [];
-  }
+  _memQueue = safeStorage.getJson(MIRROR_QUEUE_KEY, []);
 
   // Load and hydrate from Dexie
   if (db && db.sheetMirrorQueue) {
@@ -50,12 +46,7 @@ if (typeof window !== 'undefined') {
 
 function loadQueue() {
   if (_memQueue !== null) return _memQueue;
-  try {
-    const raw = localStorage.getItem(MIRROR_QUEUE_KEY);
-    _memQueue = raw ? JSON.parse(raw) : [];
-  } catch {
-    _memQueue = [];
-  }
+  _memQueue = safeStorage.getJson(MIRROR_QUEUE_KEY, []);
   return _memQueue;
 }
 
@@ -73,10 +64,8 @@ function saveQueue(q) {
     });
   }
 
-  // 2. Secondary persistence: Best-effort localStorage mirror (without destructive pruning)
-  try {
-    localStorage.setItem(MIRROR_QUEUE_KEY, JSON.stringify(q));
-  } catch (e) {
+  // 2. Secondary persistence: Best-effort safeStorage mirror (without destructive pruning)
+  if (!safeStorage.setJson(MIRROR_QUEUE_KEY, q)) {
     // If localStorage quota is reached, do NOT delete or prune data — data is securely stored in Dexie!
     console.warn('[SheetMirror] localStorage quota reached; queue is safely preserved in IndexedDB.');
   }

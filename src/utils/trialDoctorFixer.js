@@ -30,9 +30,9 @@ export function generateTimelineFix(trial) {
   const cleanDosage = extractCleanDosage(trial);
   const trialDate = trial.Date ? new Date(trial.Date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
 
-  let proposedObs = [];
-  let finalEff = 95;
-  let controlDays = 28;
+  let proposedObs;
+  let finalEff;
+  let controlDays;
 
   if (result === 'excellent') {
     proposedObs = [

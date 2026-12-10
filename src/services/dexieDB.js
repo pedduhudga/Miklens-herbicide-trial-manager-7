@@ -1,6 +1,7 @@
 // src/services/dexieDB.js
 import Dexie from 'dexie';
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 
 export const db = new Dexie('MiklensTrialManagerDexieDB');
 
@@ -90,7 +91,7 @@ export async function migrateLegacyDataIfNeeded() {
   if (typeof window === 'undefined') return;
   
   const migrationDoneKey = 'dexie_migration_done_v1';
-  if (localStorage.getItem(migrationDoneKey) === 'true') {
+  if (safeStorage.getItem(migrationDoneKey) === 'true') {
     return;
   }
 
@@ -127,7 +128,7 @@ export async function migrateLegacyDataIfNeeded() {
     }
 
     // Mark migration as successful
-    localStorage.setItem(migrationDoneKey, 'true');
+    safeStorage.setItem(migrationDoneKey, 'true');
     logger.log('[DexieMigration] Migration successfully completed.');
     
     // Optional: Trigger delete request for old databases after safety delay

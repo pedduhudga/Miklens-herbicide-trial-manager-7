@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -33,13 +34,9 @@ export default class ErrorBoundary extends React.Component {
       }
     }
 
-    try {
-      if (typeof window !== 'undefined' && window.currentTrialDraft) {
-        localStorage.setItem('trial_draft_recovery', JSON.stringify(window.currentTrialDraft));
-        logger.log('[ErrorBoundary] Cached trial draft to localStorage for recovery.');
-      }
-    } catch (e) {
-      console.error('[ErrorBoundary] Failed to cache draft on crash:', e);
+    if (typeof window !== 'undefined' && window.currentTrialDraft) {
+      safeStorage.setJson('trial_draft_recovery', window.currentTrialDraft);
+      logger.log('[ErrorBoundary] Cached trial draft to safeStorage for recovery.');
     }
   }
 

@@ -1,5 +1,6 @@
 import { db } from './dexieDB.js';
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 
 /**
  * Offline Geocache Helpers
@@ -23,15 +24,10 @@ export async function getCachedGeoData(type, lat, lon, date) {
             }
         }
     } catch (_) {}
-    try {
-        const raw = localStorage.getItem(`geo_${key}`);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && parsed.data) {
-                return { ...parsed.data, fromCache: true, offline: (typeof navigator !== 'undefined' ? !navigator.onLine : false) };
-            }
-        }
-    } catch (_) {}
+    const parsed = safeStorage.getJson(`geo_${key}`, null);
+    if (parsed && parsed.data) {
+        return { ...parsed.data, fromCache: true, offline: (typeof navigator !== 'undefined' ? !navigator.onLine : false) };
+    }
     return null;
 }
 
@@ -55,9 +51,7 @@ export async function setCachedGeoData(type, lat, lon, date, data) {
             await db.geoCache.put(record);
         }
     } catch (_) {}
-    try {
-        localStorage.setItem(`geo_${key}`, JSON.stringify(record));
-    } catch (_) {}
+    safeStorage.setJson(`geo_${key}`, record);
 }
 
 /**

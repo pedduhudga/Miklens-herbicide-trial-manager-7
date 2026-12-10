@@ -24,6 +24,7 @@ import {
   isWakeLockSupported,
   isStandalonePWA 
 } from '../utils/nativeCapabilities.js';
+import safeStorage from '../utils/safeStorage.js';
 
 export default function PWAStatus() {
   const [isInstallable, setIsInstallable] = useState(false);
@@ -33,22 +34,16 @@ export default function PWAStatus() {
   const [showUpdate, setShowUpdate] = useState(false);
   const [updateRegistration, setUpdateRegistration] = useState(null);
   const [dismissed, setDismissed] = useState(() => {
-    try {
-      const until = localStorage.getItem('pwa_install_dismissed_until');
-      return until ? Number(until) > Date.now() : false;
-    } catch (e) {
-      return false;
-    }
+    const until = safeStorage.getItem('pwa_install_dismissed_until');
+    return until ? Number(until) > Date.now() : false;
   });
   const [storageStats, setStorageStats] = useState(null);
 
   const handleDismissInstall = () => {
     triggerHaptic('light');
     setDismissed(true);
-    try {
-      // Remember dismissal for 7 days
-      localStorage.setItem('pwa_install_dismissed_until', String(Date.now() + 7 * 86400000));
-    } catch (e) {}
+    // Remember dismissal for 7 days
+    safeStorage.setItem('pwa_install_dismissed_until', String(Date.now() + 7 * 86400000));
   };
   
   // Custom Install Sheet Modal State

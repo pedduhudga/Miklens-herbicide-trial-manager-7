@@ -57,7 +57,7 @@ function purifySafe(rawHtml) {
     return DOMPurify.sanitize(rawHtml, {
       ADD_TAGS: ['mark'],
       ADD_ATTR: ['target', 'rel', 'data-trial-id', 'data-formula-id', 'title', 'class', 'style'],
-      ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|hash):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i
+      ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|hash):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i
     });
   }
   // Fallback for non-browser / unit test environment without jsdom window
@@ -80,7 +80,7 @@ export function sanitizeAiContent(content, options = {}) {
   
   const { linkClass = '', linkStyle = '' } = options;
 
-  let html = '';
+  let html;
   try {
     html = marked.parse(String(content));
   } catch (err) {
@@ -130,7 +130,7 @@ export function sanitizeAiContent(content, options = {}) {
 
     // If focusId is missing in URL but link text contains an ID in parentheses like (12c1dd22...) or (TR-01)
     if (!focusId) {
-      const textIdMatch = text.match(/\(([a-zA-Z0-9_\-\.]+)\)/);
+      const textIdMatch = text.match(/\(([a-zA-Z0-9_.-]+)\)/);
       if (textIdMatch) {
         focusId = textIdMatch[1];
       }

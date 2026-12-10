@@ -24,6 +24,7 @@ import QRScanner from "../components/QRScanner.jsx";
 import TopBar from "../components/TopBar.jsx";
 import { useAppState } from "../hooks/useAppState.jsx";
 import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from "../utils/weedTrackingReconciler.js";
+import { buildAndMergeAiObservation } from "../utils/categoryObservationUtils.js";
 import CameraCapture from "../components/CameraCapture.jsx";
 import CropperModal from "../components/CropperModal.jsx";
 import {
@@ -624,437 +625,39 @@ export default function PlotScanner({ onMenuClick }) {
     const latestTrial = getAppState().trials.find(t => t.ID === trial.ID) || trial;
     const trialCat = latestTrial.Category || activeCategory;
     const catConfig = getCategoryConfig(trialCat);
-    const efficacyData = validateEfficacyData(safeJsonParse(latestTrial.EfficacyDataJSON, []), trialCat);
-
-    const getNormalizedTargetName = (name) => {
-      if (!name) return 'Unknown';
-      const clean = name.trim().toLowerCase();
-      if (clean.includes('leafminer') || clean.includes('leaf miner') || clean.includes('leaf mining')) {
-        return 'Leafminer Damage';
-      }
-      if (clean.includes('plant vigor') || clean.includes('general vigor') || clean.includes('visual vigor')) {
-        return 'General Plant Vigor';
-      }
-      if (clean.includes('plant health') || clean.includes('general plant health')) {
-        return 'General Plant Health';
-      }
-      if (clean.includes('leaf health') || clean.includes('general leaf health')) {
-        return 'General Leaf Health';
-      }
-      if (clean.includes('foliage') || clean.includes('general foliage')) {
-        return 'General Foliage';
-      }
-      if (clean.includes('vegetative development') || clean.includes('vegetative growth')) {
-        return 'General Vegetative Development';
-      }
-      return name.replace(/\b\w/g, c => c.toUpperCase());
-    };
-
-    // Normalize target details list
     const isHerbicide = trialCat === 'herbicide';
-    let aiTargetsList = isHerbicide ? (aiData.weeds || []) : (aiData.targets || []);
-    if (!isHerbicide && (!aiTargetsList || aiTargetsList.length === 0) && aiData.details) {
-      if (Array.isArray(aiData.details.identifiedDiseases) && aiData.details.identifiedDiseases.length > 0) {
-        aiTargetsList = aiData.details.identifiedDiseases.map(d => ({
-          name: d,
-          value: aiData.metrics?.diseaseSeverity ?? 0,
-          status: (aiData.metrics?.diseaseSeverity ?? 0) > 0 ? 'Symptomatic' : 'Healthy',
-          confidence: aiData.details.confidence === 'High' ? 90 : aiData.details.confidence === 'Medium' ? 70 : 50,
-          notes: Array.isArray(aiData.details.symptoms) ? aiData.details.symptoms.join(', ') : (aiData.details.notes || '')
-        }));
-      } else if (Array.isArray(aiData.details.identifiedPests) && aiData.details.identifiedPests.length > 0) {
-        aiTargetsList = aiData.details.identifiedPests.map(p => ({
-          name: p,
-          value: aiData.metrics?.pestCount ?? 0,
-          status: (aiData.metrics?.pestCount ?? 0) > 0 ? 'Symptomatic' : 'Healthy',
-          confidence: aiData.details.confidence === 'High' ? 90 : aiData.details.confidence === 'Medium' ? 70 : 50,
-          notes: Array.isArray(aiData.details.damageTypes) ? aiData.details.damageTypes.join(', ') : (aiData.details.notes || '')
-        }));
-      } else if (Array.isArray(aiData.details.deficiencySymptoms) && aiData.details.deficiencySymptoms.length > 0) {
-        aiTargetsList = aiData.details.deficiencySymptoms.map(s => ({
-          name: typeof s === 'string' ? s : (s.name || 'Deficiency'),
-          value: aiData.metrics?.deficiencySeverity ?? 0,
-          status: (aiData.metrics?.deficiencySeverity ?? 0) > 0 ? 'Deficient' : 'Sufficient',
-          confidence: 85,
-          notes: aiData.details.notes || ''
-        }));
-      }
-    }
-    
-    const isDetectedVal = (coverVal, statusStr) => {
-      const s = String(statusStr || '').toLowerCase();
-      return s !== 'not detected' && s !== 'absent' && parseFloat(coverVal || 0) > 0;
-    };
+    const existingEfficacyData = validateEfficacyData(safeJsonParse(latestTrial.EfficacyDataJSON, []), trialCat);
 
-    const normalizedWeedsRaw = aiTargetsList.map(w => {
-      let rawStatus = String(w.status || '').trim();
-      if (!isHerbicide && (rawStatus === 'Unaffected' || !rawStatus)) {
-        rawStatus = 'Healthy';
-      }
-      const rawSpecies = w.species || w.name || 'Unknown';
-      const cleanSpecies = isHerbicide ? rawSpecies : getNormalizedTargetName(rawSpecies);
-      
-      // Stage-appropriate metrics (Growth-Stage Filtering)
-      const isReproductiveMetric = ['fruit count', 'marketable yield', 'unmarketable yield'].includes(cleanSpecies.toLowerCase());
-      let isEarlyStage = false;
-      const bbchVal = aiData.bbchStage || '';
-      const m = bbchVal.match(/BBCH\s*(\d+)/i);
-      const bbchNum = m ? parseInt(m[1], 10) : null;
-      if (bbchNum !== null) {
-        if (bbchNum < 60) isEarlyStage = true;
-      } else if (Number(daa) < 30) {
-        isEarlyStage = true;
-      }
-
-      if (!isHerbicide && isReproductiveMetric && isEarlyStage) {
-        return {
-          species: cleanSpecies,
-          cover: 0,
-          status: 'N/A',
-          growthStage: '',
-          notes: 'Not applicable at early growth stage',
-          confidence: null,
-          detectedCount: 0,
-          incidence: 0.0
-        };
-      }
-
-      const rawNum = typeof w.cover === 'number'
-        ? w.cover
-        : (typeof w.value === 'number' ? w.value : parseFloat(w.cover ?? w.value ?? 0));
-      const coverVal = Number.isFinite(rawNum) ? rawNum : 0;
-      const det = isDetectedVal(coverVal, rawStatus) ? 1 : 0;
-      return {
-        species: cleanSpecies,
-        cover: coverVal,
-        status: rawStatus,
-        growthStage: String(w.growthStage || '').trim(),
-        notes: String(w.notes || '').trim(),
-        confidence: w.confidence !== undefined ? parseInt(w.confidence, 10) : null,
-        detectedCount: det,
-        incidence: det ? 100.0 : 0.0
-      };
+    const {
+      efficacyData,
+      isInvalidImage,
+      skippedInvalidMerge,
+      resultRating,
+      targetsString,
+    } = buildAndMergeAiObservation({
+      trial: latestTrial,
+      daa,
+      aiData,
+      obsDate,
+      photoUrl,
+      weatherData,
+      existingEfficacyData,
+      categoryId: trialCat,
+      allTrials: getAppState().trials || [],
     });
 
-    // Domain & Validity Verification: detect non-plot images (commercial packaging, flyers, lab bottles)
-    // Never trigger on generic words like "commercial product" or "packaging", because trials evaluate products named "Commercial Product" or "Commercial Zn c b", and pot trials use nursery pots.
-    const explicitlyInvalid = aiData.isValidPlotPhoto === false || aiData.isPlotPhoto === false || aiData.isPrecluded === true;
-    const explicitPreclusionPhrase = /(?:evaluation precluded: non-plot|rather than an experimental crop canopy|not an experimental (?:crop|plot|canopy))/i.test(
-      `${aiData.notes || ''} ${aiData.efficacyAssessment || ''} ${aiData.overallAssessment || ''} ${aiData.invalidationReason || ''}`
-    );
-    const hasTargetsOrWeeds = (Array.isArray(aiData.targets) && aiData.targets.length > 0) ||
-                              (Array.isArray(aiData.weeds) && aiData.weeds.length > 0);
-    const hasCanopyMetrics = aiData.metrics && typeof aiData.metrics === 'object' && Object.values(aiData.metrics).some(v => typeof v === 'number' && v > 0);
-
-    const isInvalidImage = (explicitlyInvalid || explicitPreclusionPhrase) && (!hasTargetsOrWeeds && !hasCanopyMetrics);
-
-    const normalizedWeeds = !isInvalidImage
-      ? (isHerbicide
-          ? reconcileHerbicideWeedsWithHistory(normalizedWeedsRaw, efficacyData, daa)
-          : reconcileNonHerbicideTargetsWithHistory(normalizedWeedsRaw, efficacyData, daa, trialCat))
-      : normalizedWeedsRaw;
-
-    // Calculate primary values
-    const primaryObsField = getPrimaryObservationField(trialCat);
-    let primaryValue = 0;
-    
     if (isInvalidImage) {
-      primaryValue = null;
-    } else if (isHerbicide) {
-      primaryValue = typeof aiData.totalWeedCover === 'number'
-        ? aiData.totalWeedCover
-        : normalizedWeeds.reduce((sum, w) => sum + (w.cover || 0), 0);
-    } else {
-      if (aiData.metrics && typeof aiData.metrics[primaryObsField] === 'number') {
-        primaryValue = aiData.metrics[primaryObsField];
-      } else if (aiData.metrics && aiData.metrics[primaryObsField] !== undefined) {
-        primaryValue = parseFloat(aiData.metrics[primaryObsField] || 0);
-      } else {
-        primaryValue = normalizedWeeds.reduce((sum, w) => sum + (w.cover || 0), 0);
-      }
-    }
-
-    const deduplicateText = (existingText, newText) => {
-      if (!existingText) return newText || '';
-      if (!newText) return existingText || '';
-      const splitSentences = (txt) => {
-        return txt.split(/[.|;\n]/).map(s => s.trim()).filter(s => s.length > 5);
-      };
-      const getWordSet = (str) => new Set(str.toLowerCase().replace(/[.,\/#!$%\^&\*;:{}=\-_`~()]/g, "").split(/\s+/).filter(Boolean));
-      const getSimilarity = (s1, s2) => {
-        const set1 = getWordSet(s1);
-        const set2 = getWordSet(s2);
-        if (set1.size === 0 || set2.size === 0) return 0;
-        const intersection = new Set([...set1].filter(x => set2.has(x)));
-        return intersection.size / Math.min(set1.size, set2.size);
-      };
-      
-      const existingParts = splitSentences(existingText);
-      const newParts = splitSentences(newText);
-      const combined = [...existingParts];
-      newParts.forEach(part => {
-        const words = part.split(/\s+/).filter(Boolean).length;
-        const threshold = words < 10 || part.length < 50 ? 0.75 : 0.65;
-        const isDuplicate = combined.some(existingPart => {
-          const sim = getSimilarity(existingPart, part);
-          return sim > threshold;
-        });
-        if (!isDuplicate) {
-          combined.push(part);
-        }
-      });
-      return combined.join('. ') + (combined.length > 0 && !combined[combined.length - 1].endsWith('.') ? '.' : '');
-    };
-
-    const aiNotes = [];
-    if (aiData.efficacyAssessment || aiData.overallAssessment) aiNotes.push(aiData.efficacyAssessment || aiData.overallAssessment);
-    if (aiData.notes) aiNotes.push(aiData.notes);
-
-    let cleanNotes = aiNotes.length > 0 ? deduplicateText('', aiNotes.join('. ')) : `AI-analyzed on ${formatDateTime(new Date())}`;
-    let cleanEfficacy = aiData.efficacyAssessment || aiData.overallAssessment || '';
-
-    if (Number(daa) > 0) {
-      const rxDaa = new RegExp(`\\b(at|on|for|from|during)\\s+daa\\s*0\\b`, 'gi');
-      const rxDay = new RegExp(`\\b(at|on|for|from|during)\\s+day\\s*0\\b`, 'gi');
-      cleanNotes = cleanNotes.replace(rxDaa, `$1 DAA ${daa}`).replace(rxDay, `$1 Day ${daa}`);
-      cleanEfficacy = cleanEfficacy.replace(rxDaa, `$1 DAA ${daa}`).replace(rxDay, `$1 Day ${daa}`);
-      
-      cleanNotes = cleanNotes.replace(/\bDAA\s*0\b/g, `DAA ${daa}`).replace(/\bDay\s*0\b/g, `Day ${daa}`);
-      cleanEfficacy = cleanEfficacy.replace(/\bDAA\s*0\b/g, `DAA ${daa}`).replace(/\bDay\s*0\b/g, `Day ${daa}`);
-    }
-
-    const newObs = {
-      date: obsDate || toDatetimeLocal(new Date()),
-      daa: Number(daa),
-      isInvalid: isInvalidImage ? true : false,
-      invalidReason: isInvalidImage ? (aiData.preclusionReason || cleanNotes || 'Non-plot image (commercial product / flyer / packaging)') : null,
-      [primaryObsField]: isInvalidImage ? null : primaryValue,
-      weedCover: isHerbicide ? (isInvalidImage ? null : primaryValue) : null,
-      weedDetails: isInvalidImage ? [] : (normalizedWeeds.length > 0 ? normalizedWeeds : [{ species: isHerbicide ? 'No weeds detected' : 'Healthy Crop (No Symptoms)', cover: 0, status: isHerbicide ? '' : 'Healthy', notes: aiData.notes || 'AI-analyzed: No symptoms detected', confidence: 95, detectedCount: 0, incidence: 0.0 }]),
-      notes: cleanNotes,
-      aiConfidence: isInvalidImage ? 'LOW' : (aiData.confidence || 'MEDIUM'),
-      aiEfficacyAssessment: cleanEfficacy,
-      competitionLevel: isInvalidImage ? '' : (aiData.competitionLevel || ''),
-      status: isInvalidImage ? 'Invalid (Non-plot)' : 'Analyzed',
-      source: 'AI',
-      photoUrl: photoUrl || '',
-      bbchStage: isInvalidImage ? '' : (aiData.bbchStage || ''),
-      sampleCount: 1,
-      ...(weatherData ? {
-        weatherTemp: weatherData.temp ?? null,
-        weatherHumidity: weatherData.humidity ?? weatherData.hum ?? null,
-        weatherWind: weatherData.wind ?? null,
-        weatherRain: weatherData.rain ?? 0,
-        soilTemp: weatherData.soilTemp ?? null,
-        soilMoisture: weatherData.soilMoisture ?? null,
-        cumulativeRainSinceApp: weatherData.cumulativeRainSinceApp ?? null,
-        gddSinceApp: weatherData.gddSinceApp ?? null,
-        agronomicWeatherImpact: weatherData.agronomicImpact || null,
-        weatherSource: weatherData.provider || 'Auto-Weather'
-      } : {})
-    };
-
-    if (isInvalidImage) {
-      toastService.show({ 
-          msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.', 
-          type: 'warning' 
-        });
-    }
-
-    // Save all dynamic metrics fields directly into the observation
-    if (aiData.metrics && typeof aiData.metrics === 'object' && !isInvalidImage) {
-      Object.entries(aiData.metrics).forEach(([k, v]) => {
-        if (v === null || v === undefined || v === '') return;
-        const num = parseFloat(v);
-        if (!isNaN(num)) {
-          newObs[k] = num;
-        } else if (typeof v === 'string') {
-          newObs[k] = v;
-        }
+      toastService.show({
+        msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.',
+        type: 'warning',
       });
     }
-
-    const existingIdx = efficacyData.findIndex(o => Number(o.daa) === Number(daa));
-    if (existingIdx >= 0) {
-      const existing = efficacyData[existingIdx];
-      if (isInvalidImage && !existing.isInvalid && existing[primaryObsField] !== null) {
-        console.warn('Skipping non-plot photo merge into existing valid observation at DAA', daa);
-        return;
-      }
-      const count = Number(existing.sampleCount || 1);
-      
-      const existingPrimaryValue = parseFloat(existing[primaryObsField] ?? 0) || 0;
-      const mergedPrimaryValue = isInvalidImage ? null : parseFloat(((existingPrimaryValue * count) + (primaryValue || 0)) / (count + 1));
-      
-      const mergedObs = {
-        ...existing,
-        sampleCount: count + 1,
-        [primaryObsField]: Number(mergedPrimaryValue.toFixed(2)),
-        ...(weatherData ? {
-          weatherTemp: weatherData.temp ?? existing.weatherTemp,
-          weatherHumidity: (weatherData.humidity ?? weatherData.hum) ?? existing.weatherHumidity,
-          weatherWind: weatherData.wind ?? existing.weatherWind,
-          weatherRain: weatherData.rain ?? existing.weatherRain,
-          soilTemp: weatherData.soilTemp ?? existing.soilTemp,
-          soilMoisture: weatherData.soilMoisture ?? existing.soilMoisture,
-          cumulativeRainSinceApp: weatherData.cumulativeRainSinceApp ?? existing.cumulativeRainSinceApp,
-          gddSinceApp: weatherData.gddSinceApp ?? existing.gddSinceApp,
-          agronomicWeatherImpact: weatherData.agronomicImpact || existing.agronomicWeatherImpact
-        } : {})
-      };
-      if (primaryObsField === 'weedCover') {
-        mergedObs.weedCover = Number(mergedPrimaryValue.toFixed(2));
-      } else {
-        mergedObs.weedCover = existing.weedCover ?? null;
-      }
-
-      // Average all dynamic metrics
-      if (aiData.metrics && typeof aiData.metrics === 'object') {
-        Object.entries(aiData.metrics).forEach(([k, v]) => {
-          if (v === null || v === undefined || v === '') return;
-          const num = parseFloat(v);
-          if (!isNaN(num)) {
-            const oldVal = parseFloat(existing[k]);
-            if (!isNaN(oldVal)) {
-              mergedObs[k] = Number((((oldVal * count) + num) / (count + 1)).toFixed(2));
-            } else {
-              mergedObs[k] = num;
-            }
-          } else if (typeof v === 'string') {
-            mergedObs[k] = v;
-          }
-        });
-      }
-
-      // Synthesize notes with AI
-      if (newObs.notes || existing.notes) {
-        const combined = [existing.notes, newObs.notes].filter(Boolean).join(' | ');
-        try {
-          const prompt = `You are a professional agricultural scientist.
-We are merging observations from multiple plant scans/samples at DAA ${daa} for Treatment: ${latestTrial.FormulationName || latestTrial.FormulationId || 'Unknown'} (Category: ${trialCat}, Crop: ${latestTrial.CropCrop || latestTrial.Crop || 'Crop'}).
-Here are the plant-level raw notes:
-${combined}
-
-Please synthesize these raw notes into a single, cohesive, publication-grade scientific summary of 1-2 sentences.
-Rules:
-1. Deduplicate similar observations.
-2. Reconcile any contradictions.
-3. Keep it strictly factual, professional, and concise. Do NOT give advice, recommendations, or monitoring schedules.
-4. Do NOT include markdown headers or bullet points.`;
-          
-          const synth = await generateTextWithAI(prompt, 'You are a professional agronomist.');
-          if (synth && synth.trim()) {
-            mergedObs.notes = synth.trim();
-          } else {
-            mergedObs.notes = deduplicateText(existing.notes, newObs.notes);
-          }
-        } catch (e) {
-          console.warn('Failed to synthesize notes:', e);
-          mergedObs.notes = deduplicateText(existing.notes, newObs.notes);
-        }
-      }
-
-      // Synthesize efficacy assessment with AI
-      if (newObs.aiEfficacyAssessment || existing.aiEfficacyAssessment) {
-        const combined = [existing.aiEfficacyAssessment, newObs.aiEfficacyAssessment].filter(Boolean).join(' | ');
-        try {
-          const prompt = `You are a professional agricultural scientist.
-We are merging observations from multiple plant scans/samples at DAA ${daa} for Treatment: ${latestTrial.FormulationName || latestTrial.FormulationId || 'Unknown'} (Category: ${trialCat}, Crop: ${latestTrial.CropCrop || latestTrial.Crop || 'Crop'}).
-Here are the plant-level efficacy assessments:
-${combined}
-
-Please synthesize these assessments into a single, cohesive, publication-grade scientific summary of 1-2 sentences.
-Rules:
-1. Deduplicate similar observations.
-2. Reconcile any contradictions.
-3. Keep it strictly factual, professional, and concise. Do NOT give advice, recommendations, or monitoring schedules.
-4. Do NOT include markdown headers or bullet points.`;
-          
-          const synth = await generateTextWithAI(prompt, 'You are a professional agronomist.');
-          if (synth && synth.trim()) {
-            mergedObs.aiEfficacyAssessment = synth.trim();
-          } else {
-            mergedObs.aiEfficacyAssessment = deduplicateText(existing.aiEfficacyAssessment, newObs.aiEfficacyAssessment);
-          }
-        } catch (e) {
-          console.warn('Failed to synthesize efficacy assessment:', e);
-          mergedObs.aiEfficacyAssessment = deduplicateText(existing.aiEfficacyAssessment, newObs.aiEfficacyAssessment);
-        }
-      }
-
-      // Merge photoUrls (comma separated list)
-      if (photoUrl) {
-        const urls = existing.photoUrl ? existing.photoUrl.split(',').map(u => u.trim()).filter(Boolean) : [];
-        if (!urls.includes(photoUrl)) {
-          urls.push(photoUrl);
-        }
-        mergedObs.photoUrl = urls.join(', ');
-      }
-
-      // Merge targets/weeds details list with clean normalization match
-      const mergedWeedDetails = [...(existing.weedDetails || [])];
-      normalizedWeeds.forEach(newW => {
-        const matchIdx = mergedWeedDetails.findIndex(w => {
-          const wName = getNormalizedTargetName(w.species || w.name).toLowerCase();
-          const newName = getNormalizedTargetName(newW.species || newW.name).toLowerCase();
-          return wName === newName;
-        });
-        if (matchIdx >= 0) {
-          const oldW = mergedWeedDetails[matchIdx];
-          const oldConf = oldW.confidence !== undefined && oldW.confidence !== null ? parseFloat(oldW.confidence) : null;
-          const newConf = newW.confidence !== undefined && newW.confidence !== null ? parseFloat(newW.confidence) : null;
-          let mergedConf = null;
-          if (oldConf !== null && newConf !== null) {
-            mergedConf = Math.round(((oldConf * count) + newConf) / (count + 1));
-          } else {
-            mergedConf = newConf !== null ? newConf : oldConf;
-          }
-          
-          const oldDetCount = oldW.detectedCount !== undefined ? parseInt(oldW.detectedCount, 10) : (isDetectedVal(oldW.cover || 0, oldW.status) ? count : 0);
-          const newDetCount = isDetectedVal(newW.cover, newW.status) ? 1 : 0;
-          const mergedDetCount = oldDetCount + newDetCount;
-          const mergedIncidence = parseFloat((mergedDetCount / (count + 1) * 100).toFixed(1));
-
-          mergedWeedDetails[matchIdx] = {
-            ...oldW,
-            species: getNormalizedTargetName(oldW.species || oldW.name),
-            status: newW.status === 'N/A' || oldW.status === 'N/A' ? 'N/A' : (newW.status || oldW.status),
-            cover: newW.status === 'N/A' || oldW.status === 'N/A' ? 0 : Number((((parseFloat(oldW.cover || 0) * count) + newW.cover) / (count + 1)).toFixed(2)),
-            confidence: newW.status === 'N/A' || oldW.status === 'N/A' ? null : mergedConf,
-            detectedCount: mergedDetCount,
-            incidence: mergedIncidence,
-            notes: deduplicateText(oldW.notes, newW.notes)
-          };
-        } else {
-          const det = isDetectedVal(newW.cover, newW.status) ? 1 : 0;
-          mergedWeedDetails.push({
-            ...newW,
-            species: getNormalizedTargetName(newW.species || newW.name),
-            detectedCount: det,
-            incidence: parseFloat((det / (count + 1) * 100).toFixed(1))
-          });
-        }
-      });
-      mergedObs.weedDetails = mergedWeedDetails;
-
-      efficacyData[existingIdx] = mergedObs;
-    } else {
-      newObs.sampleCount = 1;
-      efficacyData.push(newObs);
+    if (skippedInvalidMerge) {
+      console.warn('Skipping non-plot photo merge into existing valid observation at DAA', daa);
+      return;
     }
-    efficacyData.sort((a, b) => a.daa - b.daa);
-
-    // Calculate Result rating dynamically using unified trial rating logic
-    const resultRating = computeTrialResultRating(
-      efficacyData,
-      latestTrial.IsControl === true || latestTrial.IsControl === 'true',
-      trialCat,
-      latestTrial,
-      getAppState().trials || []
-    );
 
     const targetField = catConfig.targetField || 'WeedSpecies';
-    const targetsString = normalizedWeeds.length > 0 ? normalizedWeeds.map(w => w.species).join(', ') : 'None detected';
 
     const updated = {
       ...latestTrial,

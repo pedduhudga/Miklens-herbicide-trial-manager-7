@@ -3,6 +3,8 @@
  * Sends local/Service-Worker notifications for critical Smart Alerts (e.g. interrupted photo analysis).
  */
 
+import safeStorage from '../utils/safeStorage.js';
+
 const NOTIF_COOLDOWN_PREFIX = 'miklens_notif_sent_';
 const DEFAULT_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -28,23 +30,15 @@ export async function requestNotificationPermission() {
 
 function wasRecentlyNotified(tag, cooldownMs) {
   if (!tag) return false;
-  try {
-    const raw = localStorage.getItem(`${NOTIF_COOLDOWN_PREFIX}${tag}`);
-    if (!raw) return false;
-    const last = Number(raw);
-    return !Number.isNaN(last) && (Date.now() - last) < cooldownMs;
-  } catch {
-    return false;
-  }
+  const raw = safeStorage.getItem(`${NOTIF_COOLDOWN_PREFIX}${tag}`);
+  if (!raw) return false;
+  const last = Number(raw);
+  return !Number.isNaN(last) && (Date.now() - last) < cooldownMs;
 }
 
 function markNotified(tag) {
   if (!tag) return;
-  try {
-    localStorage.setItem(`${NOTIF_COOLDOWN_PREFIX}${tag}`, String(Date.now()));
-  } catch {
-    // ignore storage quota errors
-  }
+  safeStorage.setItem(`${NOTIF_COOLDOWN_PREFIX}${tag}`, String(Date.now()));
 }
 
 /**
@@ -111,4 +105,23 @@ export async function sendPwaNotification({
   } catch {
     return false;
   }
+}
+
+/**
+ * Remove expired or malformed notification cooldown keys from localStorage.
+ * @param {number} maxAgeMs - Maximum age in milliseconds before a cooldown key expires (default 24h).
+ * @returns {number} Number of pruned keys.
+ */
+export function pruneExpiredNotificationCooldowns(maxAgeMs = 24 * 60 * 60 * 1000) {
+  const now = Date.now();
+  const notifKeys = safeStorage.keys(NOTIF_COOLDOWN_PREFIX);
+  let pruned = 0;
+  for (const k of notifKeys) {
+    const ts = Number(safeStorage.getItem(k));
+    if (!Number.isFinite(ts) || ts <= 0 || (now - ts) >= maxAgeMs) {
+      safeStorage.removeItem(k);
+      pruned++;
+    }
+  }
+  return pruned;
 }

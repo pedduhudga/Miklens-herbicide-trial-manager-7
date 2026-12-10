@@ -7,6 +7,7 @@
 
 import pptxgen from 'pptxgenjs';
 import { toastService } from './toastService.js';
+import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -54,26 +55,7 @@ function getTier(mean, isCtrl = false) {
  * Returns null on failure.
  */
 async function toBase64(src, maxPx = 600) {
-  if (!src) return null;
-  try {
-    return await new Promise((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const scale = Math.min(1, maxPx / Math.max(img.width || 1, img.height || 1));
-          const w = Math.round((img.width || maxPx) * scale);
-          const h = Math.round((img.height || maxPx) * scale);
-          const canvas = document.createElement('canvas');
-          canvas.width = w; canvas.height = h;
-          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
-        } catch { resolve(null); }
-      };
-      img.onerror = () => resolve(null);
-      img.src = src;
-    });
-  } catch { return null; }
+  return loadReportImageAsDataUrl(src, maxPx);
 }
 
 // ─── Multi-slide photo renderer ───────────────────────────────────────────────
@@ -124,11 +106,10 @@ async function renderPhotoSlides(prs, reportData, ctx) {
       const y = START_Y + row * (IMG_H + GUTTER_Y);
       const photo = batch[j];
 
-      // Resolve image data — use resolvedSrc first, fall back to url
-      const src = photo.resolvedSrc || photo.url || null;
+      // Resolve image data — pass full photo object so Drive ID / fileData / URL fallbacks all work
       let imgData = null;
       try {
-        imgData = await toBase64(src, 600); // sequential: one at a time
+        imgData = await toBase64(photo, 600); // sequential: one at a time
       } catch (_e) {
         imgData = null;
       }

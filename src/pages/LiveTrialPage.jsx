@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { initFirebase, getCategoryCollection } from "../services/firebase.js";
 import { getObservationPrimaryValue, getCategoryConfig } from '../utils/categoryConfig.js';
 import { fbGetById, fbGetGlobalQRSettings } from "../services/firebaseDB.js";
+import safeStorage from "../utils/safeStorage.js";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 function safeJson(str, def = []) {
@@ -73,9 +74,8 @@ function mapOnlineFieldArrayToSettings(fields = []) {
 
 function readGlobalOnlineQrSettings() {
   try {
-    const saved = localStorage.getItem("appSettings");
-    if (!saved) return { ...LEGACY_ONLINE_QR_DEFAULTS };
-    const parsed = JSON.parse(saved);
+    const parsed = safeStorage.getJson("appSettings", null);
+    if (!parsed) return { ...LEGACY_ONLINE_QR_DEFAULTS };
     const raw = parsed?.qrOnlineFields;
     if (Array.isArray(raw)) return mapOnlineFieldArrayToSettings(raw);
     if (raw && typeof raw === "object")
@@ -165,16 +165,9 @@ export default function LiveTrialPage() {
 
     // 3. Fall back to localStorage (works when opened on the same device as the app)
     if (!firebaseConfig) {
-      try {
-        const saved = localStorage.getItem("appSettings");
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed.firebaseConfig?.apiKey)
-            firebaseConfig = parsed.firebaseConfig;
-        }
-      } catch {
-        /* ignore */
-      }
+      const parsed = safeStorage.getJson("appSettings", null);
+      if (parsed?.firebaseConfig?.apiKey)
+        firebaseConfig = parsed.firebaseConfig;
     }
 
     if (!firebaseConfig) {

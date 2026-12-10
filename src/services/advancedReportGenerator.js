@@ -13,6 +13,7 @@ import { getBackupProjects } from './reportDataBuilder.js';
 import { performTypeIIIANOVA, getStudentTCritical } from '../utils/statsUtils.js';
 import { calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
+import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
 
 // Shared helpers `safeJsonParse` and `getBackupProjects` imported above.
 
@@ -1401,7 +1402,7 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
 function calculateExGFromBase64(base64Str) {
   return new Promise((resolve) => {
     if (!base64Str || !base64Str.startsWith('data:image/')) {
-      resolve({ exgMean: 0.12, healthPct: 75, stressPct: 15 });
+      resolve(null);
       return;
     }
     const img = new Image();
@@ -1436,52 +1437,16 @@ function calculateExGFromBase64(base64Str) {
           stressPct: (stress / total) * 100
         });
       } catch (e) {
-        resolve({ exgMean: 0.12, healthPct: 75, stressPct: 15 });
+        resolve(null);
       }
     };
-    img.onerror = () => resolve({ exgMean: 0.12, healthPct: 75, stressPct: 15 });
+    img.onerror = () => resolve(null);
     img.src = base64Str;
   });
 }
 
-function toBase64(src, maxPx = 400) {
-  return new Promise(resolve => {
-    try {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      const t = setTimeout(() => resolve(null), 8000);
-      img.onload = () => {
-        clearTimeout(t);
-        try {
-          const r = img.width / img.height;
-          let w = img.width, h = img.height;
-          if (w > maxPx || h > maxPx) {
-            if (r > 1) { w = maxPx; h = Math.round(maxPx / r); }
-            else { h = maxPx; w = Math.round(maxPx * r); }
-          }
-          const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-          cv.getContext('2d').drawImage(img, 0, 0, w, h);
-          resolve(cv.toDataURL('image/jpeg', 0.85));
-        } catch { resolve(null); }
-      };
-      img.onerror = () => { clearTimeout(t); resolve(null); };
-      
-      if (src && !src.startsWith('data:image/')) {
-        const driveMatch = src.match(/[?&]id=([a-zA-Z0-9_-]{20,})/) ||
-                           src.match(/\/d\/([a-zA-Z0-9_-]{20,})/) ||
-                           src.match(/\/file\/d\/([a-zA-Z0-9_-]{20,})/);
-        if (driveMatch) {
-          const directUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
-          img.src = `https://images.weserv.nl/?url=${encodeURIComponent(directUrl)}&w=${maxPx}&output=jpg`;
-        } else if (/^https?:\/\//i.test(src)) {
-          img.src = `https://images.weserv.nl/?url=${encodeURIComponent(src)}&w=${maxPx}&output=jpg`;
-        } else {
-          img.src = src;
-        }
-      } else {
-        img.src = src;
-      }
-    } catch { resolve(null); }
-  });
+async function toBase64(src, maxPx = 400) {
+  return loadReportImageAsDataUrl(src, maxPx);
 }
 
 // Local helper to convert human-readable label to camelCase key
@@ -1606,7 +1571,7 @@ export class AdvancedReportGenerator {
       const seenProjectPhotoKeys = new Set();
       
       trialOrTrials.forEach(t => {
-        const obsList = safeJsonParse(t.EfficacyDataJSON, []);
+        const obsList = safeJsonParse(t.EfficacyDataJSON, []).filter(o => o && !o.isInvalid && !o.isPrecluded);
         const photoList = safeJsonParse(t.PhotoURLs, []);
         const trtName = t.FormulationName || (t.IsControl ? 'Untreated Check (Control)' : 'Treated');
         let trtNum = uniqueTreatments.indexOf(trtName) + 1;
@@ -1709,7 +1674,7 @@ export class AdvancedReportGenerator {
       this.trial = trialOrTrials;
       this.design = proj?.Design || representative?.Design || 'RCBD';
       
-      const rawObs = safeJsonParse(trialOrTrials.EfficacyDataJSON, []);
+      const rawObs = safeJsonParse(trialOrTrials.EfficacyDataJSON, []).filter(o => o && !o.isInvalid && !o.isPrecluded);
       const currentTrt = trialOrTrials.IsControl
         ? 'Untreated Check (Control)'
         : (trialOrTrials.FormulationName || 'Test Treatment');

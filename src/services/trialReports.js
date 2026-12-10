@@ -9,7 +9,7 @@ import { formatPhotoDate, formatDate, formatDateTime, calculateDAA, parseCustomD
 import { getCategoryConfig, calculateEfficacy, getPrimaryObservationField, getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
-import { getBackupProjects, parseNonDeletedJson as safeJsonParse } from './reportDataBuilder.js';
+import { getBackupProjects, parseNonDeletedJson as safeJsonParse, filterValidObservations } from './reportDataBuilder.js';
 import {
   performANOVA,
   performTukeyHSD,
@@ -22,6 +22,8 @@ import {
   performKruskalWallis
 } from '../utils/statsUtils.js';
 import { toastService } from './toastService.js';
+import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
+import safeStorage from '../utils/safeStorage.js';
 
 // ── COLORS ────────────────────────────────────────────────────────────────────
 const TEAL    = [13, 148, 136];
@@ -240,7 +242,7 @@ function italicCellHook(data) {
 
 function getBackupTrials() {
   try {
-    const backupRaw = localStorage.getItem('backupState');
+    const backupRaw = safeStorage.getItem('backupState');
     if (backupRaw) {
       const state = JSON.parse(backupRaw);
       return state.trials || [];
@@ -460,13 +462,11 @@ function toast(msg, type = 'success') {
 }
 function validateEfficacy(data, categoryId = null) {
   if (!Array.isArray(data)) return [];
-  // Include all observations (both manual and AI-sourced) in reports
-  const cleanData = data;
   if (categoryId) {
-    const primaryField = getPrimaryObservationField(categoryId);
-    return cleanData.filter(o => o && (o.daa !== undefined || o[primaryField] !== undefined || o.weedCover !== undefined));
+    return filterValidObservations(data, categoryId, true);
   }
-  return cleanData.filter(o => o && (
+  const cleanData = data.filter(o => o && !o.isInvalid && !o.isPrecluded);
+  return cleanData.filter(o => (
     o.daa !== undefined || 
     o.weedCover !== undefined || 
     o.diseaseSeverity !== undefined || 
@@ -520,25 +520,7 @@ function dlBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 async function toBase64(src, maxPx = 400) {
-  return new Promise(resolve => {
-    try {
-      const img = new Image(); img.crossOrigin = 'anonymous';
-      const t = setTimeout(() => resolve(null), 5000);
-      img.onload = () => {
-        clearTimeout(t);
-        try {
-          const r = img.width / img.height;
-          let w = img.width, h = img.height;
-          if (w > maxPx || h > maxPx) { if (r > 1) { w = maxPx; h = Math.round(maxPx / r); } else { h = maxPx; w = Math.round(maxPx * r); } }
-          const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-          cv.getContext('2d').drawImage(img, 0, 0, w, h);
-          resolve(cv.toDataURL('image/jpeg', 0.82));
-        } catch { resolve(null); }
-      };
-      img.onerror = () => { clearTimeout(t); resolve(null); };
-      img.src = normalizeSrc(src);
-    } catch { resolve(null); }
-  });
+  return loadReportImageAsDataUrl(src, maxPx);
 }
 function photoSrc(p) {
   if (!p) return null;
@@ -582,10 +564,14 @@ function calcWCE(efficacy, categoryId = 'herbicide', trial = null) {
   
   const targetName = trial ? (trial[config.targetField] || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.WeedSpecies || 'Total') : 'Total';
 
+  const PLACEHOLDER_SPECIES_RE = /^(no weeds detected|healthy crop.*|n\/a|none detected)$/i;
+
   efficacy.forEach(obs => {
+    if (!obs || obs.isInvalid || obs.isPrecluded) return;
     if (categoryId === 'herbicide' && obs.weedDetails && obs.weedDetails.length > 0) {
       obs.weedDetails.forEach(wd => {
         const k = (wd.species || 'Total').trim();
+        if (!k || PLACEHOLDER_SPECIES_RE.test(k)) return;
         if (!sp[k]) sp[k] = [];
         sp[k].push({ daa: obs.daa, value: wd.cover ?? getObservationPrimaryValue(categoryId, obs) ?? 0 });
       });
@@ -598,8 +584,11 @@ function calcWCE(efficacy, categoryId = 'herbicide', trial = null) {
   });
 
   return Object.entries(sp).map(([species, pts]) => {
-    const sorted = pts.sort((a, b) => a.daa - b.daa);
-    const first = sorted[0]?.value ?? 0;
+    const sorted = pts.sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
+    const hasPreSpray = sorted.some(p => (parseFloat(p.daa) || 0) <= 0);
+    const first = hasPreSpray
+      ? (sorted[0]?.value ?? 0)
+      : (isPositiveMetric ? (sorted[0]?.value ?? 0) : 100);
     const last  = sorted[sorted.length - 1]?.value ?? 0;
     
     let val = 0;
@@ -2606,9 +2595,9 @@ export async function generatePpt(trial) {
     for (let i = 0; i < Math.min(photos.length, 4); i++) {
       const src = photoSrc(photos[i]); if (!src) continue;
       try {
-        const imgData = await toBase64(src, 600); if (!imgData) continue;
+        const imgData = await toBase64(photos[i], 600); if (!imgData) continue;
         const [px, py, pw2, ph2] = pos[i];
-        s5.addImage({ path: imgData, x: px, y: py, w: pw2, h: ph2 });
+        s5.addImage({ data: imgData, x: px, y: py, w: pw2, h: ph2 });
         s5.addText(getCleanPhotoLabel(photos[i], i), { x: px, y: py + ph2 + 0.05, w: pw2, h: 0.3, fontSize: 9, color: '475569' });
       } catch { /* skip */ }
     }
@@ -5053,10 +5042,10 @@ export async function generateMasterPpt(project, subTrials) {
       const src = photoSrc(photos[0]);
       if (src) {
         try {
-          const imgData = await toBase64(src, 600);
+          const imgData = await toBase64(photos[0], 600);
           if (imgData) {
             const [px, py, pw2, ph2] = pos[photoCount];
-            s4.addImage({ path: imgData, x: px, y: py, w: pw2, h: ph2 });
+            s4.addImage({ data: imgData, x: px, y: py, w: pw2, h: ph2 });
             s4.addText(`${st.FormulationName || 'Untreated Check'} - ${getCleanPhotoLabel(photos[0], 0)}`, { x: px, y: py + ph2 + 0.05, w: pw2, h: 0.3, fontSize: 9, color: '475569' });
             photoCount++;
           }

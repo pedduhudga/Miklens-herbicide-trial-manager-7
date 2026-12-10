@@ -31,7 +31,21 @@ import {
 } from '../utils/statsUtils.js';
 import { generateReportUUID } from '../utils/reportUUID.js';
 import { appendAuditEntry } from './auditLogService.js';
-import { resolvePhotoSrc } from '../utils/photoUtils.js';
+import { resolvePhotoSrc, deduplicatePhotoList } from '../utils/photoUtils.js';
+import safeStorage from '../utils/safeStorage.js';
+
+export function filterValidObservations(observations, categoryId = 'herbicide', includeAI = true) {
+  return validateEfficacyData(observations, categoryId, includeAI)
+    .filter(o => o && !o.isInvalid && !o.isPrecluded);
+}
+
+export function getValidReportObservations(trial, categoryId) {
+  return filterValidObservations(
+    safeJsonParse(trial?.EfficacyDataJSON, []),
+    categoryId,
+    true
+  );
+}
 
 // ─── Parameters that must NOT be reported as "efficacy %" ────────────────────
 // These are adverse/side-effect parameters — lower value is better for the
@@ -43,12 +57,10 @@ const EXCLUDED_FROM_EFFICACY = new Set(['phytotoxicity', 'cropPhytotoxicity', 'p
  */
 export function getBackupProjects() {
   try {
-    if (typeof localStorage !== 'undefined') {
-      const backupRaw = localStorage.getItem('backupState');
-      if (backupRaw) {
-        const state = JSON.parse(backupRaw);
-        return state.projects || [];
-      }
+    const backupRaw = safeStorage.getItem('backupState');
+    if (backupRaw) {
+      const state = JSON.parse(backupRaw);
+      return state.projects || [];
     }
   } catch (e) {
     console.warn('Failed to parse backupState from localStorage', e);
@@ -167,10 +179,7 @@ export function getParametersWithData(subTrials, categoryId) {
   for (const field of fields) {
     let found = false;
     for (const trial of subTrials) {
-      const efficacy = validateEfficacyData(
-        safeJsonParse(trial.EfficacyDataJSON, []),
-        categoryId
-      );
+      const efficacy = getValidReportObservations(trial, categoryId);
       if (field.key === 'fruitHealthScore') {
         // Only include Fruit Health Score if fruit was actually observed (> 0)
         if (efficacy.some(obs => {
@@ -223,10 +232,7 @@ export function computeTreatmentMeans(subTrials, paramKey, daa, categoryId) {
 
   for (const trial of subTrials) {
     const trt = trial.FormulationName || 'Unknown';
-    const efficacy = validateEfficacyData(
-      safeJsonParse(trial.EfficacyDataJSON, []),
-      categoryId
-    );
+    const efficacy = getValidReportObservations(trial, categoryId);
     if (!efficacy.length) continue;
 
     let obs;
@@ -797,10 +803,7 @@ export function exportTidyCSV(projectId, subTrials, state = {}) {
   const rows = [header];
 
   for (const trial of subTrials) {
-    const observations = validateEfficacyData(
-      safeJsonParse(trial.EfficacyDataJSON, []),
-      category
-    );
+    const observations = getValidReportObservations(trial, category);
 
     if (!observations.length) {
       // Still emit one row so the trial is represented, with empty obs columns
@@ -1116,10 +1119,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
         trial.PlotNumber ||
         `Rep${repIdx + 1}`;
 
-      const parsedEfficacy = validateEfficacyData(
-        safeJsonParse(trial.EfficacyDataJSON, []),
-        category
-      );
+      const parsedEfficacy = getValidReportObservations(trial, category);
 
       const numFields = (categoryConfig.observationFields || []).filter(
         f => f.type === 'number'
@@ -1228,10 +1228,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     for (const daaPoint of sortedDaas) {
       const vals = [];
       for (const trial of tTrials) {
-        const parsedEfficacy = validateEfficacyData(
-          safeJsonParse(trial.EfficacyDataJSON, []),
-          category
-        );
+        const parsedEfficacy = getValidReportObservations(trial, category);
         const obs = parsedEfficacy.find(e => Number(e.daa) === Number(daaPoint));
         const val = toNum(obs?.[primaryField]);
         if (val !== null) vals.push(val);
@@ -1549,10 +1546,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     let hasData = 0;
     let totalTrials = subTrials.length;
     for (const trial of subTrials) {
-      const efficacy = validateEfficacyData(
-        safeJsonParse(trial.EfficacyDataJSON, []),
-        category
-      );
+      const efficacy = getValidReportObservations(trial, category);
       if (efficacy.some(obs => toNum(obs[field.key]) !== null)) hasData++;
     }
 
@@ -1582,51 +1576,64 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   }
 
   // ── 11. Photo entries ───────────────────────────────────────────────────────
-  // Build a flat photos array across all subTrials.
-  // Each photo object carries the full tag schema and a resolved display src.
+  // Build a flat, deduplicated photos array across all subTrials from PhotoURLs,
+  // WeedPhotosJSON, and valid observation photoUrl fields.
   const photos = [];
   if (options.includePhotos !== false) {
+    const rawPhotoEntries = [];
     for (const trial of subTrials) {
-      const rawUrls = safeJsonParse(trial.PhotoURLs, []);
-      if (!Array.isArray(rawUrls)) continue;
-
-      for (const entry of rawUrls) {
-        // Support both legacy string URLs and modern photo objects
-        let photoObj;
-        if (typeof entry === 'string') {
-          photoObj = { url: entry };
-        } else if (entry && typeof entry === 'object') {
-          photoObj = entry;
-        } else {
-          continue;
-        }
-
-        // Call resolvePhotoSrc to get the best available display URL
+      const pushEntry = (entry, fallbackLabel, fallbackDate, fallbackDaa) => {
+        if (!entry) return;
+        const photoObj = typeof entry === 'string'
+          ? { url: entry }
+          : (typeof entry === 'object' ? entry : null);
+        if (!photoObj || photoObj.deleted) return;
         const resolvedSrc = resolvePhotoSrc(photoObj);
-
-        photos.push({
-          // Source fields
-          url:      photoObj.url      ?? null,
+        if (!resolvedSrc) return;
+        rawPhotoEntries.push({
+          ...photoObj,
+          url: photoObj.url ?? null,
           fileData: photoObj.fileData ?? null,
-          driveId:  photoObj.driveId  ?? null,
-          date:     photoObj.date     ?? trial.Date ?? trial.ObservationDate ?? null,
-          label:    photoObj.label    ?? photoObj.caption ?? '',
+          driveId: photoObj.driveId ?? photoObj.fileId ?? null,
+          date: photoObj.date ?? fallbackDate ?? trial.Date ?? trial.ObservationDate ?? null,
+          label: photoObj.label ?? photoObj.caption ?? fallbackLabel ?? '',
           aiResult: photoObj.aiResult ?? null,
-
-          // Tag schema fields — use values on the photo object when present,
-          // fall back to trial-level values, then default to null (never error)
-          treatment:     photoObj.treatment    ?? trial.FormulationName ?? null,
-          daa:           photoObj.daa          != null ? toNum(photoObj.daa)
-                           : toNum(trial.DAA ?? trial.Daa ?? null),
-          plotNumber:    photoObj.plotNumber   ?? trial.PlotNumber ?? null,
+          treatment: photoObj.treatment ?? trial.FormulationName ?? null,
+          daa: photoObj.daa != null ? toNum(photoObj.daa)
+            : (fallbackDaa != null ? toNum(fallbackDaa) : toNum(trial.DAA ?? trial.Daa ?? null)),
+          plotNumber: photoObj.plotNumber ?? trial.PlotNumber ?? null,
           observationId: photoObj.observationId ?? null,
-          direction:     photoObj.direction    ?? null,
-
-          // Computed at build time
+          direction: photoObj.direction ?? null,
           resolvedSrc,
         });
+      };
+
+      const rawUrls = safeJsonParse(trial.PhotoURLs, []);
+      if (Array.isArray(rawUrls)) {
+        rawUrls.forEach((entry, idx) => pushEntry(entry, `Plot Photo ${idx + 1}`, trial.Date, null));
       }
+
+      const weedUrls = safeJsonParse(trial.WeedPhotosJSON, []);
+      if (Array.isArray(weedUrls)) {
+        weedUrls.forEach((entry, idx) => pushEntry(entry, entry?.species || `Target Photo ${idx + 1}`, trial.Date, null));
+      }
+
+      const obsList = getValidReportObservations(trial, category);
+      obsList.forEach(obs => {
+        const obsLabel = obs.daa != null ? `${obs.daa} DAA Observation` : 'Observation';
+        if (obs.photoUrl) {
+          String(obs.photoUrl).split(',').map(s => s.trim()).filter(Boolean).forEach(u => {
+            pushEntry(u, obsLabel, obs.date || trial.Date, obs.daa);
+          });
+        }
+        if (obs.photo) pushEntry(obs.photo, obsLabel, obs.date || trial.Date, obs.daa);
+        if (Array.isArray(obs.photos)) {
+          obs.photos.forEach(op => pushEntry(op, obsLabel, obs.date || trial.Date, obs.daa));
+        }
+      });
     }
+
+    photos.push(...deduplicatePhotoList(rawPhotoEntries));
   }
   // ── 12. Meta ────────────────────────────────────────────────────────────────
   const applicationDates = [
@@ -1767,10 +1774,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   for (const key of treatmentKeys) {
     const { trials: tTrials } = treatmentMap[key];
     for (const trial of tTrials) {
-      const parsedEff = validateEfficacyData(
-        safeJsonParse(trial.EfficacyDataJSON, []),
-        category
-      );
+      const parsedEff = getValidReportObservations(trial, category);
       for (const daaPoint of sortedDaas) {
         const obs = parsedEff.find(e => Number(e.daa) === Number(daaPoint));
         const val = toNum(obs?.[primaryField]);
@@ -2062,10 +2066,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
 
     for (const trial of subTrials) {
       const trtName = trial.FormulationName || 'Unknown';
-      const efficacy = validateEfficacyData(
-        safeJsonParse(trial.EfficacyDataJSON, []),
-        category
-      );
+      const efficacy = getValidReportObservations(trial, category);
       for (const obs of efficacy) {
         if (!obs) continue;
         const val = toNum(obs[phytoKey]);

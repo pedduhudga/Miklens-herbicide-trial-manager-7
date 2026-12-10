@@ -6,6 +6,7 @@
 import { safeJsonParse } from '../utils/helpers.js';
 import { apiCall } from './db.js';
 import { toastService } from './toastService.js';
+import safeStorage from '../utils/safeStorage.js';
 
 export const AUTO_BACKUP_INTERVAL_DAYS = 5;
 export const AUTO_BACKUP_INTERVAL_MS = AUTO_BACKUP_INTERVAL_DAYS * 24 * 60 * 60 * 1000;
@@ -212,7 +213,7 @@ export function setDropboxTokenFromUrl() {
   const accessToken = dbx.auth.parseQueryString(window.location.hash);
   
   if (accessToken.access_token) {
-    localStorage.setItem('dropbox_token', accessToken.access_token);
+    safeStorage.setItem('dropbox_token', accessToken.access_token);
     return accessToken.access_token;
   }
   
@@ -223,7 +224,7 @@ export function setDropboxTokenFromUrl() {
  * Get stored Dropbox token
  */
 export function getDropboxToken() {
-  return localStorage.getItem('dropbox_token');
+  return safeStorage.getItem('dropbox_token');
 }
 
 /**
@@ -237,7 +238,7 @@ export function isDropboxAuthenticated() {
  * Sign out from Dropbox
  */
 export function signOutDropbox() {
-  localStorage.removeItem('dropbox_token');
+  safeStorage.removeItem('dropbox_token');
 }
 
 /**
@@ -422,15 +423,12 @@ export function isConfiguredDriveAvailable(state) {
 }
 
 export function getAutoBackupStatus() {
-  if (typeof localStorage === 'undefined') {
-    return { enabled: true, lastTs: null, lastInfo: null, history: [], nextDueTs: null };
-  }
-  const enabledRaw = localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.enabled);
+  const enabledRaw = safeStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.enabled);
   const enabled = enabledRaw !== 'false';
-  const lastTsRaw = localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lastTs);
+  const lastTsRaw = safeStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lastTs);
   const lastTs = lastTsRaw ? Number(lastTsRaw) : null;
-  const lastInfo = safeJsonParse(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lastInfo), null);
-  const history = safeJsonParse(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.history), []);
+  const lastInfo = safeStorage.getJson(AUTO_BACKUP_STORAGE_KEYS.lastInfo, null);
+  const history = safeStorage.getJson(AUTO_BACKUP_STORAGE_KEYS.history, []);
   const nextDueTs = lastTs ? lastTs + AUTO_BACKUP_INTERVAL_MS : null;
   return {
     enabled,
@@ -442,19 +440,16 @@ export function getAutoBackupStatus() {
 }
 
 export function setAutoBackupEnabled(enabled) {
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.enabled, enabled ? 'true' : 'false');
-  }
+  safeStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.enabled, enabled ? 'true' : 'false');
 }
 
 function recordBackupHistory(entry) {
-  if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastTs, String(entry.timestamp));
-    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastInfo, JSON.stringify(entry));
-    const prev = safeJsonParse(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.history), []);
+    safeStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastTs, String(entry.timestamp));
+    safeStorage.setJson(AUTO_BACKUP_STORAGE_KEYS.lastInfo, entry);
+    const prev = safeStorage.getJson(AUTO_BACKUP_STORAGE_KEYS.history, []);
     const next = [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, 10);
-    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.history, JSON.stringify(next));
+    safeStorage.setJson(AUTO_BACKUP_STORAGE_KEYS.history, next);
   } catch (e) {
     console.warn('[CloudBackup] Failed to persist backup history:', e.message);
   }
@@ -515,8 +510,8 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
 
   // Cross-tab lock (prevents two tabs / PWA + browser from triggering simultaneously)
   const now = Date.now();
-  if (!force && typeof localStorage !== 'undefined') {
-    const lockTs = Number(localStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lockTs) || 0);
+  if (!force) {
+    const lockTs = Number(safeStorage.getItem(AUTO_BACKUP_STORAGE_KEYS.lockTs) || 0);
     if (lockTs && (now - lockTs) < 2 * 60 * 1000) {
       return { triggered: false, reason: 'in_progress' };
     }
@@ -542,16 +537,14 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
   const effectiveLastTs = Math.max(status.lastTs || 0, Number.isFinite(cloudLastTs) ? cloudLastTs : 0);
 
   if (!force && effectiveLastTs && (now - effectiveLastTs) < AUTO_BACKUP_INTERVAL_MS) {
-    if (typeof localStorage !== 'undefined' && (!status.lastTs || status.lastTs < effectiveLastTs)) {
-      localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastTs, String(effectiveLastTs));
+    if (!status.lastTs || status.lastTs < effectiveLastTs) {
+      safeStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lastTs, String(effectiveLastTs));
     }
     return { triggered: false, reason: 'not_due', nextDueTs: effectiveLastTs + AUTO_BACKUP_INTERVAL_MS };
   }
 
   autoBackupInProgress = true;
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lockTs, String(now));
-  }
+  safeStorage.setItem(AUTO_BACKUP_STORAGE_KEYS.lockTs, String(now));
   try {
     const data = prepareBackupData(state, BACKUP_TYPES.FULL);
     const filename = generateBackupFilename(BACKUP_TYPES.FULL, { auto: !force });
@@ -577,9 +570,7 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
     return { triggered: false, reason: 'error', error: err?.message || String(err) };
   } finally {
     autoBackupInProgress = false;
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(AUTO_BACKUP_STORAGE_KEYS.lockTs);
-    }
+    safeStorage.removeItem(AUTO_BACKUP_STORAGE_KEYS.lockTs);
   }
 }
 

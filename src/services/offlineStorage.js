@@ -11,6 +11,7 @@ import {
   getStorageStats
 } from './storageQuotaManager.js';
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 
 const STORES = ['trials', 'projects', 'formulations', 'ingredients', 'blocks', 'syncQueue', 'trialPhotos'];
 
@@ -85,7 +86,7 @@ export async function loadOfflineData(storeName) {
     
     // Fix #20: Filter trials by activeCategory to prevent cross-contamination
     if (storeName === 'trials' && typeof window !== 'undefined') {
-      const activeCategory = localStorage.getItem('activeCategory') || 'herbicide';
+      const activeCategory = safeStorage.getItem('activeCategory', 'herbicide');
       return results.filter(t => (t.Category || 'herbicide') === activeCategory);
     }
     
@@ -233,7 +234,7 @@ export async function createExitSnapshot(appState) {
       timestamp: Date.now(),
       trialsCount: appState.trials?.length || 0,
       syncQueueCount: appState.syncQueue?.length || 0,
-      activeCategory: localStorage.getItem('activeCategory') || 'herbicide',
+      activeCategory: safeStorage.getItem('activeCategory', 'herbicide'),
       hasPendingSync: (appState.syncQueue?.length || 0) > 0
     };
 
@@ -256,8 +257,8 @@ export async function createExitSnapshot(appState) {
       await saveSyncQueueOffline(appState.syncQueue);
     }
 
-    // Persist quick metadata in localStorage
-    localStorage.setItem('miklens_last_exit_snapshot', JSON.stringify(snapshotMeta));
+    // Persist quick metadata safely
+    safeStorage.setJson('miklens_last_exit_snapshot', snapshotMeta);
     return true;
   } catch (err) {
     console.warn('[OfflineStorage] Auto-backup exit snapshot failed:', err);
@@ -266,12 +267,7 @@ export async function createExitSnapshot(appState) {
 }
 
 export function getLastExitSnapshotMeta() {
-  try {
-    const raw = localStorage.getItem('miklens_last_exit_snapshot');
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
+  return safeStorage.getJson('miklens_last_exit_snapshot', null);
 }
 
 // Run automatic cleanup on module load (delayed)

@@ -17,6 +17,7 @@ import {
   sanitizeReportFilename as safeName,
 } from './reportDataBuilder.js';
 import { toastService } from './toastService.js';
+import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
 
 // ─── Shared helpers imported from reportDataBuilder.js ─────────────────────────
 
@@ -25,28 +26,7 @@ import { toastService } from './toastService.js';
  * Returns null on failure.
  */
 async function toBase64(src, maxPx = 400) {
-  if (!src) return null;
-  return new Promise((resolve) => {
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const scale = Math.min(1, maxPx / Math.max(img.width || 1, img.height || 1));
-          const w = Math.round((img.width || maxPx) * scale);
-          const h = Math.round((img.height || maxPx) * scale);
-          const canvas = document.createElement('canvas');
-          canvas.width  = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
-        } catch { resolve(null); }
-      };
-      img.onerror = () => resolve(null);
-      img.src = src;
-    } catch { resolve(null); }
-  });
+  return loadReportImageAsDataUrl(src, maxPx);
 }
 
 /**
@@ -2932,7 +2912,7 @@ export async function paginate16Photos(doc, photos, y, ph, color, mode) {
       doc.setTextColor(60, 60, 60);
       doc.text(urlCaption, x, rowY + cellH + 4, { maxWidth: cellW - 2 });
       doc.setTextColor(0, 0, 0);
-    } else if (!photo.resolvedSrc) {
+    } else if (!photo.resolvedSrc && !photo.url && !photo.fileData && !photo.driveId) {
       // Grey placeholder
       doc.setFillColor(200, 200, 200);
       doc.rect(x, rowY, cellW - 2, cellH, 'F');
@@ -2952,7 +2932,7 @@ export async function paginate16Photos(doc, photos, y, ph, color, mode) {
     } else {
       let imgData = null;
       try {
-        imgData = await toBase64(photo.resolvedSrc, 400);
+        imgData = await toBase64(photo, 400);
         if (imgData) {
           doc.addImage(imgData, 'JPEG', x, rowY, cellW - 2, cellH);
         } else {

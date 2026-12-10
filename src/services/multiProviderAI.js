@@ -5,6 +5,7 @@ import { validateAIAnalysisCategory } from '../utils/aiCategoryIsolation.js';
 import { apiCall } from './db.js';
 import { logger } from '../utils/logger.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
+import safeStorage from '../utils/safeStorage.js';
 
 // Provider order = fallback priority (first = tried first).
 // Free tier limits per Google AI Studio / Groq free plan.
@@ -87,9 +88,7 @@ const providerBlockedUntil = new Proxy({}, {
     if (typeof window !== 'undefined') {
       window._geminiBlockedModels = window._geminiBlockedModels || {};
       window._geminiBlockedModels[prop] = value;
-      try {
-        localStorage.setItem('ai_blocked_models', JSON.stringify(window._geminiBlockedModels));
-      } catch (_) {}
+      safeStorage.setJson('ai_blocked_models', window._geminiBlockedModels);
     }
     return true;
   }
@@ -148,15 +147,12 @@ function getOrderedProviders() {
 
 function getSettings() {
   try {
-    const raw = localStorage.getItem('appSettings');
-    const settings = raw ? JSON.parse(raw) : {};
+    const settings = safeStorage.getJson('appSettings', {}) || {};
     // Auto-migrate to high-throughput gemini-3.5-flash-lite if previous model was gemini-3.6-flash or unset
     if (settings.selectedModel === 'gemini-3.6-flash' || settings.apiModel === 'gemini-3.6-flash' || !settings.selectedModel) {
       settings.selectedModel = DEFAULT_GEMINI_MODEL;
       settings.apiModel = DEFAULT_GEMINI_MODEL;
-      try {
-        localStorage.setItem('appSettings', JSON.stringify(settings));
-      } catch (_) {}
+      safeStorage.setJson('appSettings', settings);
     }
     return settings;
   } catch { return {}; }
@@ -219,21 +215,21 @@ function getAPIKeys(providerId) {
     }
   }
 
-  // Also check localStorage directly
-  const lsBase = localStorage.getItem(`AI_KEY_${baseId.toUpperCase()}`);
+  // Also check safeStorage directly
+  const lsBase = safeStorage.getItem(`AI_KEY_${baseId.toUpperCase()}`);
   if (lsBase) {
     const raw = extractKeyStr(lsBase);
     if (raw) keys.push(raw);
   }
   if (isMistral) {
-    const lsPix = localStorage.getItem('AI_KEY_PIXTRAL');
+    const lsPix = safeStorage.getItem('AI_KEY_PIXTRAL');
     if (lsPix) {
       const rawPix = extractKeyStr(lsPix);
       if (rawPix) keys.push(rawPix);
     }
   }
   for (let i = 1; i <= 5; i++) {
-    const k = localStorage.getItem(`AI_KEY_${baseId.toUpperCase()}_${i}`);
+    const k = safeStorage.getItem(`AI_KEY_${baseId.toUpperCase()}_${i}`);
     if (k) {
       const raw = extractKeyStr(k);
       if (raw) keys.push(raw);
@@ -245,7 +241,7 @@ function getAPIKeys(providerId) {
 
 function loadUsage() {
   try {
-    const data = JSON.parse(localStorage.getItem('ai_provider_usage') || '{}');
+    const data = safeStorage.getJson('ai_provider_usage', {}) || {};
     const today = new Date().toISOString().split('T')[0];
     if (data.date !== today) return {};
     return data.usage || {};
@@ -254,7 +250,7 @@ function loadUsage() {
 
 function saveUsage(usage) {
   const today = new Date().toISOString().split('T')[0];
-  localStorage.setItem('ai_provider_usage', JSON.stringify({ date: today, usage }));
+  safeStorage.setJson('ai_provider_usage', { date: today, usage });
 }
 
 function hasQuota(provider, keyIndex, usage) {
@@ -1525,11 +1521,11 @@ export async function analyzePhotosBatch(items, onProgress, onResult) {
  * Save AI keys to localStorage (used by Settings page).
  */
 export function saveAIKey(providerId, key) {
-  localStorage.setItem(`AI_KEY_${providerId.toUpperCase()}`, key.trim());
+  safeStorage.setItem(`AI_KEY_${providerId.toUpperCase()}`, key.trim());
 }
 
 export function getAIKey(providerId) {
-  return localStorage.getItem(`AI_KEY_${providerId.toUpperCase()}`) || '';
+  return safeStorage.getItem(`AI_KEY_${providerId.toUpperCase()}`, '') || '';
 }
 
 export async function identifyWeedFromPhoto(imageDataUrl, category = 'herbicide') {

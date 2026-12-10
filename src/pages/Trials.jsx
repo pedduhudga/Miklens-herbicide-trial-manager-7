@@ -5,6 +5,8 @@ import { useAppState } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { useTrialsFilter } from '../hooks/useTrialsFilter.js';
+import { useTrialActions } from '../hooks/useTrialActions.js';
+import { useTrialPhotos } from '../hooks/useTrialPhotos.js';
 import { fbGetAllUsers } from '../services/firebaseAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -28,7 +30,7 @@ import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, isPhotoMarkedBrok
 import { isRecordOwnedByUser, canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
-import { normalizeObservation } from '../utils/categoryObservationUtils.js';
+import { normalizeObservation, buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
 import CameraCapture from '../components/CameraCapture.jsx';
@@ -66,19 +68,7 @@ import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { sendPwaNotification } from '../services/pwaNotificationService.js';
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
-import {
-  generateComprehensivePdf,
-  generateScientificReport,
-  generatePpt,
-  exportToCSV,
-  exportMultipleTrialsToCSV,
-  exportAllTrialsCSV,
-  exportJson as exportJsonFile,
-  exportFieldReportTxt,
-  exportHtmlReport,
-  exportTrialDocx,
-  shareTrial as shareTrialFn,
-} from '../services/trialReports.js';
+const loadTrialReports = () => import('../services/trialReports.js');
 import { fetchWeather, fetchSoilData, fetchObservationWeather } from '../services/weather.js';
 import { EPPO_CODES, BBCH_STAGES, lookupEPPO } from '../utils/eppoBBCHData.js';
 import { detectOutliers } from '../utils/statsUtils.js';
@@ -101,56 +91,15 @@ import {
 import { logger } from '../utils/logger.js';
 import { toastService } from '../services/toastService.js';
 
-const getAutomaticPotPrefix = (targetTrial, allTrials) => {
-  if (!targetTrial || !allTrials) return '';
-  const treatmentName = targetTrial.FormulationName || targetTrial.FormulationID;
-  if (!treatmentName) return '';
-  
-  const siblingTrials = allTrials.filter(t => 
-    t.ProjectID === targetTrial.ProjectID && 
-    (t.FormulationName === treatmentName || t.FormulationID === treatmentName)
-  );
-
-  const parseCoords = (label) => {
-    if (!label) return { row: 999, col: 999, seq: 9999 };
-    const rcMatch = label.match(/R(?:ow)?\s*(\d+)\s*C(?:ol)?\s*(\d+)/i);
-    if (rcMatch) {
-      return { row: parseInt(rcMatch[1], 10), col: parseInt(rcMatch[2], 10), seq: 9999 };
-    }
-    const seqMatch = label.match(/(?:P(?:ot)?\s*)?(\d+)/i);
-    if (seqMatch) {
-      return { row: 999, col: 999, seq: parseInt(seqMatch[1], 10) };
-    }
-    return { row: 999, col: 999, seq: 9999 };
-  };
-
-  const sortedSiblings = [...siblingTrials].sort((a, b) => {
-    const aCoords = parseCoords(a.PotLabel);
-    const bCoords = parseCoords(b.PotLabel);
-    if (aCoords.row !== bCoords.row) return aCoords.row - bCoords.row;
-    if (aCoords.col !== bCoords.col) return aCoords.col - bCoords.col;
-    return aCoords.seq - bCoords.seq;
-  });
-
-  const idx = sortedSiblings.findIndex(t => t.ID === targetTrial.ID);
-  if (idx >= 0) {
-    const potLetter = String.fromCharCode(65 + idx);
-    return `Plant ${idx + 1} (Pot ${potLetter})`;
-  }
-  return '';
-};
-
-export const SCIENTIFIC_FOCUS_TAGS = [
-  { value: 'Whole Canopy (Standard)', label: 'Whole Canopy (Standard)', hint: 'Hold the camera parallel to the ground to avoid perspective bias for ground cover.' },
-  { value: 'Leaf Close-up (Top / Adaxial)', label: 'Leaf Close-up (Top / Adaxial)', hint: 'Ensure leaf is centered and in focus. Avoid casting shadows with your hand or device.' },
-  { value: 'Leaf Close-up (Underside / Abaxial)', label: 'Leaf Close-up (Underside / Abaxial)', hint: 'Turn the leaf over and shield it from direct sunlight to capture spores, eggs, or mites clearly.' },
-  { value: 'Leaf Close-up (New Growth)', label: 'Leaf Close-up (New Growth)', hint: 'Take a high-detail close-up of young leaves at the top of the plant to detect immobile deficiencies (Iron/Calcium).' },
-  { value: 'Leaf Close-up (Old Growth)', label: 'Leaf Close-up (Old Growth)', hint: 'Take a high-detail close-up of mature leaves near the bottom of the plant to detect mobile deficiencies (Nitrogen/Potassium).' },
-  { value: 'Stem / Meristem Close-up', label: 'Stem / Meristem Close-up', hint: 'Focus directly on stems, node junctions, or growing tips. Avoid hand shadows.' },
-  { value: 'Fruit / Produce Close-up', label: 'Fruit / Produce Close-up', hint: 'Ensure fruits/produce are centered and in focus. Avoid extreme glare.' }
-];
-
-export const FOCUS_PREFIX_REGEX = /^(Plant \d+ \(Pot [A-Z]\)|Pot [a-zA-Z0-9_\-\s]+) - /;
+import {
+  SCIENTIFIC_FOCUS_TAGS,
+  FOCUS_PREFIX_REGEX,
+  RESULT_COLORS,
+  getAutomaticPotPrefix,
+  createEmptyTrialForm as emptyForm,
+  fuzzyMatch,
+} from '../utils/trialHelpers.js';
+export { SCIENTIFIC_FOCUS_TAGS, FOCUS_PREFIX_REGEX };
 
 import AppSharingModal from '../components/AppSharingModal.jsx';
 import TrialFormModal from '../components/trials/TrialFormModal.jsx';
@@ -159,61 +108,7 @@ import TrialObservationModal from '../components/trials/TrialObservationModal.js
 import TrialDetailModal from '../components/trials/TrialDetailModal.jsx';
 import QRCodeLib from 'qrcode';
 
-const RESULT_COLORS = {
-  'Excellent': 'bg-emerald-100 text-emerald-700',
-  'Good': 'bg-blue-100 text-blue-700',
-  'Fair': 'bg-amber-100 text-amber-700',
-  'Poor': 'bg-red-100 text-red-700',
-  'Control': 'bg-purple-100 text-purple-700',
-};
 
-const emptyForm = (category = 'herbicide') => {
-  const catConfig = getCategoryConfig(category);
-  const base = {
-    Category: category,
-    TrialName: '',
-    ProjectID: '', BlockID: '', FormulationID: '', FormulationName: '', InvestigatorName: '',
-    TrialDesign: 'Standard',
-    Date: toDatetimeLocal(new Date()), Location: '', Dosage: '',
-    Lat: '', Lon: '',
-    Result: '', Notes: '', Conclusion: '',
-    IsControl: false, IsStandardCheck: false, IsCompleted: false,
-    ControlFinalized: false, FinalizationDate: '', FinalControlDuration: '',
-    Temperature: '', Humidity: '', Windspeed: '', Rain: '',
-    Replication: '', PlotNumber: '',
-    BBCHCode: '', GPSLatitude: '', GPSLongitude: '',
-    SoilPH: '', SoilClay: '', SoilSand: '', SoilOC: '', SoilTexture: '',
-    YieldValue: '', YieldUnit: 'g/pot', YieldNotes: '', GrainMoisture: '', ThousandGrainWeight: '', HarvestDAA: '',
-    IsLive: true,
-    ApplicationTiming: '',
-    // Agronomic metadata
-    Crop: '', Variety: '', SiteType: 'Greenhouse / Polyhouse',
-    PreviousCrop: '', IrrigationMethod: '', PlantPopulation: '',
-  };
-  // Add category-specific fields with empty defaults
-  catConfig.specificFields.forEach(f => {
-    if (!(f.key in base)) base[f.key] = '';
-  });
-  return base;
-};
-
-const fuzzyMatch = (text, query) => {
-  if (!text) return false;
-  text = text.toLowerCase();
-  query = query.toLowerCase().trim();
-  const tokens = query.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
-  return tokens.every(token => {
-    if (text.includes(token)) return true;
-    let searchIdx = 0;
-    for (let i = 0; i < token.length; i++) {
-      searchIdx = text.indexOf(token[i], searchIdx);
-      if (searchIdx === -1) return false;
-      searchIdx++;
-    }
-    return true;
-  });
-};
 
 // Global lock to serialize direct photo uploads to Google Apps Script and prevent concurrency limits
 let _directUploadLock = Promise.resolve();
@@ -4323,412 +4218,40 @@ export default function Trials({ onMenuClick }) {
     const latestTrial = getAppState().trials.find(t => t.ID === trial.ID) || trial;
     const trialCat = latestTrial.Category || activeCategory;
     const catConfig = getCategoryConfig(trialCat);
-    const efficacyData = validateEfficacyData(safeJsonParse(latestTrial.EfficacyDataJSON, []), trialCat, true);
-
-    const getNormalizedTargetName = (name) => {
-      if (!name) return 'Unknown';
-      const clean = name.trim().toLowerCase();
-      if (clean.includes('leafminer') || clean.includes('leaf miner') || clean.includes('leaf mining')) {
-        return 'Leafminer Damage';
-      }
-      if (clean.includes('plant vigor') || clean.includes('general vigor') || clean.includes('visual vigor')) {
-        return 'General Plant Vigor';
-      }
-      if (clean.includes('plant health') || clean.includes('general plant health')) {
-        return 'General Plant Health';
-      }
-      if (clean.includes('leaf health') || clean.includes('general leaf health')) {
-        return 'General Leaf Health';
-      }
-      if (clean.includes('foliage') || clean.includes('general foliage')) {
-        return 'General Foliage';
-      }
-      if (clean.includes('vegetative development') || clean.includes('vegetative growth')) {
-        return 'General Vegetative Development';
-      }
-      return name.replace(/\b\w/g, c => c.toUpperCase());
-    };
-
-    // Normalize target details list
     const isHerbicide = trialCat === 'herbicide';
-    let aiTargetsList = isHerbicide ? (aiData.weeds || aiData.weedDetails || []) : (aiData.targets || []);
-    if (!isHerbicide && (!aiTargetsList || aiTargetsList.length === 0) && aiData.details) {
-      if (Array.isArray(aiData.details.identifiedDiseases) && aiData.details.identifiedDiseases.length > 0) {
-        aiTargetsList = aiData.details.identifiedDiseases.map(d => ({
-          name: d,
-          value: aiData.metrics?.diseaseSeverity ?? 0,
-          status: (aiData.metrics?.diseaseSeverity ?? 0) > 0 ? 'Symptomatic' : 'Healthy',
-          confidence: aiData.details.confidence === 'High' ? 90 : aiData.details.confidence === 'Medium' ? 70 : 50,
-          notes: Array.isArray(aiData.details.symptoms) ? aiData.details.symptoms.join(', ') : (aiData.details.notes || '')
-        }));
-      } else if (Array.isArray(aiData.details.identifiedPests) && aiData.details.identifiedPests.length > 0) {
-        aiTargetsList = aiData.details.identifiedPests.map(p => ({
-          name: p,
-          value: aiData.metrics?.pestCount ?? 0,
-          status: (aiData.metrics?.pestCount ?? 0) > 0 ? 'Symptomatic' : 'Healthy',
-          confidence: aiData.details.confidence === 'High' ? 90 : aiData.details.confidence === 'Medium' ? 70 : 50,
-          notes: Array.isArray(aiData.details.damageTypes) ? aiData.details.damageTypes.join(', ') : (aiData.details.notes || '')
-        }));
-      } else if (Array.isArray(aiData.details.deficiencySymptoms) && aiData.details.deficiencySymptoms.length > 0) {
-        aiTargetsList = aiData.details.deficiencySymptoms.map(s => ({
-          name: typeof s === 'string' ? s : (s.name || 'Deficiency'),
-          value: aiData.metrics?.deficiencySeverity ?? 0,
-          status: (aiData.metrics?.deficiencySeverity ?? 0) > 0 ? 'Deficient' : 'Sufficient',
-          confidence: 85,
-          notes: aiData.details.notes || ''
-        }));
-      }
-    }
-    
-    const isDetectedVal = (coverVal, statusStr) => {
-      const s = String(statusStr || '').toLowerCase();
-      return s !== 'not detected' && s !== 'absent' && parseFloat(coverVal || 0) > 0;
-    };
+    const existingEfficacyData = validateEfficacyData(safeJsonParse(latestTrial.EfficacyDataJSON, []), trialCat, true);
 
-    const normalizedWeedsRaw = aiTargetsList.map(w => {
-      let rawStatus = String(w.status || '').trim();
-      if (!isHerbicide && (rawStatus === 'Unaffected' || !rawStatus)) {
-        rawStatus = 'Healthy';
-      }
-      const rawSpecies = w.species || w.name || 'Unknown';
-      const cleanSpecies = isHerbicide ? rawSpecies : getNormalizedTargetName(rawSpecies);
-      
-      // Stage-appropriate metrics (Growth-Stage Filtering)
-      const isReproductiveMetric = ['fruit count', 'marketable yield', 'unmarketable yield'].includes(cleanSpecies.toLowerCase());
-      let isEarlyStage = false;
-      const bbchVal = aiData.bbchStage || '';
-      const m = bbchVal.match(/BBCH\s*(\d+)/i);
-      const bbchNum = m ? parseInt(m[1], 10) : null;
-      if (bbchNum !== null) {
-        if (bbchNum < 60) isEarlyStage = true;
-      } else if (Number(daa) < 30) {
-        isEarlyStage = true;
-      }
-
-      if (!isHerbicide && isReproductiveMetric && isEarlyStage) {
-        return {
-          species: cleanSpecies,
-          cover: 0,
-          status: 'N/A',
-          growthStage: '',
-          notes: 'Not applicable at early growth stage',
-          confidence: null,
-          detectedCount: 0,
-          incidence: 0.0
-        };
-      }
-
-      const rawNum = typeof w.cover === 'number'
-        ? w.cover
-        : (typeof w.value === 'number' ? w.value : parseFloat(w.cover ?? w.value ?? 0));
-      const coverVal = Number.isFinite(rawNum) ? rawNum : 0;
-      const det = isDetectedVal(coverVal, rawStatus) ? 1 : 0;
-      return {
-        species: cleanSpecies,
-        cover: coverVal,
-        status: rawStatus,
-        growthStage: String(w.growthStage || '').trim(),
-        notes: String(w.notes || '').trim(),
-        confidence: w.confidence !== undefined ? parseInt(w.confidence, 10) : null,
-        detectedCount: det,
-        incidence: det ? 100.0 : 0.0
-      };
+    const {
+      efficacyData,
+      isInvalidImage,
+      skippedInvalidMerge,
+      resultRating,
+      targetsString,
+    } = buildAndMergeAiObservation({
+      trial: latestTrial,
+      daa,
+      aiData,
+      obsDate,
+      photoUrl,
+      weatherData,
+      obsForm,
+      existingEfficacyData,
+      categoryId: trialCat,
+      allTrials: getAppState().trials || [],
     });
 
-    // Domain & Validity Verification: detect non-plot images (commercial packaging, flyers, lab bottles)
-    // Never trigger on generic words like "commercial product" or "packaging", because trials evaluate products named "Commercial Product" or "Commercial Zn c b", and pot trials use nursery pots.
-    const explicitlyInvalid = aiData.isValidPlotPhoto === false || aiData.isPlotPhoto === false || aiData.isPrecluded === true;
-    const explicitPreclusionPhrase = /(?:evaluation precluded: non-plot|rather than an experimental crop canopy|not an experimental (?:crop|plot|canopy))/i.test(
-      `${aiData.notes || ''} ${aiData.efficacyAssessment || ''} ${aiData.overallAssessment || ''} ${aiData.invalidationReason || ''}`
-    );
-    const hasTargetsOrWeeds = (Array.isArray(aiData.targets) && aiData.targets.length > 0) ||
-                              (Array.isArray(aiData.weeds) && aiData.weeds.length > 0);
-    const hasCanopyMetrics = aiData.metrics && typeof aiData.metrics === 'object' && Object.values(aiData.metrics).some(v => typeof v === 'number' && v > 0);
-
-    const isInvalidImage = (explicitlyInvalid || explicitPreclusionPhrase) && (!hasTargetsOrWeeds && !hasCanopyMetrics);
-
-    const normalizedWeeds = !isInvalidImage
-      ? (isHerbicide
-          ? reconcileHerbicideWeedsWithHistory(normalizedWeedsRaw, efficacyData, daa)
-          : reconcileNonHerbicideTargetsWithHistory(normalizedWeedsRaw, efficacyData, daa, trialCat))
-      : normalizedWeedsRaw;
-
-    // Calculate primary values
-    const primaryObsField = getPrimaryObservationField(trialCat);
-    let primaryValue = 0;
-    
     if (isInvalidImage) {
-      primaryValue = null;
-    } else if (isHerbicide) {
-      primaryValue = typeof aiData.totalWeedCover === 'number'
-        ? aiData.totalWeedCover
-        : normalizedWeeds.reduce((sum, w) => sum + (w.cover || 0), 0);
-    } else {
-      if (aiData.metrics && typeof aiData.metrics[primaryObsField] === 'number') {
-        primaryValue = aiData.metrics[primaryObsField];
-      } else if (aiData.metrics && aiData.metrics[primaryObsField] !== undefined) {
-        primaryValue = parseFloat(aiData.metrics[primaryObsField] || 0);
-      } else {
-        primaryValue = normalizedWeeds.reduce((sum, w) => sum + (w.cover || 0), 0);
-      }
-    }
-
-    const deduplicateText = (existingText, newText) => {
-      if (!existingText) return newText || '';
-      if (!newText) return existingText || '';
-      const splitSentences = (txt) => {
-        return txt.split(/[.|;\n]/).map(s => s.trim()).filter(s => s.length > 5);
-      };
-      const getWordSet = (str) => new Set(str.toLowerCase().replace(/[.,\/#!$%\^&\*;:{}=\-_`~()]/g, "").split(/\s+/).filter(Boolean));
-      const getSimilarity = (s1, s2) => {
-        const set1 = getWordSet(s1);
-        const set2 = getWordSet(s2);
-        if (set1.size === 0 || set2.size === 0) return 0;
-        const intersection = new Set([...set1].filter(x => set2.has(x)));
-        return intersection.size / Math.min(set1.size, set2.size);
-      };
-      
-      const existingParts = splitSentences(existingText);
-      const newParts = splitSentences(newText);
-      const combined = [...existingParts];
-      newParts.forEach(part => {
-        const words = part.split(/\s+/).filter(Boolean).length;
-        const threshold = words < 10 || part.length < 50 ? 0.75 : 0.65;
-        const isDuplicate = combined.some(existingPart => {
-          const sim = getSimilarity(existingPart, part);
-          return sim > threshold;
-        });
-        if (!isDuplicate) {
-          combined.push(part);
-        }
-      });
-      return combined.join('. ') + (combined.length > 0 && !combined[combined.length - 1].endsWith('.') ? '.' : '');
-    };
-
-    const aiNotes = [];
-    if (aiData.efficacyAssessment || aiData.overallAssessment) aiNotes.push(aiData.efficacyAssessment || aiData.overallAssessment);
-    if (aiData.notes) aiNotes.push(aiData.notes);
-
-    let cleanNotes = aiNotes.length > 0 ? deduplicateText('', aiNotes.join('. ')) : `AI-analyzed on ${formatDateTime(new Date())}`;
-    let cleanEfficacy = aiData.efficacyAssessment || aiData.overallAssessment || '';
-
-    if (Number(daa) > 0) {
-      const rxDaa = new RegExp(`\\b(at|on|for|from|during)\\s+daa\\s*0\\b`, 'gi');
-      const rxDay = new RegExp(`\\b(at|on|for|from|during)\\s+day\\s*0\\b`, 'gi');
-      cleanNotes = cleanNotes.replace(rxDaa, `$1 DAA ${daa}`).replace(rxDay, `$1 Day ${daa}`);
-      cleanEfficacy = cleanEfficacy.replace(rxDaa, `$1 DAA ${daa}`).replace(rxDay, `$1 Day ${daa}`);
-      
-      // Also catch direct occurrences of "DAA 0" or "Day 0"
-      cleanNotes = cleanNotes.replace(/\bDAA\s*0\b/g, `DAA ${daa}`).replace(/\bDay\s*0\b/g, `Day ${daa}`);
-      cleanEfficacy = cleanEfficacy.replace(/\bDAA\s*0\b/g, `DAA ${daa}`).replace(/\bDay\s*0\b/g, `Day ${daa}`);
-    }
-
-    const newObs = {
-      date: obsDate || toDatetimeLocal(new Date()),
-      daa: Number(daa),
-      isInvalid: isInvalidImage ? true : false,
-      invalidReason: isInvalidImage ? (aiData.preclusionReason || cleanNotes || 'Non-plot image (commercial product / flyer / packaging)') : null,
-      [primaryObsField]: isInvalidImage ? null : primaryValue,
-      weedCover: isHerbicide ? (isInvalidImage ? null : primaryValue) : null,
-      weedDetails: isInvalidImage ? [] : (normalizedWeeds.length > 0 ? normalizedWeeds : [{ species: isHerbicide ? 'No weeds detected' : 'Healthy Crop (No Symptoms)', cover: 0, status: isHerbicide ? '' : 'Healthy', notes: aiData.notes || 'AI-analyzed: No symptoms detected', confidence: 95, detectedCount: 0, incidence: 0.0 }]),
-      notes: cleanNotes,
-      aiConfidence: isInvalidImage ? 'LOW' : (aiData.confidence || 'MEDIUM'),
-      aiEfficacyAssessment: cleanEfficacy,
-      competitionLevel: isInvalidImage ? '' : (aiData.competitionLevel || ''),
-      status: isInvalidImage ? 'Invalid (Non-plot)' : 'Analyzed',
-      source: 'AI',
-      photoUrl: photoUrl || '',
-      bbchStage: isInvalidImage ? '' : (aiData.bbchStage || ''),
-      weatherTemp: (weatherData?.temp !== undefined && weatherData?.temp !== null) ? weatherData.temp : (obsForm?.weatherTemp || ''),
-      weatherHumidity: (weatherData?.humidity !== undefined && weatherData?.humidity !== null) ? weatherData.humidity : (obsForm?.weatherHumidity || ''),
-      weatherWind: (weatherData?.wind !== undefined && weatherData?.wind !== null) ? weatherData.wind : (obsForm?.weatherWind || ''),
-      weatherRain: (weatherData?.rain !== undefined && weatherData?.rain !== null) ? weatherData.rain : (obsForm?.weatherRain || ''),
-      soilTemp: weatherData?.soilTemp ?? null,
-      soilMoisture: weatherData?.soilMoisture ?? null,
-      cumulativeRainSinceApp: weatherData?.cumulativeRainSinceApp ?? null,
-      gddSinceApp: weatherData?.gddSinceApp ?? null,
-      agronomicWeatherImpact: weatherData?.agronomicImpact || null,
-      rainfastnessRisk: weatherData?.rainfastnessRisk || null,
-      rainInFirst6hMm: weatherData?.rainInFirst6hMm ?? null,
-      rainInFirst24hMm: weatherData?.rainInFirst24hMm ?? null,
-      washoffWarning: weatherData?.washoffWarning || null,
-      dailyRainTimeline: weatherData?.dailyRainTimeline || null,
-      recentRainMm: weatherData?.recentRainMm ?? null,
-      regrowthDriver: weatherData?.regrowthDriver || null,
-      regrowthPatternNote: weatherData?.regrowthPatternNote || null,
-      weatherSource: weatherData?.provider || (weatherData ? 'Auto-Weather' : null),
-    };
-
-    if (isInvalidImage) {
-      toastService.show({ 
-          msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.', 
-          type: 'warning' 
-        });
-    }
-
-    // Save all dynamic metrics fields directly into the observation
-    if (aiData.metrics && typeof aiData.metrics === 'object' && !isInvalidImage) {
-      Object.entries(aiData.metrics).forEach(([k, v]) => {
-        if (v === null || v === undefined || v === '') return;
-        const num = parseFloat(v);
-        if (!isNaN(num)) {
-          newObs[k] = num;
-        } else if (typeof v === 'string') {
-          newObs[k] = v;
-        }
+      toastService.show({
+        msg: '⚠️ Non-plot image detected (commercial product/packaging). Observation precluded from efficacy metrics.',
+        type: 'warning',
       });
     }
-
-    const existingIdx = efficacyData.findIndex(o => Number(o.daa) === Number(daa));
-    if (existingIdx >= 0) {
-      const existing = efficacyData[existingIdx];
-      
-      // If incoming photo is non-plot/invalid and existing observation is already valid, do not overwrite valid field metrics
-      if (isInvalidImage && !existing.isInvalid && existing[primaryObsField] !== null) {
-        console.warn('Skipping non-plot photo merge into existing valid observation at DAA', daa);
-        return;
-      }
-      
-      const existingUrls = existing.photoUrl ? existing.photoUrl.split(',').map(u => u.trim()).filter(Boolean) : [];
-      const isSamePhotoRescan = Boolean(photoUrl && existingUrls.includes(photoUrl));
-      const isReplacingAutoPlaceholder = existing.weedCoverMode === 'auto' && existing.source !== 'AI';
-
-      if ((isSamePhotoRescan && Number(existing.sampleCount || 1) <= 1) || isReplacingAutoPlaceholder) {
-        // Replace stale/placeholder observation cleanly on single-photo rescan instead of averaging with old bad value
-        efficacyData[existingIdx] = { ...newObs, sampleCount: 1 };
-      } else {
-      const count = Number(existing.sampleCount || 1);
-      
-      const existingPrimaryValue = parseFloat(existing[primaryObsField] ?? 0) || 0;
-      const mergedPrimaryValue = isInvalidImage ? null : parseFloat(((existingPrimaryValue * count) + (primaryValue || 0)) / (count + 1));
-      
-      const mergedObs = {
-        ...existing,
-        sampleCount: count + 1,
-        [primaryObsField]: Number(mergedPrimaryValue.toFixed(2)),
-        weatherTemp: (weatherData?.temp !== undefined && weatherData?.temp !== null) ? weatherData.temp : existing.weatherTemp,
-        weatherHumidity: (weatherData?.humidity !== undefined && weatherData?.humidity !== null) ? weatherData.humidity : existing.weatherHumidity,
-        weatherWind: (weatherData?.wind !== undefined && weatherData?.wind !== null) ? weatherData.wind : existing.weatherWind,
-        weatherRain: (weatherData?.rain !== undefined && weatherData?.rain !== null) ? weatherData.rain : existing.weatherRain,
-        soilTemp: (weatherData?.soilTemp !== undefined && weatherData?.soilTemp !== null) ? weatherData.soilTemp : existing.soilTemp,
-        soilMoisture: (weatherData?.soilMoisture !== undefined && weatherData?.soilMoisture !== null) ? weatherData.soilMoisture : existing.soilMoisture,
-        cumulativeRainSinceApp: (weatherData?.cumulativeRainSinceApp !== undefined && weatherData?.cumulativeRainSinceApp !== null) ? weatherData.cumulativeRainSinceApp : existing.cumulativeRainSinceApp,
-        gddSinceApp: (weatherData?.gddSinceApp !== undefined && weatherData?.gddSinceApp !== null) ? weatherData.gddSinceApp : existing.gddSinceApp,
-        agronomicWeatherImpact: weatherData?.agronomicImpact || existing.agronomicWeatherImpact,
-        rainfastnessRisk: weatherData?.rainfastnessRisk || existing.rainfastnessRisk,
-        rainInFirst6hMm: (weatherData?.rainInFirst6hMm !== undefined && weatherData?.rainInFirst6hMm !== null) ? weatherData.rainInFirst6hMm : existing.rainInFirst6hMm,
-        rainInFirst24hMm: (weatherData?.rainInFirst24hMm !== undefined && weatherData?.rainInFirst24hMm !== null) ? weatherData.rainInFirst24hMm : existing.rainInFirst24hMm,
-        washoffWarning: weatherData?.washoffWarning || existing.washoffWarning,
-        dailyRainTimeline: weatherData?.dailyRainTimeline || existing.dailyRainTimeline,
-        recentRainMm: (weatherData?.recentRainMm !== undefined && weatherData?.recentRainMm !== null) ? weatherData.recentRainMm : existing.recentRainMm,
-        regrowthDriver: weatherData?.regrowthDriver || existing.regrowthDriver,
-        regrowthPatternNote: weatherData?.regrowthPatternNote || existing.regrowthPatternNote,
-      };
-      if (primaryObsField === 'weedCover') {
-        mergedObs.weedCover = Number(mergedPrimaryValue.toFixed(2));
-      } else {
-        mergedObs.weedCover = existing.weedCover ?? null;
-      }
-
-      // Average all dynamic metrics
-      if (aiData.metrics && typeof aiData.metrics === 'object') {
-        Object.entries(aiData.metrics).forEach(([k, v]) => {
-          if (v === null || v === undefined || v === '') return;
-          const num = parseFloat(v);
-          if (!isNaN(num)) {
-            const oldVal = parseFloat(existing[k]);
-            if (!isNaN(oldVal)) {
-              mergedObs[k] = Number((((oldVal * count) + num) / (count + 1)).toFixed(2));
-            } else {
-              mergedObs[k] = num;
-            }
-          } else if (typeof v === 'string') {
-            mergedObs[k] = v;
-          }
-        });
-      }
-
-      // Deduplicate and synthesize notes locally without burning API quota
-      if (newObs.notes || existing.notes) {
-        mergedObs.notes = deduplicateText(existing.notes, newObs.notes);
-      }
-
-      // Deduplicate efficacy assessments locally without burning API quota
-      if (newObs.aiEfficacyAssessment || existing.aiEfficacyAssessment) {
-        mergedObs.aiEfficacyAssessment = deduplicateText(existing.aiEfficacyAssessment, newObs.aiEfficacyAssessment);
-      }
-
-      // Merge photoUrls (comma separated list)
-      if (photoUrl) {
-        const urls = existing.photoUrl ? existing.photoUrl.split(',').map(u => u.trim()).filter(Boolean) : [];
-        if (!urls.includes(photoUrl)) {
-          urls.push(photoUrl);
-        }
-        mergedObs.photoUrl = urls.join(', ');
-      }
-
-      // Merge targets/weeds details list with clean normalization match
-      const mergedWeedDetails = [...(existing.weedDetails || [])];
-      normalizedWeeds.forEach(newW => {
-        const matchIdx = mergedWeedDetails.findIndex(w => {
-          const wName = getNormalizedTargetName(w.species || w.name).toLowerCase();
-          const newName = getNormalizedTargetName(newW.species || newW.name).toLowerCase();
-          return wName === newName;
-        });
-        if (matchIdx >= 0) {
-          const oldW = mergedWeedDetails[matchIdx];
-          const oldConf = oldW.confidence !== undefined && oldW.confidence !== null ? parseFloat(oldW.confidence) : null;
-          const newConf = newW.confidence !== undefined && newW.confidence !== null ? parseFloat(newW.confidence) : null;
-          let mergedConf = null;
-          if (oldConf !== null && newConf !== null) {
-            mergedConf = Math.round(((oldConf * count) + newConf) / (count + 1));
-          } else {
-            mergedConf = newConf !== null ? newConf : oldConf;
-          }
-          
-          const oldDetCount = oldW.detectedCount !== undefined ? parseInt(oldW.detectedCount, 10) : (isDetectedVal(oldW.cover || 0, oldW.status) ? count : 0);
-          const newDetCount = isDetectedVal(newW.cover, newW.status) ? 1 : 0;
-          const mergedDetCount = oldDetCount + newDetCount;
-          const mergedIncidence = parseFloat((mergedDetCount / (count + 1) * 100).toFixed(1));
-
-          mergedWeedDetails[matchIdx] = {
-            ...oldW,
-            species: getNormalizedTargetName(oldW.species || oldW.name),
-            status: newW.status === 'N/A' || oldW.status === 'N/A' ? 'N/A' : (newW.status || oldW.status),
-            cover: newW.status === 'N/A' || oldW.status === 'N/A' ? 0 : Number((((parseFloat(oldW.cover || 0) * count) + newW.cover) / (count + 1)).toFixed(2)),
-            confidence: newW.status === 'N/A' || oldW.status === 'N/A' ? null : mergedConf,
-            detectedCount: mergedDetCount,
-            incidence: mergedIncidence,
-            notes: deduplicateText(oldW.notes, newW.notes)
-          };
-        } else {
-          const det = isDetectedVal(newW.cover, newW.status) ? 1 : 0;
-          mergedWeedDetails.push({
-            ...newW,
-            species: getNormalizedTargetName(newW.species || newW.name),
-            detectedCount: det,
-            incidence: parseFloat((det / (count + 1) * 100).toFixed(1))
-          });
-        }
-      });
-      mergedObs.weedDetails = mergedWeedDetails;
-
-      efficacyData[existingIdx] = mergedObs;
-      }
-    } else {
-      newObs.sampleCount = 1;
-      efficacyData.push(newObs);
-    }
-    efficacyData.sort((a, b) => a.daa - b.daa);
-
-    // Calculate Result rating dynamically based on remaining severity/cover
-    let resultRating = 'Unrated';
-    if (efficacyData.length > 0) {
-      resultRating = calculateResultRating(efficacyData, latestTrial.IsControl || false, trialCat, latestTrial);
+    if (skippedInvalidMerge) {
+      console.warn('Skipping non-plot photo merge into existing valid observation at DAA', daa);
+      return;
     }
 
     const targetField = catConfig.targetField || 'WeedSpecies';
-    const targetsString = normalizedWeeds.length > 0 ? normalizedWeeds.map(w => w.species).join(', ') : 'None detected';
 
     const updated = {
       ...latestTrial,
@@ -5538,50 +5061,6 @@ export default function Trials({ onMenuClick }) {
     }
   }, [getAppState, updateState, activeTrial]);
 
-  const handleAnalyzeSinglePhoto = async (photoSrc, photoDate) => {
-    if (!activeTrial || aiGenRunning) return;
-    setAiGenRunning(photoSrc || true);
-    const daa = calculateDAA(photoDate, activeTrial.Date);
-
-    toastService.show({ msg: `Analyzing photo with AI (DAA ${daa})...`, type: 'info' });
-    try {
-      await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'processing');
-      const analyzePromise = analyzePhoto(photoSrc, {
-        category: activeTrial.Category || activeCategory, // Ensure category context for AI analysis
-        treatment: activeTrial.FormulationName,
-        trialDesign: activeTrial.TrialDesign || (activeTrial.PotLabel ? 'PotTrial' : 'FieldTrial'),
-        crop: activeTrial.Crop || activeTrial.CropName || '',
-        daa,
-        rep: activeTrial.Replication || 1,
-        trial: activeTrial,
-      }, (msg) => toastService.show({ msg, type: 'info' }));
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
-      );
-      const result = await Promise.race([analyzePromise, timeoutPromise]);
-
-      if (result.success) {
-        let singleWx = null;
-        if (activeTrial.Lat && activeTrial.Lon) {
-          singleWx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, photoDate, activeTrial.Date, getAppState, { category: activeTrial.Category || activeCategory }).catch(() => null);
-        }
-        await createObservationFromAI(activeTrial, daa, result.data, photoDate, photoSrc, singleWx);
-        await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'completed', '', result.data, singleWx);
-        const wxSummary = singleWx?.intervalSummary ? ` [${singleWx.intervalSummary}]` : '';
-        const targetCount = result.data.weeds?.length || result.data.weedDetails?.length || result.data.targets?.length || 0;
-        toastService.show({ msg: `AI complete! Detected ${targetCount} targets at DAA ${daa}${wxSummary}. Observation saved.`, type: singleWx?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' });
-      } else {
-        await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'failed', result.error || 'AI analysis skipped');
-        toastService.show({ msg: 'AI analysis failed: ' + (result.error || 'Unknown error'), type: 'error' });
-      }
-    } catch (e) {
-      await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'failed', e.message);
-      toastService.show({ msg: 'AI analysis error: ' + e.message, type: 'error' });
-    } finally {
-      setAiGenRunning(false);
-    }
-  };
-
   // ── AUTOMATIC BACKGROUND PHOTO AI HEALER ─────────────────────────
   const isAutoHealingRef = useRef(false);
   const isPausedRef = useRef(false);
@@ -5591,49 +5070,15 @@ export default function Trials({ onMenuClick }) {
   const [autoHealProgress, setAutoHealProgress] = useState(null);
   const [isAutoHealingPaused, setIsAutoHealingPaused] = useState(false);
 
-  const analyzeTrialPhoto = useCallback(async (trial, photo) => {
-    const photoSrc = resolvePhotoSrc(photo);
-    if (!trial || !photoSrc) return { success: false, error: 'No photo source' };
-    const effectiveTrialDate = trial.Date || trial.StartDate || trial.CreatedAt || (trial.ProjectID ? (getAppState().projects?.find(p => p.ID === trial.ProjectID)?.StartDate || getAppState().projects?.find(p => p.ID === trial.ProjectID)?.Date) : null);
-    const photoDate = photo.date || effectiveTrialDate || toDatetimeLocal(new Date());
-    const daa = (photo.daa !== undefined && photo.daa !== null && !isNaN(Number(photo.daa)))
-      ? Number(photo.daa)
-      : calculateDAA(photoDate, effectiveTrialDate);
-
-    await updatePhotoAiStatus(trial.ID, photoSrc, 'processing');
-    try {
-      const analyzePromise = analyzePhoto(photoSrc, {
-        category: trial.Category || activeCategory,
-        treatment: trial.FormulationName,
-        trialDesign: trial.TrialDesign || (trial.PotLabel ? 'PotTrial' : 'FieldTrial'),
-        crop: trial.Crop || trial.CropName || '',
-        daa,
-        rep: trial.Replication || 1,
-        photoTag: photo.tag || '',
-        trial
-      });
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('AI analysis timed out after 60s')), 60000)
-      );
-      const result = await Promise.race([analyzePromise, timeoutPromise]);
-
-      if (result.success && result.data) {
-        let singleWx = null;
-        if (trial.Lat && trial.Lon) {
-          singleWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, effectiveTrialDate || photoDate, getAppState, { category: trial.Category || activeCategory }).catch(() => null);
-        }
-        await createObservationFromAI(trial, daa, result.data, photoDate, photoSrc, singleWx);
-        await updatePhotoAiStatus(trial.ID, photoSrc, 'completed', '', result.data, singleWx);
-        return { success: true };
-      } else {
-        await updatePhotoAiStatus(trial.ID, photoSrc, 'failed', result.error || 'AI analysis skipped');
-        return { success: false, error: result.error };
-      }
-    } catch (e) {
-      await updatePhotoAiStatus(trial.ID, photoSrc, 'failed', e.message);
-      return { success: false, error: e.message };
-    }
-  }, [activeCategory, getAppState, createObservationFromAI, updatePhotoAiStatus]);
+  const { handleAnalyzeSinglePhoto, analyzeTrialPhoto } = useTrialPhotos({
+    activeTrial,
+    activeCategory,
+    aiGenRunning,
+    setAiGenRunning,
+    getAppState,
+    updatePhotoAiStatus,
+    createObservationFromAI,
+  });
 
   const findPhotosNeedingObservation = useCallback(({ includeRecentFailed = false, includeAllProcessing = false, trialIdFilter = null } = {}) => {
     const trials = getAppState().trials || [];
@@ -6197,37 +5642,15 @@ export default function Trials({ onMenuClick }) {
     updateState({ selectedTrials: categoryFilteredTrials });
     navigate('/compare');
   };
-  const handleBulkDelete = async () => {
-    if (isViewer) {
-      toastService.show({ msg: 'Viewer role cannot delete trials.', type: 'error' });
-      return;
-    }
-    if (!(await confirm(`Delete ${selectedForBulk.size} trial(s)?`, { title: 'Delete Selected Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
-    const ids = Array.from(selectedForBulk);
-    updateState({ trials: (getAppState().trials || state.trials || []).filter(t => !ids.includes(t.ID)) });
-    clearBulk();
-    for (const id of ids) { try { await deleteTrial({ ID: id }, getAppState); } catch (e) {} }
-    toastService.show({ msg: `${ids.length} trial(s) deleted`, type: 'success' });
-  };
-
-  const handleBulkFinalize = async () => {
-    if (isViewer) {
-      toastService.show({ msg: 'Viewer role cannot finalize trials.', type: 'error' });
-      return;
-    }
-    if (!(await confirm(`Finalize ${selectedForBulk.size} trial(s)?`, { title: 'Finalize Selected Trials', confirmLabel: 'Finalize' }))) return;
-    const ids = Array.from(selectedForBulk);
-    const today = new Date().toISOString();
-    const updated = (getAppState().trials || state.trials || []).map(t => ids.includes(t.ID) ? { ...t, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today } : t);
-    updateState({ trials: updated });
-    clearBulk();
-    for (const id of ids) {
-      try {
-        await updateTrial({ ID: id, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today }, getAppState);
-      } catch (e) {}
-    }
-    toastService.show({ msg: `${ids.length} trial(s) finalized`, type: 'success' });
-  };
+  const { handleBulkDelete, handleBulkFinalize } = useTrialActions({
+    isViewer,
+    selectedForBulk,
+    clearBulk,
+    confirm,
+    getAppState,
+    updateState,
+    stateTrials: state.trials,
+  });
 
   // ── TRIAL CARD SORTING FOR PRINTING (extracted to src/utils/trialCardPrintUtils.js) ──
 
@@ -7645,7 +7068,7 @@ If none are present, write "None".`;
       return;
     }
     const proj = projects.find(p => p.ID === trial.ProjectID);
-    exportFieldReportTxt(trial, proj?.Name || '');
+    loadTrialReports().then(m => m.exportFieldReportTxt(trial, proj?.Name || ''));
   }, [projects, canDownload]);
 
   const exportCsv           = useCallback((trial) => {
@@ -7653,15 +7076,15 @@ If none are present, write "None".`;
       toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
-    exportToCSV(trial, activeCategory);
-  }, [canDownload]);
+    loadTrialReports().then(m => m.exportToCSV(trial, activeCategory));
+  }, [canDownload, activeCategory]);
 
   const exportJson          = useCallback((trial) => {
     if (!canDownload) {
       toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
-    exportJsonFile(trial);
+    loadTrialReports().then(m => m.exportJson(trial));
   }, [canDownload]);
 
   const exportHtmlSlide     = useCallback((trial) => {
@@ -7670,7 +7093,7 @@ If none are present, write "None".`;
       return;
     }
     const proj = projects.find(p => p.ID === trial.ProjectID);
-    exportHtmlReport(trial, proj?.Name || '');
+    loadTrialReports().then(m => m.exportHtmlReport(trial, proj?.Name || ''));
   }, [projects, canDownload]);
 
   const exportAllCsv        = useCallback(() => {
@@ -7678,7 +7101,7 @@ If none are present, write "None".`;
       toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
-    exportAllTrialsCSV(trials, projects, activeCategory);
+    loadTrialReports().then(m => m.exportAllTrialsCSV(trials, projects, activeCategory));
   }, [trials, projects, activeCategory, canDownload]);
 
   const shareTrial          = useCallback((trial) => {
@@ -7686,7 +7109,7 @@ If none are present, write "None".`;
       toastService.show({ msg: 'Download/Export permission is disabled for your account.', type: 'error' });
       return;
     }
-    shareTrialFn(trial);
+    loadTrialReports().then(m => m.shareTrial(trial));
   }, [canDownload]);
   // Helper: check if AI narrative is stale before export
   const checkAiNarrativeBeforeExport = useCallback(async (trial, proceed) => {
@@ -7714,20 +7137,20 @@ If none are present, write "None".`;
   }, [activeCategory, confirm]);
 
   // PDF variants — matching legacy buttons exactly
-  const handleExportPdf          = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: false, withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
-  const handleExportPdfNoIng     = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: false, withWeeds: false, withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
-  const handleExportPdfWeedsIng  = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: true,  withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
-  const handleExportPdfWeeds     = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: false, withWeeds: true,  withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
-  const handleExportFullNoIng    = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: false, withWeeds: true,  withTimeline: true,  ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
-  const handleExportFullIng      = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: true,  withTimeline: true,  ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportPdf          = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => (await loadTrialReports()).generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: false, withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportPdfNoIng     = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => (await loadTrialReports()).generateComprehensivePdf(trial, { withIngredients: false, withWeeds: false, withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportPdfWeedsIng  = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => (await loadTrialReports()).generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: true,  withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportPdfWeeds     = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => (await loadTrialReports()).generateComprehensivePdf(trial, { withIngredients: false, withWeeds: true,  withTimeline: false, ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportFullNoIng    = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => (await loadTrialReports()).generateComprehensivePdf(trial, { withIngredients: false, withWeeds: true,  withTimeline: true,  ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportFullIng      = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => (await loadTrialReports()).generateComprehensivePdf(trial, { withIngredients: true,  withWeeds: true,  withTimeline: true,  ...opts, formulations: state.formulations || [] })), [state.formulations, checkAiNarrativeBeforeExport]);
   // Scientific PDF variants — pass narrative into report
-  const handleExportSciPdf       = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => { const saved = safeJsonParse(trial.AISummariesJSON, {}); const aiSummary = saved.narrative || saved.cover || ''; generateScientificReport(trial, { withIngredients: false, aiSummary, ...opts, formulations: state.formulations || [] }); }), [state.formulations, checkAiNarrativeBeforeExport]);
-  const handleExportSciPdfIng    = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, () => { const saved = safeJsonParse(trial.AISummariesJSON, {}); const aiSummary = saved.narrative || saved.cover || ''; generateScientificReport(trial, { withIngredients: true,  aiSummary, ...opts, formulations: state.formulations || [] }); }), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportSciPdf       = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => { const saved = safeJsonParse(trial.AISummariesJSON, {}); const aiSummary = saved.narrative || saved.cover || ''; (await loadTrialReports()).generateScientificReport(trial, { withIngredients: false, aiSummary, ...opts, formulations: state.formulations || [] }); }), [state.formulations, checkAiNarrativeBeforeExport]);
+  const handleExportSciPdfIng    = useCallback((trial, opts = {}) => checkAiNarrativeBeforeExport(trial, async () => { const saved = safeJsonParse(trial.AISummariesJSON, {}); const aiSummary = saved.narrative || saved.cover || ''; (await loadTrialReports()).generateScientificReport(trial, { withIngredients: true,  aiSummary, ...opts, formulations: state.formulations || [] }); }), [state.formulations, checkAiNarrativeBeforeExport]);
   // DOC variants
-  const handleExportDocNoIng     = useCallback((trial) => exportTrialDocx(trial, { withIngredients: false, withWeeds: true,  formulations: state.formulations || [] }), [state.formulations]);
-  const handleExportDocIng       = useCallback((trial) => exportTrialDocx(trial, { withIngredients: true,  withWeeds: true,  formulations: state.formulations || [] }), [state.formulations]);
+  const handleExportDocNoIng     = useCallback(async (trial) => (await loadTrialReports()).exportTrialDocx(trial, { withIngredients: false, withWeeds: true,  formulations: state.formulations || [] }), [state.formulations]);
+  const handleExportDocIng       = useCallback(async (trial) => (await loadTrialReports()).exportTrialDocx(trial, { withIngredients: true,  withWeeds: true,  formulations: state.formulations || [] }), [state.formulations]);
   // PPT
-  const handleExportPpt          = useCallback((trial) => generatePpt(trial), []);
+  const handleExportPpt          = useCallback(async (trial) => (await loadTrialReports()).generatePpt(trial), []);
   // Advanced Excel (11-Sheet)
   const handleExportAdvancedExcel = useCallback(async (trial) => {
     toastService.show({ msg: 'Generating Advanced Excel Report...', type: 'info' });
@@ -9873,7 +9296,7 @@ If none are present, write "None".`;
             {canDownload && (
               <button 
                 type="button"
-                onClick={() => { const sel = trials.filter(t => selectedForBulk.has(t.ID)); exportMultipleTrialsToCSV(sel, activeCategory); }} 
+                onClick={() => { const sel = trials.filter(t => selectedForBulk.has(t.ID)); loadTrialReports().then(m => m.exportMultipleTrialsToCSV(sel, activeCategory)); }} 
                 className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-teal-400 shrink-0" />

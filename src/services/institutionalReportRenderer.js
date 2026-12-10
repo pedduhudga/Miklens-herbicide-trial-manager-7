@@ -20,6 +20,7 @@
 
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
 import {
   Document,
   Packer,
@@ -87,43 +88,7 @@ function normalizeSrc(src) {
  * Asynchronously converts remote image to base64 Data URL using HTML5 canvas.
  */
 async function toBase64(src, maxPx = 600) {
-  if (!src || typeof src !== 'string') return null;
-  if (src.startsWith('data:image/')) return src;
-  if (typeof window === 'undefined' || typeof Image === 'undefined') return null;
-
-  return new Promise(resolve => {
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      const timer = setTimeout(() => resolve(null), 7000);
-      img.onload = () => {
-        clearTimeout(timer);
-        try {
-          const r = img.width / img.height;
-          let w = img.width, h = img.height;
-          if (w > maxPx || h > maxPx) {
-            if (r > 1) { w = maxPx; h = Math.round(maxPx / r); }
-            else { h = maxPx; w = Math.round(maxPx * r); }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', 0.86));
-        } catch {
-          resolve(null);
-        }
-      };
-      img.onerror = () => {
-        clearTimeout(timer);
-        resolve(null);
-      };
-      img.src = normalizeSrc(src);
-    } catch {
-      resolve(null);
-    }
-  });
+  return loadReportImageAsDataUrl(src, maxPx);
 }
 
 /**

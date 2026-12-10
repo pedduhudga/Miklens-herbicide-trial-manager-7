@@ -10,7 +10,7 @@ import { generateTextWithAI } from '../services/multiProviderAI.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { updateTrial } from '../services/dataLayer.js';
-import { generateScientificReport } from '../services/trialReports.js';
+
 import { toastService } from '../services/toastService.js';
 
 const RESULT_BADGE = {
@@ -675,13 +675,14 @@ ${contextData}`;
                   )}
                   <div className="mt-3 pt-3 border-t border-slate-100 flex justify-end">
                     <button
-                      onClick={() => {
+                      onClick={async () => {
                         if (!canDownload) {
                           toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
                           return;
                         }
                         const saved = safeJsonParse(trial.AISummariesJSON, {});
                         const aiSummary = saved.narrative || saved.cover || '';
+                        const { generateScientificReport } = await import('../services/trialReports.js');
                         generateScientificReport(trial, {
                           withIngredients: true,
                           aiSummary,

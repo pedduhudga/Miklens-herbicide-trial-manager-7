@@ -6,6 +6,7 @@
 import * as fbDB from './firebaseDB.js';
 import * as sheetDB from './db.js';
 import { mirrorWrite } from './sheetMirror.js';
+import safeStorage from '../utils/safeStorage.js';
 import { fbGetAllUsers, fbUpdateUserProfile } from './firebaseAuth.js';
 import { 
   validateCategoryOperation, 
@@ -1126,27 +1127,16 @@ export async function deleteAiChatSession(payload, getAppState) {
 const MASS_OBS_LOCAL_PREFIX = 'miklens_mass_obs_';
 
 function readLocalMassObs(projectId, category) {
-  try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(`${MASS_OBS_LOCAL_PREFIX}${category}_${projectId}`);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = safeStorage.getJson(`${MASS_OBS_LOCAL_PREFIX}${category}_${projectId}`, []);
+  return Array.isArray(parsed) ? parsed : [];
 }
 
 function writeLocalMassObs(projectId, category, record) {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    const key = `${MASS_OBS_LOCAL_PREFIX}${category}_${projectId}`;
-    const existing = readLocalMassObs(projectId, category);
-    const filtered = existing.filter(r => String(r.Date) !== String(record.Date));
-    const next = [record, ...filtered].sort((a, b) => String(b.Date || '').localeCompare(String(a.Date || '')));
-    localStorage.setItem(key, JSON.stringify(next));
-  } catch {
-    // Non-fatal
-  }
+  const key = `${MASS_OBS_LOCAL_PREFIX}${category}_${projectId}`;
+  const existing = readLocalMassObs(projectId, category);
+  const filtered = existing.filter(r => String(r.Date) !== String(record.Date));
+  const next = [record, ...filtered].sort((a, b) => String(b.Date || '').localeCompare(String(a.Date || '')));
+  safeStorage.setJson(key, next);
 }
 
 export async function saveMassObservationBatch(payload, getAppState) {

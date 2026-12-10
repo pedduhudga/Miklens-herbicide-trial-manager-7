@@ -20,6 +20,7 @@ import {
 } from './multiProviderAI.js';
 import { logger } from '../utils/logger.js';
 import { getBridgedAppState, updateBridgedAppState } from './appStateBridge.js';
+import safeStorage from '../utils/safeStorage.js';
 
 const GEMINI_MODEL_PRIORITY = GEMINI_FALLBACK_MODELS;
 
@@ -30,13 +31,7 @@ const GEMINI_MODEL_PRIORITY = GEMINI_FALLBACK_MODELS;
 export function resetGeminiState() {
   if (typeof window === 'undefined') return;
 
-  let savedBlocks = {};
-  try {
-    const raw = localStorage.getItem('ai_blocked_models');
-    if (raw) savedBlocks = JSON.parse(raw) || {};
-  } catch (e) {
-    savedBlocks = {};
-  }
+  const savedBlocks = safeStorage.getJson('ai_blocked_models', {}) || {};
 
   const activeBlocks = {};
   const now = Date.now();
@@ -47,9 +42,7 @@ export function resetGeminiState() {
   }
 
   window._geminiBlockedModels = activeBlocks;
-  try {
-    localStorage.setItem('ai_blocked_models', JSON.stringify(activeBlocks));
-  } catch (e) {}
+  safeStorage.setJson('ai_blocked_models', activeBlocks);
 
   window.geminiQuotaBackoffUntil = 0;
   window._lastAiUiErrorAt = 0;
@@ -67,10 +60,7 @@ export function getActiveApiModel(getAppState) {
   } else if (getBridgedAppState()) {
     settings = getBridgedAppState().settings || {};
   } else {
-    try {
-      const saved = localStorage.getItem('appSettings');
-      if (saved) settings = JSON.parse(saved) || {};
-    } catch (e) {}
+    settings = safeStorage.getJson('appSettings', {}) || {};
   }
   const model = settings.apiModel || settings.selectedModel || DEFAULT_GEMINI_MODEL;
   if (model === 'gemini-3.6-flash') {
@@ -85,10 +75,7 @@ function getGeminiQuotaBlockKey(model, getAppState) {
   if (getAppState) {
     settings = getAppState().settings || {};
   } else {
-    try {
-      const saved = localStorage.getItem('appSettings');
-      if (saved) settings = JSON.parse(saved) || {};
-    } catch (e) {}
+    settings = safeStorage.getJson('appSettings', {}) || {};
   }
   const apiKeyIndex = settings.currentApiKeyIndex || 0;
   return `${model}_key${apiKeyIndex}`;
@@ -99,10 +86,7 @@ export function getGenAIClient(getAppState) {
   if (getAppState) {
     settings = getAppState().settings || {};
   } else {
-    try {
-      const saved = localStorage.getItem('appSettings');
-      if (saved) settings = JSON.parse(saved) || {};
-    } catch (e) {}
+    settings = safeStorage.getJson('appSettings', {}) || {};
   }
   const apiKeys = settings.apiKeys || [];
   const keyIndex = settings.currentApiKeyIndex || 0;
@@ -184,9 +168,7 @@ export async function _callGeminiApiWithRetries(apiCallFunction, getAppState, re
       blockedModels[currentBlockKey] = Date.now() + 60000;
       if (typeof window !== 'undefined') {
         window._geminiBlockedModels = blockedModels;
-        try {
-          localStorage.setItem('ai_blocked_models', JSON.stringify(blockedModels));
-        } catch (e) {}
+        safeStorage.setJson('ai_blocked_models', blockedModels);
       }
 
       const settings = getAppState ? (getAppState().settings || {}) : {};
@@ -302,9 +284,7 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
       blockedModels[currentBlockKey] = Date.now() + 60000;
       if (typeof window !== 'undefined') {
         window._geminiBlockedModels = blockedModels;
-        try {
-          localStorage.setItem('ai_blocked_models', JSON.stringify(blockedModels));
-        } catch (e) {}
+        safeStorage.setJson('ai_blocked_models', blockedModels);
       }
 
       const settings = getAppState ? (getAppState().settings || {}) : {};
@@ -1159,31 +1139,9 @@ ${historyPrompt}`;
 /**
  * Initialize AI service and bind runtime globals for legacy/sync compatibility.
  */
-export function initAI(getAppState) {
+export function initAI() {
   resetGeminiState();
-  if (typeof window !== 'undefined') {
-    window.analyzePhotoForEfficacy = analyzePhotoForEfficacy;
-    window.identifyWeedsFromPhoto = identifyWeedsFromPhoto;
-    window.shouldAutoIdentifyGeneralPhotoWeeds = shouldAutoIdentifyGeneralPhotoWeeds;
-    window.analyzeGeneralPhotoWeeds = analyzeGeneralPhotoWeeds;
-    window.analyzeWeedCover = analyzeWeedCover;
-    window.resetGeminiState = resetGeminiState;
-    window._callGeminiApiWithRetries = _callGeminiApiWithRetries;
-    window.callGeminiApi = callGeminiApi;
-  }
-  logger.log('[AI] Service initialized cleanly with vision and analysis methods bound.');
-}
-
-// Global browser bindings for immediate availability
-if (typeof window !== 'undefined') {
-  window.analyzePhotoForEfficacy = analyzePhotoForEfficacy;
-  window.identifyWeedsFromPhoto = identifyWeedsFromPhoto;
-  window.shouldAutoIdentifyGeneralPhotoWeeds = shouldAutoIdentifyGeneralPhotoWeeds;
-  window.analyzeGeneralPhotoWeeds = analyzeGeneralPhotoWeeds;
-  window.analyzeWeedCover = analyzeWeedCover;
-  window.resetGeminiState = resetGeminiState;
-  window._callGeminiApiWithRetries = _callGeminiApiWithRetries;
-  window.callGeminiApi = callGeminiApi;
+  logger.log('[AI] Service initialized cleanly.');
 }
 
 // ── Consolidated AI Unified Gateway ──────────────────────────────────────────

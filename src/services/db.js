@@ -1,6 +1,7 @@
 // src/services/db.js
 import { saveSyncQueueOffline } from './offlineStorage.js';
 import { updateBridgedAppState } from './appStateBridge.js';
+import safeStorage from '../utils/safeStorage.js';
 
 const OFFLINE_ACTIONS = [
     'addTrial', 'createTrialRecord', 'updateTrialRecord', 'updateTrialStatus',
@@ -29,8 +30,7 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
                 attempts: 0
             };
             try {
-                const rawQueue = localStorage.getItem('syncQueue');
-                const queue = rawQueue ? JSON.parse(rawQueue) : [];
+                const queue = safeStorage.getJson('syncQueue', []) || [];
                 const isDup = queue.some(item => item.action === action && JSON.stringify(item.payload) === JSON.stringify(payload));
                 if (!isDup) {
                     queue.push(queuedAction);
@@ -47,12 +47,9 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
                         console.error('[OfflineQueue] IndexedDB write failed:', idbErr);
                     }
 
-                    // THEN attempt localStorage (secondary fallback)
-                    try {
-                        localStorage.setItem('syncQueue', JSON.stringify(queue));
-                    } catch (lsErr) {
-                        console.error('[OfflineQueue] localStorage write failed:', lsErr);
-                        // Item is SAFE in IndexedDB - no data loss
+                    // THEN attempt safeStorage (secondary fallback)
+                    if (!safeStorage.setJson('syncQueue', queue)) {
+                        console.warn('[OfflineQueue] safeStorage write skipped/failed; item is preserved in IndexedDB.');
                     }
 
                     // Update React state (triggers reducer's IndexedDB save)

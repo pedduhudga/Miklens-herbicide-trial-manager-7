@@ -6,6 +6,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { useActiveCategory } from '../hooks/useAppState.jsx';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
+import safeStorage from '../utils/safeStorage.js';
 
 export default function TopBar({ title, onMenuClick }) {
   const { user, logout } = useAuth();
@@ -58,18 +59,18 @@ export default function TopBar({ title, onMenuClick }) {
       const isCurrentlyHigh = document.body.classList.contains('high-contrast');
       if (isCurrentlyHigh) {
         document.body.classList.remove('high-contrast');
-        localStorage.removeItem('field_high_contrast');
+        safeStorage.removeItem('field_high_contrast');
         setHighContrast(false);
       } else {
         document.body.classList.add('high-contrast');
-        localStorage.setItem('field_high_contrast', 'true');
+        safeStorage.setItem('field_high_contrast', 'true');
         setHighContrast(true);
       }
     }
   };
 
   useEffect(() => {
-    if (typeof document !== 'undefined' && localStorage.getItem('field_high_contrast') === 'true') {
+    if (typeof document !== 'undefined' && safeStorage.getItem('field_high_contrast') === 'true') {
       document.body.classList.add('high-contrast');
       setHighContrast(true);
     }

@@ -146,17 +146,23 @@ export function extractTrialPhotos(subTrials = [], trialDate = null) {
     // 1. Photos attached to trial
     const photos = safeJsonParse(t.PhotoURLs, []);
     if (Array.isArray(photos)) {
-      photos.forEach((p, idx) => addPhoto(p, `Field Observation Plate ${idx + 1}`, t.Date));
+      photos.forEach((p, idx) => {
+        if (p && typeof p === 'object' && p.deleted) return;
+        addPhoto(p, `Field Observation Plate ${idx + 1}`, t.Date);
+      });
     }
 
     // 2. Observations timeline photos
     const obsList = safeJsonParse(t.EfficacyDataJSON || t.Observations, []);
     if (Array.isArray(obsList)) {
       obsList.forEach(o => {
+        if (!o || o.isInvalid || o.isPrecluded) return;
         const obsDaa = o.daa !== undefined && o.daa !== null ? o.daa : null;
         const obsDate = o.date || t.Date;
         const obsLabel = obsDaa !== null ? `Observation at ${obsDaa} DAT` : 'Post-Treatment Observation';
-        if (o.photoUrl) addPhoto(o.photoUrl, obsLabel, obsDate, obsDaa);
+        if (o.photoUrl) {
+          String(o.photoUrl).split(',').map(u => u.trim()).filter(Boolean).forEach(u => addPhoto(u, obsLabel, obsDate, obsDaa));
+        }
         if (o.photo) addPhoto(o.photo, obsLabel, obsDate, obsDaa);
         if (Array.isArray(o.photos)) {
           o.photos.forEach((op, opIdx) => addPhoto(op, `${obsLabel} (Plate ${opIdx + 1})`, obsDate, obsDaa));
@@ -167,7 +173,10 @@ export function extractTrialPhotos(subTrials = [], trialDate = null) {
     // 3. Weed identification photos
     const weedPhotos = safeJsonParse(t.WeedPhotosJSON, []);
     if (Array.isArray(weedPhotos)) {
-      weedPhotos.forEach(wp => addPhoto(wp, wp.species || wp.label || 'Target Weed Specimen', t.Date));
+      weedPhotos.forEach(wp => {
+        if (wp && typeof wp === 'object' && wp.deleted) return;
+        addPhoto(wp, wp.species || wp.label || 'Target Weed Specimen', t.Date);
+      });
     }
   });
 
@@ -532,13 +541,14 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     return v !== undefined && v !== null && v !== '' ? Number(v) : null;
   };
 
-  // 5. Chronological Treatment Observations Timeline
-  const rawObsList = safeJsonParse(primaryTrial.EfficacyDataJSON || primaryTrial.Observations, []);
+  // 5. Chronological Treatment Observations Timeline (exclude invalid/precluded non-plot entries)
+  const rawObsList = safeJsonParse(primaryTrial.EfficacyDataJSON || primaryTrial.Observations, [])
+    .filter(o => o && !o.isInvalid && !o.isPrecluded);
   const sortedObs = [...rawObsList].sort((a, b) => Number(a.daa || 0) - Number(b.daa || 0));
 
-  const baselineObs = sortedObs.find(o => Number(o.daa) === 0) || sortedObs[0] || null;
-  const rawBase = extractObsMetric(baselineObs);
-  const baselineCover = rawBase !== null ? rawBase : (category === 'herbicide' ? 80 : (category === 'pesticide' ? 25 : (category === 'fungicide' ? 30 : 20)));
+  const baselineObs = sortedObs.find(o => Number(o.daa || 0) <= 0) || null;
+  const rawBase = baselineObs ? extractObsMetric(baselineObs) : null;
+  const baselineCover = rawBase !== null ? rawBase : (category === 'herbicide' ? 100 : (category === 'pesticide' ? 100 : (category === 'fungicide' ? 100 : 20)));
 
   let prevCover = null;
   const treatmentTimeline = sortedObs.map(o => {
@@ -605,10 +615,12 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
 
   // 6. Species-wise Efficacy Analysis (Table 2)
   const speciesEfficacyMap = {};
+  const PLACEHOLDER_SP_RE = /^(no weeds detected|healthy crop.*|n\/a|none detected)$/i;
   sortedObs.forEach(obs => {
     if (Array.isArray(obs.weedDetails) && obs.weedDetails.length > 0) {
       obs.weedDetails.forEach(wd => {
         const spName = (wd.species || 'Dominant Weed Flora').trim();
+        if (!spName || PLACEHOLDER_SP_RE.test(spName)) return;
         if (!speciesEfficacyMap[spName]) speciesEfficacyMap[spName] = [];
         speciesEfficacyMap[spName].push({
           daa: Number(obs.daa || 0),
@@ -811,7 +823,8 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
   // Zero synthetic chemical checks, zero fake commercial products, zero fabricated weights
   const allObsDAAs = new Set();
   treatments.forEach(trt => {
-    const tObs = safeJsonParse(trt.trialObj.EfficacyDataJSON || trt.trialObj.Observations, []);
+    const tObs = safeJsonParse(trt.trialObj.EfficacyDataJSON || trt.trialObj.Observations, [])
+      .filter(o => o && !o.isInvalid && !o.isPrecluded);
     tObs.forEach(o => {
       const daa = Number(o.daa);
       if (!isNaN(daa) && daa > 0) allObsDAAs.add(daa);
@@ -820,9 +833,10 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
   const assessmentIntervals = Array.from(allObsDAAs).sort((a, b) => a - b);
 
   const treatmentMetrics = treatments.map((trt, idx) => {
-    const tObs = safeJsonParse(trt.trialObj.EfficacyDataJSON || trt.trialObj.Observations, []);
+    const tObs = safeJsonParse(trt.trialObj.EfficacyDataJSON || trt.trialObj.Observations, [])
+      .filter(o => o && !o.isInvalid && !o.isPrecluded);
     const sortedTObs = [...tObs].sort((a, b) => Number(a.daa || 0) - Number(b.daa || 0));
-    const preObs = sortedTObs.find(o => Number(o.daa || 0) === 0) || sortedTObs[0];
+    const preObs = sortedTObs.find(o => Number(o.daa || 0) <= 0) || null;
     const postObsList = sortedTObs.filter(o => Number(o.daa || 0) > 0);
 
     const d7Obs = sortedTObs.find(o => Number(o.daa || 0) === 7) || postObsList[0] || null;

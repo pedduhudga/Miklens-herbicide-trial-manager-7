@@ -593,21 +593,22 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                                         // 1. Proactive Weed ID (Only for herbicide category, if missing species or first photo)
                                         if (trialCategory === 'herbicide') {
-                                            const shouldRunFirstPhotoCheck = typeof window.shouldAutoIdentifyGeneralPhotoWeeds === 'function' ? window.shouldAutoIdentifyGeneralPhotoWeeds(trial, {
+                                            const { shouldAutoIdentifyGeneralPhotoWeeds, analyzeGeneralPhotoWeeds } = await import('./ai.js');
+                                            const shouldRunFirstPhotoCheck = shouldAutoIdentifyGeneralPhotoWeeds(trial, {
                                                 tempId: item.photo.tempId,
                                                 url: publicUrl
-                                            }) : false;
+                                            });
 
                                             if (shouldRunFirstPhotoCheck) {
                                                 logger.log('[AI Background] Triggering proactive Weed ID for general photo...');
-                                                const ids = typeof window.analyzeGeneralPhotoWeeds === 'function' ? await window.analyzeGeneralPhotoWeeds(item.trialId, {
+                                                const ids = await analyzeGeneralPhotoWeeds(item.trialId, {
                                                     tempId: item.photo.tempId,
                                                     url: publicUrl
                                                 }, {
                                                     showToast: false,
                                                     sourceFileData: item.photo.fileData,
                                                     sourceMimeType: item.photo.mimeType
-                                                }) : [];
+                                                });
                                                 if (ids && ids.length > 0) {
                                                     const common = ids.flatMap(i => i.commonNames || []).join(', ');
                                                     if (common) showToast(`Identified potential weeds: ${common}`, 'info');
