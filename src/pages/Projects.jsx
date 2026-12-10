@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
 import { useProjectStats } from '../hooks/useProjectStats.js';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
-import Modal from '../components/Modal.jsx';
 import { addProject, deleteProject, addBlock, deleteBlock, updateProject, addBatchTrials, deleteTrial, updateTrial, validateCategoryDataOperation, saveMassObservationBatch } from '../services/dataLayer.js';
 import {
   Plus, Trash2, Edit, Layers, Beaker, Activity, ChevronRight, ArrowLeft,
@@ -13,21 +12,20 @@ import {
   ClipboardList, Package, Sparkles, Save, Loader2, CheckCircle2,
   AlertTriangle, AlertCircle, ShieldAlert, LayoutGrid, TrendingUp,
   Sigma, Printer, MapPin, Thermometer, Droplets, CloudRain, Image, Share2,
-  Pencil, Clock, Leaf, Table, Zap, Ruler
+  Leaf, Table, Ruler
 } from 'lucide-react';
 import Chart from 'chart.js/auto';
 import { safeJsonParse } from '../utils/helpers.js';
 import { AnalysisEngine, validateEfficacyData, resolveProjectAnalysisContext, extractLatestValidTrialMetric } from '../utils/analysisUtils.js';
 const PlotMap = lazy(() => import('../components/PlotMap.jsx'));
 import { formatDate, formatDateTime, toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, calculateEfficacy } from '../utils/categoryConfig.js';
 import { isRecordOwnedByUser } from '../utils/permissions.js';
 import { resolvePhotoSrc } from '../utils/photoUtils.js';
 const TrialDesignGuideModal = lazy(() => import('../components/TrialDesignGuideModal.jsx'));
-import { Info } from 'lucide-react';
 import { generateTextWithAI } from '../services/multiProviderAI.js';
 const AppSharingModal = lazy(() => import('../components/AppSharingModal.jsx'));
-import CategoryValidationAlert, { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
+import { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
 const ProjectAgronomicInputModal = lazy(() => import('../components/projects/ProjectAgronomicInputModal.jsx'));
 const ProjectBatchHarvestModal = lazy(() => import('../components/projects/ProjectBatchHarvestModal.jsx'));
 const ProjectBatchObservationModal = lazy(() => import('../components/trials/ProjectBatchObservationModal.jsx'));
@@ -40,17 +38,11 @@ import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQuality
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 import {
-  INPUT_CATEGORIES,
-  DOSAGE_UNITS,
-  APPLICATION_METHODS,
-  CATEGORY_INPUT_PRESETS,
   normalizeApplicationItem,
   parseAgronomicInputLog,
   getInputCategoryBadge
 } from '../utils/agronomicInputs.js';
 import {
-  HARVEST_YIELD_UNITS,
-  CULL_REASONS,
   normalizePickingItem,
   calculateHarvestTotals as calcHarvestTotalsScientific,
   aggregateProjectHarvest,

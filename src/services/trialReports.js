@@ -6,7 +6,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import pptxgen from 'pptxgenjs';
 import { formatPhotoDate, formatDate, formatDateTime, calculateDAA, parseCustomDate } from '../utils/dateUtils.js';
-import { getCategoryConfig, calculateEfficacy, getPrimaryObservationField, getObservationPrimaryValue } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { getBackupProjects, parseNonDeletedJson as safeJsonParse, filterValidObservations } from './reportDataBuilder.js';
@@ -15,11 +15,7 @@ import {
   performTukeyHSD,
   performTwoWayANOVA,
   performDuncanMRT,
-  performDunnettTest,
-  performTypeIIIANOVA,
-  checkNormality,
-  checkLeveneTest,
-  performKruskalWallis
+  performDunnettTest
 } from '../utils/statsUtils.js';
 import { toastService } from './toastService.js';
 import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
@@ -328,7 +324,6 @@ function formatSoilProfile(soil) {
 export function getTimelineData(efficacy, categoryId = 'herbicide', trial = null) {
   const config = getCategoryConfig(categoryId);
   const primaryField = getPrimaryObservationField(categoryId);
-  const targetValue = trial ? (trial[config.targetField] || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.WeedSpecies || 'Total') : 'Total';
   const trialDate = trial?.Date || '';
   const isNonCrop = categoryId === 'herbicide' && (
     trial?.SiteType ? (trial.SiteType !== 'Crop' && trial.SiteType !== '') :
@@ -398,7 +393,7 @@ export function getTimelineData(efficacy, categoryId = 'herbicide', trial = null
 
   // Build rows
   let prevPVal = null;
-  const rows = sortedEfficacy.map((o, idx) => {
+  const rows = sortedEfficacy.map((o) => {
     const row = [];
     // 1. DAA
     row.push(String(getDaaVal(o)));
@@ -483,7 +478,7 @@ function fmtDate(d) {
   if (!d) return 'N/A';
   return formatDateTime(d);
 }
-function safeName(s) { return (s || 'trial').replace(/[^a-z0-9_\-]/gi, '_'); }
+function safeName(s) { return (s || 'trial').replace(/[^a-z0-9_-]/gi, '_'); }
 
 
 function safeFormatDate(d) {
@@ -528,25 +523,6 @@ function photoSrc(p) {
   if (typeof p === 'string') return p;
   return p.fileData || p.url || p.src || null;
 }
-function normalizeSrc(src) {
-  if (!src || typeof src !== 'string') return src;
-  // Already a data URI — use as-is
-  if (/^data:image\//i.test(src)) return src;
-  
-  // Parse standard Google Drive IDs
-  const driveMatch = src.match(/[?&]id=([a-zA-Z0-9_-]{20,})/) ||
-                     src.match(/\/d\/([a-zA-Z0-9_-]{20,})/) ||
-                     src.match(/\/file\/d\/([a-zA-Z0-9_-]{20,})/);
-  if (driveMatch) {
-    const directUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
-    return `https://images.weserv.nl/?url=${encodeURIComponent(directUrl)}&w=400&output=jpg`;
-  }
-  // For all other remote URLs proxy through images.weserv.nl to bypass CORS
-  if (/^https?:\/\//i.test(src)) {
-    return `https://images.weserv.nl/?url=${encodeURIComponent(src)}&w=400&output=jpg`;
-  }
-  return src;
-}
 function addImgSafe(doc, data, x, y, w, h) {
   if (!data || !w || !h) return false;
   try { doc.addImage(data, data.startsWith('data:image/png') ? 'PNG' : 'JPEG', x, y, w, h); return true; }
@@ -557,7 +533,6 @@ function createDoc() {
 }
 function calcWCE(efficacy, categoryId = 'herbicide', trial = null) {
   const config = getCategoryConfig(categoryId);
-  const primaryField = getPrimaryObservationField(categoryId);
   const isPositiveMetric = (categoryId === 'nutrition' || categoryId === 'biostimulant');
   const sp = {};
 
@@ -592,7 +567,7 @@ function calcWCE(efficacy, categoryId = 'herbicide', trial = null) {
       : (isPositiveMetric ? (sorted[0]?.value ?? 0) : 100);
     const last  = sorted[sorted.length - 1]?.value ?? 0;
     
-    let val = 0;
+    let val;
     if (isPositiveMetric) {
       val = first > 0 ? ((last - first) / first) * 100 : (last - first);
     } else {
@@ -609,8 +584,6 @@ function calcWCE(efficacy, categoryId = 'herbicide', trial = null) {
 function coverSummary(efficacy, trial) {
   const categoryId = trial?.Category || 'herbicide';
   const config = getCategoryConfig(categoryId);
-  const primaryField = getPrimaryObservationField(categoryId);
-  const metricLabel = config.primaryMetric?.label || 'Efficacy';
   const isPositiveMetric = (categoryId === 'nutrition' || categoryId === 'biostimulant');
   const metricUnit = isPositiveMetric ? '/10' : (config.primaryMetric?.unit || '%');
 
@@ -628,7 +601,7 @@ function coverSummary(efficacy, trial) {
   const last  = Number(getObservationPrimaryValue(categoryId, s[s.length - 1]) ?? 0);
   const valList = s.map(o => Number(getObservationPrimaryValue(categoryId, o) ?? 0));
   
-  let resText = '';
+  let resText;
   if (isPositiveMetric) {
     const max = Math.max(...valList);
     const maxD = s.find(o => Number(getObservationPrimaryValue(categoryId, o) ?? 0) === max)?.daa ?? 0;
@@ -1179,7 +1152,7 @@ function conclusionNotes(doc, trial, y, ph) {
   return y;
 }
 
-function addScientificInterpretation(doc, trial, efficacy, categoryId, y, ph) {
+function addScientificInterpretation(doc, trial, efficacy, categoryId, y) {
   // AI Scientific Interpretation removed by request
   return y;
 }
@@ -1758,7 +1731,6 @@ export async function generateComprehensivePdf(trial, options = {}) {
       styles: { fontSize: 8 },
       margin: { left: 14, right: 14 },
     });
-    y = (doc.lastAutoTable?.finalY ?? y) + 10;
   }
 
   // Harvest & Yield Report Section
@@ -1837,7 +1809,7 @@ export async function generateComprehensivePdf(trial, options = {}) {
   }
 
   // Target Identification Record Section
-  if (withWeeds) y = await addWeedIdSection(doc, weedPhotos, trial, y, ph, nextSec++);
+  if (withWeeds) await addWeedIdSection(doc, weedPhotos, trial, y, ph, nextSec);
 
   // Executive Brief
   doc.addPage(); y = 20;
@@ -2290,7 +2262,6 @@ export async function generateScientificReport(trial, options = {}) {
       styles: { fontSize: 8 },
       margin: { left: 14, right: 14 },
     });
-    y = (doc.lastAutoTable?.finalY ?? y) + 10;
   }
 
   // Harvest & Yield Report Section
@@ -2369,7 +2340,7 @@ export async function generateScientificReport(trial, options = {}) {
   }
 
   // Target Identification Record Section
-  y = await addWeedIdSection(doc, weedPhotos, trial, y, ph, nextSec++);
+  await addWeedIdSection(doc, weedPhotos, trial, y, ph, nextSec);
   pdfAddFooter(doc, trial.FormulationName || 'Trial');
   doc.save(`Scientific_Report_${safeName(trial.FormulationName)}_${trial.Date || 'nodate'}.pdf`);
   toast('Scientific Report downloaded!', 'success');
@@ -2950,7 +2921,7 @@ export function exportMultipleTrialsToCSV(trials, category = null) {
     return `"${val.replace(/"/g, '""')}"`;
   }).join(',')).join('\n');
 
-  let filename = 'Trials_Export.csv';
+  let filename;
   if (preparedTrials.length === 1) {
     const trial = preparedTrials[0];
     filename = `${mainCatId.toUpperCase()}_Trial_${safeName(trial.FormulationName)}_${trial.Date || 'nodate'}.csv`;
@@ -3195,7 +3166,6 @@ export function exportFieldReportTxt(trial, projectName = '') {
   if (replicationsCount >= 3) {
     lines.push(sep, 'STATISTICAL ANALYSIS & DESCRIPTIVE STATISTICS', sep);
     const primaryField = getPrimaryObservationField(categoryId);
-    const metricLabel = repConfig.primaryMetricKey;
 
     // Group by treatment
     const treatments = {};
@@ -3365,7 +3335,7 @@ export function exportHtmlReport(trial, projectName = '') {
     </div>`;
   }).join('');
 
-  const weedPhotoHtml = weedPhotos.map((p, i) => {
+  const weedPhotoHtml = weedPhotos.map((p) => {
     const src = photoSrc(p); if (!src) return '';
     const best = p.identifications?.[0];
     return `<div style="display:flex;gap:16px;align-items:flex-start;margin-bottom:16px;padding:12px;background:#f8fafc;border-radius:8px;">
@@ -3834,7 +3804,6 @@ export async function exportTrialDocx(trial, options = {}) {
   const photos    = safeJsonParse(trial.PhotoURLs, []);
   const weedPhotos = safeJsonParse(trial.WeedPhotosJSON, []);
   const wce       = calcWCE(efficacy, categoryId, trial);
-  const soil      = safeJsonParse(trial.SoilDataJSON, null);
   const trialDate = fmtDate(trial.Date);
   const isFinalized = trial.IsCompleted === true || trial.IsCompleted === 'true';
   const badgeColor  = { Excellent: '#10b981', Good: '#3b82f6', Fair: '#f59e0b', Poor: '#ef4444', Control: '#8b5cf6' }[trial.Result] || '#6b7280';
@@ -4007,7 +3976,6 @@ export async function exportTrialDocx(trial, options = {}) {
   if (replicationsCount >= 3) {
     const { excludeOutliers = false } = options;
     const primaryField = getPrimaryObservationField(categoryId);
-    const metricLabel = repConfig.primaryMetricKey;
     const trialDesign = trial.TrialDesign || trial.Design || 'RCBD';
     const design = /CRD/i.test(trialDesign) ? 'CRD' : 'RCBD';
     const anova = performANOVA(projectTrials, { metric: primaryField, design, excludeOutliers });
@@ -4313,8 +4281,7 @@ ${html.replace(/<!DOCTYPE html>[\s\S]*?<\/head>/i, '').replace(/<\/html>/i, '')}
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function generateMasterComprehensivePdf(project, subTrials, options = {}) {
-  const { withIngredients = true, withWeeds = true, withTimeline = true,
-          showPhotoDates = true, formulations = [], aiSummary = '', analysis = null } = options;
+  const { showPhotoDates = true, aiSummary = '', analysis = null } = options;
   toast('Generating Master PDF…', 'info');
   
   const categoryId = (project.Category || (subTrials[0]?.Category) || 'herbicide').toLowerCase();
@@ -4541,7 +4508,6 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
       styles: { fontSize: 7.5 },
       margin: { left: 14, right: 14 },
     });
-    y = (doc.lastAutoTable?.finalY ?? y) + 10;
   }
 
   // Multi-Harvest Pickings & Yield Distribution
@@ -4573,7 +4539,7 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
 
   if (masterPickings.length > 0) {
     if (y + 40 > ph - 20) { doc.addPage(); y = 20; }
-    y = secHeading(doc, `${sectionCounter++}. Sequential Harvest Pickings & Yield Log`, y, ph, 14, primaryColor);
+    y = secHeading(doc, `${sectionCounter}. Sequential Harvest Pickings & Yield Log`, y, ph, 14, primaryColor);
     const hHead = [['Pick #', 'Harvest Date', 'Treatment', 'Rep', 'Plot', 'Marketable Yield', 'Unmarketable Yield', 'Total Yield', 'Market %', 'Count', 'Notes']];
     const hBody = masterPickings.map(p => {
       const m = p.actualMarketableWeight ?? p.marketableWeight ?? '—';
@@ -4603,7 +4569,6 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
       styles: { fontSize: 7.5 },
       margin: { left: 14, right: 14 },
     });
-    y = (doc.lastAutoTable?.finalY ?? y) + 10;
   }
 
   // Add individual Sub-Trial details sequentially
@@ -4649,7 +4614,7 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
     // Photos
     const photos = safeJsonParse(st.PhotoURLs, []);
     if (photos.length) {
-      y = await addPhotoGrid(doc, photos, y, ph, 40, showPhotoDates);
+      await addPhotoGrid(doc, photos, y, ph, 40, showPhotoDates);
     }
   }
 

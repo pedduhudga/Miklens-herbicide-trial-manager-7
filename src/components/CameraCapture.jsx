@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw 
@@ -14,7 +14,6 @@ import { logger } from '../utils/logger.js';
  * mobile-optimized PWA UI (no clipped text), hardware continuous autofocus, and Multi-Pot walkthrough.
  */
 export default function CameraCapture({ 
-  isOpen = true, 
   onClose, 
   onCapture, 
   initialAspectRatio = '3:4', 
@@ -38,7 +37,7 @@ export default function CameraCapture({
   const [flashSupported, setFlashSupported] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
   const [focusMode, setFocusMode] = useState('continuous'); // 'continuous' | 'locked'
-  const [focusSupported, setFocusSupported] = useState(false);
+  const [, setFocusSupported] = useState(false);
   const [zoomSupported, setZoomSupported] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [exposureSupported, setExposureSupported] = useState(false);
@@ -99,14 +98,16 @@ export default function CameraCapture({
     return trial;
   }, [trials, currentTrialIdx, trial]);
 
-  useEffect(() => {
+  const [prevTrialId, setPrevTrialId] = useState(trial?.ID);
+  if (trial?.ID !== prevTrialId) {
+    setPrevTrialId(trial?.ID);
     if (trial && trials && trials.length > 0) {
       const idx = trials.findIndex(t => t.ID === trial.ID);
       if (idx >= 0 && idx !== currentTrialIdx) {
         setCurrentTrialIdx(idx);
       }
     }
-  }, [trial?.ID]);
+  }
 
   // ── High-Efficiency 1080p Optical Stream Initialization (Mount/Unmount ONLY) ─
   useEffect(() => {
@@ -126,9 +127,9 @@ export default function CameraCapture({
     const stopStreamTracks = (s) => {
       if (!s) return;
       s.getTracks().forEach(track => {
-        try { track.onended = null; } catch (_) {}
-        try { track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {}
-        try { track.stop(); } catch (_) {}
+        try { track.onended = null; } catch { /* ignore */ }
+        try { track.applyConstraints({ advanced: [{ torch: false }] }); } catch { /* ignore */ }
+        try { track.stop(); } catch { /* ignore */ }
       });
     };
 
@@ -159,7 +160,7 @@ export default function CameraCapture({
           videoEl.muted = true;
           try {
             await videoEl.play();
-          } catch (_) {}
+          } catch { /* ignore */ }
           if (!isCancelled && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
             setIsStreamReady(true);
           }
@@ -205,7 +206,7 @@ export default function CameraCapture({
             if (Object.keys(autoAdvanced).length > 0) {
               track.applyConstraints({ advanced: [autoAdvanced] }).catch((err) => logger.warn('[Camera] Auto constraint apply skipped:', err?.message || err));
             }
-          } catch (_) {}
+          } catch { /* ignore */ }
 
           // Initialize hardware ImageCapture API for real HDR/ISP still-photo capture (instead of video screenshots)
           imageCaptureRef.current = null;
@@ -223,7 +224,7 @@ export default function CameraCapture({
                   })
                   .catch((err) => logger.warn('[Camera] Photo capabilities query failed:', err?.message || err));
               }
-            } catch (_) {
+            } catch {
               imageCaptureRef.current = null;
             }
           }
@@ -371,7 +372,7 @@ export default function CameraCapture({
     if (track && track.applyConstraints && trackCapabilities.pointsOfInterest) {
       try {
         await track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x: normX, y: normY }] }] });
-      } catch (_) {}
+      } catch { /* ignore */ }
     }
 
     setTimeout(() => {
@@ -436,7 +437,7 @@ export default function CameraCapture({
       setTimeout(() => setTapReticle(null), 1400);
 
       toastService.show({ msg: 'Lens calibrated on crop canopy 🎯', type: 'info' });
-    } catch (_) {}
+    } catch { /* ignore */ }
   };
 
   // ── Torch / Flashlight Toggle ─────────────────────────────────────────────
@@ -449,7 +450,7 @@ export default function CameraCapture({
         await track.applyConstraints({ advanced: [{ torch: next }] });
         setFlashOn(next);
         triggerHaptic('light');
-      } catch (_) {}
+      } catch { /* ignore */ }
     }
   };
 
@@ -465,7 +466,7 @@ export default function CameraCapture({
       await track.applyConstraints({ advanced: [{ zoom: nextZoom }] });
       setZoomLevel(nextZoom);
       triggerHaptic('light');
-    } catch (_) {}
+    } catch { /* ignore */ }
   };
 
   // ── Exposure Compensation ─────────────────────────────────────────────────
@@ -477,7 +478,7 @@ export default function CameraCapture({
     const minEv = trackCapabilities.exposureCompensation?.min || -2;
     const maxEv = trackCapabilities.exposureCompensation?.max || 2;
     
-    let nextEv = 0;
+    let nextEv;
     if (exposureEV === 0) nextEv = Math.min(0.5, maxEv);
     else if (exposureEV === 0.5) nextEv = Math.max(-0.5, minEv);
     else if (exposureEV === -0.5) nextEv = Math.min(1.0, maxEv);
@@ -489,7 +490,7 @@ export default function CameraCapture({
       triggerHaptic('light');
       const label = nextEv === 0 ? 'Normal EV (0)' : nextEv > 0 ? `+${nextEv} EV (Brightened)` : `${nextEv} EV (Reduced Glare)`;
       toastService.show({ msg: `Exposure: ${label}`, type: 'info' });
-    } catch (_) {}
+    } catch { /* ignore */ }
   };
 
   // ── Aspect Ratio Cycle Handler ────────────────────────────────────────────
@@ -539,7 +540,7 @@ export default function CameraCapture({
         }
       }
       return true;
-    } catch (_) {
+    } catch {
       return false;
     }
   };
@@ -555,7 +556,7 @@ export default function CameraCapture({
     if (!track || track.readyState !== 'live') return null;
 
     if (video.paused) {
-      try { await video.play(); } catch (_) {}
+      try { await video.play(); } catch { /* ignore */ }
     }
 
     const videoWidth = video.videoWidth;
@@ -570,7 +571,7 @@ export default function CameraCapture({
     const displayHeight = video.clientHeight;
     const targetRatio = displayWidth && displayHeight ? displayWidth / displayHeight : (videoWidth / videoHeight);
 
-    const cropAndEncodeSource = (source, sourceW, sourceH, maxEdge = 2560, quality = 0.94) => {
+    const cropAndEncodeSource = (source, sourceW, sourceH, maxEdge = 2560) => {
       const sourceRatio = sourceW / sourceH;
       let sx, sy, sw, sh;
       if (sourceRatio > targetRatio) {
@@ -628,7 +629,7 @@ export default function CameraCapture({
             }
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (_) { /* skip on memory-constrained devices */ }
+        } catch { /* skip on memory-constrained devices */ }
       }
       return { dw, dh };
     };
@@ -674,7 +675,7 @@ export default function CameraCapture({
                 return stillUrl;
               }
             } finally {
-              try { bitmap.close(); } catch (_) {}
+              try { bitmap.close(); } catch { /* ignore */ }
             }
           } else {
             const objUrl = URL.createObjectURL(blob);

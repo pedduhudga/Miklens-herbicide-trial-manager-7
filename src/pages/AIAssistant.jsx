@@ -6,10 +6,10 @@ import TopBar from '../components/TopBar.jsx';
 import { 
   Sparkles, SendHorizontal, Trash2, Copy, Check, Paperclip, X, Mic, MicOff, 
   Image as ImageIcon, Search, PlusCircle, MessageSquare, FlaskConical, Target, 
-  TrendingUp, Cpu, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Bot, Zap,
-  Activity, Stethoscope, CloudSun, CheckCircle2, ArrowRight, PanelLeftClose,
-  PanelLeftOpen, ChevronRight, ChevronDown, Layers, Wrench, RefreshCw, BarChart2, ShieldCheck,
-  Compass, Info, Flame, Leaf, Award, Eye, Share2, Printer, History
+  TrendingUp, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Zap,
+  Activity, Stethoscope, CloudSun, ArrowRight, PanelLeftClose,
+  PanelLeftOpen, ChevronDown, Layers, Wrench, BarChart2, ShieldCheck,
+  Compass, Info, Award, Eye, Share2, Printer, History
 } from 'lucide-react';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
@@ -22,7 +22,6 @@ import safeStorage from '../utils/safeStorage.js';
 import { 
   validateAIAnalysisCategory, 
   createCategoryAwareAIContext, 
-  enhancePromptWithCategoryIsolation,
   validateAnalysisResults,
   logCategoryIsolationMetrics 
 } from '../utils/aiCategoryIsolation.js';
@@ -44,15 +43,7 @@ import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesi
 import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
 import { 
   detectAndExecuteAgronomicTool, 
-  toolAuditTrialDoctor, 
-  toolReviewAndFixTrialTimeline,
-  toolCheckSprayWindow, 
-  toolRunAnova, 
-  toolEvaluateColbyAndCost, 
-  toolParseVoiceScout,
-  toolHeadToHeadBenchmark,
-  toolQueryDatabaseAggregator,
-  toolDoseResponseSimulator
+  toolParseVoiceScout
 } from '../services/aiTools.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import { repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';
@@ -173,10 +164,10 @@ function parseMessageContent(content) {
 
   while ((match = blockRegex.exec(cleanText)) !== null) {
     const jsonStr = match[1];
-    let parsed = null;
+    let parsed;
     try {
       parsed = JSON.parse(jsonStr);
-    } catch (e) {
+    } catch {
       parsed = null;
     }
 
@@ -503,7 +494,7 @@ function GroundTruthSourcesView({ sources = [], faithfulness = null, onAskPrompt
 /**
  * Interactive Candidate Formula Card with 1-click Save to Formulations
  */
-function CandidateFormulaCard({ formula, config, onSave, isSaved, isViewer, onRefinePrompt }) {
+function CandidateFormulaCard({ formula, onSave, isSaved, isViewer, onRefinePrompt }) {
   return (
     <div className="my-4 p-4 sm:p-5 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white border border-emerald-500/30 rounded-2xl shadow-lg not-prose relative overflow-hidden">
       {/* Subtle background glow */}
@@ -668,15 +659,6 @@ const CATEGORY_PROMPTS = {
   ]
 };
 
-/**
- * Validates category parameter for AI analysis functions
- * Ensures AI services operate within proper category boundaries
- * @deprecated Use validateAIAnalysisCategory from aiCategoryIsolation.js instead
- */
-function validateAIAnalysisCategory_Legacy(category, functionName = 'AI analysis') {
-  return validateAIAnalysisCategory(category, functionName);
-}
-
 export default function AIAssistant({ onMenuClick }) {
   const { state, updateState, getAppState } = useAppState();
   const { confirm } = useConfirm();
@@ -729,7 +711,6 @@ export default function AIAssistant({ onMenuClick }) {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isToolsDrawerOpen]);
-  const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [quickPeekTrial, setQuickPeekTrial] = useState(null);
   const [expandedSourcesIdx, setExpandedSourcesIdx] = useState(null);
   const [simFormId, setSimFormId] = useState('');
@@ -805,7 +786,6 @@ export default function AIAssistant({ onMenuClick }) {
   // Clear stale Gemini quota/block cache every time the AI assistant is opened
   useEffect(() => {
     resetGeminiState();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Seamless session preservation: restore previous active session on mount
@@ -1093,7 +1073,7 @@ export default function AIAssistant({ onMenuClick }) {
       if (recognitionRef.current && isFieldWalkMode) {
         try {
           recognitionRef.current.start();
-        } catch (e) {}
+        } catch { /* ignore recognition restart errors */ }
       }
     };
 
@@ -1324,7 +1304,7 @@ export default function AIAssistant({ onMenuClick }) {
     updateState({ aiChatSessions: newSessions, currentAiChatSessionId: activeSessionId });
     try {
       sessionStorage.setItem('last_ai_session_id', activeSessionId);
-    } catch (e) {}
+    } catch { /* ignore sessionStorage errors */ }
 
     const startTime = Date.now();
     try {
@@ -2299,10 +2279,10 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
         new Promise((_, reject) => setTimeout(() => reject(new Error('Simulation timed out after 15s')), 15000))
       ]);
       const match = raw.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/) || [null, raw];
-      let parsed = null;
+      let parsed;
       try {
         parsed = JSON.parse(match[1]);
-      } catch (e) {
+      } catch {
         parsed = simCtx.empiricalPrediction;
       }
 
@@ -2441,7 +2421,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     updateState({ currentAiChatSessionId: null });
     try {
       sessionStorage.removeItem('last_ai_session_id');
-    } catch (e) {}
+    } catch { /* ignore sessionStorage errors */ }
     setTimeout(() => {
       inputRef.current?.focus();
     }, 50);
@@ -2467,7 +2447,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     const brief = buildPlainBrief(msgContent, userQuestion);
     try {
       navigator.clipboard?.writeText(brief);
-    } catch {}
+    } catch { /* ignore clipboard write errors */ }
     const url = `https://wa.me/?text=${encodeURIComponent(brief)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   }, [buildPlainBrief]);
@@ -2663,7 +2643,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       updateState({ currentAiChatSessionId: session.id });
                       try {
                         sessionStorage.setItem('last_ai_session_id', session.id);
-                      } catch (e) {}
+                      } catch { /* ignore sessionStorage errors */ }
                       setIsSidebarOpen(false);
                     }}
                     className="flex-1 flex items-start gap-2 text-left px-2.5 py-2 text-xs min-w-0 cursor-pointer"

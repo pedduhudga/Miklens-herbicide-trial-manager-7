@@ -1,9 +1,9 @@
 // src/__tests__/legacyDataMigration.test.js
 // Tests for Legacy Data Migration functionality
 
+import { describe, it, expect } from 'vitest';
 import { 
   predictCategoryFromFormulation, 
-  predictCategoryFromContext,
   suggestCategoryForLegacyRecord,
   processLegacyRecords,
   generateLegacyMigrationReport,

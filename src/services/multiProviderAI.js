@@ -269,7 +269,7 @@ function buildWeedTrackingHistoryPrompt(trial, currentDaa) {
   if (!trial || typeof trial !== 'object') return '';
   const category = String(trial.Category || 'herbicide').trim().toLowerCase();
 
-  let obsList = [];
+  let obsList;
   try {
     obsList = typeof trial.EfficacyDataJSON === 'string'
       ? JSON.parse(trial.EfficacyDataJSON)
@@ -390,7 +390,7 @@ OUTPUT FORMAT - JSON ONLY (no extra text, no markdown wrapper around the JSON):
   const resolvedHistory = context.historyPrompt || buildWeedTrackingHistoryPrompt(context.trial, context.daa);
   const historyNote = resolvedHistory ? `\n${resolvedHistory}\n` : '';
   const photoTag = context.photoTag || 'Whole Canopy';
-  let tagInstruction = '';
+  let tagInstruction;
   const cleanTag = photoTag.toLowerCase();
   if (cleanTag.includes('abaxial') || cleanTag.includes('underside')) {
     tagInstruction = '\nSPECIAL FOCUS: This is a LEAF CLOSE-UP (UNDERSIDE / ABAXIAL) photo. Please focus closely on the underside of the leaf, looking specifically for rust spores, insect eggs, mite colonies, whitefly feeding, or localized lesions. Do not estimate whole canopy coverage.';
@@ -519,7 +519,7 @@ OUTPUT FORMAT - JSON ONLY (no extra text, no markdown wrapper around the JSON):
   "notes": "Any other notable field observations",
   "bbchStage": "Selected exact BBCH stage label"
 }`;
-    } catch (e) {
+    } catch {
       // Fallback to herbicide prompt if config fails
     }
   }
@@ -828,7 +828,7 @@ export function reconcileHerbicidePhotoResult(parsed, pixelData = null) {
   }
 
   // 5. Sync infestationLevel with final reconciled totalWeedCover
-  let infestationLevel = parsed.infestationLevel;
+  let infestationLevel;
   if (totalWeedCover === 0) infestationLevel = 'None';
   else if (totalWeedCover < 10) infestationLevel = 'Low';
   else if (totalWeedCover < 30) infestationLevel = 'Moderate';
@@ -866,14 +866,14 @@ function parseAIJson(text) {
   // 1. Direct parse if already valid JSON string
   try {
     return sanitizeAIPlotResult(JSON.parse(clean));
-  } catch (_) {}
+  } catch { /* ignore */ }
 
   // 2. Extract from markdown code fence (handles \r?\n and whitespace)
   const fenceMatch = clean.match(/```(?:json)?[\r\n\s]+([\s\S]*?)[\r\n\s]+```/i);
   if (fenceMatch && fenceMatch[1]) {
     try {
       return sanitizeAIPlotResult(JSON.parse(fenceMatch[1].trim()));
-    } catch (_) {}
+    } catch { /* ignore */ }
   }
 
   // 3. Extract JSON object from { to }
@@ -883,7 +883,7 @@ function parseAIJson(text) {
     const candidate = clean.slice(startIdx, endIdx + 1);
     try {
       return sanitizeAIPlotResult(JSON.parse(candidate));
-    } catch (_) {}
+    } catch { /* ignore */ }
   }
 
   // 4. Try lenient JSON repair if truncated at token limit
@@ -907,7 +907,7 @@ function parseAIJson(text) {
     while (openBraces > 0) { candidate += '}'; openBraces--; }
     try {
       return sanitizeAIPlotResult(JSON.parse(candidate));
-    } catch (_) {}
+    } catch { /* ignore */ }
   }
 
   throw new Error(`No valid JSON found in AI response (${clean.slice(0, 80)}...)`);
@@ -1021,7 +1021,7 @@ async function imageToBase64(dataUrlOrUrl) {
             if (b64) return b64;
           }
         }
-      } catch (_) {}
+      } catch { /* ignore */ }
     }
 
     // Attempt 2: Image object with crossOrigin='anonymous'
@@ -1029,7 +1029,7 @@ async function imageToBase64(dataUrlOrUrl) {
       try {
         const b64 = await encodeImageViaCanvas(url);
         if (b64) return b64;
-      } catch (_) {}
+      } catch { /* ignore */ }
     }
 
     // Attempt 3: Apps Script proxy using authenticated apiCall
@@ -1059,7 +1059,7 @@ async function imageToBase64(dataUrlOrUrl) {
         if (state?.trials) {
           for (const t of state.trials) {
             let photos = [];
-            try { photos = typeof t.PhotoURLs === 'string' ? JSON.parse(t.PhotoURLs) : (t.PhotoURLs || []); } catch (_) {}
+            try { photos = typeof t.PhotoURLs === 'string' ? JSON.parse(t.PhotoURLs) : (t.PhotoURLs || []); } catch { /* ignore */ }
             const match = photos.find(p => p && (p.driveId === driveId || (typeof p.url === 'string' && p.url.includes(driveId))));
             if (match && typeof match.fileData === 'string' && match.fileData.startsWith('data:image')) {
               return await encodeImageViaCanvas(match.fileData);
@@ -1067,7 +1067,7 @@ async function imageToBase64(dataUrlOrUrl) {
           }
         }
       }
-    } catch (_) {}
+    } catch { /* ignore */ }
 
     // Attempt 5: CORS proxy fallback (images.weserv.nl)
     try {
@@ -1084,7 +1084,7 @@ async function imageToBase64(dataUrlOrUrl) {
         const b64 = await encodeImageViaCanvas(dataUrl);
         if (b64) return b64;
       }
-    } catch (_) {}
+    } catch { /* ignore */ }
 
     throw new Error('DRIVE_IMAGE_UNAVAILABLE: Could not retrieve image from Google Drive. Please ensure the file or folder is accessible.');
   }
@@ -1119,7 +1119,7 @@ async function callGemini(provider, imageData, context, apiKey) {
   const timeoutId = setTimeout(() => {
     try {
       controller.abort(new Error(`Gemini request timed out after ${timeoutMs / 1000}s`));
-    } catch (_) {
+    } catch {
       controller.abort();
     }
   }, timeoutMs);
@@ -1145,7 +1145,7 @@ async function callGemini(provider, imageData, context, apiKey) {
     });
     if (!response.ok) {
       let errText = '';
-      try { errText = await response.text(); } catch (_) {}
+      try { errText = await response.text(); } catch { /* ignore */ }
       const e = new Error(`Gemini ${response.status}: ${errText.slice(0, 300)}`);
       e.status = response.status;
       throw e;
@@ -1173,7 +1173,7 @@ async function callGroq(provider, imageData, context, apiKey) {
   const timeoutId = setTimeout(() => {
     try {
       controller.abort(new Error(`Gemini request timed out after ${timeoutMs / 1000}s`));
-    } catch (_) {
+    } catch {
       controller.abort();
     }
   }, timeoutMs);
@@ -1201,7 +1201,7 @@ async function callGroq(provider, imageData, context, apiKey) {
     });
     if (!response.ok) {
       let errText = '';
-      try { errText = await response.text(); } catch (_) {}
+      try { errText = await response.text(); } catch { /* ignore */ }
       const e = new Error(`Groq ${response.status}: ${errText.slice(0, 200)}`);
       e.status = response.status;
       throw e;
@@ -1225,7 +1225,7 @@ async function callMistral(provider, imageData, context, apiKey) {
   const timeoutId = setTimeout(() => {
     try {
       controller.abort(new Error(`Gemini request timed out after ${timeoutMs / 1000}s`));
-    } catch (_) {
+    } catch {
       controller.abort();
     }
   }, timeoutMs);
@@ -1253,7 +1253,7 @@ async function callMistral(provider, imageData, context, apiKey) {
     });
     if (!response.ok) {
       let errText = '';
-      try { errText = await response.text(); } catch (_) {}
+      try { errText = await response.text(); } catch { /* ignore */ }
       const e = new Error(`Mistral ${response.status}: ${errText.slice(0, 200)}`);
       e.status = response.status;
       throw e;
@@ -1326,7 +1326,7 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
   }
 
   // Pre-convert image to base64 ONCE — all providers reuse this in-memory copy
-  let base64Image = null;
+  let base64Image;
   try {
     if (onProgress) onProgress('Preparing photo for AI analysis...');
     base64Image = await imageToBase64(imageData);
@@ -1534,12 +1534,9 @@ export async function identifyWeedFromPhoto(imageDataUrl, category = 'herbicide'
     throw new Error('No Gemini API key available in Settings');
   }
 
-  const isHerbicide = category === 'herbicide';
-  let targetName = 'weed';
-  let categoryInstructions = '';
+  let categoryInstructions;
   
   if (category === 'fungicide') {
-    targetName = 'fungal pathogen/disease';
     categoryInstructions = `
 SPECIAL FOCUS: Identify early/late blight, powdery mildew, rusts, or leaf spots. Estimate pathogen/lesion coverage on leaves.
 For each disease symptom found:
@@ -1547,7 +1544,6 @@ For each disease symptom found:
 2. Draw a bounding box around the affected leaf or crop canopy patch showing the lesions.
 3. Every single disease/symptom patch you detect must have a bounding box. Do not leave any major symptomatic area unbounded.`;
   } else if (category === 'pesticide' || category === 'insecticide') {
-    targetName = 'pest damage/insect pest';
     categoryInstructions = `
 SPECIAL FOCUS: Identify caterpillars, aphids, whiteflies, thrips, spider mites, or their physical feeding damage/lesions.
 For each pest/damage indicator found:
@@ -1555,7 +1551,6 @@ For each pest/damage indicator found:
 2. Draw a bounding box around the insect cluster or damaged leaves/stems.
 3. Every major insect cluster or feeding site must have a bounding box.`;
   } else if (category === 'nutrition') {
-    targetName = 'nutrient deficiency symptom';
     categoryInstructions = `
 SPECIAL FOCUS: Identify chlorosis, necrosis, leaf tip burn, vein yellowing, or nutrient deficiency stress (nitrogen, iron, potassium, etc.).
 For each nutritional symptom found:
@@ -1563,7 +1558,6 @@ For each nutritional symptom found:
 2. Draw a bounding box around the leaves or canopy area expressing the deficiency.
 3. Every major symptomatic leaf or canopy area must have a bounding box.`;
   } else if (category === 'biostimulant') {
-    targetName = 'vigor/growth indicator';
     categoryInstructions = `
 SPECIAL FOCUS: Identify canopy expansion, shoot density, root development, or wilting recovery indicators.
 For each growth/vigor indicator found:
@@ -1663,12 +1657,12 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
             if (parsed && Array.isArray(parsed.identifications)) return parsed.identifications;
             if (parsed && Array.isArray(parsed.weeds)) return parsed.weeds;
             if (parsed && Array.isArray(parsed.targets)) return parsed.targets;
-          } catch (_) {}
+          } catch { /* ignore */ }
         }
         
         const jsonMatch = txt.match(/\[.*\]/s);
         if (jsonMatch) {
-          try { return JSON.parse(jsonMatch[0]); } catch (_) {}
+          try { return JSON.parse(jsonMatch[0]); } catch { /* ignore */ }
         }
         
         if (txt.trim()) {
@@ -1853,7 +1847,7 @@ export async function generateTextWithAI(prompt, systemInstruction = '', onProgr
   throw new Error('All AI text generation providers exhausted. Please verify your API keys in Settings.');
 }
 
-export async function parseHarvestTextLog(textInput, category = 'tomato') {
+export async function parseHarvestTextLog(textInput) {
   const prompt = `You are an agricultural data assistant. Parse the following unstructured harvest log note and extract the structured values:
 "${textInput}"
 

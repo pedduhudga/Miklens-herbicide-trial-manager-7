@@ -4,6 +4,7 @@
  */
 
 import safeStorage from '../utils/safeStorage.js';
+import { toastService } from './toastService.js';
 
 const NOTIF_COOLDOWN_PREFIX = 'miklens_notif_sent_';
 const DEFAULT_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
@@ -54,11 +55,50 @@ export async function sendPwaNotification({
   cooldownMs = DEFAULT_COOLDOWN_MS,
   force = false
 }) {
-  if (!isNotificationSupported() || Notification.permission !== 'granted') {
+  if (!force && wasRecentlyNotified(tag, cooldownMs)) {
     return false;
   }
 
-  if (!force && wasRecentlyNotified(tag, cooldownMs)) {
+  const isNativeCapacitor = typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+  const supported = isNotificationSupported();
+
+  // Native Capacitor WebView or environments without Web Notification API:
+  // prefer Capacitor LocalNotifications plugin, otherwise fall back to in-app toast.
+  if (isNativeCapacitor || !supported) {
+    const localNotifs = typeof window !== 'undefined' ? window.Capacitor?.Plugins?.LocalNotifications : null;
+    if (localNotifs && typeof localNotifs.schedule === 'function') {
+      try {
+        if (typeof localNotifs.checkPermissions === 'function') {
+          const perm = await localNotifs.checkPermissions();
+          if (perm?.display !== 'granted' && typeof localNotifs.requestPermissions === 'function') {
+            await localNotifs.requestPermissions();
+          }
+        }
+        await localNotifs.schedule({
+          notifications: [
+            {
+              id: Math.max(1, Math.floor(Date.now() % 2147483647)),
+              title,
+              body: body || '',
+              extra: { tag, url, ...data },
+            },
+          ],
+        });
+        markNotified(tag);
+        return true;
+      } catch {
+        // Fall through to in-app toast fallback
+      }
+    }
+
+    const toastMsg = body ? `${title}: ${body}` : String(title || 'Notification');
+    toastService.show(toastMsg, 'warning', { duration: 6000 });
+    markNotified(tag);
+    return true;
+  }
+
+  // Respect explicit browser permission state when Web Notifications are supported
+  if (Notification.permission !== 'granted') {
     return false;
   }
 
