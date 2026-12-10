@@ -87,6 +87,14 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
     const getAuthPayload = () => {
         if (!state.auth) return undefined;
         const authObject = state.auth.user ? { ...state.auth.user, token: state.auth.token } : { ...state.auth };
+        const resolvedUid = authObject.uid || state.auth.uid || authObject.ID || authObject.id;
+        if (resolvedUid && !authObject.ID) authObject.ID = resolvedUid;
+        if (resolvedUid && !authObject.uid) authObject.uid = resolvedUid;
+        const rawRole = String(authObject.Role || authObject.role || '').toLowerCase();
+        if (rawRole === 'admin') authObject.Role = 'Admin';
+        else if (rawRole === 'developer') authObject.Role = 'Developer';
+        else if (rawRole === 'viewer') authObject.Role = 'Viewer';
+        else if (!authObject.Role && rawRole) authObject.Role = 'User';
         if (authObject.token && authObject.Token === undefined) {
             authObject.Token = authObject.token;
         }

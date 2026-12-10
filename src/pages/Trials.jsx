@@ -239,6 +239,31 @@ export default function Trials({ onMenuClick }) {
     return canUserEditRecord(record, user, { project: parentProj });
   }, [user, isAdmin, isViewer, getAppState]);
 
+  const persistTrialUpdateWithFallback = useCallback(async (prevTrial, updatedTrial, patchPayload, { actionLabel = 'trial update', successMsg = '' } = {}) => {
+    const patchWithCat = { Category: updatedTrial?.Category || prevTrial?.Category || activeCategory, ...patchPayload };
+    try {
+      await updateTrial(patchWithCat, getAppState);
+      if (successMsg) toastService.show({ msg: successMsg, type: 'success' });
+      return true;
+    } catch (err) {
+      console.error(`Failed to persist ${actionLabel}:`, err);
+      if (isPermissionError(err)) {
+        updateState({ trials: (getAppState().trials || []).map(t => t.ID === prevTrial.ID ? prevTrial : t) });
+        if (activeTrialRef.current?.ID === prevTrial.ID) setActiveTrial(prevTrial);
+        toastService.show({ msg: `Could not save ${actionLabel}: ${err?.message || 'Permission denied'}`, type: 'error' });
+        return false;
+      }
+      enqueuePendingTrialPatch(patchWithCat, {
+        getAppState,
+        updateState,
+        saveSyncQueueOffline,
+        errorMessage: err?.message || 'Network error',
+      });
+      toastService.show({ msg: `${actionLabel} saved locally — will sync when online.`, type: 'warning' });
+      return false;
+    }
+  }, [activeCategory, getAppState, updateState]);
+
   const isTrialPendingSync = useCallback((t) => {
     return (state.syncQueue || []).some(item => 
       (item.payload && (String(item.payload.ID) === String(t.ID) || String(item.payload.trialId) === String(t.ID))) || 
@@ -3225,6 +3250,11 @@ export default function Trials({ onMenuClick }) {
 
   const handleDeleteObs = async (idx) => {
     if (!activeTrial || !(await confirm('Delete this observation?', { title: 'Delete Observation', confirmLabel: 'Delete', variant: 'danger' }))) return;
+    if (isViewer || !canEditTrial(activeTrial)) {
+      toastService.show({ msg: 'You do not have permission to edit observations on this trial.', type: 'error' });
+      return;
+    }
+    const prevTrial = activeTrial;
     const efficacyData = validateEfficacyData(safeJsonParse(activeTrial.EfficacyDataJSON, []), activeCategory, true);
     efficacyData.splice(idx, 1);
 
@@ -3243,16 +3273,14 @@ export default function Trials({ onMenuClick }) {
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     setAiSummary('');
-    try { 
-      await updateTrial({ 
-        ID: updated.ID, 
-        EfficacyDataJSON: updated.EfficacyDataJSON, 
-        Result: updated.Result,
-        WeedSpecies: updated.WeedSpecies,
-        [targetField]: updated[targetField],
-        AISummariesJSON: '{}' 
-      }, getAppState); 
-    } catch (e) {}
+    await persistTrialUpdateWithFallback(prevTrial, updated, { 
+      ID: updated.ID, 
+      EfficacyDataJSON: updated.EfficacyDataJSON, 
+      Result: updated.Result,
+      WeedSpecies: updated.WeedSpecies,
+      [targetField]: updated[targetField],
+      AISummariesJSON: '{}' 
+    }, { actionLabel: 'observation deletion' });
   };
 
   const handleAutoReconcileTimeline = async () => {
@@ -4240,19 +4268,33 @@ export default function Trials({ onMenuClick }) {
   };
 
   const handleCropExistingPhoto = (idx, currentSrc) => {
+    if (!activeTrial || isViewer || !canEditTrial(activeTrial)) {
+      toastService.show({ msg: 'You do not have permission to edit photos on this trial.', type: 'error' });
+      return;
+    }
     openCropperFor(currentSrc, async (croppedUrl) => {
+      const prevTrial = activeTrial;
       const photos = safeJsonParse(activeTrial.PhotoURLs, []);
       photos[idx] = { ...photos[idx], fileData: croppedUrl, url: undefined, bounds: undefined, identifications: [] };
       const updated = { ...activeTrial, PhotoURLs: JSON.stringify(photos) };
       updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
       setActiveTrial(updated);
-      try { await updateTrial({ ID: updated.ID, PhotoURLs: updated.PhotoURLs }, getAppState); } catch (e) {}
-      toastService.show({ msg: 'Photo cropped & saved', type: 'success' });
+      await persistTrialUpdateWithFallback(
+        prevTrial,
+        updated,
+        { ID: updated.ID, PhotoURLs: updated.PhotoURLs },
+        { actionLabel: 'cropped photo', successMsg: 'Photo cropped & saved' }
+      );
     });
   };
 
   const handleDeletePhoto = async (idx) => {
     if (!activeTrial || !(await confirm('Delete this photo?', { title: 'Delete Photo', confirmLabel: 'Delete', variant: 'danger' }))) return;
+    if (isViewer || !canEditTrial(activeTrial)) {
+      toastService.show({ msg: 'You do not have permission to delete photos on this trial.', type: 'error' });
+      return;
+    }
+    const prevTrial = activeTrial;
     const photos = safeJsonParse(activeTrial.PhotoURLs, []);
     const activePhotos = photos.filter(p => !p.deleted);
     const deletedPhoto = activePhotos[idx];
@@ -4317,18 +4359,16 @@ export default function Trials({ onMenuClick }) {
         .catch(err => console.warn('Could not trash photo in Drive:', err));
     }
 
-    try { 
-      await updateTrial({ 
-        ID: updated.ID, 
-        PhotoURLs: updated.PhotoURLs, 
-        DeletedPhotoDriveIDs: updated.DeletedPhotoDriveIDs,
-        EfficacyDataJSON: updated.EfficacyDataJSON,
-        Result: updated.Result,
-        WeedSpecies: updated.WeedSpecies,
-        [targetField]: updated[targetField],
-        AISummariesJSON: '{}'
-      }, getAppState); 
-    } catch (e) {}
+    await persistTrialUpdateWithFallback(prevTrial, updated, { 
+      ID: updated.ID, 
+      PhotoURLs: updated.PhotoURLs, 
+      DeletedPhotoDriveIDs: updated.DeletedPhotoDriveIDs,
+      EfficacyDataJSON: updated.EfficacyDataJSON,
+      Result: updated.Result,
+      WeedSpecies: updated.WeedSpecies,
+      [targetField]: updated[targetField],
+      AISummariesJSON: '{}'
+    }, { actionLabel: 'photo deletion' });
   };
 
   const handleGridResult = async (coverPct) => {
@@ -6817,29 +6857,49 @@ export default function Trials({ onMenuClick }) {
   }, [duplicateModal, duplicateFormulation, duplicateDate, duplicateDosage, formulations, eligibleFormulations, state.trials, activeCategory, getAppState, updateState]);
 
   const handleQuickRate = useCallback((trial, rating) => {
+    if (isViewer || !canEditTrial(trial)) {
+      toastService.show({ msg: 'You do not have permission to rate this trial.', type: 'error' });
+      return;
+    }
     const newRating = trial.Result === rating ? '' : rating;
     const isManual = !!newRating;
     const updated = { ...trial, Result: newRating, isManualRating: isManual };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    toastService.show({ msg: newRating ? `Rated "${newRating}"` : 'Rating cleared', type: 'success' });
-    updateTrial({ ID: updated.ID, Result: newRating, isManualRating: isManual }, getAppState).catch(() => {});
-  }, [getAppState, updateState]);
+    persistTrialUpdateWithFallback(
+      trial,
+      updated,
+      { ID: updated.ID, Result: newRating, isManualRating: isManual },
+      { actionLabel: 'trial rating', successMsg: newRating ? `Rated "${newRating}"` : 'Rating cleared' }
+    );
+  }, [isViewer, canEditTrial, getAppState, updateState, persistTrialUpdateWithFallback]);
 
   const handleMarkComplete = useCallback(async (trial) => {
+    if (isViewer || !canEditTrial(trial)) {
+      toastService.show({ msg: 'You do not have permission to complete this trial.', type: 'error' });
+      return;
+    }
     if (!(await confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`, { title: 'Complete Trial', confirmLabel: 'Mark Complete' }))) return;
     const finDate = toDatetimeLocal(new Date());
     const finalDuration = getTrialCompletionDuration(trial, activeCategory);
     const updated = { ...trial, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    toastService.show({ msg: `Trial completed — ${finalDuration} control days recorded`, type: 'success' });
     const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
-    updateTrial(patch, getAppState).catch(() => {});
-    syncTrialToQrScript(patch).catch(() => {});
-  }, [activeCategory, getAppState, updateState, syncTrialToQrScript]);
+    const saved = await persistTrialUpdateWithFallback(
+      trial,
+      updated,
+      patch,
+      { actionLabel: 'trial completion', successMsg: `Trial completed — ${finalDuration} control days recorded` }
+    );
+    if (saved) syncTrialToQrScript(patch).catch(() => {});
+  }, [isViewer, canEditTrial, activeCategory, getAppState, updateState, syncTrialToQrScript, persistTrialUpdateWithFallback]);
 
   const handleKanbanStageChange = useCallback((trial, newStage) => {
+    if (isViewer || !canEditTrial(trial)) {
+      toastService.show({ msg: 'You do not have permission to change stage on this trial.', type: 'error' });
+      return;
+    }
     let patch = {};
     if (newStage === 'completed') {
       const finDate = toDatetimeLocal(new Date());
@@ -6858,9 +6918,13 @@ export default function Trials({ onMenuClick }) {
     const updated = { ...trial, ...patch };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    toastService.show({ msg: `Trial moved to ${newStage}`, type: 'success' });
-    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch(e => console.error('Failed to update trial stage:', e));
-  }, [activeCategory, getAppState, updateState]);
+    persistTrialUpdateWithFallback(
+      trial,
+      updated,
+      { ID: updated.ID, ...patch },
+      { actionLabel: 'trial stage', successMsg: `Trial moved to ${newStage}` }
+    );
+  }, [isViewer, canEditTrial, activeCategory, getAppState, updateState, persistTrialUpdateWithFallback]);
 
   const handleRecordWeather = useCallback(async (trial) => {
     if (!(await confirm(`Do you want to fetch and record the current real-time weather data for "${trial.FormulationName || 'this trial'}"?`, { title: 'Record Weather Data', confirmLabel: 'Fetch Weather' }))) {
@@ -7001,9 +7065,13 @@ export default function Trials({ onMenuClick }) {
       : activeCategory === 'pesticide'
       ? `Suppression period set to ${days} days`
       : `Control days set to ${days} days`;
-    toastService.show({ msg: successToast, type: 'success' });
-    updateTrial({ ID: updated.ID, FinalControlDuration: String(days) }, getAppState).catch(() => {});
-  }, [activeCategory, updateState, getAppState]);
+    persistTrialUpdateWithFallback(
+      trial,
+      updated,
+      { ID: updated.ID, FinalControlDuration: String(days) },
+      { actionLabel: 'control duration', successMsg: successToast }
+    );
+  }, [activeCategory, updateState, getAppState, persistTrialUpdateWithFallback]);
 
 
 

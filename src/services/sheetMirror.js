@@ -235,7 +235,17 @@ export async function flushMirrorQueue(getAppState) {
         dequeue(item.id);
         logger.log('[SheetMirror] Mirrored:', item.action);
       } catch (err) {
-        const isCellLimit = String(err.message || '').includes('50000 characters');
+        const errLower = String(err.message || '').toLowerCase();
+        const isPermanentAuth =
+          errLower.includes('access denied') ||
+          errLower.includes('unauthorized') ||
+          errLower.includes('permission denied');
+        if (isPermanentAuth) {
+          dequeue(item.id);
+          logger.log('[SheetMirror] Skipped non-retryable mirror item (Access Denied in Sheet):', item.action);
+          continue;
+        }
+        const isCellLimit = errLower.includes('50000 characters');
         if (isCellLimit && item.attempts === 0) {
           updatePayload(item.id, item.payload);
         }

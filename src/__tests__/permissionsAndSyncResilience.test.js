@@ -10,6 +10,14 @@ import {
 } from '../utils/permissions.js';
 import * as dataLayer from '../services/dataLayer.js';
 
+const { mockApiCall } = vi.hoisted(() => ({
+  mockApiCall: vi.fn(),
+}));
+
+vi.mock('../services/db.js', () => ({
+  apiCall: mockApiCall,
+}));
+
 const { mockFbCatUpdateTrial, mockFbCatAddTrial } = vi.hoisted(() => ({
   mockFbCatUpdateTrial: vi.fn().mockResolvedValue({ success: true, ID: 't1' }),
   mockFbCatAddTrial: vi.fn().mockResolvedValue({ success: true, ID: 't-new' }),
@@ -206,6 +214,30 @@ describe('Non-admin permissions, project sharing inheritance & sync resilience',
 
       expect(mergedPhotos.map(p => p.url)).toContain('https://drive/p2-new.jpg');
       expect(mergedObs.map(o => o.daa)).toContain(2);
+    });
+
+    it('dequeues non-retryable Access Denied errors in SheetMirror without blocking subsequent items', async () => {
+      const sheetMirror = await vi.importActual('../services/sheetMirror.js');
+      vi.stubGlobal('navigator', { onLine: true });
+      try {
+        sheetMirror.clearMirrorQueue();
+        const getAppState = () => ({
+          settings: { sheetMirrorEnabled: true, scriptUrl: 'https://script.google.com/macros/s/test/exec' },
+        });
+
+        mockApiCall
+          .mockResolvedValueOnce({ _errType: 'server', message: 'Access Denied.' })
+          .mockResolvedValueOnce({ success: true });
+
+        sheetMirror.mirrorWrite('updateTrialRecord', { ID: 't-denied' }, getAppState);
+        sheetMirror.mirrorWrite('updateTrialRecord', { ID: 't-ok' }, getAppState);
+        await sheetMirror.flushMirrorQueue(getAppState);
+
+        expect(mockApiCall).toHaveBeenCalledTimes(2);
+        expect(sheetMirror.getMirrorQueueLength()).toBe(0);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

@@ -800,6 +800,57 @@ function reassembleChunkedFields(obj) {
     return obj;
 }
 
+function isAuthorizedSheetEditor_(auth, rowOwner, rowSharedWithEdit, allowSharedEdit) {
+    if (!auth) return true;
+    const roleLower = String(auth.Role || auth.role || '').toLowerCase();
+    if (roleLower === 'admin' || roleLower === 'developer') return true;
+
+    const ownerStr = String(rowOwner || '').trim();
+    if (!ownerStr || ownerStr === 'system') return true;
+
+    const identifiers = [];
+    [auth.ID, auth.id, auth.uid, auth.Username, auth.username, auth.email].forEach(function(v) {
+        if (v && typeof v === 'string' && identifiers.indexOf(v.trim()) === -1) {
+            identifiers.push(v.trim());
+        }
+    });
+    const prevUids = auth.previousUids || auth.PreviousUids || [];
+    if (Array.isArray(prevUids)) {
+        prevUids.forEach(function(v) {
+            if (v && typeof v === 'string' && identifiers.indexOf(v.trim()) === -1) {
+                identifiers.push(v.trim());
+            }
+        });
+    }
+
+    const ownerLower = ownerStr.toLowerCase();
+    if (identifiers.some(function(id) { return id === ownerStr || id.toLowerCase() === ownerLower; })) {
+        return true;
+    }
+
+    if (allowSharedEdit && rowSharedWithEdit) {
+        let sharedList = [];
+        if (Array.isArray(rowSharedWithEdit)) {
+            sharedList = rowSharedWithEdit;
+        } else if (typeof rowSharedWithEdit === 'string' && rowSharedWithEdit.trim()) {
+            try {
+                const parsed = JSON.parse(rowSharedWithEdit);
+                sharedList = Array.isArray(parsed) ? parsed : String(rowSharedWithEdit).split(',');
+            } catch (e) {
+                sharedList = String(rowSharedWithEdit).split(',');
+            }
+        }
+        if (sharedList.some(function(entry) {
+            const s = String(entry || '').trim();
+            return s && identifiers.some(function(id) { return id === s || id.toLowerCase() === s.toLowerCase(); });
+        })) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 function updateRecord(ss, sheetName, payload, auth) {
     const sheet = getSheet(ss, sheetName);
     ensureHeadersFromPayload(sheet, payload);
@@ -814,7 +865,14 @@ function updateRecord(ss, sheetName, payload, auth) {
     
     // Auth Check
     const ownerColIdx = headers.indexOf('CreatedBy');
-    if (auth && auth.Role !== 'Admin' && ownerColIdx !== -1 && String(minValues[ownerColIdx] || '') !== String(auth.ID)) throw new Error("Access Denied.");
+    const sharedEditColIdx = headers.indexOf('SharedWithEdit');
+    if (auth && ownerColIdx !== -1) {
+        const rowOwner = minValues[ownerColIdx];
+        const rowSharedEdit = sharedEditColIdx !== -1 ? minValues[sharedEditColIdx] : '';
+        if (!isAuthorizedSheetEditor_(auth, rowOwner, rowSharedEdit, true)) {
+            throw new Error("Access Denied.");
+        }
+    }
     headers.forEach((header, i) => {
         if (payload[header] !== undefined) {
             minValues[i] = payload[header];
@@ -831,9 +889,11 @@ function deleteRecord(ss, sheetName, id, auth) {
     // Auth Check
     const headers = getHeaders(sheet);
     const ownerColIdx = headers.indexOf('CreatedBy');
-    if (auth && auth.Role !== 'Admin' && ownerColIdx !== -1) {
+    if (auth && ownerColIdx !== -1) {
         const ownerId = sheet.getRange(rowIndex, ownerColIdx + 1).getValue();
-        if (String(ownerId || '') !== String(auth.ID)) throw new Error("Access Denied.");
+        if (!isAuthorizedSheetEditor_(auth, ownerId, '', false)) {
+            throw new Error("Access Denied.");
+        }
     }
     sheet.deleteRow(rowIndex);
     return { success: true, id: id };
