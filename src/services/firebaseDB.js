@@ -19,7 +19,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from "firebase/firestore";
-import { getFirebaseDB, COLLECTIONS, getCategoryCollection } from "./firebase.js";
+import { getFirebaseDB, getFirebaseAuth, COLLECTIONS, getCategoryCollection } from "./firebase.js";
 import { logger } from '../utils/logger.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -64,11 +64,13 @@ function cleanForFirestore(obj) {
 }
 
 function snapToRecord(snap) {
-  return snap.exists() ? { ID: snap.id, ...snap.data() } : null;
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  return { ID: snap.id, ...data, _docId: snap.id };
 }
 
 function snapsToArray(snapshot) {
-  return snapshot.docs.map((d) => ({ ID: d.id, ...d.data() }));
+  return snapshot.docs.map((d) => ({ ID: d.id, ...d.data(), _docId: d.id }));
 }
 
 // ─── generic CRUD ───────────────────────────────────────────────────────────
@@ -142,15 +144,58 @@ export async function fbAdd(collectionName, data, userId) {
 
 export async function fbUpdate(collectionName, data) {
   const db = getFirebaseDB();
-  const id = data.ID || data.id;
+  const id = data._docId || data.ID || data.id;
   if (!id) throw new Error(`fbUpdate: ID required for ${collectionName}`);
   const record = cleanForFirestore({ ...data, _updatedAt: serverTimestamp() });
   delete record.ID;
   delete record.id;
+  delete record._docId;
   // Use setDoc with merge: true to safely upsert (update if exists, create if not)
   // preventing FirebaseError: No document to update
-  await setDoc(doc(db, collectionName, id), record, { merge: true });
-  return { success: true, ID: id };
+  try {
+    await setDoc(doc(db, collectionName, id), record, { merge: true });
+    return { success: true, ID: id };
+  } catch (err) {
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || '');
+    if (code === 'permission-denied' || /missing or insufficient permissions/i.test(msg)) {
+      try {
+        const auth = getFirebaseAuth();
+        const fbUid = auth?.currentUser?.uid || 'none';
+        let userDocSummary = 'unknown';
+        try {
+          const uSnap = fbUid !== 'none' ? await getDoc(doc(db, COLLECTIONS.users, fbUid)) : null;
+          if (uSnap && uSnap.exists()) {
+            const u = uSnap.data();
+            const cat = record.Category || record.category || 'herbicide';
+            const writePerm = u?.categoryAccess?.[cat]?.write ?? u?.CategoryAccess?.[cat]?.write ?? 'unset';
+            userDocSummary = `exists(role=${u.Role || u.role || 'user'},active=${u.IsActive !== false},write=${writePerm})`;
+          } else {
+            userDocSummary = 'MISSING';
+          }
+        } catch (uErr) {
+          userDocSummary = `err(${uErr?.code || uErr?.message})`;
+        }
+        let targetDocSummary = 'unknown';
+        try {
+          const dSnap = await getDoc(doc(db, collectionName, id));
+          if (dSnap.exists()) {
+            const d = dSnap.data();
+            targetDocSummary = `exists(owner=${d.CreatedBy ?? 'unset'},cat=${d.Category ?? 'unset'})`;
+          } else {
+            targetDocSummary = 'NEW_DOC';
+          }
+        } catch (dErr) {
+          targetDocSummary = `readErr(${dErr?.code || dErr?.message})`;
+        }
+        console.error(`[Firebase] Permission denied on ${collectionName}/${id}: fbUid=${fbUid}, userDoc=${userDocSummary}, target=${targetDocSummary}`);
+        err.message = `${msg} [${collectionName}/${id} | uid=${fbUid} | user=${userDocSummary} | doc=${targetDocSummary}]`;
+      } catch {
+        // Keep original error message if diagnostics fail
+      }
+    }
+    throw err;
+  }
 }
 
 export async function fbDelete(collectionName, id) {

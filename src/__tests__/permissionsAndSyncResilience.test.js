@@ -87,12 +87,12 @@ describe('Non-admin permissions, project sharing inheritance & sync resilience',
   });
 
   describe('DataLayer updateTrial ownership reclamation & project sharing', () => {
-    it('stamps Category and reclaims CreatedBy when non-admin updates an unclaimed or previousUid trial', async () => {
+    it('stamps Category, forwards _docId, and reclaims CreatedBy when non-admin updates an unclaimed or previousUid trial', async () => {
       const getAppState = () => ({
         activeCategory: 'herbicide',
         settings: { firebaseEnabled: true, sheetMirrorEnabled: false },
         auth: { uid: 'uid-scientist-1', user: nonAdminUser },
-        trials: [{ ID: 't-legacy', CreatedBy: 'old-uid-99', Category: 'herbicide' }],
+        trials: [{ ID: 't-legacy', _docId: 'fs-doc-999', CreatedBy: 'old-uid-99', Category: 'herbicide' }],
         projects: [],
       });
 
@@ -100,6 +100,7 @@ describe('Non-admin permissions, project sharing inheritance & sync resilience',
 
       expect(mockFbCatUpdateTrial).toHaveBeenCalledTimes(1);
       const [, payload] = mockFbCatUpdateTrial.mock.calls[0];
+      expect(payload._docId).toBe('fs-doc-999');
       expect(payload.Category).toBe('herbicide');
       expect(payload.CreatedBy).toBe('uid-scientist-1');
       expect(payload.UpdatedBy).toBe('uid-scientist-1');

@@ -20,6 +20,7 @@ import { useSync } from './hooks/useSync.js';
 import { getAllData } from './services/dataLayer.js';
 import { getCategoryConfig } from './utils/categoryConfig.js';
 import { isFirebaseReady, getFirebaseAuth } from './services/firebase.js';
+import { fbGetUserProfile } from './services/firebaseAuth.js';
 import { toastService } from './services/toastService.js';
 import { mergeTrialsWithPendingSync } from './utils/permissions.js';
 
@@ -134,7 +135,7 @@ function AppLayout() {
   const location = useLocation(); // Subscribe to location changes to force update of nested routes
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const toggleSidebar = () => setSidebarOpen(!sidebarOpen);
-  const { state, updateState, getAppState } = useAppState();
+  const { state, dispatch, updateState, getAppState } = useAppState();
   const { isAuthenticated, isViewer, isAdmin, user, logout } = useAuth();
   const [mfaVerified, setMfaVerified] = useState(false);
 
@@ -296,6 +297,32 @@ function AppLayout() {
           logout();
           return;
         }
+        const curAuth = getAppState()?.auth;
+        if (curAuth?.uid && fbAuth.currentUser.uid !== curAuth.uid) {
+          console.warn('[Auth] Firebase Auth UID mismatch with cached session; signing out for security.');
+          logout();
+          return;
+        }
+        try {
+          const liveProfile = await fbGetUserProfile(fbAuth.currentUser.uid);
+          if (cancelled) return;
+          if (liveProfile) {
+            if (liveProfile.IsActive === false || liveProfile.isActive === false || liveProfile.disabled === true) {
+              logout();
+              return;
+            }
+            const liveRole = String(liveProfile.Role || liveProfile.role || 'user').toLowerCase();
+            dispatch({
+              type: 'SET_AUTH',
+              payload: {
+                user: { ...liveProfile, uid: fbAuth.currentUser.uid, role: liveRole },
+                uid: fbAuth.currentUser.uid,
+              }
+            });
+          }
+        } catch (profileRefreshErr) {
+          console.warn('[Auth] Non-fatal live profile refresh skipped:', profileRefreshErr?.message || profileRefreshErr);
+        }
       }
       window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
 
@@ -326,8 +353,14 @@ function AppLayout() {
           return;
         }
 
+        const curLoadState = getAppState();
+        const initialMergedTrials = mergeTrialsWithPendingSync(
+          result?.trials,
+          curLoadState?.trials || [],
+          curLoadState?.syncQueue || []
+        );
         updateState({
-          trials: Array.isArray(result?.trials) ? result.trials : [],
+          trials: initialMergedTrials,
           projects: Array.isArray(result?.projects) ? result.projects : [],
           formulations: Array.isArray(result?.formulations) ? result.formulations : [],
           ingredients: Array.isArray(result?.ingredients) ? result.ingredients : [],

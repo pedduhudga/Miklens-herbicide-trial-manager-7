@@ -462,6 +462,7 @@ export async function updateTrial(payload, getAppState) {
     );
     const enrichedPayload = {
       ...payload,
+      ...(existingTrial?._docId && !payload._docId ? { _docId: existingTrial._docId } : {}),
       Category: payload.Category || trialCategory,
       ...(uid && !payload.UpdatedBy ? { UpdatedBy: uid } : {}),
       ...(shouldReclaimOwnership ? { CreatedBy: uid } : {}),

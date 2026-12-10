@@ -64,7 +64,10 @@ service cloud.firestore {
     }
 
     function getCategory(data) {
-      return 'Category' in data ? data.Category : ('category' in data ? data.category : 'herbicide');
+      let c = ('Category' in data && data.Category is string && data.Category != '')
+        ? data.Category
+        : (('category' in data && data.category is string && data.category != '') ? data.category : 'herbicide');
+      return c.lower();
     }
 
     function hasCategoryAccess(category) {
@@ -96,16 +99,22 @@ service cloud.firestore {
         );
     }
 
+    function isCategoryWriteAllowed(accessObj, category) {
+      return !(accessObj is map)
+        || !(category in accessObj)
+        || (accessObj[category] is map && accessObj[category].get('write', true) != false)
+        || (accessObj[category] is bool && accessObj[category] == true);
+    }
+
     function canWriteCategory(category) {
       return isNotViewer()
         && hasCategoryAccess(category)
         && (
           isAdmin()
-          || !('categoryAccess' in userDoc())
-          || !(userDoc().categoryAccess is map)
-          || !(category in userDoc().categoryAccess)
-          || (userDoc().categoryAccess[category] is map && userDoc().categoryAccess[category].get('write', true) != false)
-          || (userDoc().categoryAccess[category] is bool && userDoc().categoryAccess[category] == true)
+          || (
+            (!('categoryAccess' in userDoc()) || isCategoryWriteAllowed(userDoc().categoryAccess, category))
+            && (!('CategoryAccess' in userDoc()) || isCategoryWriteAllowed(userDoc().CategoryAccess, category))
+          )
         );
     }
 
@@ -115,44 +124,45 @@ service cloud.firestore {
           !('CreatedBy' in docData)
           || docData.CreatedBy == null
           || docData.CreatedBy == ''
+          || docData.CreatedBy == 'system'
           || docData.CreatedBy == request.auth.uid
-          || (userDoc().get('previousUids', []) is list && docData.CreatedBy in userDoc().get('previousUids', []))
-          || (userDoc().get('PreviousUids', []) is list && docData.CreatedBy in userDoc().get('PreviousUids', []))
-          || (userDoc().get('Username', '') != '' && docData.CreatedBy == userDoc().get('Username', ''))
-          || (request.auth.token.email != null && docData.CreatedBy == request.auth.token.email)
+          || (docData.CreatedBy is string && (
+            (userDoc().get('previousUids', []) is list && docData.CreatedBy in userDoc().get('previousUids', []))
+            || (userDoc().get('PreviousUids', []) is list && docData.CreatedBy in userDoc().get('PreviousUids', []))
+            || (userDoc().get('Username', '') is string && userDoc().get('Username', '') != '' && docData.CreatedBy.lower() == userDoc().get('Username', '').lower())
+            || (request.auth.token.email != null && docData.CreatedBy.lower() == request.auth.token.email.lower())
+          ))
         );
     }
 
+    function extractProjectId(data) {
+      let raw = ('ProjectID' in data && data.ProjectID != null)
+        ? data.ProjectID
+        : (('ProjectId' in data && data.ProjectId != null) ? data.ProjectId : '');
+      return raw is string ? raw : (raw is int ? string(raw) : '');
+    }
+
     function hasParentProjectEditAccess(docData) {
-      let pid = ('ProjectID' in docData && docData.ProjectID != null && docData.ProjectID != '')
-        ? docData.ProjectID
-        : (('ProjectId' in docData && docData.ProjectId != null && docData.ProjectId != '') ? docData.ProjectId : '');
+      let pid = extractProjectId(docData);
       let docCat = getCategory(docData);
       let projColl = docCat == 'herbicide' ? 'projects' : (docCat + '_projects');
       return pid != ''
         && exists(/databases/$(database)/documents/$(projColl)/$(pid))
-        && (
-          'SharedWithEdit' in get(/databases/$(database)/documents/$(projColl)/$(pid)).data
-          && get(/databases/$(database)/documents/$(projColl)/$(pid)).data.SharedWithEdit is list
-          && request.auth.uid in get(/databases/$(database)/documents/$(projColl)/$(pid)).data.SharedWithEdit
-        );
+        && request.auth.uid in get(/databases/$(database)/documents/$(projColl)/$(pid)).data.get('SharedWithEdit', []);
     }
 
     function canEdit(docData) {
       return isAdmin()
         || isOwner(docData)
-        || ('SharedWithEdit' in docData && docData.SharedWithEdit is list && request.auth.uid in docData.SharedWithEdit)
+        || (docData.get('SharedWithEdit', []) is list && request.auth.uid in docData.get('SharedWithEdit', []))
         || hasParentProjectEditAccess(docData);
     }
 
     function trialProjectCategoryMatch(trialData) {
-      let pid = ('ProjectId' in trialData && trialData.ProjectId != null && trialData.ProjectId != '')
-        ? trialData.ProjectId
-        : (('ProjectID' in trialData && trialData.ProjectID != null && trialData.ProjectID != '') ? trialData.ProjectID : null);
+      let pid = extractProjectId(trialData);
       let trialCategory = getCategory(trialData);
       let coll = trialCategory == 'herbicide' ? 'projects' : (trialCategory + '_projects');
-      return pid == null
-        || pid == ''
+      return pid == ''
         || exists(/databases/$(database)/documents/$(coll)/$(pid))
         || (
           (trialCategory == 'herbicide' || !exists(/databases/$(database)/documents/projects/$(pid)))

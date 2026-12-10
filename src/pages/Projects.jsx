@@ -5814,7 +5814,7 @@ ${photosHtml}
         BlocksJSON: '[]',
         AnalysisResultsJSON: '{}',
         Narrative: '',
-        CreatedBy: state.auth?.user?.id || 'system',
+        CreatedBy: state.auth?.uid || state.auth?.user?.uid || state.auth?.user?.ID || state.auth?.user?.id || '',
       };
       
       // Category validation before saving
