@@ -31,22 +31,26 @@ service cloud.firestore {
 
     // Active user check: must be Firebase-authenticated AND have an active user doc in `users/<uid>`.
     // Prevents any unauthorized/self-registered Firebase Auth account from accessing data.
+    function isUserDocActive(u) {
+      return u.get('IsActive', true) != false
+        && u.get('isActive', true) != false
+        && u.get('disabled', false) != true;
+    }
+
     function isAuthorized() {
       return isSignedIn()
         && userDocExists()
-        && userDoc().get('IsActive', true) != false
-        && userDoc().get('isActive', true) != false
-        && userDoc().get('disabled', false) != true;
+        && isUserDocActive(userDoc());
+    }
+
+    function roleFromDoc(u) {
+      return (u.get('Role', '') is string && u.get('Role', '') != '')
+        ? u.get('Role', '').lower()
+        : (u.get('role', '') is string && u.get('role', '') != '' ? u.get('role', '').lower() : 'user');
     }
 
     function userRoleLower() {
-      return userDocExists()
-        ? (
-            (userDoc().get('Role', '') is string && userDoc().get('Role', '') != '')
-              ? userDoc().get('Role', '').lower()
-              : (userDoc().get('role', '') is string ? userDoc().get('role', '').lower() : 'user')
-          )
-        : 'user';
+      return userDocExists() ? roleFromDoc(userDoc()) : 'user';
     }
 
     function isAdmin() {
@@ -70,33 +74,22 @@ service cloud.firestore {
       return c.lower();
     }
 
+    function isCategoryReadAllowed(accessObj, category) {
+      return (accessObj is map && category in accessObj && (
+        (accessObj[category] is map && accessObj[category].get('read', true) != false)
+        || (accessObj[category] is bool && accessObj[category] == true)
+      )) || (accessObj is list && category in accessObj);
+    }
+
+    function hasCategoryAccessForDoc(u, category) {
+      return roleFromDoc(u) in ['admin', 'developer']
+        || ('categoryAccess' in u && isCategoryReadAllowed(u.categoryAccess, category))
+        || ('CategoryAccess' in u && isCategoryReadAllowed(u.CategoryAccess, category))
+        || (!('categoryAccess' in u) && !('CategoryAccess' in u) && category == 'herbicide');
+    }
+
     function hasCategoryAccess(category) {
-      return isAuthorized()
-        && userDocExists()
-        && (
-          userRoleLower() in ['admin', 'developer']
-          || (
-            'categoryAccess' in userDoc()
-            && (
-              (userDoc().categoryAccess is map && category in userDoc().categoryAccess && (
-                (userDoc().categoryAccess[category] is map && userDoc().categoryAccess[category].get('read', true) != false)
-                || (userDoc().categoryAccess[category] is bool && userDoc().categoryAccess[category] == true)
-              ))
-              || (userDoc().categoryAccess is list && category in userDoc().categoryAccess)
-            )
-          )
-          || (
-            'CategoryAccess' in userDoc()
-            && (
-              (userDoc().CategoryAccess is map && category in userDoc().CategoryAccess && (
-                (userDoc().CategoryAccess[category] is map && userDoc().CategoryAccess[category].get('read', true) != false)
-                || (userDoc().CategoryAccess[category] is bool && userDoc().CategoryAccess[category] == true)
-              ))
-              || (userDoc().CategoryAccess is list && category in userDoc().CategoryAccess)
-            )
-          )
-          || (!('categoryAccess' in userDoc()) && !('CategoryAccess' in userDoc()) && category == 'herbicide')
-        );
+      return isAuthorized() && hasCategoryAccessForDoc(userDoc(), category);
     }
 
     function isCategoryWriteAllowed(accessObj, category) {
@@ -106,33 +99,40 @@ service cloud.firestore {
         || (accessObj[category] is bool && accessObj[category] == true);
     }
 
-    function canWriteCategory(category) {
-      return isNotViewer()
-        && hasCategoryAccess(category)
+    function canWriteCategoryForDoc(u, category) {
+      let role = roleFromDoc(u);
+      return isUserDocActive(u)
+        && role != 'viewer'
+        && hasCategoryAccessForDoc(u, category)
         && (
-          isAdmin()
+          role in ['admin', 'developer']
           || (
-            (!('categoryAccess' in userDoc()) || isCategoryWriteAllowed(userDoc().categoryAccess, category))
-            && (!('CategoryAccess' in userDoc()) || isCategoryWriteAllowed(userDoc().CategoryAccess, category))
+            (!('categoryAccess' in u) || isCategoryWriteAllowed(u.categoryAccess, category))
+            && (!('CategoryAccess' in u) || isCategoryWriteAllowed(u.CategoryAccess, category))
           )
         );
     }
 
+    function canWriteCategory(category) {
+      return isSignedIn() && userDocExists() && canWriteCategoryForDoc(userDoc(), category);
+    }
+
+    function isOwnerWithDoc(docData, u) {
+      return !('CreatedBy' in docData)
+        || docData.CreatedBy == null
+        || docData.CreatedBy == ''
+        || docData.CreatedBy == 'system'
+        || docData.CreatedBy == request.auth.uid
+        || (docData.CreatedBy is string && (
+          (u.get('previousUids', []) is list && docData.CreatedBy in u.get('previousUids', []))
+          || (u.get('PreviousUids', []) is list && docData.CreatedBy in u.get('PreviousUids', []))
+          || (u.get('Username', '') is string && u.get('Username', '') != '' && docData.CreatedBy.lower() == u.get('Username', '').lower())
+          || (request.auth.token.email != null && docData.CreatedBy.lower() == request.auth.token.email.lower())
+        ));
+    }
+
     function isOwner(docData) {
-      return isAuthorized()
-        && (
-          !('CreatedBy' in docData)
-          || docData.CreatedBy == null
-          || docData.CreatedBy == ''
-          || docData.CreatedBy == 'system'
-          || docData.CreatedBy == request.auth.uid
-          || (docData.CreatedBy is string && (
-            (userDoc().get('previousUids', []) is list && docData.CreatedBy in userDoc().get('previousUids', []))
-            || (userDoc().get('PreviousUids', []) is list && docData.CreatedBy in userDoc().get('PreviousUids', []))
-            || (userDoc().get('Username', '') is string && userDoc().get('Username', '') != '' && docData.CreatedBy.lower() == userDoc().get('Username', '').lower())
-            || (request.auth.token.email != null && docData.CreatedBy.lower() == request.auth.token.email.lower())
-          ))
-        );
+      return isAuthorized() && isOwnerWithDoc(docData, userDoc());
     }
 
     function extractProjectId(data) {

@@ -169,8 +169,9 @@ export async function fbUpdate(collectionName, data) {
           if (uSnap && uSnap.exists()) {
             const u = uSnap.data();
             const cat = String(record.Category || record.category || 'herbicide').toLowerCase();
+            const readPerm = u?.categoryAccess?.[cat]?.read ?? u?.CategoryAccess?.[cat]?.read ?? 'unset';
             const writePerm = u?.categoryAccess?.[cat]?.write ?? u?.CategoryAccess?.[cat]?.write ?? 'unset';
-            const flags = `disabled=${u.disabled === true},isActive=${u.isActive !== false},capWrite=${u?.CategoryAccess?.[cat]?.write ?? 'unset'}`;
+            const flags = `read=${readPerm},disabled=${u.disabled === true},isActive=${u.isActive !== false},capWrite=${u?.CategoryAccess?.[cat]?.write ?? 'unset'}`;
             userDocSummary = `exists(role=${u.Role || u.role || 'user'},active=${u.IsActive !== false},write=${writePerm},${flags})`;
           } else {
             userDocSummary = 'MISSING';
@@ -202,8 +203,9 @@ export async function fbUpdate(collectionName, data) {
         } catch (dErr) {
           targetDocSummary = `readErr(${dErr?.code || dErr?.message})`;
         }
-        console.error(`[Firebase] Permission denied on ${collectionName}/${id}: fbUid=${fbUid}, userDoc=${userDocSummary}, target=${targetDocSummary}`);
-        err.message = `${msg} [${collectionName}/${id} | uid=${fbUid} | user=${userDocSummary} | doc=${targetDocSummary}]`;
+        const fbProjId = db.app?.options?.projectId || 'unknown';
+        console.error(`[Firebase] Permission denied on ${fbProjId}/${collectionName}/${id}: fbUid=${fbUid}, userDoc=${userDocSummary}, target=${targetDocSummary}`);
+        err.message = `${msg} [${fbProjId}/${collectionName}/${id} | uid=${fbUid} | user=${userDocSummary} | doc=${targetDocSummary}]`;
       } catch {
         // Keep original error message if diagnostics fail
       }
