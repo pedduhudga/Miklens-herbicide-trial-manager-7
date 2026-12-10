@@ -239,6 +239,18 @@ export default function Trials({ onMenuClick }) {
     return canUserEditRecord(record, user, { project: parentProj });
   }, [user, isAdmin, isViewer, getAppState]);
 
+  const isTrialPendingSync = useCallback((t) => {
+    return (state.syncQueue || []).some(item => 
+      (item.payload && (String(item.payload.ID) === String(t.ID) || String(item.payload.trialId) === String(t.ID))) || 
+      String(item.trialId) === String(t.ID) || 
+      item.id === `sync_${t.ID}`
+    );
+  }, [state.syncQueue]);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const activeCategory = state.activeCategory || 'herbicide';
+  const catConfig = getCategoryConfig(activeCategory);
+
   const persistTrialUpdateWithFallback = useCallback(async (prevTrial, updatedTrial, patchPayload, { actionLabel = 'trial update', successMsg = '' } = {}) => {
     const patchWithCat = { Category: updatedTrial?.Category || prevTrial?.Category || activeCategory, ...patchPayload };
     try {
@@ -263,18 +275,6 @@ export default function Trials({ onMenuClick }) {
       return false;
     }
   }, [activeCategory, getAppState, updateState]);
-
-  const isTrialPendingSync = useCallback((t) => {
-    return (state.syncQueue || []).some(item => 
-      (item.payload && (String(item.payload.ID) === String(t.ID) || String(item.payload.trialId) === String(t.ID))) || 
-      String(item.trialId) === String(t.ID) || 
-      item.id === `sync_${t.ID}`
-    );
-  }, [state.syncQueue]);
-  const location = useLocation();
-  const navigate = useNavigate();
-  const activeCategory = state.activeCategory || 'herbicide';
-  const catConfig = getCategoryConfig(activeCategory);
   const isFromAi = location.state?.from === 'ai-assistant' ||
     new URLSearchParams(location.search).get('from') === 'ai-assistant' ||
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('return_to_ai_assistant') === 'true');
