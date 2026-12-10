@@ -69,14 +69,14 @@ export function useAuth() {
   }, [dispatch, getAppState]);
 
   const logout = useCallback(async () => {
-    const authProvider = state.auth?.authProvider;
+    const authProvider = getAppState()?.auth?.authProvider;
     if (authProvider === 'firebase') {
       try { await fbLogout(); } catch (_) {}
     }
     clearMfaTabSession();
     await purgeAllSensitiveBrowserCaches();
     dispatch({ type: 'LOGOUT' });
-  }, [dispatch, state.auth]);
+  }, [dispatch, getAppState]);
 
   const user = state.auth?.user;
   const roleRaw = String(user?.Role || user?.role || '').toLowerCase();

@@ -138,6 +138,8 @@ function AppLayout() {
   const { state, dispatch, updateState, getAppState } = useAppState();
   const { isAuthenticated, isViewer, isAdmin, user, logout } = useAuth();
   const [mfaVerified, setMfaVerified] = useState(false);
+  const handleMfaVerified = React.useCallback(() => setMfaVerified(true), []);
+  const loadSeqRef = React.useRef(0);
 
   // Reset MFA gate whenever authentication drops
   useEffect(() => {
@@ -286,6 +288,7 @@ function AppLayout() {
     if (firebaseEnabled && !mfaVerified) return;
 
     let cancelled = false;
+    const myLoadId = ++loadSeqRef.current;
     const loadAppData = async () => {
       if (firebaseEnabled && isFirebaseReady()) {
         const fbAuth = getFirebaseAuth();
@@ -312,18 +315,28 @@ function AppLayout() {
               return;
             }
             const liveRole = String(liveProfile.Role || liveProfile.role || 'user').toLowerCase();
-            dispatch({
-              type: 'SET_AUTH',
-              payload: {
-                user: { ...liveProfile, uid: fbAuth.currentUser.uid, role: liveRole },
-                uid: fbAuth.currentUser.uid,
-              }
-            });
+            const curUser = curAuth?.user || {};
+            const profileChanged =
+              curUser.role !== liveRole ||
+              JSON.stringify(curUser.categoryAccess || null) !== JSON.stringify(liveProfile.categoryAccess || null) ||
+              JSON.stringify(curUser.previousUids || null) !== JSON.stringify(liveProfile.previousUids || null) ||
+              JSON.stringify(curUser.viewableUsers || null) !== JSON.stringify(liveProfile.viewableUsers || null) ||
+              JSON.stringify(curUser.tabPermissions || null) !== JSON.stringify(liveProfile.tabPermissions || null);
+            if (profileChanged) {
+              dispatch({
+                type: 'SET_AUTH',
+                payload: {
+                  user: { ...liveProfile, uid: fbAuth.currentUser.uid, role: liveRole },
+                  uid: fbAuth.currentUser.uid,
+                }
+              });
+            }
           }
         } catch (profileRefreshErr) {
           console.warn('[Auth] Non-fatal live profile refresh skipped:', profileRefreshErr?.message || profileRefreshErr);
         }
       }
+      if (cancelled) return;
       window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
 
       // Initialize AI Service asynchronously in background without delaying data loading
@@ -385,7 +398,7 @@ function AppLayout() {
           updateState({ hasLoadedInitialData: true });
         }
       } finally {
-        if (!cancelled) {
+        if (myLoadId === loadSeqRef.current) {
           window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
         }
       }
@@ -395,8 +408,11 @@ function AppLayout() {
 
     return () => {
       cancelled = true;
+      if (myLoadId === loadSeqRef.current) {
+        window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
+      }
     };
-  }, [isAuthenticated, isConfigured, hasLoadedData, hasCredentials, firebaseEnabled, mfaVerified, logout, updateState, getAppState]);
+  }, [isAuthenticated, isConfigured, hasLoadedData, hasCredentials, firebaseEnabled, mfaVerified, logout, dispatch, updateState, getAppState]);
 
   // ── Reload data when category changes ────────────────────────────────────
   const activeCategory = state.activeCategory || 'herbicide';
@@ -560,7 +576,7 @@ function AppLayout() {
       <TwoFactorGate
         authUser={state.auth}
         settings={state.settings}
-        onVerified={() => setMfaVerified(true)}
+        onVerified={handleMfaVerified}
         onSignOut={logout}
       />
     );

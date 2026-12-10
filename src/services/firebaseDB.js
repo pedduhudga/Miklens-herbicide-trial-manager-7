@@ -84,7 +84,8 @@ export async function fbGetAll(collectionName, userId = null, sharedWithUid = nu
     return snapsToArray(snap);
   }
 
-  const allowedUids = Array.isArray(userId) ? userId : [userId];
+  const rawAllowed = Array.isArray(userId) ? userId : [userId];
+  const allowedUids = Array.from(new Set(rawAllowed.filter(u => typeof u === 'string' && u.trim() !== '')));
 
   // Chunk allowedUids into arrays of maximum 30 elements (Firestore limits 'in' queries to 30)
   const chunks = [];
@@ -442,7 +443,8 @@ export async function fbGetSprayLogs(userId, projectId = null, trialId = null, s
     return snapsToArray(snap);
   }
 
-  const allowedUids = Array.isArray(userId) ? userId : [userId];
+  const rawAllowed = Array.isArray(userId) ? userId : [userId];
+  const allowedUids = Array.from(new Set(rawAllowed.filter(u => typeof u === 'string' && u.trim() !== '')));
   const chunks = [];
   for (let i = 0; i < allowedUids.length; i += 30) {
     chunks.push(allowedUids.slice(i, i + 30));
