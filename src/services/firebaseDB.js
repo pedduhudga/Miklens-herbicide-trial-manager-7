@@ -168,9 +168,10 @@ export async function fbUpdate(collectionName, data) {
           const uSnap = fbUid !== 'none' ? await getDoc(doc(db, COLLECTIONS.users, fbUid)) : null;
           if (uSnap && uSnap.exists()) {
             const u = uSnap.data();
-            const cat = record.Category || record.category || 'herbicide';
+            const cat = String(record.Category || record.category || 'herbicide').toLowerCase();
             const writePerm = u?.categoryAccess?.[cat]?.write ?? u?.CategoryAccess?.[cat]?.write ?? 'unset';
-            userDocSummary = `exists(role=${u.Role || u.role || 'user'},active=${u.IsActive !== false},write=${writePerm})`;
+            const flags = `disabled=${u.disabled === true},isActive=${u.isActive !== false},capWrite=${u?.CategoryAccess?.[cat]?.write ?? 'unset'}`;
+            userDocSummary = `exists(role=${u.Role || u.role || 'user'},active=${u.IsActive !== false},write=${writePerm},${flags})`;
           } else {
             userDocSummary = 'MISSING';
           }
@@ -182,7 +183,19 @@ export async function fbUpdate(collectionName, data) {
           const dSnap = await getDoc(doc(db, collectionName, id));
           if (dSnap.exists()) {
             const d = dSnap.data();
-            targetDocSummary = `exists(owner=${d.CreatedBy ?? 'unset'},cat=${d.Category ?? 'unset'})`;
+            const pid = d.ProjectID ?? d.ProjectId ?? '';
+            const docCat = String(record.Category || d.Category || d.category || 'herbicide').toLowerCase();
+            let projState = 'none';
+            if (pid !== '' && pid !== null && pid !== undefined) {
+              try {
+                const pCol = getCategoryCollection(docCat, 'projects');
+                const pSnap = await getDoc(doc(db, pCol, String(pid)));
+                projState = `${pid}(${typeof pid},exists=${pSnap.exists()})`;
+              } catch (pErr) {
+                projState = `${pid}(err=${pErr?.code || pErr?.message})`;
+              }
+            }
+            targetDocSummary = `exists(owner=${d.CreatedBy ?? 'unset'},cat=${d.Category ?? 'unset'},proj=${projState})`;
           } else {
             targetDocSummary = 'NEW_DOC';
           }
@@ -782,7 +795,7 @@ export async function fbReclaimOrphanedUserData(emailOrUsername, targetUid, prev
       }
     });
   } catch (uErr) {
-    console.warn('[DataRecovery] Could not list users collection for auto-discovery:', uErr);
+    logger.log('[DataRecovery] Skipped listing users collection (non-admin):', uErr?.code || uErr?.message);
   }
 
   // Gather all unique collection names across all categories & root
@@ -859,7 +872,11 @@ export async function fbReclaimOrphanedUserData(emailOrUsername, targetUid, prev
         totalUpdated += docsToUpdate.size;
       }
     } catch (err) {
-      console.warn(`[DataRecovery] Error scanning collection ${colName}:`, err);
+      if (err?.code === 'permission-denied' || /missing or insufficient permissions/i.test(String(err?.message || ''))) {
+        logger.log(`[DataRecovery] Skipped inaccessible collection ${colName}`);
+      } else {
+        console.warn(`[DataRecovery] Error scanning collection ${colName}:`, err);
+      }
     }
   }
 

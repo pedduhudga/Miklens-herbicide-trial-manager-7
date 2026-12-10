@@ -148,6 +148,7 @@ service cloud.firestore {
       let projColl = docCat == 'herbicide' ? 'projects' : (docCat + '_projects');
       return pid != ''
         && exists(/databases/$(database)/documents/$(projColl)/$(pid))
+        && get(/databases/$(database)/documents/$(projColl)/$(pid)).data.get('SharedWithEdit', []) is list
         && request.auth.uid in get(/databases/$(database)/documents/$(projColl)/$(pid)).data.get('SharedWithEdit', []);
     }
 
@@ -179,6 +180,17 @@ service cloud.firestore {
         && isValidCategory(docCategory)
         && canWriteCategory(docCategory)
         && trialProjectCategoryMatch(data);
+    }
+
+    function enforcesTrialUpdateIsolation(newData, oldData, targetCategory) {
+      let docCategory = getCategory(newData);
+      return docCategory == targetCategory
+        && isValidCategory(docCategory)
+        && canWriteCategory(docCategory)
+        && (
+          (extractProjectId(newData) == extractProjectId(oldData) && docCategory == getCategory(oldData))
+          || trialProjectCategoryMatch(newData)
+        );
     }
 
     // ═══ PER-USER MFA, TRUSTED DEVICES & SECURITY LOGS ═══════════════════════
@@ -267,7 +279,7 @@ service cloud.firestore {
       allow read: if (isAuthorized() && hasCategoryAccess('herbicide'))
         || (resource != null && resource.data.get('IsLive', false) == true);
       allow create: if enforcesCategoryIsolation(request.resource.data, 'herbicide');
-      allow update: if enforcesCategoryIsolation(request.resource.data, 'herbicide') && canEdit(resource.data);
+      allow update: if enforcesTrialUpdateIsolation(request.resource.data, resource.data, 'herbicide') && canEdit(resource.data);
       allow delete: if canWriteCategory('herbicide') && canEdit(resource.data);
     }
 
@@ -294,7 +306,7 @@ service cloud.firestore {
       allow read: if (isAuthorized() && hasCategoryAccess('fungicide'))
         || (resource != null && resource.data.get('IsLive', false) == true);
       allow create: if enforcesCategoryIsolation(request.resource.data, 'fungicide');
-      allow update: if enforcesCategoryIsolation(request.resource.data, 'fungicide') && canEdit(resource.data);
+      allow update: if enforcesTrialUpdateIsolation(request.resource.data, resource.data, 'fungicide') && canEdit(resource.data);
       allow delete: if canWriteCategory('fungicide') && canEdit(resource.data);
     }
 
@@ -326,7 +338,7 @@ service cloud.firestore {
       allow read: if (isAuthorized() && hasCategoryAccess('pesticide'))
         || (resource != null && resource.data.get('IsLive', false) == true);
       allow create: if enforcesCategoryIsolation(request.resource.data, 'pesticide');
-      allow update: if enforcesCategoryIsolation(request.resource.data, 'pesticide') && canEdit(resource.data);
+      allow update: if enforcesTrialUpdateIsolation(request.resource.data, resource.data, 'pesticide') && canEdit(resource.data);
       allow delete: if canWriteCategory('pesticide') && canEdit(resource.data);
     }
 
@@ -358,7 +370,7 @@ service cloud.firestore {
       allow read: if (isAuthorized() && hasCategoryAccess('nutrition'))
         || (resource != null && resource.data.get('IsLive', false) == true);
       allow create: if enforcesCategoryIsolation(request.resource.data, 'nutrition');
-      allow update: if enforcesCategoryIsolation(request.resource.data, 'nutrition') && canEdit(resource.data);
+      allow update: if enforcesTrialUpdateIsolation(request.resource.data, resource.data, 'nutrition') && canEdit(resource.data);
       allow delete: if canWriteCategory('nutrition') && canEdit(resource.data);
     }
 
@@ -390,7 +402,7 @@ service cloud.firestore {
       allow read: if (isAuthorized() && hasCategoryAccess('biostimulant'))
         || (resource != null && resource.data.get('IsLive', false) == true);
       allow create: if enforcesCategoryIsolation(request.resource.data, 'biostimulant');
-      allow update: if enforcesCategoryIsolation(request.resource.data, 'biostimulant') && canEdit(resource.data);
+      allow update: if enforcesTrialUpdateIsolation(request.resource.data, resource.data, 'biostimulant') && canEdit(resource.data);
       allow delete: if canWriteCategory('biostimulant') && canEdit(resource.data);
     }
 

@@ -948,16 +948,16 @@ export default function Trials({ onMenuClick }) {
     }
   }, []);
 
-  // Ensure registered users are loaded into state for clean scientist dropdown options
+  // Ensure registered users are loaded into state for clean scientist dropdown options (Admin only — non-admins cannot list /users)
   useEffect(() => {
-    if (state.settings?.firebaseEnabled && (!state.users || state.users.length === 0)) {
+    if (isAdmin && state.settings?.firebaseEnabled && (!state.users || state.users.length === 0)) {
       fbGetAllUsers().then(uList => {
         if (Array.isArray(uList) && uList.length > 0) {
           updateState({ users: uList });
         }
-      }).catch(err => console.warn('Failed to load registered users for filter:', err));
+      }).catch(err => logger.log('Skipped loading registered users list:', err?.message || err));
     }
-  }, [state.settings?.firebaseEnabled, state.users, updateState]);
+  }, [isAdmin, state.settings?.firebaseEnabled, state.users, updateState]);
 
   const handleRestoreRecoveryDraft = () => {
     if (recoveryDraft) {
