@@ -1,87 +1,25 @@
-import React from 'react';
 import {
-  Activity, Archive, BarChart3, BrainCircuit, Calendar, Camera, Clock, CloudRain,
-  Crop, Download, Droplets, Edit, Eye, FileCode, FileDown, FileSpreadsheet, FileText,
-  FlaskConical, FolderOpen, FolderPlus, Grid, Hash, Image as ImageIcon, Info, Leaf,
-  Lock, MonitorPlay, Navigation, Pencil, Plus, QrCode, RefreshCw, ScanLine, Share2, Shield, ShieldCheck,
-  SlidersHorizontal, Sparkles, Thermometer, Trash2, TrendingDown, Unlock, User, Wind, X, Zap,
+  Camera, Clock,
+  Download,
+  Image as ImageIcon, Leaf,
+  Pencil, Plus,
+  Sparkles, Trash2, X,
 } from 'lucide-react';
-import ErrorBoundary from '../../ErrorBoundary.jsx';
-import SprayWeatherRiskBadge from '../../SprayWeatherRiskBadge.jsx';
-import { formatDate, formatDateTime, formatPhotoDate, toDateKey, toDatetimeLocal } from '../../../utils/dateUtils.js';
-import { safeJsonParse } from '../../../utils/helpers.js';
-import { validateEfficacyData } from '../../../utils/analysisUtils.js';
-import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, getDriveFileId, isPhotoMarkedBroken, markPhotoUrlBroken } from '../../../utils/photoUtils.js';
-import { getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../../../utils/categoryConfig.js';
-import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../../../utils/weedUtils.js';
-import { getDetailedControlDaysInfo } from '../../../utils/trialLifecycle.js';
-import { CATEGORY_INPUT_PRESETS, getInputCategoryBadge } from '../../../utils/agronomicInputs.js';
+import { formatDateTime } from '../../../utils/dateUtils.js';
+import { getPhotoThumbnailSrc } from '../../../utils/photoUtils.js';
 import { HARVEST_YIELD_UNITS, exportHarvestCSV } from '../../../utils/harvestUtils.js';
 import { updateTrial } from '../../../services/dataLayer.js';
 import { toastService } from '../../../services/toastService.js';
 
 export default function TrialDetailHarvestTab({
   detailTrial,
-  detailIsCompleted,
-  detailEfficacy,
-  detailPhotos,
   detailTab,
-  setDetailTab,
-  activeTrial,
   setActiveTrial,
-  activeCategory,
-  catConfig,
-  projects,
-  trials,
-  canDownload,
   isViewer,
-  location,
-  navigate,
   state,
   getAppState,
   updateState,
   confirm,
-  exportMenuOpen,
-  setExportMenuOpen,
-  exportMenuRef,
-  handleExportInstitutionalDossier,
-  handleExportAdvancedExcel,
-  handleExportPdf,
-  handleExportPdfNoIng,
-  handleExportPdfWeeds,
-  handleExportPdfWeedsIng,
-  handleExportSciPdf,
-  handleExportSciPdfIng,
-  handleExportDocIng,
-  handleExportDocNoIng,
-  handleExportFullIng,
-  handleExportFullNoIng,
-  handleExportPpt,
-  exportTxtReport,
-  exportHtmlSlide,
-  exportCsv,
-  exportAllCsv,
-  exportJson,
-  triggerExportWithCustomisation,
-  shareTrial,
-  handleOpenModal,
-  handleFinalize,
-  handleRestart,
-  handleMoveToProject,
-  handleDelete,
-  ResultBadge,
-  STATUS_CLS,
-  obsData,
-  daaCoverage,
-  statsData,
-  calcStats,
-  interpretCV,
-  isObservationOutlier,
-  chartDataComputed,
-  openObsModal,
-  handleDeleteObs,
-  handleOpenAppModal,
-  handleDeleteApp,
   handleOpenPickingModal,
   handleDeletePicking,
   calculateHarvestTotals,
@@ -90,56 +28,8 @@ export default function TrialDetailHarvestTab({
   harvestFileRef,
   handleScanHarvestPhotos,
   aiHarvestLoading,
-  setAppForm,
-  setEditingAppIdx,
-  setIsAppModalOpen,
-  setObsForm,
-  setQuickEditObs,
-  setShowRepCompareModal,
-  handleAutoReconcileTimeline,
-  handleSyncPhotosFromDrive,
-  syncingPhotos,
-  syncHealOnly,
-  setSyncHealOnly,
-  fileInputRef,
-  weedIdInputRef,
-  identifyWeedFromPhoto,
-  weedIdLoading,
-  weedIdResult,
   setCameraMode,
   setIsCameraOpen,
-  setIsGridOpen,
-  setAiBatchModalOpen,
-  handleAnalyzeSinglePhoto,
-  handleCropExistingPhoto,
-  handleDeletePhoto,
-  handlePhotoHeightChange,
-  setPhotoEditModal,
-  setSelectedPhotoForDetails,
-  detectWeedCoverAI,
-  detectingCover,
-  coverDetectResult,
-  aiLoading,
-  aiGenRunning,
-  aiSummary,
-  editedAiSummary,
-  setEditedAiSummary,
-  isEditingAiSummary,
-  setIsEditingAiSummary,
-  generateAISummary,
-  generateAiSummary,
-  handleAiSingleGenerate,
-  handleSaveEditedAiSummary,
-  qrCanvasRef,
-  qrGenerated,
-  setQrGenerated,
-  qrMode,
-  setQrMode,
-  generateQR,
-  downloadQR,
-  buildPrintableTrialUrl,
-  syncTrialToQrScript,
-  getClimateRisks,
 }) {
   return (
     <>
@@ -176,7 +66,6 @@ export default function TrialDetailHarvestTab({
                   {/* Calculations card */}
                   {(() => {
                     const totalWeight = (parseFloat(harvestForm.actualMarketableWeight || 0) + parseFloat(harvestForm.actualUnmarketableWeight || 0));
-                    const avgFruitWeight = harvestForm.actualFruitCount > 0 ? (totalWeight / harvestForm.actualFruitCount).toFixed(1) : '—';
                     const marketableRatio = totalWeight > 0 ? ((parseFloat(harvestForm.actualMarketableWeight || 0) / totalWeight) * 100).toFixed(1) : '—';
                     const pickingsCount = (harvestForm.pickings || []).length;
                     const unit = harvestForm.yieldUnit || 'g/plant';
@@ -512,7 +401,7 @@ export default function TrialDetailHarvestTab({
                         try {
                           await updateTrial({ ID: updated.ID, HarvestDataJSON: updated.HarvestDataJSON }, getAppState);
                           toastService.show({ msg: 'Harvest & Yield data saved successfully!', type: 'success' });
-                        } catch (e) {
+                        } catch {
                           toastService.show({ msg: 'Failed to save harvest data', type: 'error' });
                         }
                       }}

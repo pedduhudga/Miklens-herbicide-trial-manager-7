@@ -15,18 +15,16 @@ const CRITICAL_THRESHOLD = 0.8; // 80%
  */
 export function estimateLocalStorageUsed() {
   let total = 0;
-  
+
   try {
-    for (const key in localStorage) {
-      if (localStorage.hasOwnProperty(key)) {
-        const value = localStorage[key];
-        total += key.length + value.length;
-      }
+    for (const key of safeStorage.keys()) {
+      const value = safeStorage.getItem(key) ?? '';
+      total += key.length + value.length;
     }
   } catch (e) {
     console.warn('[StorageQuota] Error estimating localStorage:', e);
   }
-  
+
   return total;
 }
 

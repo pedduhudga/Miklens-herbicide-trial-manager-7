@@ -6,6 +6,7 @@ import {
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { toastService } from '../services/toastService.js';
+import { logger } from '../utils/logger.js';
 
 /**
  * Ultra-High-Definition Agronomic Camera Capture.
@@ -202,7 +203,7 @@ export default function CameraCapture({
               autoAdvanced.sharpness = Math.min(capabilities.sharpness.max, midSharp * 1.15);
             }
             if (Object.keys(autoAdvanced).length > 0) {
-              track.applyConstraints({ advanced: [autoAdvanced] }).catch(() => {});
+              track.applyConstraints({ advanced: [autoAdvanced] }).catch((err) => logger.warn('[Camera] Auto constraint apply skipped:', err?.message || err));
             }
           } catch (_) {}
 
@@ -220,7 +221,7 @@ export default function CameraCapture({
                       photoCapabilitiesRef.current = pCaps || null;
                     }
                   })
-                  .catch(() => {});
+                  .catch((err) => logger.warn('[Camera] Photo capabilities query failed:', err?.message || err));
               }
             } catch (_) {
               imageCaptureRef.current = null;
@@ -287,7 +288,7 @@ export default function CameraCapture({
     };
     const handleStall = () => {
       if (!isCancelled && videoEl && videoEl.paused && streamRef.current) {
-        videoEl.play().catch(() => {});
+        videoEl.play().catch((err) => logger.warn('[Camera] Video play on stall failed:', err?.message || err));
       }
     };
     const handleVisibilityChange = () => {
@@ -302,7 +303,7 @@ export default function CameraCapture({
           });
         }
       } else if (videoEl && videoEl.paused) {
-        videoEl.play().catch(() => {});
+        videoEl.play().catch((err) => logger.warn('[Camera] Video play on resume failed:', err?.message || err));
       }
     };
 

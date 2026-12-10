@@ -1907,7 +1907,7 @@ export default function Trials({ onMenuClick }) {
     setActiveTrial(updated);
     try {
       await updateTrial({ ID: updated.ID, ...patch }, getAppState);
-      syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
+      syncTrialToQrScript({ ID: updated.ID, ...patch }).catch((err) => logger.warn('[Trials] QR script sync skipped:', err?.message || err));
       toastService.show({ msg: 'Trial reactivated', type: 'success' });
     } catch (e) {
       console.error('Failed to reactivate trial:', e);
@@ -3686,7 +3686,7 @@ export default function Trials({ onMenuClick }) {
 
     try {
       // 1. Upload photo to Google Drive via dataLayer (serialized to prevent Apps Script concurrency collisions)
-      const uploadResult = await (_directUploadLock = _directUploadLock.catch(() => {}).then(async () => {
+      const uploadResult = await (_directUploadLock = _directUploadLock.catch((err) => logger.warn('[Trials] Previous upload queue error:', err?.message || err)).then(async () => {
         return await uploadPhoto({
           trialId: targetTrial.ID,
           fileData: dataUrl,
@@ -3894,7 +3894,7 @@ export default function Trials({ onMenuClick }) {
           if (coverResult?.cover != null) {
             logger.log(`[Cover Detection] Detected: ${coverResult.cover}% (${coverResult.source})`);
           }
-        }).catch(() => {});
+        }).catch((err) => logger.warn('[Trials] Background cover detection failed:', err?.message || err));
       } else {
         await updatePhotoAiStatus(targetTrial.ID, photoKeyToUpdate, 'failed', result.error || 'AI analysis skipped', null, photoWeather);
         toastService.show({ msg: 'AI analysis: ' + (result.error || 'Skipped'), type: 'warning' });
@@ -6244,7 +6244,7 @@ export default function Trials({ onMenuClick }) {
       patch,
       { actionLabel: 'trial completion', successMsg: `Trial completed — ${finalDuration} control days recorded` }
     );
-    if (saved) syncTrialToQrScript(patch).catch(() => {});
+    if (saved) syncTrialToQrScript(patch).catch((err) => logger.warn('[Trials] Completion QR sync skipped:', err?.message || err));
   }, [isViewer, canEditTrial, activeCategory, getAppState, updateState, syncTrialToQrScript, persistTrialUpdateWithFallback]);
 
   const handleKanbanStageChange = useCallback((trial, newStage) => {
@@ -6373,7 +6373,7 @@ export default function Trials({ onMenuClick }) {
         if (!isCurrentlyLive) {
           toastService.show({ msg: 'Trial reactivated — set to Live active status', type: 'success' });
         }
-        syncTrialToQrScript(persistPatch).catch(() => {});
+        syncTrialToQrScript(persistPatch).catch((err) => logger.warn('[Trials] Activation QR sync skipped:', err?.message || err));
       })
       .catch((err) => {
         console.error('Failed to persist trial activation status:', err);

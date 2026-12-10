@@ -24,6 +24,7 @@ import { fbGetUserProfile } from './services/firebaseAuth.js';
 import { toastService } from './services/toastService.js';
 import { mergeTrialsWithPendingSync } from './utils/permissions.js';
 import safeStorage from './utils/safeStorage.js';
+import { logger } from './utils/logger.js';
 
 function safeLazy(importFn) {
   return lazy(() => {
@@ -213,7 +214,7 @@ function AppLayout() {
         if (cur) {
           import('./services/offlineStorage.js').then(({ createExitSnapshot }) => {
             createExitSnapshot(cur);
-          }).catch(() => {});
+          }).catch((err) => logger.warn('[App] Exit snapshot failed:', err?.message || err));
         }
       } catch (e) {
         // Safe exit
@@ -468,7 +469,7 @@ function AppLayout() {
     const intervalId = setInterval(() => {
       import('./services/cloudBackup.js').then(({ runAutoDriveBackupIfDue }) => {
         runAutoDriveBackupIfDue(getAppState);
-      }).catch(() => {});
+      }).catch((err) => logger.warn('[App] Periodic auto-backup check failed:', err?.message || err));
     }, 6 * 60 * 60 * 1000);
     return () => clearInterval(intervalId);
   }, [isAuthenticated, isConfigured, getAppState]);

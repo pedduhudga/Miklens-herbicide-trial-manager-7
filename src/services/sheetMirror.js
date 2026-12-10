@@ -36,7 +36,7 @@ if (typeof window !== 'undefined') {
         _memQueue = items;
       } else if (_memQueue && _memQueue.length > 0) {
         // Migrate initial items into Dexie
-        db.sheetMirrorQueue.bulkPut(_memQueue).catch(() => {});
+        db.sheetMirrorQueue.bulkPut(_memQueue).catch((err) => console.warn('[SheetMirror] Dexie bulkPut warning:', err?.message || err));
       }
     }).catch(err => {
       console.warn('[SheetMirror] Dexie queue load warning:', err.message);

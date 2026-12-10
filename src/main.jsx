@@ -66,7 +66,7 @@ async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
   if (!navigator.onLine || CURRENT_BUILD_ID === 'dev') return;
   try {
     if (swReg) {
-      await swReg.update().catch(() => {});
+      await swReg.update().catch((err) => logger.warn('[PWA] Service worker update check failed:', err?.message || err));
     }
     const baseUrl = import.meta.env.BASE_URL || './';
     const versionUrl = `${baseUrl.replace(/\/$/, '')}/version.json?t=${Date.now()}`;

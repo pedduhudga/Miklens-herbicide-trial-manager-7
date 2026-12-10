@@ -24,6 +24,7 @@ import {
 import { toastService } from './toastService.js';
 import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
 import safeStorage from '../utils/safeStorage.js';
+import { logger } from '../utils/logger.js';
 
 // ── COLORS ────────────────────────────────────────────────────────────────────
 const TEAL    = [13, 148, 136];
@@ -3797,7 +3798,7 @@ Result: ${trial.Result || 'Pending'}${metricText}
 ${trial.Conclusion ? '\nConclusion: ' + trial.Conclusion : ''}`.trim();
 
   if (navigator.share) {
-    navigator.share({ title: `Trial: ${trial.FormulationName}`, text }).catch(() => {});
+    navigator.share({ title: `Trial: ${trial.FormulationName}`, text }).catch((err) => logger.warn('[TrialReports] Share dismissed or failed:', err?.message || err));
   } else {
     navigator.clipboard?.writeText(text)
       .then(() => toast('Trial details copied to clipboard', 'success'))

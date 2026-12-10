@@ -2,6 +2,7 @@
  * Shared ownership, sharing permission, and resilient sync-preservation helpers.
  * Keeps UI components, dataLayer, and offline refresh logic consistent with Firestore rules.
  */
+import { logger } from './logger.js';
 
 function parseJsonArraySafe(raw) {
   if (Array.isArray(raw)) return raw;
@@ -151,7 +152,7 @@ export function enqueuePendingTrialPatch(
 
   updateState({ syncQueue: nextQueue });
   if (typeof saveSyncQueueOffline === 'function') {
-    Promise.resolve(saveSyncQueueOffline(nextQueue)).catch(() => {});
+    Promise.resolve(saveSyncQueueOffline(nextQueue)).catch((err) => logger.warn('[Permissions] Failed to persist offline sync queue:', err?.message || err));
   }
   return nextQueue;
 }

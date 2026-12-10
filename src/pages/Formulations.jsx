@@ -8,6 +8,7 @@ import Modal from '../components/Modal.jsx';
 import { addFormulation, deleteFormulation, updateFormulation, validateCategoryDataOperation, addIngredient } from '../services/dataLayer.js';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
+import { logger } from '../utils/logger.js';
 import { calculateFormulationCost, getFormulationCostDetails, findIngredientInLibrary, parseIngredientCost, convertQuantityToBase } from '../utils/costUtils.js';
 import { 
   Plus, X, Share2, Edit, Trash2, Copy, Sparkles, Layers, 
@@ -1303,7 +1304,7 @@ export default function Formulations({ onMenuClick }) {
     toastService.show({ msg: `Cleaning up ${toDelete.length} unused duplicate(s)...`, type: 'success' });
 
     for (const form of toDelete) {
-      await deleteFormulation({ ID: form.ID }, getAppState).catch(() => {});
+      await deleteFormulation({ ID: form.ID }, getAppState).catch((err) => logger.warn('[Formulations] Failed to delete duplicate:', form.ID, err?.message || err));
     }
   };
 

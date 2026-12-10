@@ -2877,7 +2877,7 @@ export default function Projects({ onMenuClick }) {
       // Also delete associated trials from Firebase in parallel without overlays
       // Also delete associated trials from Firebase in parallel without overlays
       await Promise.all(
-        blockTrials.map(t => deleteTrial({ ID: t.ID }, getAppState, false).catch(() => {}))
+        blockTrials.map(t => deleteTrial({ ID: t.ID }, getAppState, false).catch((err) => logger.warn('[Projects] Failed to delete block trial:', t.ID, err?.message || err)))
       );
       toast(`Block "${blockName}" deleted`);
     } catch { toast('Failed to delete block', 'error'); }
@@ -5582,8 +5582,10 @@ ${photosHtml}
   // ── Export helpers ──────────────────────────────────────────────────────
   const exportCSV = (filename, rows, headers) => {
     const csv = [headers.join(','), ...rows.map(r => headers.map(h => JSON.stringify(r[h] ?? '')).join(','))].join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const a = document.createElement('a'); a.href = url;
     a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleExportR = () => {
@@ -5620,8 +5622,10 @@ ${photosHtml}
       }),
       ';', 'run;', '', 'proc glm data=rcbd;', '  class trt block;', `  model ${keyLower}=block trt;`, '  lsmeans trt / pdiff adjust=tukey;', 'run;'
     ];
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' }));
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' }));
+    const a = document.createElement('a'); a.href = url;
     a.download = `${activeProject.Name}_SAS.sas`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast(`Exported ${ctx.analyzedMetricLabel} for SAS`);
   };
 
@@ -5645,8 +5649,10 @@ ${photosHtml}
       version: '7.0'
     };
     const json = JSON.stringify(bundle, null, 2);
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url;
     a.download = `${(activeProject.Name || 'project').replace(/\s+/g, '_')}_analysis_bundle.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast('Analysis bundle exported');
   };
 

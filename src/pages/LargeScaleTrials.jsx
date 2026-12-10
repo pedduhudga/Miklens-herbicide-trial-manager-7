@@ -54,7 +54,7 @@ import { toastService } from '../services/toastService.js';
 
 let _directUploadLockLS = Promise.resolve();
 function enqueueDirectUploadLS(task) {
-  const next = _directUploadLockLS.catch(() => {}).then(task);
+  const next = _directUploadLockLS.catch((err) => logger.warn('[LargeScaleTrials] Previous upload queue error:', err?.message || err)).then(task);
   _directUploadLockLS = next;
   return next;
 }

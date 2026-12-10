@@ -38,9 +38,23 @@ export async function cachePhotoUrl(url) {
       return true;
     }
     return false;
-  } catch (err) {
+  } catch {
     // Non-fatal caching failure
     return false;
+  }
+}
+
+const MAX_TRACKED_BLOB_URLS = 150;
+const _trackedBlobUrls = new Map();
+
+export function revokeCachedPhotoUrl(url) {
+  if (!url || !_trackedBlobUrls.has(url)) return;
+  const blobUrl = _trackedBlobUrls.get(url);
+  _trackedBlobUrls.delete(url);
+  try {
+    URL.revokeObjectURL(blobUrl);
+  } catch {
+    // ignore revoke errors
   }
 }
 
@@ -52,13 +66,27 @@ export async function getCachedPhotoUrl(url) {
     return null;
   }
 
+  if (_trackedBlobUrls.has(url)) {
+    const existing = _trackedBlobUrls.get(url);
+    // Refresh LRU order
+    _trackedBlobUrls.delete(url);
+    _trackedBlobUrls.set(url, existing);
+    return existing;
+  }
+
   try {
     const cache = await caches.open(PHOTO_CACHE_NAME);
     const cachedResponse = await cache.match(url);
     if (cachedResponse) {
       const blob = await cachedResponse.blob();
       if (blob && blob.size > 0) {
-        return URL.createObjectURL(blob);
+        if (_trackedBlobUrls.size >= MAX_TRACKED_BLOB_URLS) {
+          const oldestKey = _trackedBlobUrls.keys().next().value;
+          revokeCachedPhotoUrl(oldestKey);
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        _trackedBlobUrls.set(url, blobUrl);
+        return blobUrl;
       }
     }
   } catch (err) {
@@ -181,6 +209,9 @@ export async function getPhotoCacheStats() {
  * Purge cached photos to free up device storage
  */
 export async function clearPhotoCache() {
+  for (const key of Array.from(_trackedBlobUrls.keys())) {
+    revokeCachedPhotoUrl(key);
+  }
   if (!isCacheStorageAvailable()) return false;
   try {
     return await caches.delete(PHOTO_CACHE_NAME);

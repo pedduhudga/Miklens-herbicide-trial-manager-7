@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound, RefreshCw, LogOut, Lock, Fingerprint } from 'lucide-react';
+import { logger } from '../utils/logger.js';
 import {
   fsGetMfaConfig,
   fsSaveMfaConfig,
@@ -55,7 +56,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
     let mounted = true;
     isPlatformAuthenticatorAvailable().then((ok) => {
       if (mounted) setHasPlatformBiometric(Boolean(ok));
-    }).catch(() => {});
+    }).catch((err) => logger.warn('[2FA] Platform biometric check failed:', err?.message || err));
     return () => { mounted = false; };
   }, []);
 
@@ -172,7 +173,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
                 deviceLabel: device.label,
                 title: 'New Device Signed Into Trial Manager',
                 method: 'Password Only (Enable 2FA / Email OTP in Settings)',
-              }).catch(() => {});
+              }).catch((err) => logger.warn('[2FA] Security alert email failed:', err?.message || err));
             }
           } else {
             await touchTrustedDevice(cfg, device, uid);
@@ -220,7 +221,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
           deviceLabel: device.label,
           title: 'Multiple Failed 2FA Verification Attempts',
           method: 'Blocked for 60s',
-        }).catch(() => {});
+        }).catch((err) => logger.warn('[2FA] Lockout alert email failed:', err?.message || err));
       }
     }
   };
@@ -249,7 +250,7 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         deviceLabel: device.label,
         title: 'New Device Verified & Signed In',
         method: methodsUsed.join(' + '),
-      }).catch(() => {});
+      }).catch((err) => logger.warn('[2FA] New device alert email failed:', err?.message || err));
     }
 
     saveMfaTabSession(uid, device.deviceId);

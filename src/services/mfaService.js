@@ -7,6 +7,7 @@ import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseDB, getFirebaseAuth, isFirebaseReady } from './firebase.js';
 import { isValidAppsScriptUrl, sanitizeJsonObject } from '../utils/security.js';
 import safeStorage from '../utils/safeStorage.js';
+import { logger } from '../utils/logger.js';
 import { sha256Hex, normalizeBackupCode, getOrCreateDeviceIdentity } from '../utils/totp.js';
 import {
   generateClientChallenge,
@@ -335,7 +336,7 @@ export async function verifyPasskeyLocallyFor2FA(mfaConfig, explicitUid = '') {
     const updated = passkeys.map((p) =>
       p.credentialId === matched.credentialId ? { ...p, lastUsedAt: new Date().toISOString() } : p
     );
-    fsSaveMfaConfig({ passkeys: updated }, uid).catch(() => {});
+    fsSaveMfaConfig({ passkeys: updated }, uid).catch((err) => logger.warn('[MFA] Failed to update passkey lastUsedAt:', err?.message || err));
   }
 
   return { ok: true, label: matched.label || 'Biometric Passkey' };

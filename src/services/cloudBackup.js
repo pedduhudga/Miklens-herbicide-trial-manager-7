@@ -7,6 +7,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { apiCall } from './db.js';
 import { toastService } from './toastService.js';
 import safeStorage from '../utils/safeStorage.js';
+import { logger } from '../utils/logger.js';
 
 export const AUTO_BACKUP_INTERVAL_DAYS = 5;
 export const AUTO_BACKUP_INTERVAL_MS = AUTO_BACKUP_INTERVAL_DAYS * 24 * 60 * 60 * 1000;
@@ -38,65 +39,167 @@ export const BACKUP_TYPES = {
 
 // Google Drive API constants
 const GOOGLE_API_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const GOOGLE_DISCOVERY_DOCS = ['https://www.googleapis.com/discovery/v1/apis/drive/v3/rest'];
+const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
+const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
+
+let _gisLoadPromise = null;
+let _gisClientId = null;
+let _tokenClient = null;
+let _accessToken = null;
+let _tokenExpiresAt = 0;
+let _pendingAuthResolve = null;
+let _pendingAuthReject = null;
 
 // Dropbox API constants  
 const DROPBOX_APP_KEY = 'YOUR_DROPBOX_APP_KEY'; // Replace with actual app key
 
-/**
- * Initialize Google Drive API
- */
-export async function initGoogleDrive(clientId) {
-  return new Promise((resolve, reject) => {
-    if (!window.gapi) {
-      reject(new Error('Google API not loaded'));
+function settlePendingAuth(err, result) {
+  const resolve = _pendingAuthResolve;
+  const reject = _pendingAuthReject;
+  _pendingAuthResolve = null;
+  _pendingAuthReject = null;
+  if (err) {
+    if (reject) reject(err);
+  } else if (resolve) {
+    resolve(result);
+  }
+}
+
+function loadGisScript() {
+  if (typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
+    return Promise.resolve(window.google.accounts.oauth2);
+  }
+  if (_gisLoadPromise) return _gisLoadPromise;
+
+  _gisLoadPromise = new Promise((resolve, reject) => {
+    if (typeof document === 'undefined') {
+      _gisLoadPromise = null;
+      reject(new Error('Google Identity Services requires a browser environment'));
       return;
     }
-    
-    window.gapi.load('client:auth2', async () => {
-      try {
-        await window.gapi.client.init({
-          clientId,
-          scope: GOOGLE_API_SCOPE,
-          discoveryDocs: GOOGLE_DISCOVERY_DOCS
-        });
-        resolve(window.gapi);
-      } catch (err) {
-        reject(err);
+
+    const existing = document.querySelector(`script[src="${GIS_SCRIPT_URL}"]`);
+    if (existing) {
+      existing.addEventListener('load', () => {
+        if (window.google?.accounts?.oauth2) resolve(window.google.accounts.oauth2);
+        else {
+          _gisLoadPromise = null;
+          reject(new Error('Google Identity Services failed to initialize'));
+        }
+      }, { once: true });
+      existing.addEventListener('error', () => {
+        _gisLoadPromise = null;
+        reject(new Error('Failed to load Google Identity Services script'));
+      }, { once: true });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = GIS_SCRIPT_URL;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      if (window.google?.accounts?.oauth2) {
+        resolve(window.google.accounts.oauth2);
+      } else {
+        _gisLoadPromise = null;
+        reject(new Error('Google Identity Services loaded without oauth2 API'));
       }
+    };
+    script.onerror = () => {
+      _gisLoadPromise = null;
+      reject(new Error('Failed to load Google Identity Services script'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return _gisLoadPromise;
+}
+
+/**
+ * Initialize Google Drive API via Google Identity Services (GIS)
+ */
+export async function initGoogleDrive(clientId) {
+  if (!clientId) {
+    throw new Error('Google OAuth Client ID is required');
+  }
+  const oauth2 = await loadGisScript();
+  if (!_tokenClient || _gisClientId !== clientId) {
+    _gisClientId = clientId;
+    _tokenClient = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: GOOGLE_API_SCOPE,
+      callback: (resp) => {
+        if (!resp || resp.error || !resp.access_token) {
+          const msg = resp?.error_description || resp?.error || 'Google sign-in failed';
+          settlePendingAuth(new Error(msg));
+          return;
+        }
+        const expiresInSec = Number(resp.expires_in) || 3600;
+        _accessToken = resp.access_token;
+        // Refresh 60s early to avoid boundary failures mid-upload
+        _tokenExpiresAt = Date.now() + Math.max(0, expiresInSec - 60) * 1000;
+        settlePendingAuth(null, {
+          accessToken: _accessToken,
+          expiresIn: expiresInSec,
+          scope: resp.scope || GOOGLE_API_SCOPE,
+        });
+      },
+      error_callback: (err) => {
+        const msg = err?.message || err?.type || 'Google sign-in popup closed or blocked';
+        settlePendingAuth(new Error(msg));
+      },
     });
+  }
+  return _tokenClient;
+}
+
+/**
+ * Sign in to Google via GIS token popup
+ */
+export async function signInGoogle() {
+  if (!_tokenClient) {
+    throw new Error('Google API not initialized');
+  }
+  if (_pendingAuthReject) {
+    settlePendingAuth(new Error('Superseded by a newer Google sign-in request'));
+  }
+
+  return new Promise((resolve, reject) => {
+    _pendingAuthResolve = resolve;
+    _pendingAuthReject = reject;
+    try {
+      _tokenClient.requestAccessToken({ prompt: _accessToken ? '' : 'consent' });
+    } catch (err) {
+      settlePendingAuth(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 
 /**
- * Sign in to Google
- */
-export async function signInGoogle() {
-  if (!window.gapi?.auth2) {
-    throw new Error('Google API not initialized');
-  }
-  
-  const auth2 = window.gapi.auth2.getAuthInstance();
-  await auth2.signIn();
-  return auth2.currentUser.get().getBasicProfile();
-}
-
-/**
- * Sign out from Google
+ * Sign out from Google and revoke GIS access token
  */
 export async function signOutGoogle() {
-  if (!window.gapi?.auth2) return;
-  
-  const auth2 = window.gapi.auth2.getAuthInstance();
-  await auth2.signOut();
+  const tokenToRevoke = _accessToken;
+  _accessToken = null;
+  _tokenExpiresAt = 0;
+
+  if (tokenToRevoke && typeof window !== 'undefined' && window.google?.accounts?.oauth2?.revoke) {
+    await new Promise((resolve) => {
+      try {
+        window.google.accounts.oauth2.revoke(tokenToRevoke, () => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
 }
 
 /**
- * Check if signed in to Google
+ * Check if signed in to Google with a non-expired access token
  */
 export function isSignedInGoogle() {
-  if (!window.gapi?.auth2) return false;
-  return window.gapi.auth2.getAuthInstance().isSignedIn.get();
+  return Boolean(_accessToken && Date.now() < _tokenExpiresAt);
 }
 
 /**
@@ -125,12 +228,10 @@ export async function backupToGoogleDrive(data, filename) {
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
   form.append('file', blob);
   
-  const accessToken = window.gapi.auth2.getAuthInstance().currentUser.get().getAuthResponse().access_token;
-  
   const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${accessToken}`
+      'Authorization': `Bearer ${_accessToken}`
     },
     body: form
   });
@@ -149,14 +250,22 @@ export async function listGoogleDriveBackups() {
   if (!isSignedInGoogle()) {
     throw new Error('Not signed in to Google Drive');
   }
-  
-  const response = await window.gapi.client.drive.files.list({
+
+  const params = new URLSearchParams({
     q: "appProperties has { key='backupType' and value='herbicide_trial_manager' }",
     orderBy: 'createdTime desc',
-    fields: 'files(id, name, createdTime, size, appProperties)'
+    fields: 'files(id, name, createdTime, size, appProperties)',
   });
-  
-  return response.result.files || [];
+  const response = await fetch(`${DRIVE_FILES_API}?${params.toString()}`, {
+    headers: {
+      'Authorization': `Bearer ${_accessToken}`,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`List backups failed: ${response.statusText}`);
+  }
+  const result = await response.json();
+  return result.files || [];
 }
 
 /**
@@ -166,13 +275,16 @@ export async function downloadFromGoogleDrive(fileId) {
   if (!isSignedInGoogle()) {
     throw new Error('Not signed in to Google Drive');
   }
-  
-  const response = await window.gapi.client.drive.files.get({
-    fileId,
-    alt: 'media'
+
+  const response = await fetch(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`, {
+    headers: {
+      'Authorization': `Bearer ${_accessToken}`,
+    },
   });
-  
-  return response.result;
+  if (!response.ok) {
+    throw new Error(`Download failed: ${response.statusText}`);
+  }
+  return await response.json();
 }
 
 /**
@@ -182,8 +294,16 @@ export async function deleteFromGoogleDrive(fileId) {
   if (!isSignedInGoogle()) {
     throw new Error('Not signed in to Google Drive');
   }
-  
-  await window.gapi.client.drive.files.delete({ fileId });
+
+  const response = await fetch(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}`, {
+    method: 'DELETE',
+    headers: {
+      'Authorization': `Bearer ${_accessToken}`,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`Delete failed: ${response.statusText}`);
+  }
 }
 
 /**
@@ -309,7 +429,7 @@ export async function downloadFromDropbox(path) {
     reader.onload = () => {
       try {
         resolve(safeJsonParse(reader.result, {}));
-      } catch (err) {
+      } catch {
         reject(new Error('Invalid backup file'));
       }
     };
@@ -555,7 +675,7 @@ export async function runAutoDriveBackupIfDue(getAppState, { force = false } = {
     if (role === 'Admin' && state?.settings) {
       apiCall('saveSettings', {
         settings: { ...state.settings, lastAutoDriveBackupTs: entry.timestamp }
-      }, false, getAppState).catch(() => {});
+      }, false, getAppState).catch((err) => logger.warn('[CloudBackup] Failed to sync backup timestamp to settings:', err?.message || err));
     }
 
     if (typeof window !== 'undefined') {

@@ -115,7 +115,7 @@ export async function initRAGIndex({
 
   // Clear stale chunks/embeddings whenever the corpus signature changes or forceReindex is requested
   if (forceReindex || (storedHash && storedHash !== corpusHash)) {
-    await clearCategoryRAG(cat).catch(() => {});
+    await clearCategoryRAG(cat).catch((err) => logger.warn('[RAG] Failed to clear stale category cache:', err?.message || err));
   }
 
   // If no valid cached chunks, generate fresh chunks from in-memory data
@@ -130,9 +130,9 @@ export async function initRAGIndex({
     });
 
     // Clear category rows before writing the new chunk set so deleted trials never persist
-    await clearCategoryRAG(cat).catch(() => {});
-    await putStoredChunks(chunks).catch(() => {});
-    await setRAGMeta(`hash_v4_${cat}`, corpusHash).catch(() => {});
+    await clearCategoryRAG(cat).catch((err) => logger.warn('[RAG] Failed to clear category rows:', err?.message || err));
+    await putStoredChunks(chunks).catch((err) => logger.warn('[RAG] Failed to persist chunks:', err?.message || err));
+    await setRAGMeta(`hash_v4_${cat}`, corpusHash).catch((err) => logger.warn('[RAG] Failed to persist corpus hash:', err?.message || err));
   }
 
   // Build BM25 Inverted Index
@@ -194,7 +194,7 @@ export async function initRAGIndex({
             hash: c.hash || '',
             vector: embRes.vectors[idx]
           }))
-        ).catch(() => {});
+        ).catch((err) => logger.warn('[RAG] Failed to persist embeddings:', err?.message || err));
       }
     }
   } else if (missingChunks.length === 0 && reusableMap.size === chunks.length && chunks.length > 0) {
@@ -880,7 +880,7 @@ export async function syncIncrementalRecord({
         if (typeof putStoredEmbeddings === 'function') {
           await putStoredEmbeddings(
             newChunks.map((c, i) => ({ id: c.id, category: cat, modelVersion: embRes.modelVersion, hash: c.hash || '', vector: embRes.vectors[i] }))
-          ).catch(() => {});
+          ).catch((err) => logger.warn('[RAG] Failed to persist incremental embeddings:', err?.message || err));
         }
       } else {
         newVectorEntries = newChunks.map(chunk => ({
@@ -898,12 +898,12 @@ export async function syncIncrementalRecord({
     const corpusHash = computeCorpusSignature({ trials, formulations, projects, ingredients, cat });
 
     if (typeof deleteChunksForEntities === 'function') {
-      await deleteChunksForEntities([targetId]).catch(() => {});
+      await deleteChunksForEntities([targetId]).catch((err) => logger.warn('[RAG] Failed to delete stale entity chunks:', err?.message || err));
     }
     if (newChunks.length > 0) {
-      await putStoredChunks(newChunks).catch(() => {});
+      await putStoredChunks(newChunks).catch((err) => logger.warn('[RAG] Failed to persist incremental chunks:', err?.message || err));
     }
-    await setRAGMeta(`hash_v4_${cat}`, corpusHash).catch(() => {});
+    await setRAGMeta(`hash_v4_${cat}`, corpusHash).catch((err) => logger.warn('[RAG] Failed to persist incremental corpus hash:', err?.message || err));
 
     activeIndexCache.set(cat, {
       ...existing,

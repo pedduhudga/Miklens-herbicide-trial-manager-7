@@ -39,7 +39,7 @@ function triggerIncrementalRAGSync({ action = 'upsert', entityType = null, recor
       projects: st.projects || [],
       ingredients: st.ingredients || [],
       activeCategory: category,
-    }).catch(() => {});
+    }).catch((err) => logger.warn('[DataLayer] Non-blocking RAG index sync failed:', err?.message || err));
   } catch {
     // non-blocking RAG sync
   }

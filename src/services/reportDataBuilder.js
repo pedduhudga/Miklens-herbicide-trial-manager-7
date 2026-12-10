@@ -13,6 +13,7 @@
  *  PI-4 – phytotoxicity excluded from efficacy% calculation
  *  PI-5 – LargeScale data path: sector/GPS/spatial CV% enrichment
  */
+import { logger } from '../utils/logger.js';
 
 import { validateEfficacyData, AnalysisEngine } from '../utils/analysisUtils.js';
 import {
@@ -2138,7 +2139,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   try {
     const p = appendAuditEntry(auditTrail);
     if (p && typeof p.catch === 'function') {
-      p.catch(() => {});
+      p.catch((err) => logger.warn('[ReportDataBuilder] Audit log write warning:', err?.message || err));
     }
   } catch (_e) {
     // Non-fatal — audit log write failure must not block report generation

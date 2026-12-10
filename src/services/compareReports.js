@@ -70,6 +70,7 @@ export function exportComparisonCsv(trialSeries, allDaa, activeCategory = 'herbi
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -182,6 +183,7 @@ export function exportComparisonHtml(trialSeries, allDaa, aiSummaryText, activeC
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
