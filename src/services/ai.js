@@ -14,6 +14,7 @@ import {
   identifyWeedFromPhoto,
   generateTextWithAI,
   parseHarvestTextLog,
+  reconcileHerbicidePhotoResult,
   getAPIKeys,
   PROVIDERS
 } from './multiProviderAI.js';
@@ -1088,41 +1089,12 @@ ${historyPrompt}`;
         weedDetails = window.applyHistoricalWeedTracking(analysisContext.trial, { daa: analysisContext.daa, weedDetails }).weedDetails;
       }
 
-      // ── Cross-validation: anchor AI cover to pixel measurement ────────────
-      // If pixel analysis is available, use it to correct AI over-estimates.
-      if (weedCoverEstimate && weedCoverEstimate.greenRatio !== undefined) {
-        const pixelGreenPct = Math.round(weedCoverEstimate.greenRatio * 100);
-        const pixelDeadDominant = weedCoverEstimate.deadRatio > 0.50; // >50% dead tissue
-        const aiTotalCover = weedDetails.reduce((sum, w) => sum + (w.cover || 0), 0);
-
-        // If AI is over-reporting green cover vs pixels by >15pp, scale down
-        if (aiTotalCover > 0 && (aiTotalCover - pixelGreenPct) > 15) {
-          const scaleFactor = Math.max(0, pixelGreenPct) / aiTotalCover;
-          console.warn(`[Cover Cross-Validation] AI reported ${aiTotalCover}% but pixels show ${pixelGreenPct}%. Scaling down by factor ${scaleFactor.toFixed(2)}.`);
-          weedDetails = weedDetails.map(w => ({
-            ...w,
-            cover: Math.round((w.cover || 0) * scaleFactor)
-          }));
-        }
-
-        // If plot is dead-dominant (>50% dead pixels), correct any "Regrowth" labels
-        // on species that have very low individual cover
-        if (pixelDeadDominant) {
-          weedDetails = weedDetails.map(w => {
-            const status = String(w.status || '').toLowerCase();
-            // "Regrowth" on a dead-dominant plot with low cover is likely misclassified
-            if ((status === 'regrowth' || status === 're-emerged') && (w.cover || 0) < 15) {
-              console.warn(`[Cover Cross-Validation] Pixel dead-dominant (${Math.round(weedCoverEstimate.deadRatio*100)}% dead). Correcting "${w.species}" from "${w.status}" → "Controlled" (cover ${w.cover}%).`);
-              return { ...w, status: 'Controlled', notes: (w.notes || '') + ' [Pixel-corrected: dead tissue dominant]' };
-            }
-            return w;
-          });
-        }
-      }
-
-      const aiData = { weedDetails, weeds: weedDetails };
-      if (weedCoverEstimate) aiData.weedCoverEstimate = weedCoverEstimate;
-      return aiData;
+      // Cross-validation: anchor AI cover, status, and totalWeedCover to pixel measurement
+      const reconciled = reconcileHerbicidePhotoResult(
+        { ...parsed, weeds: weedDetails, weedDetails },
+        weedCoverEstimate
+      );
+      return reconciled;
     }
 
 

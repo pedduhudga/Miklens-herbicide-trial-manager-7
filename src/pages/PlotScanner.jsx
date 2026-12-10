@@ -30,7 +30,7 @@ import {
   uploadPhoto as uploadPhotoToDrive,
   updateTrial,
 } from "../services/dataLayer.js";
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from "../utils/categoryConfig.js";
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, computeTrialResultRating } from "../utils/categoryConfig.js";
 import { compressImage } from "../utils/imageCompression.js";
 import { toDatetimeLocal, formatDateTime, calculateDAA } from "../utils/dateUtils.js";
 import { safeJsonParse } from "../utils/helpers.js";
@@ -1044,37 +1044,14 @@ Rules:
     }
     efficacyData.sort((a, b) => a.daa - b.daa);
 
-    // Calculate Result rating dynamically based on remaining severity/cover
-    let resultRating = 'Unrated';
-    if (efficacyData.length > 0) {
-      const latestObs = [...efficacyData].sort((a, b) => (parseFloat(b.daa) || 0) - (parseFloat(a.daa) || 0))[0];
-      const val = Number(getObservationPrimaryValue(trialCat, latestObs) ?? 0);
-      
-      if (trialCat === 'nutrition' || trialCat === 'biostimulant') {
-        const firstObs = [...efficacyData].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0))[0];
-        const baseVal = getObservationPrimaryValue(trialCat, firstObs) || 1;
-        const pctImprovement = ((val / baseVal) - 1) * 100;
-        if (pctImprovement >= 15) {
-          resultRating = 'Excellent';
-        } else if (pctImprovement >= 8) {
-          resultRating = 'Good';
-        } else if (pctImprovement >= 3) {
-          resultRating = 'Fair';
-        } else {
-          resultRating = 'Poor';
-        }
-      } else {
-        if (val <= 10) {
-          resultRating = 'Excellent';
-        } else if (val <= 25) {
-          resultRating = 'Good';
-        } else if (val <= 50) {
-          resultRating = 'Fair';
-        } else {
-          resultRating = 'Poor';
-        }
-      }
-    }
+    // Calculate Result rating dynamically using unified trial rating logic
+    const resultRating = computeTrialResultRating(
+      efficacyData,
+      latestTrial.IsControl === true || latestTrial.IsControl === 'true',
+      trialCat,
+      latestTrial,
+      getAppState().trials || []
+    );
 
     const targetField = catConfig.targetField || 'WeedSpecies';
     const targetsString = normalizedWeeds.length > 0 ? normalizedWeeds.map(w => w.species).join(', ') : 'None detected';

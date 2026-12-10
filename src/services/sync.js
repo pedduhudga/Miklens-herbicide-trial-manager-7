@@ -3,7 +3,7 @@ import * as dataLayer from './dataLayer.js';
 import { updateTrial } from './dataLayer.js';
 import { safeJsonParse } from '../utils/helpers.js';
 import { buildAiObservationPayload } from '../utils/categoryObservationUtils.js';
-import { getPrimaryObservationField } from '../utils/categoryConfig.js';
+import { getPrimaryObservationField, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import { saveSyncQueueOffline } from './offlineStorage.js';
 import { autoMergeConflict } from './syncManager.js';
@@ -627,9 +627,9 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 logger.log('[Weed Cover] Breakdown:', coverResult.breakdown);
                                                 logger.log('[Weed Cover] Details:', coverResult.details);
 
-                                                // SAVE WEED COVER IMMEDIATELY (even if autoAnalyze is off)
+                                                // SAVE WEED COVER IMMEDIATELY (including 0% when weeds are 100% burned/desiccated)
                                                 const curTrial = state.trials.find(x => x.ID === item.trialId);
-                                                if (curTrial && coverResult.cover > 0) {
+                                                if (curTrial && coverResult && typeof coverResult.cover === 'number') {
                                                     let eData = safeJsonParse(curTrial.EfficacyDataJSON);
                                                     const daa = window.calculateDAA(item.photo.date, curTrial.Date);
                                                     const photoDateStr = window.toDateKey(item.photo.date);
@@ -693,31 +693,36 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 const existingIdx = eData.findIndex(obs => Number(obs.daa) === Number(daa));
                                                 if (existingIdx >= 0) {
                                                     const existing = eData[existingIdx];
-                                                    const count = Number(existing.sampleCount || 1);
-                                                    const primaryField = getPrimaryObservationField(category);
-                                                    const existingPrimaryValue = parseFloat(existing[primaryField] ?? 0) || 0;
-                                                    const newPrimaryValue = parseFloat(newObs[primaryField] ?? 0) || 0;
-                                                    const mergedPrimaryValue = parseFloat(((existingPrimaryValue * count) + newPrimaryValue) / (count + 1));
-                                                    
-                                                    const mergedObs = {
-                                                        ...existing,
-                                                        sampleCount: count + 1,
-                                                        [primaryField]: Number(mergedPrimaryValue.toFixed(2)),
-                                                    };
-                                                    if (primaryField === 'weedCover') {
-                                                        mergedObs.weedCover = Number(mergedPrimaryValue.toFixed(2));
+                                                    if ((existing.weedCoverMode === 'auto' && existing.source !== 'AI') || (publicUrl && existing.photoUrl === publicUrl)) {
+                                                        eData[existingIdx] = newObs;
+                                                    } else {
+                                                        const count = Number(existing.sampleCount || 1);
+                                                        const primaryField = getPrimaryObservationField(category);
+                                                        const existingPrimaryValue = parseFloat(existing[primaryField] ?? 0) || 0;
+                                                        const newPrimaryValue = parseFloat(newObs[primaryField] ?? 0) || 0;
+                                                        const mergedPrimaryValue = parseFloat(((existingPrimaryValue * count) + newPrimaryValue) / (count + 1));
+                                                        
+                                                        const mergedObs = {
+                                                            ...existing,
+                                                            sampleCount: count + 1,
+                                                            [primaryField]: Number(mergedPrimaryValue.toFixed(2)),
+                                                        };
+                                                        if (primaryField === 'weedCover') {
+                                                            mergedObs.weedCover = Number(mergedPrimaryValue.toFixed(2));
+                                                        }
+                                                        if (newObs.notes || existing.notes) {
+                                                            mergedObs.notes = [existing.notes, newObs.notes].filter(Boolean).join(' | ');
+                                                        }
+                                                        eData[existingIdx] = mergedObs;
                                                     }
-                                                    if (newObs.notes || existing.notes) {
-                                                        mergedObs.notes = [existing.notes, newObs.notes].filter(Boolean).join(' | ');
-                                                    }
-                                                    eData[existingIdx] = mergedObs;
                                                 } else {
                                                     eData.push(newObs);
                                                 }
 
                                                 t.EfficacyDataJSON = JSON.stringify(eData);
+                                                t.Result = computeTrialResultRating(eData, t.IsControl === true || t.IsControl === 'true', category, t, state.trials || []);
                                                 t.AISummariesJSON = '{}';
-                                                await updateTrial({ ID: t.ID, EfficacyDataJSON: t.EfficacyDataJSON, AISummariesJSON: '{}' }, getAppState);
+                                                await updateTrial({ ID: t.ID, EfficacyDataJSON: t.EfficacyDataJSON, Result: t.Result, AISummariesJSON: '{}' }, getAppState);
                                                 safeRefreshRelevantUI(item.trialId, 'general_upload');
                                                 logger.log(`[AI Background] Full photo analysis finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
 

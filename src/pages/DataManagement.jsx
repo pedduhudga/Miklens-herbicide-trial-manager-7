@@ -8,7 +8,7 @@ import { exportCSV, exportZIP, importCSV, exportToExcel, exportTrialObservations
 import { updateTrial, updateProject, updateFormulation } from '../services/dataLayer.js'; // Adjust as needed
 import { calculateDAA } from '../utils/dateUtils.js';
 import { analyzePhoto, generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { fbReclaimOrphanedUserData } from '../services/firebaseAuth.js';
 import { toastService } from '../services/toastService.js';
 
@@ -1200,28 +1200,14 @@ export default function DataManagement({ onMenuClick }) {
       if (trialChanged) {
         efficacyData.sort((a, b) => a.daa - b.daa);
         
-        // Recalculate rating Result
-        let resultRating = trial.Result || 'Unrated';
-        if (efficacyData.length > 0) {
-          const sorted = [...efficacyData].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
-          const baseline = sorted[0];
-          const baseVal = parseFloat(baseline?.[primaryObsField] ?? 100) || 100;
-          const latest = sorted[sorted.length - 1];
-          const val = parseFloat(latest?.[primaryObsField] ?? 0) || 0;
-          const efficacy = calculateEfficacy(activeCategory, val, baseVal);
-
-          if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
-            if (efficacy >= 15) resultRating = 'Excellent';
-            else if (efficacy >= 8) resultRating = 'Good';
-            else if (efficacy >= 3) resultRating = 'Fair';
-            else resultRating = 'Poor';
-          } else {
-            if (efficacy >= 85) resultRating = 'Excellent';
-            else if (efficacy >= 70) resultRating = 'Good';
-            else if (efficacy >= 50) resultRating = 'Fair';
-            else resultRating = 'Poor';
-          }
-        }
+        // Recalculate rating Result using unified trial rating logic
+        const resultRating = computeTrialResultRating(
+          efficacyData,
+          trial.IsControl === true || trial.IsControl === 'true',
+          trial.Category || activeCategory,
+          trial,
+          currentTrials
+        );
 
         const updatedTrial = {
           ...trial,
@@ -1450,25 +1436,13 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
       for (const trial of currentTrials) {
         const efficacyData = safeJsonParse(trial.EfficacyDataJSON, []);
         if (efficacyData.length > 0) {
-          const sorted = [...efficacyData].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
-          const baseline = sorted[0];
-          const baseVal = parseFloat(baseline?.[primaryObsField] ?? 100) || 100;
-          const latest = sorted[sorted.length - 1];
-          const val = parseFloat(latest?.[primaryObsField] ?? 0) || 0;
-          const efficacy = calculateEfficacy(activeCategory, val, baseVal);
-
-          let resultRating = 'Unrated';
-          if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
-            if (efficacy >= 15) resultRating = 'Excellent';
-            else if (efficacy >= 8) resultRating = 'Good';
-            else if (efficacy >= 3) resultRating = 'Fair';
-            else resultRating = 'Poor';
-          } else {
-            if (efficacy >= 85) resultRating = 'Excellent';
-            else if (efficacy >= 70) resultRating = 'Good';
-            else if (efficacy >= 50) resultRating = 'Fair';
-            else resultRating = 'Poor';
-          }
+          const resultRating = computeTrialResultRating(
+            efficacyData,
+            trial.IsControl === true || trial.IsControl === 'true',
+            trial.Category || activeCategory,
+            trial,
+            currentTrials
+          );
 
           if (trial.Result !== resultRating) {
             const updatedTrial = { ...trial, Result: resultRating };

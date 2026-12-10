@@ -26,7 +26,7 @@ import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, isPhotoMarkedBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { isRecordOwnedByUser, canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
 import { normalizeObservation } from '../utils/categoryObservationUtils.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
@@ -2677,68 +2677,7 @@ export default function Trials({ onMenuClick }) {
   };
 
   function calculateResultRating(efficacyData, isControl = false, categoryId = 'herbicide', trial = null) {
-    if (isControl) return 'Control';
-    if (!efficacyData || efficacyData.length === 0) return 'Unrated';
-    const primaryObsField = getPrimaryObservationField(categoryId);
-
-    // Filter out invalid/precluded observations (e.g. non-plot commercial product photos)
-    const validObs = efficacyData.filter(o => 
-      !o.isInvalid && 
-      !o.isPrecluded && 
-      o[primaryObsField] !== null && 
-      o[primaryObsField] !== undefined && 
-      !isNaN(Number(o[primaryObsField]))
-    );
-    if (validObs.length === 0) return 'Unrated';
-
-    const sorted = [...validObs].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
-    // Must have at least one post-treatment observation (DAA > 0) to evaluate efficacy
-    const postBaseline = sorted.filter(o => (parseFloat(o.daa) || 0) > 0);
-    if (postBaseline.length === 0) return 'Unrated';
-
-    const latest = postBaseline[postBaseline.length - 1];
-    if (!latest) return 'Unrated';
-
-    const val = parseFloat(latest[primaryObsField] ?? 0) || 0;
-
-    let controlVal = null;
-    
-    // For designs like RCBD or PotTrial, match the specific block/replication control if available
-    if (trial && trial.ProjectID) {
-      const projectTrials = (getAppState().trials || []).filter(t => String(t.ProjectID) === String(trial.ProjectID));
-      
-      let controlTrial = null;
-      if (trial.TrialDesign === 'PotTrial' || trial.TrialDesign === 'RCBD') {
-        controlTrial = projectTrials.find(t => t.IsControl && t.Replication === trial.Replication);
-      }
-      if (!controlTrial) {
-        controlTrial = projectTrials.find(t => t.IsControl);
-      }
-
-      if (controlTrial && controlTrial.EfficacyDataJSON) {
-        const controlEff = validateEfficacyData(safeJsonParse(controlTrial.EfficacyDataJSON, []), categoryId, true);
-        const targetDaa = latest.daa;
-        const matchingControlObs = controlEff.find(o => !o.isInvalid && !o.isPrecluded && Number(o.daa) === Number(targetDaa));
-        if (matchingControlObs) {
-          controlVal = parseFloat(matchingControlObs[primaryObsField] ?? 0) || 0;
-        } else if (controlEff.length > 0) {
-          const sortedControl = [...controlEff]
-            .filter(o => !o.isInvalid && !o.isPrecluded && o[primaryObsField] !== null && !isNaN(Number(o[primaryObsField])))
-            .sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
-          if (sortedControl.length > 0) {
-            controlVal = parseFloat(sortedControl[sortedControl.length - 1]?.[primaryObsField] ?? 0) || 0;
-          }
-        }
-      }
-    }
-
-    if (controlVal === null || controlVal === undefined || controlVal === 0) {
-      const baseline = sorted[0];
-      controlVal = parseFloat(baseline?.[primaryObsField] ?? 100) || 100;
-    }
-
-    const efficacy = calculateEfficacy(categoryId, val, controlVal);
-    return getRatingFromEfficacy(categoryId, efficacy);
+    return computeTrialResultRating(efficacyData, isControl, categoryId, trial, getAppState().trials || []);
   };
 
   // 2.7 — Bulk Photo Upload handler for observation
@@ -4650,6 +4589,14 @@ export default function Trials({ onMenuClick }) {
         return;
       }
       
+      const existingUrls = existing.photoUrl ? existing.photoUrl.split(',').map(u => u.trim()).filter(Boolean) : [];
+      const isSamePhotoRescan = Boolean(photoUrl && existingUrls.includes(photoUrl));
+      const isReplacingAutoPlaceholder = existing.weedCoverMode === 'auto' && existing.source !== 'AI';
+
+      if ((isSamePhotoRescan && Number(existing.sampleCount || 1) <= 1) || isReplacingAutoPlaceholder) {
+        // Replace stale/placeholder observation cleanly on single-photo rescan instead of averaging with old bad value
+        efficacyData[existingIdx] = { ...newObs, sampleCount: 1 };
+      } else {
       const count = Number(existing.sampleCount || 1);
       
       const existingPrimaryValue = parseFloat(existing[primaryObsField] ?? 0) || 0;
@@ -4767,6 +4714,7 @@ export default function Trials({ onMenuClick }) {
       mergedObs.weedDetails = mergedWeedDetails;
 
       efficacyData[existingIdx] = mergedObs;
+      }
     } else {
       newObs.sampleCount = 1;
       efficacyData.push(newObs);

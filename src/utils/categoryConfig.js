@@ -504,6 +504,103 @@ export function getRatingFromEfficacy(categoryId, efficacyVal) {
 }
 
 /**
+ * Compute the overall trial Result rating ('Excellent', 'Good', 'Fair', 'Poor', 'Control', 'Unrated')
+ * from an observation timeline, optionally matching a Project Control trial or DAA 0 baseline.
+ * Prevents comparing a lone post-spray observation against itself when DAA 0 is absent.
+ */
+export function computeTrialResultRating(efficacyData, isControl = false, categoryId = 'herbicide', trial = null, allTrials = []) {
+  if (isControl === true || isControl === 'true') return 'Control';
+  if (!Array.isArray(efficacyData) || efficacyData.length === 0) return 'Unrated';
+
+  const primaryObsField = getPrimaryObservationField(categoryId);
+
+  const validObs = efficacyData.filter(o =>
+    o &&
+    !o.isInvalid &&
+    !o.isPrecluded &&
+    o[primaryObsField] !== null &&
+    o[primaryObsField] !== undefined &&
+    o[primaryObsField] !== '' &&
+    !isNaN(Number(o[primaryObsField]))
+  );
+  if (validObs.length === 0) return 'Unrated';
+
+  const sorted = [...validObs].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
+  const postBaseline = sorted.filter(o => (parseFloat(o.daa) || 0) > 0);
+  if (postBaseline.length === 0) return 'Unrated';
+
+  const latest = postBaseline[postBaseline.length - 1];
+  const val = parseFloat(latest[primaryObsField] ?? 0) || 0;
+
+  let controlVal = null;
+
+  // 1. Match Project Control trial (matching Replication for RCBD / PotTrial if available)
+  if (trial && trial.ProjectID && Array.isArray(allTrials) && allTrials.length > 0) {
+    const projectTrials = allTrials.filter(t => String(t.ProjectID) === String(trial.ProjectID));
+    let controlTrial = null;
+    if (trial.TrialDesign === 'PotTrial' || trial.TrialDesign === 'RCBD') {
+      controlTrial = projectTrials.find(t => (t.IsControl === true || t.IsControl === 'true') && t.Replication === trial.Replication);
+    }
+    if (!controlTrial) {
+      controlTrial = projectTrials.find(t => t.IsControl === true || t.IsControl === 'true');
+    }
+
+    if (controlTrial && controlTrial.EfficacyDataJSON) {
+      let controlEff = [];
+      try {
+        controlEff = typeof controlTrial.EfficacyDataJSON === 'string'
+          ? JSON.parse(controlTrial.EfficacyDataJSON)
+          : (Array.isArray(controlTrial.EfficacyDataJSON) ? controlTrial.EfficacyDataJSON : []);
+      } catch {
+        controlEff = [];
+      }
+      if (Array.isArray(controlEff) && controlEff.length > 0) {
+        const validCtrl = controlEff.filter(o =>
+          o && !o.isInvalid && !o.isPrecluded &&
+          o[primaryObsField] !== null && o[primaryObsField] !== undefined && !isNaN(Number(o[primaryObsField]))
+        );
+        const targetDaa = Number(latest.daa);
+        const matchingControlObs = validCtrl.find(o => Number(o.daa) === targetDaa);
+        if (matchingControlObs) {
+          controlVal = parseFloat(matchingControlObs[primaryObsField] ?? 0) || 0;
+        } else if (validCtrl.length > 0) {
+          const sortedControl = [...validCtrl].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
+          controlVal = parseFloat(sortedControl[sortedControl.length - 1]?.[primaryObsField] ?? 0) || 0;
+        }
+      }
+    }
+  }
+
+  // 2. Fall back to pre-spray baseline (DAA <= 0) ONLY — never compare a lone post-spray obs against itself
+  if (controlVal === null || controlVal === undefined || controlVal === 0) {
+    const preSprayBaseline = sorted.find(o => (parseFloat(o.daa) || 0) <= 0);
+    if (preSprayBaseline) {
+      const baseNum = parseFloat(preSprayBaseline[primaryObsField]);
+      if (!isNaN(baseNum) && baseNum > 0) {
+        controlVal = baseNum;
+      }
+    }
+  }
+
+  // 3. Final fallback when neither Control trial nor DAA 0 baseline exists
+  if (controlVal === null || controlVal === undefined || controlVal === 0) {
+    if (categoryId === 'nutrition' || categoryId === 'biostimulant') {
+      if (sorted.length >= 2 && sorted[0] !== latest) {
+        const firstNum = parseFloat(sorted[0][primaryObsField]);
+        controlVal = (!isNaN(firstNum) && firstNum > 0) ? firstNum : null;
+      }
+      if (!controlVal) return 'Unrated';
+    } else {
+      // Reduction-based categories (herbicide, fungicide, pesticide): 100% scale baseline
+      controlVal = 100;
+    }
+  }
+
+  const efficacy = calculateEfficacy(categoryId, val, controlVal);
+  return getRatingFromEfficacy(categoryId, efficacy);
+}
+
+/**
  * Standard European Weed Research Society (EWRS) 1–9 Efficacy & Phytotoxicity Scale
  * Reference: EPPO Standard PP 1/152 & EWRS Evaluation Scale
  */

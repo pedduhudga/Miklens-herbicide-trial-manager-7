@@ -4,6 +4,7 @@ import { DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_MODELS } from '../utils/aiConstan
 import { validateAIAnalysisCategory } from '../utils/aiCategoryIsolation.js';
 import { apiCall } from './db.js';
 import { logger } from '../utils/logger.js';
+import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 
 // Provider order = fallback priority (first = tried first).
 // Free tier limits per Google AI Studio / Groq free plan.
@@ -619,6 +620,7 @@ Estimate cover percentages ONLY from Category A & B (living/green) tissue:
   * Fully green dense sward: 80-100% cover.
 - Do NOT underestimate cover when green blades are thin and fine. Sum up the visual impact across all 9 grid zones.
 - Provide estimates for each weed species separately.
+- CRITICAL COVER RULE: "cover" and "totalWeedCover" measure ONLY LIVING GREEN weed tissue (0-100%). If a weed is "Dead/Desiccated", "Top-kill", or "Burndown" with no green leaves, its "cover" MUST be 0 (NEVER report the area of dead brown straw as cover!). If "Controlled", its "cover" MUST be 0-5%.
 - For total cover: if species overlap, use probabilistic union: total = 1-(1-a/100)(1-b/100)... × 100
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -670,10 +672,10 @@ OUTPUT FORMAT — JSON ONLY (no markdown, no text before or after the JSON):
   "isValidPlotPhoto": true,
   "invalidationReason": null,
   "weeds": [
-    {"species": "Bermuda Grass (Cynodon dactylon)", "cover": 22, "status": "Regrowth", "growthStage": "Tillering", "notes": "Active green grass shoots emerging across foreground and center zones."},
-    {"species": "Parthenium Weed (Parthenium hysterophorus)", "cover": 8, "status": "Severe Injury", "growthStage": "Vegetative", "notes": "Broadleaf rosettes with >50% marginal chlorosis and necrosis in right quadrant."}
+    {"species": "Bermuda Grass (Cynodon dactylon)", "cover": 5, "status": "Controlled", "growthStage": "Tillering", "notes": "Predominantly brown/tan desiccated thatch with only trace (~5%) green shoots."},
+    {"species": "Parthenium Weed (Parthenium hysterophorus)", "cover": 0, "status": "Dead/Desiccated", "growthStage": "Dead thatch", "notes": "Completely brown and necrosed; 0% living green tissue."}
   ],
-  "totalWeedCover": 8,
+  "totalWeedCover": 5,
   "infestationLevel": "Low",
   "dominantSpecies": "Primary species name",
   "confidence": "HIGH",
@@ -730,6 +732,133 @@ export function sanitizeAIPlotResult(parsed) {
   }
 
   return parsed;
+}
+
+/**
+ * Reconcile & cross-validate herbicide AI photo analysis against status semantics,
+ * textual assessment, and objective pixel sensor data (analyzeWeedCover).
+ * Prevents completely burned/desiccated plots from being flagged as high cover / Poor.
+ */
+export function reconcileHerbicidePhotoResult(parsed, pixelData = null) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed;
+  if (parsed.isValidPlotPhoto === false || parsed.isPlotPhoto === false) return parsed;
+
+  const DEAD_STATUS_RE = /^(dead\/desiccated|dead|desiccated|top-kill|topkill|completely\s*burned|burned)$/i;
+  const CONTROLLED_STATUS_RE = /^(controlled)$/i;
+  const BURNDOWN_TEXT_RE = /\b(100%\s*(?:dead|burned|desiccated|control)|completely\s*(?:burned|dead|desiccated|brown|necrotic)|no\s*(?:living|green)\s*(?:weeds|tissue|foliage)|0%\s*(?:living|green)\s*(?:cover|weeds|tissue))\b/i;
+
+  const rawWeeds = Array.isArray(parsed.weeds)
+    ? parsed.weeds
+    : (Array.isArray(parsed.weedDetails) ? parsed.weedDetails : []);
+
+  const pixelGreenPct = (pixelData && typeof pixelData.greenRatio === 'number')
+    ? Math.round(pixelData.greenRatio * 100)
+    : null;
+  const pixelDeadPct = (pixelData && typeof pixelData.deadRatio === 'number')
+    ? Math.round(pixelData.deadRatio * 100)
+    : null;
+  const pixelDeadDominant = pixelDeadPct !== null && pixelDeadPct > 50;
+
+  // 1. Enforce status vs living-cover consistency per species
+  let weeds = rawWeeds.map(w => {
+    const status = String(w.status || '').trim();
+    let cover = typeof w.cover === 'number' ? w.cover : (parseFloat(w.cover ?? 0) || 0);
+    let notes = String(w.notes || '');
+
+    if (DEAD_STATUS_RE.test(status) && cover > 0) {
+      notes = notes ? `${notes} [Cover zeroed: ${status} tissue]` : `[Cover zeroed: ${status} tissue]`;
+      cover = 0;
+    } else if (CONTROLLED_STATUS_RE.test(status) && cover > 5) {
+      const capped = pixelGreenPct !== null ? Math.min(5, pixelGreenPct) : 5;
+      notes = notes ? `${notes} [Cover capped from ${cover}% to ${capped}% for Controlled status]` : `[Cover capped to ${capped}%]`;
+      cover = capped;
+    }
+
+    return { ...w, cover: Math.max(0, Math.min(100, Math.round(cover * 10) / 10)), notes };
+  });
+
+  // 2. Compute probabilistic union of living weed covers as baseline total
+  const computeUnionCover = (list) => {
+    if (!list.length) return 0;
+    const survivalProb = list.reduce((acc, w) => acc * (1 - Math.min(100, Math.max(0, w.cover || 0)) / 100), 1);
+    return Math.round((1 - survivalProb) * 100);
+  };
+
+  let totalWeedCover = (typeof parsed.totalWeedCover === 'number' && Number.isFinite(parsed.totalWeedCover))
+    ? Math.max(0, Math.min(100, parsed.totalWeedCover))
+    : computeUnionCover(weeds);
+
+  const unionFromWeeds = computeUnionCover(weeds);
+  // If AI listed all weeds as dead/zero (union === 0) or individual covers are much lower than totalWeedCover
+  if (weeds.length > 0 && unionFromWeeds === 0 && totalWeedCover > 10 && (pixelGreenPct === null || pixelGreenPct <= 15)) {
+    totalWeedCover = pixelGreenPct !== null ? pixelGreenPct : 0;
+  }
+
+  // 3. Textual contradiction check (notes/assessment say 100% burned/no green, yet cover is high)
+  const textBlob = `${parsed.efficacyAssessment || ''} ${parsed.overallAssessment || ''} ${parsed.notes || ''}`;
+  if (BURNDOWN_TEXT_RE.test(textBlob) && totalWeedCover > 15 && (pixelGreenPct === null || pixelGreenPct <= 15)) {
+    const anchor = pixelGreenPct !== null ? pixelGreenPct : 0;
+    totalWeedCover = anchor;
+    weeds = weeds.map(w => ({ ...w, cover: Math.min(w.cover || 0, anchor) }));
+  }
+
+  // 4. Objective pixel-sensor cross-validation (ground truth anchor)
+  if (pixelGreenPct !== null) {
+    if (totalWeedCover - pixelGreenPct > 15) {
+      const scaleFactor = totalWeedCover > 0 ? Math.max(0, pixelGreenPct) / totalWeedCover : 0;
+      weeds = weeds.map(w => ({
+        ...w,
+        cover: Math.round((w.cover || 0) * scaleFactor),
+      }));
+      // If dead tissue clearly dominates (>40% dead), snap tightly to pixelGreenPct
+      totalWeedCover = pixelDeadPct !== null && pixelDeadPct > 40
+        ? pixelGreenPct
+        : Math.min(totalWeedCover, pixelGreenPct + 5);
+    }
+
+    if (pixelDeadDominant || pixelGreenPct <= 5) {
+      weeds = weeds.map(w => {
+        const st = String(w.status || '').toLowerCase();
+        if ((st === 'regrowth' || st === 're-emerged' || st === 'unaffected') && (w.cover || 0) < 15) {
+          return {
+            ...w,
+            status: (w.cover || 0) === 0 ? 'Dead/Desiccated' : 'Controlled',
+            notes: (w.notes ? w.notes + ' ' : '') + `[Pixel-verified: ${pixelGreenPct}% green, ${pixelDeadPct ?? 0}% dead]`
+          };
+        }
+        return w;
+      });
+    }
+  }
+
+  // 5. Sync infestationLevel with final reconciled totalWeedCover
+  let infestationLevel = parsed.infestationLevel;
+  if (totalWeedCover === 0) infestationLevel = 'None';
+  else if (totalWeedCover < 10) infestationLevel = 'Low';
+  else if (totalWeedCover < 30) infestationLevel = 'Moderate';
+  else if (totalWeedCover < 70) infestationLevel = 'High';
+  else infestationLevel = 'Severe';
+
+  return {
+    ...parsed,
+    weeds,
+    weedDetails: weeds,
+    totalWeedCover: Math.round(totalWeedCover * 10) / 10,
+    infestationLevel,
+    ...(pixelData ? {
+      weedCoverEstimate: {
+        cover: pixelData.cover,
+        deadCover: pixelData.deadCover || 0,
+        greenRatio: pixelData.greenRatio,
+        deadRatio: pixelData.deadRatio || 0,
+        vari: pixelData.vari,
+        vegetationIndex: pixelData.vegetationIndex,
+        confidence: pixelData.confidence,
+        pixelVerdict: pixelData.pixelVerdict || '',
+        source: 'pixel-sensor'
+      }
+    } : {})
+  };
 }
 
 function parseAIJson(text) {
@@ -1214,6 +1343,29 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
   }
   imageData = base64Image;
 
+  // Run objective pixel sensor analysis BEFORE calling AI providers for herbicide plots
+  let earlyPixelResult = null;
+  const effectiveCategory = String(context.category || 'herbicide').trim().toLowerCase();
+  let enrichedContext = context;
+  if (effectiveCategory === 'herbicide' && context.pixelGreenPct === undefined) {
+    try {
+      const pixelDataUrl = base64Image.startsWith('data:')
+        ? base64Image
+        : `data:image/jpeg;base64,${base64Image}`;
+      earlyPixelResult = await analyzeWeedCover(pixelDataUrl, true);
+      if (earlyPixelResult) {
+        enrichedContext = {
+          ...context,
+          pixelVerdict: earlyPixelResult.pixelVerdict,
+          pixelGreenPct: earlyPixelResult.greenRatio * 100,
+          pixelDeadPct: (earlyPixelResult.deadRatio || 0) * 100,
+        };
+      }
+    } catch (pixErr) {
+      console.warn('[AI] Early pixel analysis skipped:', pixErr?.message || pixErr);
+    }
+  }
+
   let usage = loadUsage();
   const delay = ms => new Promise(res => setTimeout(res, ms));
   let imageErrorCount = 0; // track how many providers say the image itself is bad
@@ -1246,7 +1398,10 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
         try {
           if (onProgress) onProgress(`Trying ${provider.name} (Key ${ki + 1}/${keys.length})${attempt > 1 ? ' (retry)' : ''}...`);
           providersAttempted++;
-          const result = await callProvider(provider, imageData, context, keys[ki]);
+          const rawResult = await callProvider(provider, imageData, enrichedContext, keys[ki]);
+          const result = effectiveCategory === 'herbicide'
+            ? reconcileHerbicidePhotoResult(rawResult, earlyPixelResult)
+            : rawResult;
           usage = incrementUsage(provider, ki, usage);
           activeKeyIndex[provider.id] = ki;
           if (providersAttempted > 1) {

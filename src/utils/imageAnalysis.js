@@ -57,7 +57,7 @@ function rgbToHsv(r, g, b) {
  * Classify a single pixel as: 'green' | 'dead' | 'soil' | 'other'
  * Uses 4-index majority voting with HSV sanity checks.
  */
-function classifyPixel(r, g, b) {
+export function classifyPixel(r, g, b) {
   // ── Fast-path exclusion: very dark (shadow/deep soil) ──────────────────────
   const brightness = (r + g + b) / 3;
   if (brightness < 30) return 'soil';
@@ -69,8 +69,8 @@ function classifyPixel(r, g, b) {
   const gliDenom = (2 * gn + rn + bn) || 1;
   const gli = (2 * gn - rn - bn) / gliDenom;
 
-  // 2. VARI (Visible Atmospherically Resistant Index)
-  const variDenom = (gn - rn + bn) || 0.0001;
+  // 2. VARI (Visible Atmospherically Resistant Index): (G - R) / (G + R - B)
+  const variDenom = (gn + rn - bn) || 0.0001;
   const vari = (gn - rn) / Math.abs(variDenom);
 
   // 3. ExG (Excess Green) - classic vegetation index
@@ -88,23 +88,23 @@ function classifyPixel(r, g, b) {
   if (ngrdi > 0.08) greenVotes++;      // NGRDI > 0.08 means green > red channel
 
   // ── HSV dead-tissue exclusion ──────────────────────────────────────────────
-  // Tan, straw, light-brown, and bleached-white (desiccated/dead herbicide control)
-  // hues fall in 20-75° range with low saturation. Exclude these even if an index
+  // Tan, straw, light-brown, russet, and bleached-white (desiccated/dead herbicide control)
+  // hues fall in 15-75° range with low-to-moderate saturation. Exclude these even if an index
   // marginally passes (e.g. slightly higher green channel from image compression).
   const { h: hHsv, s: sHsv, v: vHsv } = rgbToHsv(r, g, b);
   const { s: sHsl, l: lHsl } = rgbToHsl(r, g, b);
 
   // Dead/desiccated exclusion zone:
-  // Tan/straw: hue 20-75°, low-medium saturation, medium-high value
+  // Tan/straw/burned brown: hue 15-75°, low-medium saturation, medium-high value
   const isDeadTissue =
-    (hHsv >= 20 && hHsv <= 75 && sHsv > 8 && sHsv < 55 && vHsv > 25) ||
+    (hHsv >= 15 && hHsv <= 75 && sHsv > 8 && sHsv < 58 && vHsv > 20) ||
     // Bleached/white (carotenoid bleaching): very low saturation, high lightness
-    (sHsl < 12 && lHsl > 65) ||
-    // Reddish-brown (necrosis): red-dominant, low green
-    (r > g * 1.25 && r > b * 1.3 && sHsv > 15);
+    (sHsl < 20 && lHsl > 65) ||
+    // Reddish-brown (necrosis / herbicide burn): red-dominant, low green
+    (r > g * 1.2 && r > b * 1.25 && sHsv > 12);
 
   if (isDeadTissue) {
-    // Even if some indices voted green, dead tissue exclusion wins if >=2 votes or dead pattern strong
+    // Even if some indices voted green, dead tissue exclusion wins unless overwhelmingly green
     if (greenVotes <= 2) return 'dead';
   }
 
@@ -116,9 +116,9 @@ function classifyPixel(r, g, b) {
   if (isSoil && greenVotes < 3) return 'soil';
 
   // ── Final classification ────────────────────────────────────────────────────
-  // Require ≥ 3/4 votes for confident "green" to prevent false positives
-  if (greenVotes >= 3) return 'green';
-  if (greenVotes >= 2 && gli > 0.08 && exg > 0.02) return 'green'; // softer fallback for confirmed dual-index
+  // Require ≥ 3/4 votes (and green channel > red) for confident "green" to prevent false positives
+  if (greenVotes >= 3 && g > r) return 'green';
+  if (greenVotes >= 2 && gli > 0.08 && exg > 0.02 && g > r && g > b) return 'green';
 
   return isDeadTissue ? 'dead' : 'other';
 }
@@ -138,6 +138,9 @@ function classifyPixel(r, g, b) {
  *  - breakdown: { green, dead, soil, other } as percentages
  */
 export async function analyzeWeedCover(imageDataUrl, greenOnly = false) {
+  if (typeof document === 'undefined' || typeof Image === 'undefined' || !imageDataUrl) {
+    return null;
+  }
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -185,9 +188,9 @@ export async function analyzeWeedCover(imageDataUrl, greenOnly = false) {
 
           totalPixels++;
 
-          // VARI for overall greenness index
+          // VARI for overall greenness index: (G - R) / (G + R - B)
           const gn = g / 255, rn = r / 255, bn = b / 255;
-          const variDenom = (gn - rn + bn) || 0.0001;
+          const variDenom = (gn + rn - bn) || 0.0001;
           totalVARI += (gn - rn) / Math.abs(variDenom);
 
           const cls = classifyPixel(r, g, b);

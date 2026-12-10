@@ -38,7 +38,7 @@ import { calculateDAA, toDatetimeLocal, formatDate, formatDateTime, formatPhotoD
 import { safeJsonParse } from '../utils/helpers.js';
 import { compressImage } from '../utils/imageCompression.js';
 import { validateEfficacyData, AnalysisEngine } from '../utils/analysisUtils.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { isFormulationEligibleForTrial } from '../utils/formulationTrialUtils.js';
 import { performANOVA, performTwoWayANOVA, performTukeyHSD } from '../utils/statsUtils.js';
 import { EPPO_CODES, BBCH_STAGES, lookupEPPO } from '../utils/eppoBBCHData.js';
@@ -2005,18 +2005,15 @@ Rules:
     }
     efficacyData.sort((a, b) => a.daa - b.daa);
 
-    let resultRating = 'Unrated';
-    if (efficacyData.length > 0) {
-      const latestObs = [...efficacyData].sort((a, b) => (parseFloat(b.daa) || 0) - (parseFloat(a.daa) || 0))[0];
-      const remainingVal = Number(getObservationPrimaryValue(trialCat, latestObs) ?? 0);
-      if (isHerbicide || trialCat === 'fungicide' || trialCat === 'pesticide') {
-        if (remainingVal <= 10) resultRating = 'Excellent';
-        else if (remainingVal <= 25) resultRating = 'Good';
-        else if (remainingVal <= 50) resultRating = 'Fair';
-        else resultRating = 'Poor';
-      } else {
-        resultRating = 'Pending';
-      }
+    let resultRating = computeTrialResultRating(
+      efficacyData,
+      latestTrial.IsControl === true || latestTrial.IsControl === 'true',
+      trialCat,
+      latestTrial,
+      state.trials || []
+    );
+    if ((trialCat === 'nutrition' || trialCat === 'biostimulant') && resultRating === 'Unrated') {
+      resultRating = 'Pending';
     }
 
     const updated = {
