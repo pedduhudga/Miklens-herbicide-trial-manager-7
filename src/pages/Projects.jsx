@@ -20,6 +20,7 @@ import { AnalysisEngine, validateEfficacyData, resolveProjectAnalysisContext, ex
 import PlotMap from '../components/PlotMap.jsx';
 import { formatDate, formatDateTime, toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
+import { isRecordOwnedByUser } from '../utils/permissions.js';
 import { resolvePhotoSrc } from '../utils/photoUtils.js';
 import TrialDesignGuideModal from '../components/TrialDesignGuideModal.jsx';
 import { Info } from 'lucide-react';
@@ -517,9 +518,7 @@ export default function Projects({ onMenuClick }) {
 
   const isOwnData = useCallback((record) => {
     if (isAdmin) return true;
-    if (!record) return true;
-    const ownUid = user?.uid || user?.ID || user?.id;
-    return !record.CreatedBy || record.CreatedBy === ownUid;
+    return isRecordOwnedByUser(record, user);
   }, [user, isAdmin]);
   const activeCategory = state.activeCategory || 'herbicide';
   const config = getCategoryConfig(activeCategory);
@@ -543,23 +542,64 @@ export default function Projects({ onMenuClick }) {
   const handleSaveSharing = useCallback(async (sharedWith, sharedWithEdit) => {
     if (!sharingProject) return;
     setIsShareModalOpen(false);
+    const currentAppState = getAppState();
+    const prevProjects = currentAppState.projects || state.projects || [];
+    const prevTrials = currentAppState.trials || state.trials || [];
     
     const updatedProject = {
       ...sharingProject,
       SharedWith: sharedWith,
       SharedWithEdit: sharedWithEdit
     };
-    const newProjects = state.projects.map(p => p.ID === sharingProject.ID ? updatedProject : p);
-    updateState({ projects: newProjects });
+    const newProjects = prevProjects.map(p => p.ID === sharingProject.ID ? updatedProject : p);
+    const childTrials = prevTrials.filter(t => String(t.ProjectID || t.ProjectId || '') === String(sharingProject.ID));
+    const childTrialMap = new Map(
+      childTrials.map(t => [
+        t.ID,
+        {
+          ...t,
+          SharedWith: sharedWith,
+          SharedWithEdit: sharedWithEdit
+        }
+      ])
+    );
+    const newTrials = childTrials.length > 0
+      ? prevTrials.map(t => childTrialMap.get(t.ID) || t)
+      : prevTrials;
+
+    updateState({ projects: newProjects, trials: newTrials });
 
     try {
       await updateProject(updatedProject, getAppState);
+      if (childTrials.length > 0) {
+        const results = await Promise.allSettled(
+          childTrials.map(t =>
+            updateTrial(
+              {
+                ID: t.ID,
+                Category: t.Category || activeCategory,
+                SharedWith: sharedWith,
+                SharedWithEdit: sharedWithEdit
+              },
+              getAppState
+            )
+          )
+        );
+        const failedCount = results.filter(r => r.status === 'rejected').length;
+        if (failedCount > 0) {
+          toastService.show({
+            msg: `Project shared, but ${failedCount} plot(s) failed to sync sharing permissions`,
+            type: 'warning'
+          });
+          return;
+        }
+      }
       toastService.show({ msg: 'Sharing permissions updated successfully', type: 'success' });
     } catch (err) {
-      toastService.show({ msg: 'Failed to update sharing permissions', type: 'error' });
-      updateState({ projects: state.projects });
+      toastService.show({ msg: 'Failed to update sharing permissions: ' + (err?.message || 'Permission error'), type: 'error' });
+      updateState({ projects: prevProjects, trials: prevTrials });
     }
-  }, [sharingProject, state.projects, updateState, getAppState]);
+  }, [sharingProject, state.projects, state.trials, activeCategory, updateState, getAppState]);
   const [formData, setFormData] = useState({ 
     Name: '', 
     Metric: config.primaryMetric.label, 

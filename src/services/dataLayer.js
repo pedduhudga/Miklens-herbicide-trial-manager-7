@@ -22,6 +22,7 @@ import {
 } from '../utils/categoryValidation.js';
 import { compressImage } from '../utils/photoUtils.js';
 import { hasAccess } from '../utils/categoryConfig.js';
+import { getUserIdentifiers, hasSharedEditAccess, isRecordOwnedByUser } from '../utils/permissions.js';
 import { syncIncrementalRecord } from './rag/ragEngine.js';
 import { logger } from '../utils/logger.js';
 
@@ -321,8 +322,9 @@ function checkOwnership(collectionType, recordId, getAppState, action = 'edit') 
   const user = state.auth?.user;
   if (!user) return false;
 
-  const role = String(user.Role || user.role || '').toLowerCase();
+  const { uid, role } = getUserIdentifiers(user, state.auth);
   if (role === 'admin') return true; // admin bypass
+  if (role === 'viewer') return false;
 
   // For ingredients: scientists who have activeCategory or herbicide write permission can edit/delete ingredients
   if (collectionType === 'ingredients') {
@@ -332,28 +334,20 @@ function checkOwnership(collectionType, recordId, getAppState, action = 'edit') 
     }
   }
 
-  const ownUid = state.auth?.uid || user.ID || user.uid;
-  if (!ownUid) return false;
-
-  const username = user.Username || user.username || state.auth?.username;
-  const previousUids = user.previousUids || user.PreviousUids || [];
-  const ownIdentifiers = [ownUid];
-  if (username) ownIdentifiers.push(username);
-  if (Array.isArray(previousUids)) {
-    previousUids.forEach(p => p && typeof p === 'string' && ownIdentifiers.push(p));
-  }
+  if (!uid) return false;
 
   const list = state[collectionType] || [];
   const record = list.find(r => r.ID === recordId || r.id === recordId);
   if (!record) return true; // new record or not in state
 
-  const isOwner = !record.CreatedBy || ownIdentifiers.includes(record.CreatedBy);
-  if (isOwner) return true;
+  if (isRecordOwnedByUser(record, user, state.auth)) return true;
 
   if (action === 'edit') {
-    // Allow editing if the user is in the SharedWithEdit array
-    const sharedWithEdit = record.SharedWithEdit || [];
-    return Array.isArray(sharedWithEdit) && ownIdentifiers.some(id => sharedWithEdit.includes(id));
+    const projects = state.projects || [];
+    const parentProject = (record.ProjectID || record.ProjectId)
+      ? projects.find(p => String(p.ID) === String(record.ProjectID || record.ProjectId))
+      : null;
+    return hasSharedEditAccess(record, user, { authState: state.auth, project: parentProject });
   }
 
   // Deletions are strictly restricted to the creator
@@ -414,11 +408,27 @@ export async function addTrial(payload, getAppState) {
   if (payload?.Category && payload.Category !== category) {
     throw new Error(`Category mismatch: Cannot add ${payload.Category} trial when active category is ${category}`);
   }
-  const trialData = { ...payload, Category: category };
+  const state = getAppState ? getAppState() : {};
+  const parentProjId = payload?.ProjectID || payload?.ProjectId;
+  const parentProject = parentProjId
+    ? (state.projects || []).find(p => String(p.ID) === String(parentProjId))
+    : null;
+  const uid = getUserId(getAppState);
+  const inheritedSharedWith = parentProject
+    ? Array.from(new Set([...(payload?.SharedWith || []), ...(parentProject.SharedWith || []), ...(parentProject.CreatedBy && parentProject.CreatedBy !== uid ? [parentProject.CreatedBy] : [])].filter(Boolean)))
+    : (payload?.SharedWith || []);
+  const inheritedSharedWithEdit = parentProject
+    ? Array.from(new Set([...(payload?.SharedWithEdit || []), ...(parentProject.SharedWithEdit || []), ...(parentProject.CreatedBy && parentProject.CreatedBy !== uid ? [parentProject.CreatedBy] : [])].filter(Boolean)))
+    : (payload?.SharedWithEdit || []);
+  const trialData = {
+    ...payload,
+    Category: category,
+    ...(inheritedSharedWith.length > 0 ? { SharedWith: inheritedSharedWith } : {}),
+    ...(inheritedSharedWithEdit.length > 0 ? { SharedWithEdit: inheritedSharedWithEdit } : {}),
+  };
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    const uid = getUserId(getAppState);
     logger.log(`[DataLayer] Adding trial to category-specific collection: ${category}`);
     const result = await fbDB.fbCatAddTrial(category, trialData, uid);
     mirror('addTrial', trialData, getAppState);
@@ -442,9 +452,23 @@ export async function updateTrial(payload, getAppState) {
     if (trialCategory !== category) {
       throw new Error(`Category isolation violation: Cannot update ${trialCategory} trial when active category is ${category}. This would violate category boundaries and mix trial data.`);
     }
-    const result = await fbDB.fbCatUpdateTrial(category, payload);
-    mirror('updateTrialRecord', payload, getAppState);
-    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: payload, category, getAppState });
+    const state = getAppState ? getAppState() : {};
+    const existingTrial = (state.trials || []).find(t => String(t.ID || t.id) === String(payload.ID || payload.id));
+    const { uid, identifiers } = getUserIdentifiers(state.auth?.user, state.auth);
+    const shouldReclaimOwnership = Boolean(
+      uid &&
+      !payload.CreatedBy &&
+      (!existingTrial?.CreatedBy || (identifiers.includes(existingTrial.CreatedBy) && existingTrial.CreatedBy !== uid))
+    );
+    const enrichedPayload = {
+      ...payload,
+      Category: payload.Category || trialCategory,
+      ...(uid && !payload.UpdatedBy ? { UpdatedBy: uid } : {}),
+      ...(shouldReclaimOwnership ? { CreatedBy: uid } : {}),
+    };
+    const result = await fbDB.fbCatUpdateTrial(category, enrichedPayload);
+    mirror('updateTrialRecord', enrichedPayload, getAppState);
+    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: enrichedPayload, category, getAppState });
     return result;
   }
   const sheetRes = await sheetDB.updateTrial(payload, getAppState);

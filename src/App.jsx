@@ -21,6 +21,7 @@ import { getAllData } from './services/dataLayer.js';
 import { getCategoryConfig } from './utils/categoryConfig.js';
 import { isFirebaseReady, getFirebaseAuth } from './services/firebase.js';
 import { toastService } from './services/toastService.js';
+import { mergeTrialsWithPendingSync } from './utils/permissions.js';
 
 function safeLazy(importFn) {
   return lazy(() => {
@@ -380,8 +381,14 @@ function AppLayout() {
         const result = await getAllData({}, getAppState);
         if (cancelled) return;
         if (result && result._errType) return;
+        const currentAppState = getAppState();
+        const mergedTrials = mergeTrialsWithPendingSync(
+          result?.trials,
+          currentAppState?.trials || [],
+          currentAppState?.syncQueue || []
+        );
         updateState({
-          trials: Array.isArray(result?.trials) ? result.trials : [],
+          trials: mergedTrials,
           projects: Array.isArray(result?.projects) ? result.projects : [],
           formulations: Array.isArray(result?.formulations) ? result.formulations : [],
           ingredients: Array.isArray(result?.ingredients) ? result.ingredients : [],
@@ -478,8 +485,14 @@ function AppLayout() {
     try {
       const result = await getAllData({}, getAppState);
       if (result && !result._errType) {
+        const currentAppState = getAppState();
+        const mergedTrials = mergeTrialsWithPendingSync(
+          result?.trials,
+          currentAppState?.trials || [],
+          currentAppState?.syncQueue || []
+        );
         updateState({
-          trials: Array.isArray(result?.trials) ? result.trials : [],
+          trials: mergedTrials,
           projects: Array.isArray(result?.projects) ? result.projects : [],
           formulations: Array.isArray(result?.formulations) ? result.formulations : [],
           ingredients: Array.isArray(result?.ingredients) ? result.ingredients : [],

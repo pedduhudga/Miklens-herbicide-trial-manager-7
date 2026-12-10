@@ -7,6 +7,7 @@ import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../ut
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, getEWRSScale, getRatingFromEfficacy } from '../utils/categoryConfig.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
 import { useAuth } from '../hooks/useAuth.js';
+import { getUserIdentifiers, isRecordOwnedByUser, hasSharedEditAccess } from '../utils/permissions.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, getDriveFileId, isPhotoMarkedBroken, markPhotoUrlBroken } from '../utils/photoUtils.js';
 import PhotoComparisonModal from './PhotoComparisonModal.jsx';
 
@@ -119,9 +120,9 @@ const TrialCard = memo(function TrialCard({
     }
   }, [onComparePhotos, trial]);
   const { isViewer, user, isAdmin } = useAuth();
-  const ownUid = user?.uid || user?.ID || user?.id;
-  const isOwnData = isAdmin || !trial.CreatedBy || trial.CreatedBy === ownUid;
-  const isShared = !!(trial.CreatedBy && trial.CreatedBy !== ownUid);
+  const { identifiers: ownIdentifiers } = getUserIdentifiers(user);
+  const isOwnData = isAdmin || isRecordOwnedByUser(trial, user);
+  const isShared = !!(trial.CreatedBy && !ownIdentifiers.includes(trial.CreatedBy));
   const efficacyData = useMemo(() => {
     const parsed = safeJsonParse(trial.EfficacyDataJSON, []);
     if (!Array.isArray(parsed)) return [];
@@ -155,7 +156,7 @@ const TrialCard = memo(function TrialCard({
     });
     return withHeight[0];
   }, [efficacyData]);
-  const isSharedEdit = Array.isArray(trial.SharedWithEdit) && trial.SharedWithEdit.includes(ownUid);
+  const isSharedEdit = hasSharedEditAccess(trial, user, { project });
   const hasBeenShared = !isShared && Array.isArray(trial.SharedWith) && trial.SharedWith.length > 0;
   const isEditable = !isViewer && (isOwnData || isSharedEdit);
   const canDownloadTrial = !isViewer && isOwnData && user?.tabPermissions?.['Allow Downloads'] !== false;

@@ -25,6 +25,7 @@ import jStat from 'jstat';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, isPhotoMarkedBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
+import { isRecordOwnedByUser, canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
 import { normalizeObservation } from '../utils/categoryObservationUtils.js';
@@ -225,10 +226,18 @@ export default function Trials({ onMenuClick }) {
 
   const isOwnData = useCallback((record) => {
     if (isAdmin) return true;
-    if (!record) return true;
-    const ownUid = user?.uid || user?.ID || user?.id;
-    return !record.CreatedBy || record.CreatedBy === ownUid;
+    return isRecordOwnedByUser(record, user);
   }, [user, isAdmin]);
+
+  const canEditTrial = useCallback((record) => {
+    if (isViewer) return false;
+    if (isAdmin) return true;
+    if (!record) return true;
+    const allProjects = getAppState()?.projects || [];
+    const projId = record.ProjectID || record.ProjectId;
+    const parentProj = projId ? allProjects.find(p => String(p.ID) === String(projId)) : null;
+    return canUserEditRecord(record, user, { project: parentProj });
+  }, [user, isAdmin, isViewer, getAppState]);
 
   const isTrialPendingSync = useCallback((t) => {
     return (state.syncQueue || []).some(item => 
@@ -1777,7 +1786,7 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'Viewer role cannot move trials.', type: 'error' });
       return;
     }
-    if (!isOwnData(trial)) {
+    if (!canEditTrial(trial)) {
       toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
@@ -1804,7 +1813,7 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     const isEdit = !!editingTrial;
-    if (isEdit && !isOwnData(editingTrial)) {
+    if (isEdit && !canEditTrial(editingTrial)) {
       toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
@@ -1952,7 +1961,7 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'Viewer role cannot finalize trials.', type: 'error' });
       return;
     }
-    if (!isOwnData(activeTrial)) {
+    if (!canEditTrial(activeTrial)) {
       toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
@@ -1973,7 +1982,7 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'Viewer role cannot reactivate trials.', type: 'error' });
       return;
     }
-    if (!isOwnData(activeTrial)) {
+    if (!canEditTrial(activeTrial)) {
       toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
@@ -3922,14 +3931,33 @@ export default function Trials({ onMenuClick }) {
       if (activeTrial?.ID === targetTrial.ID) setActiveTrial(updatedTrial);
 
       if (driveUrl || wasInactiveAtStart) {
+        const photoSyncPatch = {
+          ID: updatedTrial.ID,
+          Category: updatedTrial.Category || activeCategory,
+          ...(driveUrl ? { PhotoURLs: updatedTrial.PhotoURLs } : {}),
+          ...reactivationPatch
+        };
         try {
-          await updateTrial({
-            ID: updatedTrial.ID,
-            ...(driveUrl ? { PhotoURLs: updatedTrial.PhotoURLs } : {}),
-            ...reactivationPatch
-          }, getAppState);
+          await updateTrial(photoSyncPatch, getAppState);
         } catch (saveErr) {
           console.warn('Initial photo link / reactivation save to backend:', saveErr);
+          enqueuePendingTrialPatch(photoSyncPatch, {
+            getAppState,
+            updateState,
+            saveSyncQueueOffline,
+            errorMessage: saveErr?.message || 'Save failed',
+          });
+          if (isPermissionError(saveErr)) {
+            toastService.show({
+              msg: 'Permission denied saving photo to cloud: ' + (saveErr?.message || 'Missing permissions') + '. Photo kept locally in sync queue.',
+              type: 'error'
+            });
+          } else {
+            toastService.show({
+              msg: 'Photo saved locally — will sync to cloud automatically when connection stabilizes.',
+              type: 'warning'
+            });
+          }
         }
       }
 
@@ -4731,6 +4759,7 @@ export default function Trials({ onMenuClick }) {
 
     const patch = {
       ID: latestTrial.ID,
+      Category: latestTrial.Category || activeCategory,
       EfficacyDataJSON: updated.EfficacyDataJSON,
       Result: updated.Result,
       [targetField]: updated[targetField],
@@ -4745,6 +4774,23 @@ export default function Trials({ onMenuClick }) {
       await updateTrial(patch, getAppState);
     } catch (e) {
       console.error('Failed to save AI observation:', e);
+      enqueuePendingTrialPatch(patch, {
+        getAppState,
+        updateState,
+        saveSyncQueueOffline,
+        errorMessage: e?.message || 'Save failed',
+      });
+      if (isPermissionError(e)) {
+        toastService.show({
+          msg: 'Could not save AI observation to cloud: ' + (e?.message || 'Missing permissions') + '. Kept locally in sync queue.',
+          type: 'error'
+        });
+      } else {
+        toastService.show({
+          msg: 'AI observation saved locally — will sync to cloud automatically.',
+          type: 'warning'
+        });
+      }
     }
   };
 
@@ -5476,7 +5522,11 @@ export default function Trials({ onMenuClick }) {
       }
     }
 
-    const patch = { ID: trial.ID, PhotoURLs: JSON.stringify(updatedPhotos) };
+    const patch = {
+      ID: trial.ID,
+      Category: trial.Category || activeCategory,
+      PhotoURLs: JSON.stringify(updatedPhotos)
+    };
     if (weedPhotosUpdated) {
       patch.WeedPhotosJSON = JSON.stringify(updatedWeedPhotos);
     }
@@ -5489,6 +5539,14 @@ export default function Trials({ onMenuClick }) {
       await updateTrial(patch, getAppState);
     } catch (e) {
       console.error('Failed to update photo AI status:', e);
+      if (status === 'completed' || status === 'failed') {
+        enqueuePendingTrialPatch(patch, {
+          getAppState,
+          updateState,
+          saveSyncQueueOffline,
+          errorMessage: e?.message || 'AI status sync failed',
+        });
+      }
     }
   }, [getAppState, updateState, activeTrial]);
 
@@ -6877,21 +6935,48 @@ export default function Trials({ onMenuClick }) {
   }, []);
 
   const handleActivateToggle = useCallback((trial) => {
+    if (isViewer || !canEditTrial(trial)) {
+      toastService.show({ msg: 'You do not have permission to change the status of this trial.', type: 'error' });
+      return;
+    }
     const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true || trial.ControlFinalized === 'true';
     const isCurrentlyLive = String(trial.IsLive) !== 'false' && !isCompleted;
     const patch = isCurrentlyLive
       ? { IsLive: false }
       : buildReactivationPatch({ manual: true });
+    const persistPatch = {
+      ID: trial.ID,
+      Category: trial.Category || activeCategory,
+      ...patch
+    };
     const updated = { ...trial, ...patch };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    if (!isCurrentlyLive) toastService.show({ msg: 'Trial reactivated — set to Live active status', type: 'success' });
-    updateTrial({ ID: updated.ID, ...patch }, getAppState).catch((err) => {
-      console.error('Failed to persist trial activation status:', err);
-      toastService.show({ msg: 'Could not save trial status: ' + (err?.message || 'Permission or network error'), type: 'error' });
-    });
-    syncTrialToQrScript({ ID: updated.ID, ...patch }).catch(() => {});
-  }, [updateState, getAppState, syncTrialToQrScript]);
+    updateTrial(persistPatch, getAppState)
+      .then(() => {
+        if (!isCurrentlyLive) {
+          toastService.show({ msg: 'Trial reactivated — set to Live active status', type: 'success' });
+        }
+        syncTrialToQrScript(persistPatch).catch(() => {});
+      })
+      .catch((err) => {
+        console.error('Failed to persist trial activation status:', err);
+        if (isPermissionError(err)) {
+          // Roll back optimistic status toggle if server denied permission
+          updateState({ trials: (getAppState().trials || []).map(t => t.ID === trial.ID ? trial : t) });
+          if (activeTrialRef.current?.ID === trial.ID) setActiveTrial(trial);
+          toastService.show({ msg: 'Could not save trial status: ' + (err?.message || 'Permission denied'), type: 'error' });
+        } else {
+          enqueuePendingTrialPatch(persistPatch, {
+            getAppState,
+            updateState,
+            saveSyncQueueOffline,
+            errorMessage: err?.message || 'Network error',
+          });
+          toastService.show({ msg: 'Trial status saved locally — will sync when online.', type: 'warning' });
+        }
+      });
+  }, [isViewer, canEditTrial, activeCategory, updateState, getAppState, syncTrialToQrScript]);
 
   const handleEditControlDays = useCallback(async (trial) => {
     const current = trial.FinalControlDuration || String(Math.max(0, Math.round((new Date() - new Date(trial.Date || Date.now())) / 86400000)));

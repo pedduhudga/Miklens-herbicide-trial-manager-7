@@ -48,6 +48,7 @@ import { fbGetLargeScaleData } from '../services/largeScaleService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { logger } from '../utils/logger.js';
 import { buildReactivationPatch } from '../utils/trialLifecycle.js';
+import { canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
 import { toastService } from '../services/toastService.js';
 
 let _directUploadLockLS = Promise.resolve();
@@ -964,19 +965,31 @@ export default function LargeScaleTrials({ onMenuClick }) {
   }, [state.projects, state.trials, selectedSubTrialId, getAppState, updateState]);
 
   const onActivateToggle = useCallback(async (trial) => {
-    if (isViewer) {
-      toast('Viewer role cannot activate/deactivate sub-trials.', 'error');
+    const allProjects = getAppState()?.projects || [];
+    const parentProj = (trial?.ProjectID || trial?.ProjectId)
+      ? allProjects.find(p => String(p.ID) === String(trial.ProjectID || trial.ProjectId))
+      : null;
+    if (isViewer || !canUserEditRecord(trial, user, { project: parentProj })) {
+      toast('You do not have permission to change the status of this sub-trial.', 'error');
       return;
     }
-    const updated = { ...trial, IsLive: String(trial.IsLive) === 'false' };
+    const nextLive = String(trial.IsLive) === 'false';
+    const patchPayload = { ID: trial.ID, Category: trial.Category || activeCategory, IsLive: nextLive };
+    const updated = { ...trial, IsLive: nextLive };
+    updateState({ trials: (getAppState().trials || state.trials).map(t => t.ID === trial.ID ? updated : t) });
     try {
-      await updateTrial(updated, getAppState);
-      updateState({ trials: state.trials.map(t => t.ID === trial.ID ? updated : t) });
-      toastService.show({ msg: `Sub-trial ${updated.IsLive ? 'activated' : 'deactivated'}`, type: 'success' });
-    } catch {
-      toastService.show({ msg: 'Failed to update activation status.', type: 'error' });
+      await updateTrial(patchPayload, getAppState);
+      toastService.show({ msg: `Sub-trial ${nextLive ? 'activated' : 'deactivated'}`, type: 'success' });
+    } catch (err) {
+      if (isPermissionError(err)) {
+        updateState({ trials: (getAppState().trials || state.trials).map(t => t.ID === trial.ID ? trial : t) });
+        toastService.show({ msg: 'Could not save sub-trial status: ' + (err?.message || 'Permission denied'), type: 'error' });
+      } else {
+        enqueuePendingTrialPatch(patchPayload, { getAppState, updateState, saveSyncQueueOffline, errorMessage: err?.message });
+        toastService.show({ msg: 'Sub-trial status saved locally — will sync when online.', type: 'warning' });
+      }
     }
-  }, [state.trials, getAppState, updateState]);
+  }, [isViewer, user, activeCategory, state.trials, getAppState, updateState]);
 
   const handleScanHarvestPhotos = async () => {
     const photos = harvestForm.photos || [];
@@ -1524,7 +1537,17 @@ export default function LargeScaleTrials({ onMenuClick }) {
       updateState({ trials: (getAppState().trials || []).map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
       if (selectedSubTrialId === targetTrial.ID) setSelectedSubTrialId(updatedTrial.ID);
 
-      await updateTrial({ ID: updatedTrial.ID, PhotoURLs: updatedTrial.PhotoURLs }, getAppState);
+      const photoPatch = { ID: updatedTrial.ID, Category: updatedTrial.Category || activeCategory, PhotoURLs: updatedTrial.PhotoURLs };
+      try {
+        await updateTrial(photoPatch, getAppState);
+      } catch (saveErr) {
+        enqueuePendingTrialPatch(photoPatch, { getAppState, updateState, saveSyncQueueOffline, errorMessage: saveErr?.message });
+        if (isPermissionError(saveErr)) {
+          toastService.show({ msg: 'Permission error saving photo: ' + (saveErr?.message || 'Missing permissions'), type: 'error' });
+        } else {
+          toastService.show({ msg: 'Photo saved locally — will sync when online.', type: 'warning' });
+        }
+      }
 
       const daa = calculateDAA(photoDate, targetTrial.Date);
 
@@ -2006,16 +2029,24 @@ Rules:
     updateState({ trials: state.trials.map(t => t.ID === updated.ID ? updated : t) });
     if (selectedSubTrialId === latestTrial.ID) setSelectedSubTrialId(updated.ID);
 
+    const aiPatch = {
+      ID: latestTrial.ID,
+      Category: latestTrial.Category || activeCategory,
+      EfficacyDataJSON: updated.EfficacyDataJSON,
+      Result: updated.Result,
+      WeedSpecies: updated.WeedSpecies
+    };
     try {
-      await updateTrial({
-        ID: latestTrial.ID,
-        EfficacyDataJSON: updated.EfficacyDataJSON,
-        Result: updated.Result,
-        WeedSpecies: updated.WeedSpecies
-      }, getAppState);
+      await updateTrial(aiPatch, getAppState);
       toastService.show({ msg: 'AI analysis and observation logged!', type: 'success' });
     } catch (e) {
       console.error(e);
+      enqueuePendingTrialPatch(aiPatch, { getAppState, updateState, saveSyncQueueOffline, errorMessage: e?.message });
+      if (isPermissionError(e)) {
+        toastService.show({ msg: 'Could not save AI observation to cloud: ' + (e?.message || 'Permission denied'), type: 'error' });
+      } else {
+        toastService.show({ msg: 'AI observation saved locally — will sync when online.', type: 'warning' });
+      }
     }
   };
 

@@ -25,15 +25,27 @@ export function usePullToRefresh(onRefresh, options = {}) {
   const isTracking = useRef(false);
   const hasVibrated = useRef(false);
 
-  const getScrollTop = (el) => {
+  const getScrollTop = (el, target = null) => {
     const winTop = window.scrollY || document.documentElement.scrollTop || 0;
     const elTop = el && typeof el.scrollTop === 'number' ? el.scrollTop : 0;
-    return Math.max(winTop, elTop);
+    let nestedTop = 0;
+    let node = target;
+    while (node && node !== el && node !== document.body) {
+      if (typeof node.scrollTop === 'number' && node.scrollTop > nestedTop) {
+        nestedTop = node.scrollTop;
+      }
+      node = node.parentElement;
+    }
+    return Math.max(winTop, elTop, nestedTop);
   };
 
   const handleTouchStart = useCallback((e) => {
     if (isRefreshing || !onRefresh) return;
-    if (getScrollTop(e.currentTarget) > 2) return;
+    const target = e.target;
+    if (target && typeof target.closest === 'function' && target.closest('[role="dialog"], [data-no-pull-refresh="true"]')) {
+      return;
+    }
+    if (getScrollTop(e.currentTarget, target) > 2) return;
 
     startY.current = e.touches[0].clientY;
     isTracking.current = true;
@@ -52,7 +64,7 @@ export function usePullToRefresh(onRefresh, options = {}) {
       return;
     }
 
-    if (getScrollTop(e.currentTarget) > 2) {
+    if (getScrollTop(e.currentTarget, e.target) > 2) {
       isTracking.current = false;
       setPullDistance(0);
       setIsPulling(false);
