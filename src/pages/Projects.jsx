@@ -18,7 +18,7 @@ import {
 import Chart from 'chart.js/auto';
 import { safeJsonParse } from '../utils/helpers.js';
 import { AnalysisEngine, validateEfficacyData, resolveProjectAnalysisContext, extractLatestValidTrialMetric } from '../utils/analysisUtils.js';
-import PlotMap from '../components/PlotMap.jsx';
+const PlotMap = lazy(() => import('../components/PlotMap.jsx'));
 import { formatDate, formatDateTime, toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { isRecordOwnedByUser } from '../utils/permissions.js';

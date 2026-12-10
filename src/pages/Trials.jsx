@@ -48,10 +48,10 @@ import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByF
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
-import TrialTimelineView from '../components/trials/TrialTimelineView.jsx';
-import TrialKanbanBoard from '../components/trials/TrialKanbanBoard.jsx';
+const TrialTimelineView = lazy(() => import('../components/trials/TrialTimelineView.jsx'));
+const TrialKanbanBoard = lazy(() => import('../components/trials/TrialKanbanBoard.jsx'));
 const PhotoComparisonModal = lazy(() => import('../components/PhotoComparisonModal.jsx'));
-import ProjectRapidEntryTable from '../components/trials/ProjectRapidEntryTable.jsx';
+const ProjectRapidEntryTable = lazy(() => import('../components/trials/ProjectRapidEntryTable.jsx'));
 const ProjectBatchObservationModal = lazy(() => import('../components/trials/ProjectBatchObservationModal.jsx'));
 const ProjectDataHealthModal = lazy(() => import('../components/projects/ProjectDataHealthModal.jsx'));
 import { applyDataCorrection } from '../utils/dataQualityDoctor.js';
@@ -8158,20 +8158,22 @@ If none are present, write "None".`;
 
                                 if (viewFormat === 'table') {
                                   return (
-                                    <ProjectRapidEntryTable
-                                      trials={trialsList}
-                                      project={proj}
-                                      activeCategory={activeCategory}
-                                      onInlineObservation={handleSaveInlineObservation}
-                                      onQuickRate={handleQuickRate}
-                                      onQuickPhoto={handleQuickPhoto}
-                                      onViewDetails={handleViewDetails}
-                                      onEditPlot={handleOpenModal}
-                                      onOpenBatchModal={() => setBatchObsModalProject({ project: proj, trials: trialsList })}
-                                      onOpenBatchAppModal={() => setBatchAppModalData({ trials: trialsList, project: proj })}
-                                      selectedForBulk={selectedForBulk}
-                                      onToggleBulk={toggleBulk}
-                                    />
+                                    <Suspense fallback={null}>
+                                      <ProjectRapidEntryTable
+                                        trials={trialsList}
+                                        project={proj}
+                                        activeCategory={activeCategory}
+                                        onInlineObservation={handleSaveInlineObservation}
+                                        onQuickRate={handleQuickRate}
+                                        onQuickPhoto={handleQuickPhoto}
+                                        onViewDetails={handleViewDetails}
+                                        onEditPlot={handleOpenModal}
+                                        onOpenBatchModal={() => setBatchObsModalProject({ project: proj, trials: trialsList })}
+                                        onOpenBatchAppModal={() => setBatchAppModalData({ trials: trialsList, project: proj })}
+                                        selectedForBulk={selectedForBulk}
+                                        onToggleBulk={toggleBulk}
+                                      />
+                                    </Suspense>
                                   );
                                 }
 
@@ -8742,20 +8744,22 @@ If none are present, write "None".`;
 
                                 if (viewFormat === 'table') {
                                   return (
-                                    <ProjectRapidEntryTable
-                                      trials={trialsList}
-                                      project={proj}
-                                      activeCategory={activeCategory}
-                                      onInlineObservation={handleSaveInlineObservation}
-                                      onQuickRate={handleQuickRate}
-                                      onQuickPhoto={handleQuickPhoto}
-                                      onViewDetails={handleViewDetails}
-                                      onEditPlot={handleOpenModal}
-                                      onOpenBatchModal={() => setBatchObsModalProject({ project: proj, trials: trialsList })}
-                                      onOpenBatchAppModal={() => setBatchAppModalData({ trials: trialsList, project: proj })}
-                                      selectedForBulk={selectedForBulk}
-                                      onToggleBulk={toggleBulk}
-                                    />
+                                    <Suspense fallback={null}>
+                                      <ProjectRapidEntryTable
+                                        trials={trialsList}
+                                        project={proj}
+                                        activeCategory={activeCategory}
+                                        onInlineObservation={handleSaveInlineObservation}
+                                        onQuickRate={handleQuickRate}
+                                        onQuickPhoto={handleQuickPhoto}
+                                        onViewDetails={handleViewDetails}
+                                        onEditPlot={handleOpenModal}
+                                        onOpenBatchModal={() => setBatchObsModalProject({ project: proj, trials: trialsList })}
+                                        onOpenBatchAppModal={() => setBatchAppModalData({ trials: trialsList, project: proj })}
+                                        selectedForBulk={selectedForBulk}
+                                        onToggleBulk={toggleBulk}
+                                      />
+                                    </Suspense>
                                   );
                                 }
 
@@ -9037,17 +9041,20 @@ If none are present, write "None".`;
                 )}
               </div>
             ) : viewMode === 'kanban' ? (
-              <TrialKanbanBoard
-                trials={filteredTrials}
-                projectMap={projectMap}
-                onViewDetails={handleViewDetails}
-                onEdit={handleOpenModal}
-                onQuickPhoto={handleQuickPhoto}
-                onQuickRate={handleQuickRate}
-                onStageChange={handleKanbanStageChange}
-              />
+              <Suspense fallback={null}>
+                <TrialKanbanBoard
+                  trials={filteredTrials}
+                  projectMap={projectMap}
+                  onViewDetails={handleViewDetails}
+                  onEdit={handleOpenModal}
+                  onQuickPhoto={handleQuickPhoto}
+                  onQuickRate={handleQuickRate}
+                  onStageChange={handleKanbanStageChange}
+                />
+              </Suspense>
             ) : (viewMode === 'timeline' || (viewMode !== 'grid' && isTimelineView)) ? (
-              <TrialTimelineView
+              <Suspense fallback={null}>
+                <TrialTimelineView
                 groupedTimelineTrials={groupedTimelineTrials}
                 collapsedSections={collapsedSections}
                 toggleSection={toggleSection}
@@ -9083,6 +9090,7 @@ If none are present, write "None".`;
                 onQuickPeekFormulation={handleQuickPeekFormulation}
                 onComparePhotos={handleOpenPhotoComparison}
               />
+              </Suspense>
             ) : (
               <div className="space-y-6">
                 {/* Select All / Deselect All bar for flat grid */}

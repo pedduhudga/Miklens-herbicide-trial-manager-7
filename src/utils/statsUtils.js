@@ -58,7 +58,9 @@ export function getStudentTCritical(alpha, df) {
       if (!isNaN(val) && isFinite(val) && val > 0) {
         return val;
       }
-    } catch (_) {}
+    } catch {
+      // Fallback to lookup table when jStat throws
+    }
   }
 
   const table = (alpha <= 0.01) ? T_TABLE_01 : T_TABLE_05;
@@ -187,7 +189,6 @@ export function performANOVA(trials, options = {}) {
   const {
     metric = 'controlPct',
     daa = null,
-    species = null,
     design = 'RCBD',
     excludeOutliers = false,
     activeCategory = null,
@@ -446,8 +447,8 @@ export function performANOVA(trials, options = {}) {
     ssTotal, ssTreatments, ssBlocks, ssError,
     dfTreatments, dfBlocks, dfError, dfTotal,
     msTreatments, msBlocks, msError,
-    treatmentMeans, grandMean, N, t, b,
-    trtRepCounts, blockIds, grandSum
+    treatmentMeans, grandMean,
+    trtRepCounts, blockIds
   } = finalPass;
 
   // F-statistics
@@ -578,7 +579,7 @@ export function performANOVA(trials, options = {}) {
 }
 
 export function performTukeyHSD(trials, options = {}) {
-  const { metric = 'controlPct', alpha = 0.05, anova: precalculatedAnova = null, activeCategory = null } = options;
+  const { alpha = 0.05, anova: precalculatedAnova = null, activeCategory = null } = options;
   
   // Category validation: Ensure all trials belong to the same category when activeCategory is specified
   if (activeCategory) {
@@ -676,7 +677,7 @@ export function performTukeyHSD(trials, options = {}) {
  * Dunnett's Test - Compare all treatments vs control (adjusted for unequal sample sizes)
  */
 export function performDunnettTest(trials, controlName, options = {}) {
-  const { metric = 'controlPct', alpha = 0.05, activeCategory = null } = options;
+  const { alpha = 0.05, activeCategory = null } = options;
   
   // Category validation: Ensure all trials belong to the same category when activeCategory is specified
   if (activeCategory) {
@@ -1066,7 +1067,9 @@ function approximatePValue(f, df1, df2) {
       if (!isNaN(cdf) && isFinite(cdf)) {
         return Math.max(0, Math.min(1, 1 - cdf));
       }
-    } catch (_) {}
+    } catch {
+      // Fallback to lookup table when jStat throws
+    }
   }
 
   const x = (df1 * f) / (df1 * f + df2);
@@ -1075,7 +1078,7 @@ function approximatePValue(f, df1, df2) {
 }
 
 export function performDuncanMRT(trials, options = {}) {
-  const { metric = 'controlPct', alpha = 0.05, activeCategory = null } = options;
+  const { alpha = 0.05, activeCategory = null } = options;
   
   // Category validation: Ensure all trials belong to the same category when activeCategory is specified
   if (activeCategory) {
@@ -1184,7 +1187,7 @@ function getDuncanCriticalRange(alpha, p, df) {
 }
 
 export function performTwoWayANOVA(trials, options = {}) {
-  const { metric = 'controlPct', daa = null, species = null, excludeOutliers = false, activeCategory = null } = options;
+  const { metric = 'controlPct', daa = null, excludeOutliers = false, activeCategory = null } = options;
   
   // Category validation: Ensure all trials belong to the same category when activeCategory is specified
   if (activeCategory) {
@@ -1643,7 +1646,6 @@ export function performMetaAnalysis(projects, allTrials, options = {}) {
   }
 
   const grandTotal = dataPoints.reduce((sum, dp) => sum + dp.y, 0);
-  const grandMean = grandTotal / N;
   const CF = (grandTotal * grandTotal) / N;
 
   const ssTotal = dataPoints.reduce((sum, dp) => sum + dp.y * dp.y, 0) - CF;
@@ -1888,7 +1890,7 @@ export function performTypeIIIANOVA(trials, options = {}) {
     return row;
   };
 
-  const getNoBlkRow = (trt, blockId) => {
+  const getNoBlkRow = (trt) => {
     const row = [1];
     const tIdx = trts.indexOf(trt);
     if (tIdx < t - 1) {
@@ -2206,13 +2208,12 @@ export function performKruskalWallis(trials, options = {}) {
 export function calculateEffectSizes(anovaResult) {
   if (!anovaResult || anovaResult.error) return null;
   
-  const { anovaTable, treatmentMeans, grandMean, N, t, b } = anovaResult;
+  const { anovaTable, treatmentMeans } = anovaResult;
   const idx = anovaTable.source.indexOf('Treatments');
   const ssTreatments = anovaTable.ss[idx];
   const ssTotal = anovaTable.ss[anovaTable.source.indexOf('Total')];
   const ssError = anovaTable.ss[anovaTable.source.indexOf('Error')];
   const dfTreatments = anovaTable.df[idx];
-  const dfError = anovaTable.df[anovaTable.source.indexOf('Error')];
   const msError = anovaTable.ms[anovaTable.source.indexOf('Error')];
   
   // Eta-squared (η²) - proportion of variance explained by treatment
@@ -2282,7 +2283,7 @@ export function calculateEffectSizes(anovaResult) {
 export function calculateConfidenceIntervals(anovaResult, alpha = 0.05) {
   if (!anovaResult || anovaResult.error) return null;
   
-  const { treatmentMeans, treatmentSems, trtRepCounts, semGlobal, dfError, grandMean } = anovaResult;
+  const { treatmentMeans, treatmentSems, trtRepCounts, semGlobal, dfError } = anovaResult;
   const tCritical = getStudentTCritical(alpha, dfError);
   
   const ciResults = {};
@@ -2333,7 +2334,6 @@ export function calculatePower(params = {}) {
     nPerGroup   = 4,
     kGroups     = 3,
     targetPower = 0.80,
-    test        = 'anova',
   } = params;
 
   const df1 = kGroups - 1;
@@ -2365,7 +2365,7 @@ export function calculatePower(params = {}) {
     let fCrit;
     try {
       fCrit = jStat.centralF.inv(1 - a, d1, d2);
-    } catch (_e) {
+    } catch {
       // fallback: rough approximation
       fCrit = 4.0;
     }
@@ -2381,7 +2381,7 @@ export function calculatePower(params = {}) {
     try {
       // power = P(F_central(d1, d2) > adjustedFCrit)
       power = 1 - jStat.centralF.cdf(adjustedFCrit, d1, d2);
-    } catch (_e) {
+    } catch {
       // fallback: normal approximation
       const z = (lambda / (d1 + 1) - fCrit) /
                 Math.sqrt(2 * (d1 + 2 * lambda) / Math.max(4, d1));
@@ -2428,7 +2428,7 @@ export function calculatePower(params = {}) {
   const lambda = nPerGroup * kGroups * effectSize * effectSize;
   let fCritical;
   try { fCritical = jStat.centralF.inv(1 - alpha, df1, df2); }
-  catch (_e) { fCritical = 4.0; }
+  catch { fCritical = 4.0; }
 
   return {
     // Primary outputs used by the UI
@@ -2459,59 +2459,6 @@ export function calculatePower(params = {}) {
                      : null,
     },
   };
-}
-
-/**
- * Helper: Calculate ANOVA power
- */
-function calculateAnovaPower(alpha, f, n, k) {
-  const df1 = k - 1;
-  const df2 = k * (n - 1);
-  const lambda = n * k * f * f;
-  
-  // Using a normal approximation for non-central F
-  const fc = getFCritical(alpha, df1, df2);
-  
-  // Approximate power using shifted normal
-  const mean = df2 * (1 + lambda / df1) / (df2 - 2);
-  const sd = Math.sqrt(2 * df2 * (1 + lambda / df1) ** 2 / (df2 - 4) + 2 * lambda * (lambda + 2) / (df1 * (df2 - 4)));
-  
-  if (df2 <= 4) return 0.5; // Unreliable for small df
-  
-  const z = (fc - mean) / sd;
-  return 1 - normalCDF(z, 0, 1);
-}
-
-/**
- * Helper: Normal CDF approximation
- */
-function normalCDF(x, mean = 0, sd = 1) {
-  const z = (x - mean) / sd;
-  const t = 1 / (1 + 0.2316419 * Math.abs(z));
-  const d = 0.3989423 * Math.exp(-z * z / 2);
-  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-  return z > 0 ? 1 - p : p;
-}
-
-/**
- * Helper: F-distribution critical value approximation
- */
-function getFCritical(alpha, df1, df2) {
-  // Approximation using inverse beta
-  const x = 1 - alpha;
-  // Simple approximation for common cases
-  if (df1 === 1 && df2 >= 1) return getStudentTCritical(alpha * 2, df2) ** 2;
-  if (df1 === 2 && df2 >= 1) {
-    const f2 = 2 + 4 * Math.pow(1 - x, 0.35);
-    return f2;
-  }
-  // More accurate: use jStat if available, otherwise rough approximation
-  if (typeof jStat !== 'undefined') {
-    return jStat.centralF.inv(1 - alpha, df1, df2);
-  }
-  // Fallback approximation
-  const base = 1 + (df1 / df2) * Math.pow(1 / x - 1, 0.4);
-  return base * (1 + 0.5 * (df1 / df2) * (1 / x - 1));
 }
 
 /**
@@ -2671,7 +2618,6 @@ export function performSplitPlotANOVA(trials, options = {}) {
   // Sub-plot analysis (within subjects)
   let ssSub = 0;
   Object.keys(subPlots).forEach(key => {
-    const [mainTrt, subTrt] = key.split('||');
     const subMean = subPlots[key].reduce((a, b) => a + b, 0) / subPlots[key].length;
     ssSub += subPlots[key].length * Math.pow(subMean - grandMean, 2);
   });
@@ -3213,7 +3159,6 @@ export function performBartlettsTest(groups, alpha = 0.05) {
     dfs.push(n - 1);
   });
 
-  const N = ns.reduce((a, b) => a + b, 0);
   const dfTotal = dfs.reduce((a, b) => a + b, 0); // N - k
 
   if (dfTotal <= 0) {
@@ -3257,7 +3202,7 @@ export function performBartlettsTest(groups, alpha = 0.05) {
   let pValue;
   try {
     pValue = 1 - jStat.chisquare.cdf(chiSquared, df);
-  } catch (_e) {
+  } catch {
     // Fallback: chi-square CDF approximation
     pValue = chiSquared < 0 ? 1 : Math.exp(-chiSquared / 2) * Math.pow(chiSquared, df / 2 - 1) / 2;
     pValue = Math.max(0, Math.min(1, pValue));
@@ -3284,7 +3229,7 @@ export function performBartlettsTest(groups, alpha = 0.05) {
  * @returns {Object} SNK result — same shape as performTukeyHSD
  */
 export function performSNKTest(trials, options = {}) {
-  const { metric = 'controlPct', alpha = 0.05, anova: precalculatedAnova = null, activeCategory = null } = options;
+  const { alpha = 0.05, anova: precalculatedAnova = null, activeCategory = null } = options;
   
   // Category validation: Ensure all trials belong to the same category when activeCategory is specified
   if (activeCategory) {
@@ -3391,7 +3336,7 @@ export function performSNKTest(trials, options = {}) {
  * @returns {Object} Bonferroni result with comparisons[], groups (CLD), adjustedAlpha, m, advisory
  */
 export function performBonferroniTest(trials, options = {}) {
-  const { metric = 'controlPct', alpha = 0.05, anova: precalculatedAnova = null, activeCategory = null } = options;
+  const { alpha = 0.05, anova: precalculatedAnova = null, activeCategory = null } = options;
   
   // Category validation: Ensure all trials belong to the same category when activeCategory is specified
   if (activeCategory) {
@@ -3557,7 +3502,7 @@ export function calculateResidualsDiagnostics(anovaResult) {
   // We'll use the MSError to generate expected residual spread for diagnostic display
   const errIdx = anovaTable.source.indexOf('Error');
   const msError = errIdx !== -1 ? anovaTable.ms[errIdx] : null;
-  const { trtRepCounts, grandMean } = anovaResult;
+  const { trtRepCounts } = anovaResult;
 
   if (!msError || msError <= 0 || !trtRepCounts) return null;
 
@@ -3637,7 +3582,7 @@ function buildDiagnosticsFromResiduals(residuals, treatmentMeans, fittedValues =
  *   - error: string if PCA could not be computed
  */
 export function performPCA(trials, metrics, options = {}) {
-  const { daa = null, category = 'herbicide', standardize = true } = options;
+  const { daa = null, standardize = true } = options;
 
   if (!metrics || metrics.length < 2) {
     return { error: 'PCA requires at least 2 metric variables.' };

@@ -482,7 +482,9 @@ export function AppStateProvider({ children }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const [isHydrated, setIsHydrated] = useState(false);
   const stateRef = useRef(state);
-  stateRef.current = state;
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // Wrap dispatch to include in state for providers
   const wrappedDispatch = useCallback((action) => {
@@ -608,7 +610,7 @@ export function AppStateProvider({ children }) {
           const rehydratedTrials = await Promise.all(trials.map(async t => {
             if (t.PhotoURLs) {
               const photos = safeJsonParse(t.PhotoURLs, []);
-              const rehydratedPhotos = await Promise.all(photos.map(async (p, idx) => {
+              const rehydratedPhotos = await Promise.all(photos.map(async (p) => {
                 const src = typeof p === 'string' ? p : (p.fileData || p.url || p.src);
                 if (src && src.startsWith('local-photo-id:')) {
                   const photoKey = src.substring('local-photo-id:'.length);
