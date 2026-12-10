@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { initFirebase, getCategoryCollection } from "../services/firebase.js";
 import { getObservationPrimaryValue, getCategoryConfig } from '../utils/categoryConfig.js';
@@ -114,15 +114,12 @@ export default function LiveTrialPage() {
   const [project, setProject] = useState(null);
   const [block, setBlock] = useState(null);
   const [globalQRSettings, setGlobalQRSettings] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(() => Boolean(id));
+  const [error, setError] = useState(() => (!id ? "No trial ID in URL." : null));
+  const [renderNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!id) {
-      setError("No trial ID in URL.");
-      setLoading(false);
-      return;
-    }
+    if (!id) return;
 
     // 1. Try URL query parameters first (passed in QR code link so anyone can load without env variables)
     const hash = window.location.hash || "";
@@ -170,15 +167,14 @@ export default function LiveTrialPage() {
         firebaseConfig = parsed.firebaseConfig;
     }
 
-    if (!firebaseConfig) {
-      setError(
-        "Firebase is not configured for public access. Ask the app administrator to set VITE_FIREBASE_* environment variables in Vercel.",
-      );
-      setLoading(false);
-      return;
-    }
-
     const load = async () => {
+      if (!firebaseConfig) {
+        setError(
+          "Firebase is not configured for public access. Ask the app administrator to set VITE_FIREBASE_* environment variables in Vercel.",
+        );
+        setLoading(false);
+        return;
+      }
       try {
         initFirebase(firebaseConfig);
 
@@ -203,7 +199,7 @@ export default function LiveTrialPage() {
                 data = res;
                 break;
               }
-            } catch (err) {
+            } catch {
               /* ignore individual search errors */
             }
           }
@@ -310,7 +306,7 @@ export default function LiveTrialPage() {
     if (finDateStr) {
       const finDate = new Date(finDateStr);
       if (!isNaN(finDate.getTime())) {
-        const daysSinceFin = Math.floor((Date.now() - finDate.getTime()) / (1000 * 60 * 60 * 24));
+        const daysSinceFin = Math.floor((renderNowMs - finDate.getTime()) / (1000 * 60 * 60 * 24));
         if (daysSinceFin <= 7) {
           inGracePeriod = true;
         }
@@ -328,10 +324,6 @@ export default function LiveTrialPage() {
     : readGlobalOnlineQrSettings();
   const show = normalizeLiveQrSettings(trial.LiveQRSettings, globalShow);
   const ingredients = safeJson(formulation?.IngredientsJSON, []);
-
-  const statusColor = isActive
-    ? "bg-emerald-100 text-emerald-800"
-    : "bg-slate-100 text-slate-700";
 
   if (!isActive)
     return (

@@ -3,23 +3,17 @@
 // Preserves legacy local memory during migration, tracks approved decisions & unresolved questions,
 // and supports optional cloud persistence.
 
+import safeStorage from '../../utils/safeStorage.js';
+
 const STORAGE_KEY = 'miklens_ai_research_memory_v1';
 
 function readMemoryStore() {
-  try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
+  const parsed = safeStorage.getJson(STORAGE_KEY, {});
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 function writeMemoryStore(store) {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch {}
+  safeStorage.setJson(STORAGE_KEY, store);
 }
 
 function getBucketKey(category = 'herbicide', projectId = 'default', userId = 'local') {

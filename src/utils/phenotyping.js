@@ -162,7 +162,6 @@ export async function analyzePlantPhenotype(imageSource, options = {}) {
   let totalSampled = 0;
   let greenPixels = 0;
   let necroticPixels = 0;
-  let soilBackgroundPixels = 0;
   let sumVari = 0;
   let sumGli = 0;
   let sumExg = 0;
@@ -181,7 +180,6 @@ export async function analyzePlantPhenotype(imageSource, options = {}) {
       // Brightness check to filter dark shadows
       const brightness = (r + g + b) / 3;
       if (brightness < minBrightness) {
-        soilBackgroundPixels++;
         continue;
       }
 
@@ -215,8 +213,6 @@ export async function analyzePlantPhenotype(imageSource, options = {}) {
         sumExg += exg;
       } else if (isNecrotic) {
         necroticPixels++;
-      } else {
-        soilBackgroundPixels++;
       }
     }
   }
@@ -241,7 +237,7 @@ export async function analyzePlantPhenotype(imageSource, options = {}) {
   if (options.generateHeatmap) {
     try {
       heatmapDataUrl = generatePhenotypeHeatmap(img, { sampleStep });
-    } catch (e) {
+    } catch {
       // In headless test environments canvas/document may be mocked
     }
   }
@@ -299,7 +295,7 @@ export function generatePhenotypeHeatmap(imageSource, options = {}) {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(img, 0, 0, width, height);
 
-  let imgData = null;
+  let imgData;
   try {
     imgData = ctx.getImageData(0, 0, width, height);
   } catch (err) {
@@ -373,13 +369,9 @@ export async function comparePhenotypeProgression(baselineSource, currentSource,
 
   // Relative Knockdown Efficacy %:
   // How much of the baseline photosynthetic foliage was suppressed
-  let knockdownRate = 0;
-  if (baselineMetrics.greenCanopyPct > 0) {
-    const rawReduction = ((baselineMetrics.greenCanopyPct - currentMetrics.greenCanopyPct) / baselineMetrics.greenCanopyPct) * 100;
-    knockdownRate = Math.min(100, Math.max(0, Math.round(rawReduction)));
-  } else {
-    knockdownRate = currentMetrics.calculatedDesiccationRate;
-  }
+  const knockdownRate = baselineMetrics.greenCanopyPct > 0
+    ? Math.min(100, Math.max(0, Math.round(((baselineMetrics.greenCanopyPct - currentMetrics.greenCanopyPct) / baselineMetrics.greenCanopyPct) * 100)))
+    : currentMetrics.calculatedDesiccationRate;
 
   // Desiccation Velocity: % canopy destruction per day
   let desiccationVelocity = null;

@@ -250,17 +250,6 @@ export async function getDBStats() {
   return stats;
 }
 
-// Window exports
-if (typeof window !== 'undefined') {
-  window.initOfflineDB = initOfflineDB;
-  window.getAllFromStore = getAllFromStore;
-  window.saveToStore = saveToStore;
-  window.queueForSync = queueForSync;
-  window.getPendingSyncItems = getPendingSyncItems;
-  window.getUnresolvedConflicts = getUnresolvedConflicts;
-  window.getDBStats = getDBStats;
-}
-
 export default {
   STORES,
   initOfflineDB,

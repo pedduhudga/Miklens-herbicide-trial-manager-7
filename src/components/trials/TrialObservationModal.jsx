@@ -19,6 +19,7 @@ import { canonicalizeWeedSpecies, getWeedBiology } from '../../utils/weedUtils.j
 import { uploadPhoto, updateTrial } from '../../services/dataLayer.js';
 import { analyzePhoto } from '../../services/multiProviderAI.js';
 import { toastService } from '../../services/toastService.js';
+import safeStorage from '../../utils/safeStorage.js';
 
 export default function TrialObservationModal({
   isOpen,
@@ -79,7 +80,7 @@ export default function TrialObservationModal({
                 const updated = { ...obsForm, daa: val, date: newDate };
                 setObsForm(updated);
                 if (activeTrial) {
-                  localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
+                  safeStorage.setJson(`obs_draft_${activeTrial.ID}`, updated);
                 }
               }}
               className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
@@ -97,7 +98,7 @@ export default function TrialObservationModal({
                 const updated = { ...obsForm, date: val, daa: computedDaa };
                 setObsForm(updated);
                 if (activeTrial) {
-                  localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
+                  safeStorage.setJson(`obs_draft_${activeTrial.ID}`, updated);
                 }
               }}
               className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
@@ -117,7 +118,7 @@ export default function TrialObservationModal({
               const updated = { ...obsForm, sampleCount: val };
               setObsForm(updated);
               if (activeTrial) {
-                localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
+                safeStorage.setJson(`obs_draft_${activeTrial.ID}`, updated);
               }
             }}
             placeholder="e.g. 5"
@@ -317,7 +318,7 @@ export default function TrialObservationModal({
                               const updated = { ...obsForm, [field.key]: result.cover };
                               setObsForm(updated);
                               if (activeTrial) {
-                                localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(updated));
+                                safeStorage.setJson(`obs_draft_${activeTrial.ID}`, updated);
                               }
                             }
                           };
@@ -345,7 +346,7 @@ export default function TrialObservationModal({
                       setObsForm((prev) => {
                         const next = { ...prev, [field.key]: val };
                         if (activeTrial) {
-                          localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(next));
+                          safeStorage.setJson(`obs_draft_${activeTrial.ID}`, next);
                         }
                         return next;
                       });
@@ -377,7 +378,7 @@ export default function TrialObservationModal({
                           }
                         }
                         if (activeTrial) {
-                          localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(next));
+                          safeStorage.setJson(`obs_draft_${activeTrial.ID}`, next);
                         }
                         return next;
                       });
@@ -445,7 +446,7 @@ export default function TrialObservationModal({
                             setObsForm((prev) => {
                               const next = { ...prev, [fieldKey]: val };
                               if (activeTrial) {
-                                localStorage.setItem(`obs_draft_${activeTrial.ID}`, JSON.stringify(next));
+                                safeStorage.setJson(`obs_draft_${activeTrial.ID}`, next);
                               }
                               return next;
                             });

@@ -10,6 +10,7 @@ import {
   fbSaveGlobalQRSettings,
 } from "../services/firebaseDB.js";
 import { DEFAULT_GEMINI_MODEL, AVAILABLE_GEMINI_MODELS } from "../utils/aiConstants.js";
+import safeStorage from "../utils/safeStorage.js";
 
 import {
   Link,
@@ -163,9 +164,9 @@ export default function Settings({ onMenuClick }) {
 
   // Derived state for aiKeys from settings with localStorage fallbacks
   const aiKeys = {
-    gemini: s.geminiApiKey || localStorage.getItem("AI_KEY_GEMINI") || "",
-    mistral: s.mistralApiKey || localStorage.getItem("AI_KEY_MISTRAL") || localStorage.getItem("AI_KEY_PIXTRAL") || "",
-    pixtral: s.mistralApiKey || localStorage.getItem("AI_KEY_MISTRAL") || localStorage.getItem("AI_KEY_PIXTRAL") || "",
+    gemini: s.geminiApiKey || safeStorage.getItem("AI_KEY_GEMINI") || "",
+    mistral: s.mistralApiKey || safeStorage.getItem("AI_KEY_MISTRAL") || safeStorage.getItem("AI_KEY_PIXTRAL") || "",
+    pixtral: s.mistralApiKey || safeStorage.getItem("AI_KEY_MISTRAL") || safeStorage.getItem("AI_KEY_PIXTRAL") || "",
   };
 
   const saveAiKey = (provider, key) => {
@@ -177,7 +178,7 @@ export default function Settings({ onMenuClick }) {
       updateSettings({ geminiApiKey: key });
     } else if (provider === "mistral" || provider === "pixtral") {
       updateSettings({ mistralApiKey: key });
-      localStorage.setItem("AI_KEY_MISTRAL", key);
+      safeStorage.setItem("AI_KEY_MISTRAL", key);
     }
     const label = provider === "mistral" || provider === "pixtral" ? "Mistral" : provider.charAt(0).toUpperCase() + provider.slice(1);
     toast(`${label} API key saved`);
@@ -188,10 +189,10 @@ export default function Settings({ onMenuClick }) {
       return s.groqApiKeys.map((k, idx) => ({ id: `slot_${idx}`, key: k }));
     }
     const keys = [];
-    const mainKey = localStorage.getItem("AI_KEY_GROQ");
+    const mainKey = safeStorage.getItem("AI_KEY_GROQ");
     if (mainKey) keys.push({ id: "main", key: mainKey });
     for (let i = 1; i <= 5; i++) {
-      const val = localStorage.getItem(`AI_KEY_GROQ_${i}`);
+      const val = safeStorage.getItem(`AI_KEY_GROQ_${i}`);
       if (val) keys.push({ id: `slot_${i}`, key: val });
     }
     return keys;
@@ -230,9 +231,9 @@ export default function Settings({ onMenuClick }) {
     updateSettings({ groqApiKeys: updatedKeys });
 
     // Clean legacy local storage
-    localStorage.removeItem("AI_KEY_GROQ");
+    safeStorage.removeItem("AI_KEY_GROQ");
     for (let i = 1; i <= 5; i++) {
-      localStorage.removeItem(`AI_KEY_GROQ_${i}`);
+      safeStorage.removeItem(`AI_KEY_GROQ_${i}`);
     }
 
     toast("Groq API Key removed");
@@ -846,7 +847,7 @@ export default function Settings({ onMenuClick }) {
                   const enabled = e.target.checked;
                   updateSettings({ backgroundAutoUpdate: enabled });
                   try {
-                    localStorage.setItem("miklens_bg_auto_update", String(enabled));
+                    safeStorage.setItem("miklens_bg_auto_update", String(enabled));
                     window.dispatchEvent(new CustomEvent("miklens:bg-auto-update-changed"));
                   } catch {
                     // ignore storage errors

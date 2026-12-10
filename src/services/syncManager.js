@@ -497,18 +497,9 @@ export async function clearSyncQueue() {
   notifyStatusChange(isOnline() ? SYNC_STATUS.ONLINE : SYNC_STATUS.OFFLINE);
 }
 
-// Window exports
-if (typeof window !== 'undefined') {
-  window.initSyncManager = initSyncManager;
-  window.getSyncStatus = getSyncStatus;
-  window.isOnline = isOnline;
+// Window exports (retained only for processSyncQueue fallback)
+if (typeof window !== 'undefined' && typeof window.processSyncQueue !== 'function') {
   window.processSyncQueue = processSyncQueue;
-  window.forceSync = forceSync;
-  window.getSyncStats = getSyncStats;
-  window.checkForConflicts = checkForConflicts;
-  window.resolveConflictWithStrategy = resolveConflictWithStrategy;
-  window.autoMergeConflict = autoMergeConflict;
-  window.onSyncStatusChange = onSyncStatusChange;
 }
 
 export default {

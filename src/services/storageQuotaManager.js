@@ -1,4 +1,5 @@
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 /**
  * Storage quota management utilities
  * Monitors localStorage and IndexedDB usage, manages cleanup
@@ -96,12 +97,8 @@ export async function pruneLocalStorageIfNeeded(syncQueue = []) {
     ];
     
     nonEssential.forEach(key => {
-      try {
-        if (localStorage.getItem(key)) {
-          localStorage.removeItem(key);
-        }
-      } catch (e) {
-        // Ignore errors
+      if (safeStorage.getItem(key)) {
+        safeStorage.removeItem(key);
       }
     });
     

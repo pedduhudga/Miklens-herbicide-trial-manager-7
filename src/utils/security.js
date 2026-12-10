@@ -4,6 +4,8 @@
  * URL validation, spreadsheet formula injection prevention, and XSS escaping.
  */
 
+import safeStorage from './safeStorage.js';
+
 const SENSITIVE_STORAGE_KEYS = [
   'appAuth',
   'appSettings',
@@ -20,22 +22,16 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
   try {
     for (const key of SENSITIVE_STORAGE_KEYS) {
       if (!preserveSessionAuth || key !== 'appAuth') {
-        try { localStorage.removeItem(key); } catch { /* ignore */ }
+        safeStorage.removeItem(key);
         try { sessionStorage.removeItem(key); } catch { /* ignore */ }
       }
     }
 
     // Remove any Firebase persistent auth / Firestore keys left in localStorage
-    try {
-      const lsKeys = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith('firebase:') || k.startsWith('miklens_'))) {
-          if (k !== 'miklens_trial_device_id') lsKeys.push(k);
-        }
-      }
-      lsKeys.forEach((k) => localStorage.removeItem(k));
-    } catch { /* ignore */ }
+    const lsKeys = safeStorage.keys().filter(
+      (k) => (k.startsWith('firebase:') || k.startsWith('miklens_')) && k !== 'miklens_trial_device_id'
+    );
+    lsKeys.forEach((k) => safeStorage.removeItem(k));
 
     // Purge Cache API caches
     if (typeof caches !== 'undefined' && caches.keys) {

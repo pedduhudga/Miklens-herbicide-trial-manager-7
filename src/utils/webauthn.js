@@ -264,7 +264,7 @@ export async function verifyWebAuthnAssertionLocal({
   const spkiBytes = base64UrlToBuffer(publicKeySpkiB64);
   const rawSigBytes = base64UrlToBuffer(assertion.signature);
 
-  let valid = false;
+  let valid;
   if (alg === -7) {
     const key = await crypto.subtle.importKey(
       'spki',

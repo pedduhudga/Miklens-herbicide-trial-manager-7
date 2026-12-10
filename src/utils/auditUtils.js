@@ -553,18 +553,3 @@ export function buildSpeciesConfidenceBands(efficacyData, confidence = 0.95) {
         totalObservations: data.length
     };
 }
-
-// Expose to window for compatibility with services/weather.js and sync.js
-if (typeof window !== 'undefined') {
-    window.runAuditScan = (projectId, state) => runAuditScan(projectId, state);
-    window.attemptChartRecovery = (trialId, mode, state) => attemptChartRecovery(trialId, mode, state);
-    window.buildSpeciesContinuityTable = buildSpeciesContinuityTable;
-    window.buildEnvironmentalSuitabilityIndex = buildEnvironmentalSuitabilityIndex;
-    window.buildStatisticalSignificanceBlock = buildStatisticalSignificanceBlock;
-    window.buildEvidenceTraceabilityMatrix = buildEvidenceTraceabilityMatrix;
-    window.buildSpeciesConfidenceBands = buildSpeciesConfidenceBands;
-    // Utility functions needed by sync.js and ai.js
-    window.calculateDAA = calculateDAA;
-    window.toDateKey = toDateKey;
-    window.computeObservationTotalCover = computeObservationTotalCover;
-}

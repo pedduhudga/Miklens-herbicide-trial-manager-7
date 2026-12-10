@@ -4,6 +4,7 @@
 // marks proposed designs explicitly, and blocks approval until all required inputs are provided.
 
 import { getCategoryConfig } from '../../utils/categoryConfig.js';
+import safeStorage from '../../utils/safeStorage.js';
 
 const VALID_DOSAGE_UNIT_REGEX = /\b\d+(?:\.\d+)?\s*(?:ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i;
 
@@ -310,14 +311,10 @@ export async function createProjectFromApprovedProtocol(protocol, {
       }
     }
 
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const key = 'miklens_approved_protocols_v1';
-        const existing = JSON.parse(localStorage.getItem(key) || '[]');
-        existing.unshift({ ...approvedProtocol, linkedProjectId: persistentProjectId, status: 'LAUNCHED' });
-        localStorage.setItem(key, JSON.stringify(existing.slice(0, 50)));
-      }
-    } catch {}
+    const key = 'miklens_approved_protocols_v1';
+    const existing = safeStorage.getJson(key, []);
+    existing.unshift({ ...approvedProtocol, linkedProjectId: persistentProjectId, status: 'LAUNCHED' });
+    safeStorage.setJson(key, existing.slice(0, 50));
 
     const result = {
       success: true,

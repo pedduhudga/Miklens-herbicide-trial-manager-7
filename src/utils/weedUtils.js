@@ -499,8 +499,6 @@ export function getWeedBiology (speciesName) {
                     return 'Baseline reference';
                 }
                 const bio = getWeedBiology(speciesName);
-                const deadRx = /\b(brown|browning|desiccated|desiccation|wilting|wilted|chlorosis|chlorotic|necrosis|necrotic|dead|dying|burned|burning|scorched|dried|suppressed|suppression|controlled|killed|die-?back|dieback)\b/i;
-                const growthRx = /\b(regrowth|re-emerg|re-grow|new\s+growth|new\s+green|seedling|sprouting|emerging|active\s+growth|green\s+shoot)\b/i;
 
                 let next = String(status || '').trim();
                 let lower = next.toLowerCase();
@@ -565,9 +563,6 @@ export function getWeedBiology (speciesName) {
                 }
 
                 // Strong regrowth refinement: post-reduction rebound is regrowth, not top-kill.
-                const noteText = String(notes || '');
-                const hasGenuineRegrowthNote = growthRx.test(noteText);
-
                 if (prev !== null && current !== null && current > (prev + 0.1)) {
                     next = 'Regrowth';
                     lower = 'regrowth';
@@ -580,9 +575,3 @@ export function getWeedBiology (speciesName) {
 
                 return next;
             };
-
-            if (typeof window !== 'undefined') {
-                window.canonicalizeWeedSpecies = canonicalizeWeedSpecies;
-                window.isMixedWeedPlaceholder = isMixedWeedPlaceholder;
-                window.upsertCoverCorrectionNote = upsertCoverCorrectionNote;
-            }

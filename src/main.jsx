@@ -9,6 +9,7 @@ import './utils/auditUtils.js'
 import './utils/perfUtils.js'
 import { setupGlobalQuotaListeners } from './utils/quotaManager.js'
 import { logger } from './utils/logger.js';
+import safeStorage from './utils/safeStorage.js';
 
 setupGlobalQuotaListeners();
 
@@ -88,10 +89,7 @@ async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
 
 async function syncBackgroundUpdateRegistration(swReg) {
   if (!swReg || !('periodicSync' in swReg)) return;
-  let enabled = true;
-  try {
-    enabled = localStorage.getItem('miklens_bg_auto_update') !== 'false';
-  } catch { /* ignore */ }
+  const enabled = safeStorage.getItem('miklens_bg_auto_update') !== 'false';
 
   try {
     if (enabled) {
@@ -121,7 +119,7 @@ if (typeof window !== 'undefined') {
   };
   window.addEventListener('miklens:bg-auto-update-changed', () => {
     syncBackgroundUpdateRegistration(activeSwReg);
-    if (localStorage.getItem('miklens_bg_auto_update') !== 'false') {
+    if (safeStorage.getItem('miklens_bg_auto_update') !== 'false') {
       checkForNewDeployment(activeSwReg, { forceOnResume: true });
     }
   });

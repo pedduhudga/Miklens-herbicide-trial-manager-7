@@ -18,6 +18,7 @@ import { generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, deleteTrial, addProject, deleteProject, addTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
+import safeStorage from '../utils/safeStorage.js';
 import { 
   validateAIAnalysisCategory, 
   createCategoryAwareAIContext, 
@@ -696,22 +697,22 @@ export default function AIAssistant({ onMenuClick }) {
   const [speakingMsgIdx, setSpeakingMsgIdx] = useState(null);
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'simulator'
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
-  const [instantLocalMode, setInstantLocalMode] = useState(() => {
-    try { return localStorage.getItem('ai_instant_local_mode') === 'true'; } catch { return false; }
-  });
+  const [instantLocalMode, setInstantLocalMode] = useState(() => (
+    safeStorage.getItem('ai_instant_local_mode') === 'true'
+  ));
   const toggleInstantLocalMode = useCallback(() => {
     setInstantLocalMode(prev => {
       const next = !prev;
-      try { localStorage.setItem('ai_instant_local_mode', String(next)); } catch {}
+      safeStorage.setItem('ai_instant_local_mode', String(next));
       return next;
     });
   }, []);
-  const [responseMode, setResponseMode] = useState(() => {
-    try { return localStorage.getItem('ai_response_mode') || 'deep'; } catch { return 'deep'; }
-  });
+  const [responseMode, setResponseMode] = useState(() => (
+    safeStorage.getItem('ai_response_mode') || 'deep'
+  ));
   const handleChangeResponseMode = useCallback((mode) => {
     setResponseMode(mode);
-    try { localStorage.setItem('ai_response_mode', mode); } catch {}
+    safeStorage.setItem('ai_response_mode', mode);
   }, []);
   const [isToolsDrawerOpen, setIsToolsDrawerOpen] = useState(false);
   const [composerPalette, setComposerPalette] = useState(null); // null | { type: 'slash' | 'mention', query: string }
@@ -842,11 +843,7 @@ export default function AIAssistant({ onMenuClick }) {
     if (!state.hasLoadedInitialData || !sessions || sessions.length === 0) return;
 
     // 1. Immediately persist full sessions to local storage (0 Firebase quota, offline-safe)
-    try {
-      localStorage.setItem('aiChatSessions', JSON.stringify(sessions));
-    } catch (e) {
-      console.warn('LocalStorage save failed:', e);
-    }
+    safeStorage.setJson('aiChatSessions', sessions);
 
     // 2. Debounce and save ONLY the currently active/modified session to Firebase
     const activeSession = sessions.find(s => s.id === (currentSessionId || sessions[0]?.id));
@@ -898,12 +895,9 @@ export default function AIAssistant({ onMenuClick }) {
          if (mounted && remoteSessions && remoteSessions.length > 0) {
             updateState({ aiChatSessions: remoteSessions });
          } else if (mounted) {
-            const localSessions = localStorage.getItem('aiChatSessions');
-            if (localSessions) {
-               const parsed = JSON.parse(localSessions);
-               if (parsed.length > 0) {
-                  updateState({ aiChatSessions: parsed });
-               }
+            const parsed = safeStorage.getJson('aiChatSessions', []);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+               updateState({ aiChatSessions: parsed });
             }
          }
       } catch (err) {
@@ -2372,7 +2366,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       currentAiChatSessionId: currentSessionId === sessionId ? null : currentSessionId
     });
     try {
-      localStorage.setItem('aiChatSessions', JSON.stringify(remaining.filter(s => (s.category || 'herbicide') === activeCategory)));
+      safeStorage.setJson('aiChatSessions', remaining.filter(s => (s.category || 'herbicide') === activeCategory));
       await deleteAiChatSession({ id: sessionId }, getAppState);
       toastService.show({ msg: 'Chat session deleted', type: 'info' });
     } catch (err) {
@@ -2396,7 +2390,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       const sessionsToDelete = [...sessions];
       const remainingSessions = allSessions.filter(s => (s.category || 'herbicide') !== activeCategory);
       updateState({ aiChatSessions: remainingSessions, currentAiChatSessionId: null });
-      localStorage.setItem('aiChatSessions', JSON.stringify(remainingSessions));
+      safeStorage.setJson('aiChatSessions', remainingSessions);
 
       try {
           for (const session of sessionsToDelete) {

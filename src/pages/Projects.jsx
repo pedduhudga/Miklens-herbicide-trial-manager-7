@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
 import { useProjectStats } from '../hooks/useProjectStats.js';
@@ -23,19 +23,19 @@ import { formatDate, formatDateTime, toDatetimeLocal, calculateDAA } from '../ut
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { isRecordOwnedByUser } from '../utils/permissions.js';
 import { resolvePhotoSrc } from '../utils/photoUtils.js';
-import TrialDesignGuideModal from '../components/TrialDesignGuideModal.jsx';
+const TrialDesignGuideModal = lazy(() => import('../components/TrialDesignGuideModal.jsx'));
 import { Info } from 'lucide-react';
 import { generateTextWithAI } from '../services/multiProviderAI.js';
-import AppSharingModal from '../components/AppSharingModal.jsx';
+const AppSharingModal = lazy(() => import('../components/AppSharingModal.jsx'));
 import CategoryValidationAlert, { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
-import ProjectAgronomicInputModal from '../components/projects/ProjectAgronomicInputModal.jsx';
-import ProjectBatchHarvestModal from '../components/projects/ProjectBatchHarvestModal.jsx';
-import ProjectBatchObservationModal from '../components/trials/ProjectBatchObservationModal.jsx';
-import ProjectDataHealthModal from '../components/projects/ProjectDataHealthModal.jsx';
-import ProjectFormModal from '../components/projects/ProjectFormModal.jsx';
-import ProjectRandomizeModal from '../components/projects/ProjectRandomizeModal.jsx';
-import ProjectProtocolModal from '../components/projects/ProjectProtocolModal.jsx';
-import ProjectReportColumnsModal from '../components/projects/ProjectReportColumnsModal.jsx';
+const ProjectAgronomicInputModal = lazy(() => import('../components/projects/ProjectAgronomicInputModal.jsx'));
+const ProjectBatchHarvestModal = lazy(() => import('../components/projects/ProjectBatchHarvestModal.jsx'));
+const ProjectBatchObservationModal = lazy(() => import('../components/trials/ProjectBatchObservationModal.jsx'));
+const ProjectDataHealthModal = lazy(() => import('../components/projects/ProjectDataHealthModal.jsx'));
+const ProjectFormModal = lazy(() => import('../components/projects/ProjectFormModal.jsx'));
+const ProjectRandomizeModal = lazy(() => import('../components/projects/ProjectRandomizeModal.jsx'));
+const ProjectProtocolModal = lazy(() => import('../components/projects/ProjectProtocolModal.jsx'));
+const ProjectReportColumnsModal = lazy(() => import('../components/projects/ProjectReportColumnsModal.jsx'));
 import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
@@ -7894,7 +7894,7 @@ ${photosHtml}
       const blocksCount = parseInt(randomizeForm.potBlocks) || 3;
       const rowsPerBlock = Math.floor(potRows / blocksCount) || 1;
       return (
-        <>
+        <Suspense fallback={null}>
         {/* ── Create Project Modal ── */}
       <ProjectFormModal
         isOpen={isModalOpen}
@@ -8059,7 +8059,7 @@ ${photosHtml}
         initialSharedWithEdit={sharingProject?.SharedWithEdit || []}
         onSave={handleSaveSharing}
       />
-      </>
+      </Suspense>
     );
   }
 }

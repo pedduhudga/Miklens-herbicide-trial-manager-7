@@ -122,11 +122,3 @@ export function createVirtualList(totalItems, itemHeight, viewportHeight, oversc
     }
   };
 }
-
-// Expose to window for legacy compatibility
-if (typeof window !== 'undefined') {
-  window.throttle = throttle;
-  window.debounce = debounce;
-  window.memoize = memoize;
-  window.runWhenIdle = runWhenIdle;
-}

@@ -502,9 +502,7 @@ export async function analyzePhotoForEfficacy(fileData, mimeType = 'image/jpeg',
     validateAIAnalysisCategory(categoryId, 'photo efficacy analysis');
     const primaryField = getPrimaryObservationField(categoryId);
 
-    const historyPrompt = analysisContext.trial && typeof window !== 'undefined' && typeof window.buildWeedTrackingPromptContext === 'function'
-      ? window.buildWeedTrackingPromptContext(analysisContext.trial, analysisContext.daa)
-      : '';
+    const historyPrompt = '';
 
     // Build category-aware prompt and JSON schema
     let prompt;
@@ -1064,10 +1062,7 @@ ${historyPrompt}`;
 
     const parsed = typeof aiResponseText === 'string' ? JSON.parse(aiResponseText) : aiResponseText;
     if (categoryId === 'herbicide') {
-      let weedDetails = parsed.weedDetails || [];
-      if (analysisContext.trial && typeof window !== 'undefined' && typeof window.applyHistoricalWeedTracking === 'function') {
-        weedDetails = window.applyHistoricalWeedTracking(analysisContext.trial, { daa: analysisContext.daa, weedDetails }).weedDetails;
-      }
+      const weedDetails = parsed.weedDetails || [];
 
       // Cross-validation: anchor AI cover, status, and totalWeedCover to pixel measurement
       const reconciled = reconcileHerbicidePhotoResult(

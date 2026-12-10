@@ -11,6 +11,7 @@ import { logger } from '../utils/logger.js';
 import { confirmDialog } from '../components/ConfirmDialogProvider.jsx';
 import { updateBridgedAppState } from './appStateBridge.js';
 import { buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
+import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
 
 function safeRefreshRelevantUI(trialId, type) {
     if (typeof refreshRelevantUI === 'function') {
@@ -632,11 +633,11 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 const curTrial = state.trials.find(x => x.ID === item.trialId);
                                                 if (curTrial && coverResult && typeof coverResult.cover === 'number') {
                                                     let eData = safeJsonParse(curTrial.EfficacyDataJSON);
-                                                    const daa = window.calculateDAA(item.photo.date, curTrial.Date);
-                                                    const photoDateStr = window.toDateKey(item.photo.date);
+                                                    const daa = calculateDAA(item.photo.date, curTrial.Date);
+                                                    const photoDateStr = toDateKey(item.photo.date);
 
                                                     // Check if observation for this date already exists
-                                                    const existingIdx = eData.findIndex(obs => window.toDateKey(obs.date) === photoDateStr);
+                                                    const existingIdx = eData.findIndex(obs => toDateKey(obs.date) === photoDateStr);
                                                     if (existingIdx >= 0) {
                                                         // Update existing observation
                                                         eData[existingIdx].weedCover = coverResult.cover;
@@ -674,14 +675,14 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                             logger.log('[AI Background] Running full photo analysis for category-aware AI...');
                                             const t = state.trials.find(x => x.ID === item.trialId);
                                             let eData = safeJsonParse(t.EfficacyDataJSON);
-                                            const daa = window.calculateDAA(item.photo.date, t.Date);
+                                            const daa = calculateDAA(item.photo.date, t.Date);
                                             const workingTrial = { ...t, EfficacyDataJSON: JSON.stringify(eData || []) };
                                             const category = t.Category || 'herbicide';
                                             const { analyzePhotoForEfficacy } = await import('./ai.js');
                                             const eff = await analyzePhotoForEfficacy(item.photo.fileData, item.photo.mimeType, { trial: workingTrial, daa: daa, category });
                                             if (eff) {
                                                 const photoDate = new Date(item.photo.date);
-                                                const photoDateStr = window.toDateKey(item.photo.date);
+                                                const photoDateStr = toDateKey(item.photo.date);
                                                 // Build normalized observation using central helper
                                                 const extra = {
                                                     date: photoDateStr,

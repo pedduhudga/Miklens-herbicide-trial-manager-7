@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppState } from '../hooks/useAppState.jsx';
@@ -28,41 +28,42 @@ import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, isPhotoMarkedBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { isRecordOwnedByUser, canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
+import safeStorage from '../utils/safeStorage.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
 import { normalizeObservation, buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
-import CameraCapture from '../components/CameraCapture.jsx';
-import CropperModal from '../components/CropperModal.jsx';
+const CameraCapture = lazy(() => import('../components/CameraCapture.jsx'));
+const CropperModal = lazy(() => import('../components/CropperModal.jsx'));
 import CategoryValidationAlert, { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
-import PhotoAnalyzerView from '../components/PhotoAnalyzerView.jsx';
-import GridWeedCoverTool from '../components/GridWeedCoverTool.jsx';
+const PhotoAnalyzerView = lazy(() => import('../components/PhotoAnalyzerView.jsx'));
+const GridWeedCoverTool = lazy(() => import('../components/GridWeedCoverTool.jsx'));
 import SprayWeatherRiskBadge from '../components/SprayWeatherRiskBadge.jsx';
 import { analyzePhoto, analyzePhotosBatch, identifyWeedFromPhoto as identifyWeedFromPhotoService, getAPIKeys, generateTextWithAI, parseHarvestTextLog } from '../services/multiProviderAI.js';
 import TrialCard from '../components/TrialCard.jsx';
-import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.jsx';
-import VoiceFieldScoutModal from '../components/VoiceFieldScoutModal.jsx';
+const FormulationQuickPeekModal = lazy(() => import('../components/FormulationQuickPeekModal.jsx'));
+const VoiceFieldScoutModal = lazy(() => import('../components/VoiceFieldScoutModal.jsx'));
 import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
 import TrialTimelineView from '../components/trials/TrialTimelineView.jsx';
 import TrialKanbanBoard from '../components/trials/TrialKanbanBoard.jsx';
-import PhotoComparisonModal from '../components/PhotoComparisonModal.jsx';
+const PhotoComparisonModal = lazy(() => import('../components/PhotoComparisonModal.jsx'));
 import ProjectRapidEntryTable from '../components/trials/ProjectRapidEntryTable.jsx';
-import ProjectBatchObservationModal from '../components/trials/ProjectBatchObservationModal.jsx';
-import ProjectDataHealthModal from '../components/projects/ProjectDataHealthModal.jsx';
+const ProjectBatchObservationModal = lazy(() => import('../components/trials/ProjectBatchObservationModal.jsx'));
+const ProjectDataHealthModal = lazy(() => import('../components/projects/ProjectDataHealthModal.jsx'));
 import { applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
-import BatchApplicationModal from '../components/trials/BatchApplicationModal.jsx';
-import TrialRepCompareModal from '../components/trials/TrialRepCompareModal.jsx';
-import TrialApplicationModal from '../components/trials/TrialApplicationModal.jsx';
-import TrialHarvestPickingModal from '../components/trials/TrialHarvestPickingModal.jsx';
-import TrialReportColumnsModal from '../components/trials/TrialReportColumnsModal.jsx';
-import TrialBulkEditModal from '../components/trials/TrialBulkEditModal.jsx';
-import TrialDuplicateModal from '../components/trials/TrialDuplicateModal.jsx';
-import TrialBulkQrPrintModal from '../components/trials/TrialBulkQrPrintModal.jsx';
+const BatchApplicationModal = lazy(() => import('../components/trials/BatchApplicationModal.jsx'));
+const TrialRepCompareModal = lazy(() => import('../components/trials/TrialRepCompareModal.jsx'));
+const TrialApplicationModal = lazy(() => import('../components/trials/TrialApplicationModal.jsx'));
+const TrialHarvestPickingModal = lazy(() => import('../components/trials/TrialHarvestPickingModal.jsx'));
+const TrialReportColumnsModal = lazy(() => import('../components/trials/TrialReportColumnsModal.jsx'));
+const TrialBulkEditModal = lazy(() => import('../components/trials/TrialBulkEditModal.jsx'));
+const TrialDuplicateModal = lazy(() => import('../components/trials/TrialDuplicateModal.jsx'));
+const TrialBulkQrPrintModal = lazy(() => import('../components/trials/TrialBulkQrPrintModal.jsx'));
 import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
@@ -221,13 +222,13 @@ export default function Trials({ onMenuClick }) {
   const [performanceFilter, setPerformanceFilter] = useState('all');
   const [showFilters, setShowFilters] = useState(false);
   const [isTimelineView, setIsTimelineView] = useState(() => {
-    const saved = localStorage.getItem('isTimelineView');
+    const saved = safeStorage.getItem('isTimelineView');
     return saved !== null ? saved === 'true' : true;
   });
   const [viewMode, setViewMode] = useState(() => {
-    const saved = localStorage.getItem('trialViewMode');
+    const saved = safeStorage.getItem('trialViewMode');
     if (saved === 'grid' || saved === 'timeline' || saved === 'kanban') return saved;
-    const savedTL = localStorage.getItem('isTimelineView');
+    const savedTL = safeStorage.getItem('isTimelineView');
     return savedTL === 'false' ? 'grid' : 'timeline';
   });
   const [selectedForBulk, setSelectedForBulk] = useState(new Set());
@@ -236,7 +237,7 @@ export default function Trials({ onMenuClick }) {
   const [projectDesignFilter, setProjectDesignFilter] = useState('');
   const [projectInvestigatorFilter, setProjectInvestigatorFilter] = useState('');
   const [projectDisplayMode, setProjectDisplayMode] = useState(() => {
-    return localStorage.getItem('projectDisplayMode') || 'focus'; // 'focus' | 'stacked'
+    return safeStorage.getItem('projectDisplayMode') || 'focus'; // 'focus' | 'stacked'
   });
   const [focusedProjectId, setFocusedProjectId] = useState(null);
   const [accordionSoloMode, setAccordionSoloMode] = useState(true);
@@ -855,16 +856,9 @@ export default function Trials({ onMenuClick }) {
   const [recoveryDraft, setRecoveryDraft] = useState(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('trial_draft_recovery');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.formData) {
-          setRecoveryDraft(parsed);
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to parse recovery draft:', e);
+    const parsed = safeStorage.getJson('trial_draft_recovery', null);
+    if (parsed && parsed.formData) {
+      setRecoveryDraft(parsed);
     }
   }, []);
 
@@ -884,14 +878,14 @@ export default function Trials({ onMenuClick }) {
       setFormData(recoveryDraft.formData);
       setEditingTrial(recoveryDraft.editingTrial);
       setIsModalOpen(true);
-      localStorage.removeItem('trial_draft_recovery');
+      safeStorage.removeItem('trial_draft_recovery');
       setRecoveryDraft(null);
       toastService.show({ msg: 'Draft restored successfully!', type: 'success' });
     }
   };
 
   const handleDismissRecoveryDraft = () => {
-    localStorage.removeItem('trial_draft_recovery');
+    safeStorage.removeItem('trial_draft_recovery');
     setRecoveryDraft(null);
     toastService.show({ msg: 'Recovered draft discarded', type: 'info' });
   };
@@ -2043,14 +2037,6 @@ export default function Trials({ onMenuClick }) {
     });
   }, []);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.calculateExGIndex = async (src) => {
-        return analyzeWeedCoverFromPixels(src);
-      };
-    }
-  }, [analyzeWeedCoverFromPixels]);
-
   const detectWeedCoverAI = useCallback(async (imageUrl) => {
     if (weedIdResult && weedIdResult.length > 0) {
       const totalCover = weedIdResult.reduce((sum, w) => sum + (Number(w.cover) || 0), 0);
@@ -2548,18 +2534,13 @@ export default function Trials({ onMenuClick }) {
       const autoDaa = activeTrial?.Date ? calculateDAA(today, activeTrial.Date) : '';
       const newForm = { ...initialForm, date: today, daa: autoDaa, photos: [] };
       
-      const savedDraft = activeTrial ? localStorage.getItem(`obs_draft_${activeTrial.ID}`) : null;
-      if (savedDraft) {
-        try {
-          const parsed = JSON.parse(savedDraft);
-          if (parsed && (await confirm("An unsaved observation draft was found for this trial. Would you like to restore it?", { title: 'Restore Observation Draft', confirmLabel: 'Restore' }))) {
-            if (!Array.isArray(parsed.photos)) parsed.photos = [];
-            setObsForm(parsed);
-          } else {
-            localStorage.removeItem(`obs_draft_${activeTrial.ID}`);
-            setObsForm(newForm);
-          }
-        } catch (e) {
+      const parsed = activeTrial ? safeStorage.getJson(`obs_draft_${activeTrial.ID}`, null) : null;
+      if (parsed) {
+        if (await confirm("An unsaved observation draft was found for this trial. Would you like to restore it?", { title: 'Restore Observation Draft', confirmLabel: 'Restore' })) {
+          if (!Array.isArray(parsed.photos)) parsed.photos = [];
+          setObsForm(parsed);
+        } else {
+          safeStorage.removeItem(`obs_draft_${activeTrial.ID}`);
           setObsForm(newForm);
         }
       } else {
@@ -2829,7 +2810,7 @@ export default function Trials({ onMenuClick }) {
     setActiveTrial(updated);
     setIsObsModalOpen(false);
     if (activeTrial) {
-      localStorage.removeItem(`obs_draft_${activeTrial.ID}`);
+      safeStorage.removeItem(`obs_draft_${activeTrial.ID}`);
     }
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, PhotoURLs: updated.PhotoURLs, Result: updated.Result, ...obsReactivationPatch }, getAppState);
@@ -2905,7 +2886,7 @@ export default function Trials({ onMenuClick }) {
     setPendingObsSave(null);
     setIsObsModalOpen(false);
     if (trial) {
-      localStorage.removeItem(`obs_draft_${trial.ID}`);
+      safeStorage.removeItem(`obs_draft_${trial.ID}`);
     }
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, Result: updated.Result }, getAppState);
@@ -7801,7 +7782,7 @@ If none are present, write "None".`;
                         type="button"
                         onClick={() => {
                           setProjectDisplayMode('focus');
-                          localStorage.setItem('trials_project_display_mode', 'focus');
+                          safeStorage.setItem('trials_project_display_mode', 'focus');
                         }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm ${
                           projectDisplayMode === 'focus'
@@ -7818,7 +7799,7 @@ If none are present, write "None".`;
                         type="button"
                         onClick={() => {
                           setProjectDisplayMode('stacked');
-                          localStorage.setItem('trials_project_display_mode', 'stacked');
+                          safeStorage.setItem('trials_project_display_mode', 'stacked');
                         }}
                         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-sm ${
                           projectDisplayMode === 'stacked'
@@ -9327,6 +9308,7 @@ If none are present, write "None".`;
         </div>
       )}
 
+      <Suspense fallback={null}>
       {/* ── BULK EDIT MODAL ── */}
       {isBulkEditOpen && (
         <TrialBulkEditModal
@@ -10446,6 +10428,7 @@ If none are present, write "None".`;
           onSaveBatchApplication={handleSaveBatchApplication}
         />
       )}
+      </Suspense>
 
       {/* ── AUTOMATIC BACKGROUND PHOTO AI HEALER STATUS ── */}
       {autoHealProgress && (

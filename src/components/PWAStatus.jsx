@@ -1,26 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   Download, 
   Smartphone, 
-  Wifi, 
   WifiOff, 
   RefreshCw, 
   X, 
   ChevronRight, 
-  Plus, 
-  HardDrive, 
   Share2, 
   PlusSquare, 
   Zap, 
   Sun, 
   Check 
 } from 'lucide-react';
-import { getIndexedDBUsage } from '../services/storageQuotaManager.js';
 import { 
   triggerHaptic, 
   requestWakeLock, 
   releaseWakeLock, 
-  isWakeLockActive, 
   isWakeLockSupported,
   isStandalonePWA 
 } from '../utils/nativeCapabilities.js';
@@ -28,8 +23,8 @@ import safeStorage from '../utils/safeStorage.js';
 
 export default function PWAStatus() {
   const [isInstallable, setIsInstallable] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isOnline, setIsOnline] = useState(true);
+  const [isInstalled, setIsInstalled] = useState(() => isStandalonePWA());
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showUpdate, setShowUpdate] = useState(false);
   const [updateRegistration, setUpdateRegistration] = useState(null);
@@ -37,7 +32,6 @@ export default function PWAStatus() {
     const until = safeStorage.getItem('pwa_install_dismissed_until');
     return until ? Number(until) > Date.now() : false;
   });
-  const [storageStats, setStorageStats] = useState(null);
 
   const handleDismissInstall = () => {
     triggerHaptic('light');
@@ -48,21 +42,18 @@ export default function PWAStatus() {
   
   // Custom Install Sheet Modal State
   const [showInstallModal, setShowInstallModal] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [isIOS] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const userAgent = window.navigator.userAgent.toLowerCase();
+    return /iphone|ipad|ipod/.test(userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  });
   
   // Field Screen Wake Lock state
   const [wakeLockEnabled, setWakeLockEnabled] = useState(false);
-  const [wakeLockAvailable, setWakeLockAvailable] = useState(false);
+  const [wakeLockAvailable] = useState(() => isWakeLockSupported());
 
   useEffect(() => {
-    setIsInstalled(isStandalonePWA());
-    setWakeLockAvailable(isWakeLockSupported());
-
-    // Detect iOS devices
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isAppleDevice = /iphone|ipad|ipod/.test(userAgent) || 
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    setIsIOS(isAppleDevice);
 
     // Listen for display-mode changes
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
@@ -118,24 +109,11 @@ export default function PWAStatus() {
     window.addEventListener('pwa-show-install', handleExternalShowInstall);
 
     // Initial check for iOS PWA installation capability
-    if (isAppleDevice && !isStandalonePWA() && !dismissed) {
+    if (isIOS && !isStandalonePWA() && !dismissed) {
       window.dispatchEvent(new CustomEvent('pwa:can-install'));
     }
 
-    setIsOnline(navigator.onLine);
-
-    // Load storage quota
-    let active = true;
-    getIndexedDBUsage().then((stats) => {
-      if (active && stats && stats.quota > 0) {
-        const usedMB = (stats.used / (1024 * 1024)).toFixed(1);
-        const quotaMB = (stats.quota / (1024 * 1024 * 1024)).toFixed(1);
-        setStorageStats({ usedMB, quotaGB: quotaMB });
-      }
-    }).catch(() => {});
-
     return () => {
-      active = false;
       mediaQuery.removeEventListener('change', handleModeChange);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
@@ -144,7 +122,7 @@ export default function PWAStatus() {
       window.removeEventListener('sw-update-available', handleSWUpdate);
       window.removeEventListener('pwa-show-install', handleExternalShowInstall);
     };
-  }, [dismissed]);
+  }, [dismissed, isIOS]);
 
   const handleOpenInstallSheet = () => {
     triggerHaptic('selection');
@@ -179,7 +157,9 @@ export default function PWAStatus() {
         const keys = await caches.keys();
         await Promise.all(keys.filter((k) => k !== 'trial-photos-v3.1.0').map((k) => caches.delete(k)));
       }
-    } catch {}
+    } catch {
+      // Ignore cache cleanup errors during SW update
+    }
     setTimeout(() => {
       window.location.reload();
     }, 250);

@@ -647,15 +647,6 @@ export function getAlertCounts(alerts) {
   };
 }
 
-// Window exports
-if (typeof window !== 'undefined') {
-  window.detectRegrowthPattern = detectRegrowthPattern;
-  window.detectEfficacyDecline = detectEfficacyDecline;
-  window.checkRescueRecommended = checkRescueRecommended;
-  window.generateTrialAlerts = generateTrialAlerts;
-  window.generateAllAlerts = generateAllAlerts;
-}
-
 export default {
   detectRegrowthPattern,
   detectEfficacyDecline,

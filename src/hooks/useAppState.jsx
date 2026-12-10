@@ -1,10 +1,10 @@
-import React, { createContext, useContext, useReducer, useEffect, useCallback, useRef, useState, useMemo } from 'react';
+import { createContext, useContext, useReducer, useEffect, useCallback, useRef, useState, useMemo } from 'react';
 import { initFirebase } from '../services/firebase.js';
 import { saveOfflineData, loadOfflineData, saveOfflinePhoto, loadOfflinePhoto, saveSyncQueueOffline, loadSyncQueueOffline } from '../services/offlineStorage.js';
-import { fbGetUserSettings } from '../services/firebaseDB.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { logger } from '../utils/logger.js';
 import { registerAppStateBridge } from '../services/appStateBridge.js';
+import safeStorage from '../utils/safeStorage.js';
 
 function safeJsonParse(val, fallback = []) {
   if (!val) return fallback;
@@ -118,11 +118,10 @@ const LoadedContext = createContext();
 const AIChatContext = createContext();
 
 function safeLocalStorageSet(key, value) {
-  try {
-    const stringVal = typeof value === 'string' ? value : JSON.stringify(value);
-    localStorage.setItem(key, stringVal);
-  } catch (err) {
-    console.warn(`[Storage] Failed to persist ${key} to localStorage (quota exceeded or restricted):`, err.message);
+  const stringVal = typeof value === 'string' ? value : JSON.stringify(value);
+  const ok = safeStorage.setItem(key, stringVal);
+  if (!ok) {
+    console.warn(`[Storage] Failed to persist ${key} to localStorage (quota exceeded or restricted).`);
   }
 }
 
@@ -136,10 +135,8 @@ function appReducer(state, action) {
       return { ...state, settings: newSettings };
     }
     case 'RESET_SETTINGS': {
-      try {
-        localStorage.removeItem('appSettings');
-        localStorage.removeItem('appAuth');
-      } catch (e) {}
+      safeStorage.removeItem('appSettings');
+      safeStorage.removeItem('appAuth');
       const emptySettings = {
         scriptUrl: '',
         sheetId: '',
@@ -178,8 +175,10 @@ function appReducer(state, action) {
     case 'LOGOUT':
       try {
         sessionStorage.removeItem('appAuth');
-        localStorage.removeItem('appAuth');
-      } catch (e) {}
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      safeStorage.removeItem('appAuth');
       return { ...state, auth: { user: null, token: null }, hasLoadedInitialData: false };
     case 'SET_CATEGORY': {
       safeLocalStorageSet('activeCategory', action.payload);
@@ -528,9 +527,8 @@ export function AppStateProvider({ children }) {
 
   useEffect(() => {
     try {
-      const savedSettings = localStorage.getItem('appSettings');
-      if (savedSettings) {
-        const parsed = JSON.parse(savedSettings);
+      const parsed = safeStorage.getJson('appSettings', null);
+      if (parsed) {
         dispatch({ type: 'SET_STATE', payload: { settings: parsed } });
         // Auto-initialize Firebase if config is saved and enabled
         if (parsed.firebaseEnabled && parsed.firebaseConfig?.apiKey && parsed.firebaseConfig?.projectId) {
@@ -560,7 +558,7 @@ export function AppStateProvider({ children }) {
             folderId: '14UTh_QWhCRoaQ0JvfKeg7LZvOGZRF_rT',
             sheetMirrorEnabled: true
           };
-          localStorage.setItem('appSettings', JSON.stringify(defaultSettings));
+          safeStorage.setJson('appSettings', defaultSettings);
           dispatch({ type: 'SET_STATE', payload: { settings: defaultSettings } });
           try {
             initFirebase(defaultSettings.firebaseConfig);
@@ -575,30 +573,23 @@ export function AppStateProvider({ children }) {
         if (savedSyncQueue && savedSyncQueue.length > 0) {
           dispatch({ type: 'SET_STATE', payload: { syncQueue: savedSyncQueue } });
         } else {
-          const savedSyncQueueLS = localStorage.getItem('syncQueue');
+          const savedSyncQueueLS = safeStorage.getJson('syncQueue', null);
           if (savedSyncQueueLS) {
-            dispatch({ type: 'SET_STATE', payload: { syncQueue: JSON.parse(savedSyncQueueLS) } });
+            dispatch({ type: 'SET_STATE', payload: { syncQueue: savedSyncQueueLS } });
           }
         }
       }).catch(err => console.error('Failed to load sync queue from IndexedDB:', err));
 
       // Daily auth lock: stays unlocked for the current calendar day, requires Password or Fingerprint/Face on a new day
       const todayKey = new Date().toLocaleDateString('en-CA');
-      const savedAuth = localStorage.getItem('appAuth');
-      if (savedAuth) {
-        try {
-          const parsedAuth = JSON.parse(savedAuth);
-          if (parsedAuth && parsedAuth.authDate === todayKey) {
-            dispatch({ type: 'SET_STATE', payload: { auth: parsedAuth } });
-          } else {
-            localStorage.removeItem('appAuth');
-          }
-        } catch {
-          localStorage.removeItem('appAuth');
-        }
+      const parsedAuth = safeStorage.getJson('appAuth', null);
+      if (parsedAuth && parsedAuth.authDate === todayKey) {
+        dispatch({ type: 'SET_STATE', payload: { auth: parsedAuth } });
+      } else if (safeStorage.getItem('appAuth')) {
+        safeStorage.removeItem('appAuth');
       }
 
-      const savedCategory = localStorage.getItem('activeCategory');
+      const savedCategory = safeStorage.getItem('activeCategory');
       if (savedCategory) {
         dispatch({ type: 'SET_STATE', payload: { activeCategory: savedCategory } });
       }
@@ -727,8 +718,7 @@ export function AppStateProvider({ children }) {
           const { fbGetUserSettings } = await import('../services/firebaseDB.js');
           const fbSettings = await fbGetUserSettings(uid);
           if (fbSettings && active) {
-            const savedSettingsRaw = localStorage.getItem('appSettings');
-            const savedSettings = savedSettingsRaw ? JSON.parse(savedSettingsRaw) : null;
+            const savedSettings = safeStorage.getJson('appSettings', null);
             
             dispatch({ 
               type: 'UPDATE_SETTINGS', 

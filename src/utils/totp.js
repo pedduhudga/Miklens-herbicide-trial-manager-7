@@ -3,6 +3,8 @@
  * and Opaque Device Identity helpers using Web Crypto API.
  */
 
+import safeStorage from './safeStorage.js';
+
 const DEVICE_ID_KEY = 'miklens_trial_device_id';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -157,18 +159,12 @@ export function normalizeBackupCode(input) {
  */
 export function getOrCreateDeviceIdentity() {
   let deviceId;
-  try {
-    deviceId = localStorage.getItem(DEVICE_ID_KEY) || '';
-    if (!/^[a-f0-9]{32,64}$/.test(deviceId)) {
-      const bytes = new Uint8Array(24);
-      crypto.getRandomValues(bytes);
-      deviceId = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-      localStorage.setItem(DEVICE_ID_KEY, deviceId);
-    }
-  } catch {
+  deviceId = safeStorage.getItem(DEVICE_ID_KEY) || '';
+  if (!/^[a-f0-9]{32,64}$/.test(deviceId)) {
     const bytes = new Uint8Array(24);
     crypto.getRandomValues(bytes);
     deviceId = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    safeStorage.setItem(DEVICE_ID_KEY, deviceId);
   }
 
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
@@ -194,7 +190,5 @@ export function getOrCreateDeviceIdentity() {
 }
 
 export function resetCurrentDeviceIdentity() {
-  try {
-    localStorage.removeItem(DEVICE_ID_KEY);
-  } catch { /* ignore */ }
+  safeStorage.removeItem(DEVICE_ID_KEY);
 }

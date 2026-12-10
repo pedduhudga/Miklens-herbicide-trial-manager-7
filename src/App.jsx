@@ -23,6 +23,7 @@ import { isFirebaseReady, getFirebaseAuth } from './services/firebase.js';
 import { fbGetUserProfile } from './services/firebaseAuth.js';
 import { toastService } from './services/toastService.js';
 import { mergeTrialsWithPendingSync } from './utils/permissions.js';
+import safeStorage from './utils/safeStorage.js';
 
 function safeLazy(importFn) {
   return lazy(() => {
@@ -256,7 +257,7 @@ function AppLayout() {
         return item;
       });
       updateState({ syncQueue: updatedQueue });
-      localStorage.setItem('syncQueue', JSON.stringify(updatedQueue));
+      safeStorage.setJson('syncQueue', updatedQueue);
     }
     updateState({ activeConflict: null });
     setTimeout(() => {

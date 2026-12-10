@@ -6,6 +6,7 @@
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseDB, getFirebaseAuth, isFirebaseReady } from './firebase.js';
 import { isValidAppsScriptUrl, sanitizeJsonObject } from '../utils/security.js';
+import safeStorage from '../utils/safeStorage.js';
 import { sha256Hex, normalizeBackupCode, getOrCreateDeviceIdentity } from '../utils/totp.js';
 import {
   generateClientChallenge,
@@ -20,22 +21,16 @@ const LS_BIOMETRIC_HINT_KEY = 'miklens_biometric_hint';
 
 export function saveBiometricLoginHint({ uid, email }) {
   if (!uid || !email) return;
-  try {
-    localStorage.setItem(LS_BIOMETRIC_HINT_KEY, JSON.stringify({ uid, email }));
-  } catch { /* ignore */ }
+  safeStorage.setJson(LS_BIOMETRIC_HINT_KEY, { uid, email });
 }
 
 export function getBiometricLoginHint() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(LS_BIOMETRIC_HINT_KEY) || 'null');
-    return raw && raw.uid && raw.email ? raw : null;
-  } catch {
-    return null;
-  }
+  const raw = safeStorage.getJson(LS_BIOMETRIC_HINT_KEY, null);
+  return raw && raw.uid && raw.email ? raw : null;
 }
 
 export function clearBiometricLoginHint() {
-  try { localStorage.removeItem(LS_BIOMETRIC_HINT_KEY); } catch { /* ignore */ }
+  safeStorage.removeItem(LS_BIOMETRIC_HINT_KEY);
 }
 
 export function clearMfaTabSession() {

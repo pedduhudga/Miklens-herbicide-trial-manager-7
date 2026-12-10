@@ -1,4 +1,5 @@
 import React from 'react';
+import safeStorage from '../../utils/safeStorage.js';
 import {
   Search, X, SlidersHorizontal, Grid, Calendar, FileDown,
   RefreshCw, FolderPlus, Plus, Columns3, Mic, Sparkles, Clock, Camera, AlertTriangle, CheckCircle2, Download
@@ -178,7 +179,7 @@ export default function TrialFiltersBar({
             onClick={() => {
               if (setViewMode) setViewMode('grid');
               if (setIsTimelineView) setIsTimelineView(false);
-              try { localStorage.setItem('trialViewMode', 'grid'); localStorage.setItem('isTimelineView', 'false'); } catch (e) {}
+              safeStorage.setItem('trialViewMode', 'grid'); safeStorage.setItem('isTimelineView', 'false');
             }}
             title="Grid View"
             className={`p-1.5 rounded-md transition ${viewMode === 'grid' ? 'bg-white shadow-xs text-emerald-700 font-bold' : 'text-slate-500 hover:text-slate-800'}`}
@@ -190,7 +191,7 @@ export default function TrialFiltersBar({
             onClick={() => {
               if (setViewMode) setViewMode('timeline');
               if (setIsTimelineView) setIsTimelineView(true);
-              try { localStorage.setItem('trialViewMode', 'timeline'); localStorage.setItem('isTimelineView', 'true'); } catch (e) {}
+              safeStorage.setItem('trialViewMode', 'timeline'); safeStorage.setItem('isTimelineView', 'true');
             }}
             title="Timeline View"
             className={`p-1.5 rounded-md transition ${viewMode === 'timeline' ? 'bg-white shadow-xs text-emerald-700 font-bold' : 'text-slate-500 hover:text-slate-800'}`}
@@ -202,7 +203,7 @@ export default function TrialFiltersBar({
             onClick={() => {
               if (setViewMode) setViewMode('kanban');
               if (setIsTimelineView) setIsTimelineView(false);
-              try { localStorage.setItem('trialViewMode', 'kanban'); } catch (e) {}
+              safeStorage.setItem('trialViewMode', 'kanban');
             }}
             title="Kanban Board View"
             className={`p-1.5 rounded-md transition ${viewMode === 'kanban' ? 'bg-white shadow-xs text-emerald-700 font-bold' : 'text-slate-500 hover:text-slate-800'}`}
@@ -282,7 +283,7 @@ export default function TrialFiltersBar({
             onClick={() => {
               if (setViewMode) setViewMode('grid');
               if (setIsTimelineView) setIsTimelineView(false);
-              try { localStorage.setItem('trialViewMode', 'grid'); localStorage.setItem('isTimelineView', 'false'); } catch (e) {}
+              safeStorage.setItem('trialViewMode', 'grid'); safeStorage.setItem('isTimelineView', 'false');
             }}
             title="Grid View"
             className={`p-1 sm:p-1.5 rounded-md transition ${viewMode === 'grid' ? 'bg-white shadow-xs text-emerald-700 font-bold' : 'text-slate-500 hover:text-slate-800'}`}
@@ -294,7 +295,7 @@ export default function TrialFiltersBar({
             onClick={() => {
               if (setViewMode) setViewMode('timeline');
               if (setIsTimelineView) setIsTimelineView(true);
-              try { localStorage.setItem('trialViewMode', 'timeline'); localStorage.setItem('isTimelineView', 'true'); } catch (e) {}
+              safeStorage.setItem('trialViewMode', 'timeline'); safeStorage.setItem('isTimelineView', 'true');
             }}
             title="Timeline View"
             className={`p-1 sm:p-1.5 rounded-md transition ${viewMode === 'timeline' ? 'bg-white shadow-xs text-emerald-700 font-bold' : 'text-slate-500 hover:text-slate-800'}`}
@@ -306,7 +307,7 @@ export default function TrialFiltersBar({
             onClick={() => {
               if (setViewMode) setViewMode('kanban');
               if (setIsTimelineView) setIsTimelineView(false);
-              try { localStorage.setItem('trialViewMode', 'kanban'); } catch (e) {}
+              safeStorage.setItem('trialViewMode', 'kanban');
             }}
             title="Kanban Board View"
             className={`p-1 sm:p-1.5 rounded-md transition ${viewMode === 'kanban' ? 'bg-white shadow-xs text-emerald-700 font-bold' : 'text-slate-500 hover:text-slate-800'}`}
