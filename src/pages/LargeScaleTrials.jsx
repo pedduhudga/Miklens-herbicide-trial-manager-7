@@ -2967,7 +2967,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
           // PI-5: pass LargeScale spatial data so reportDataBuilder can enrich
           // the report with sector codes, GPS coordinates, and spatial CV%.
           // Best-effort: if the fetch fails the report still works without spatial data.
-          largeScaleData: await fbGetLargeScaleData(activeProjectId).catch(() => null),
+          largeScaleData: await fbGetLargeScaleData(activeProjectId, activeCategory).catch((err) => { logger.warn('[LargeScaleTrials] Failed to fetch spatial data:', err?.message || err); return null; }),
         },
         getAppState()
       );
@@ -3011,7 +3011,7 @@ const primaryObsField = getPrimaryObservationField(activeCategory);
     }
 
     try {
-      const largeScaleData = await fbGetLargeScaleData(activeProjectId).catch(() => null);
+      const largeScaleData = await fbGetLargeScaleData(activeProjectId, activeCategory).catch((err) => { logger.warn('[LargeScaleTrials] Failed to fetch spatial data:', err?.message || err); return null; });
       const reportOptions = {
         format,
         project: activeProject,

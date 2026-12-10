@@ -9,6 +9,7 @@ import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { 
   BACKUP_PROVIDERS, 
   BACKUP_TYPES,
+  initGoogleDrive,
   isSignedInGoogle,
   signInGoogle,
   signOutGoogle,
@@ -16,12 +17,6 @@ import {
   listGoogleDriveBackups,
   downloadFromGoogleDrive,
   deleteFromGoogleDrive,
-  isDropboxAuthenticated,
-  signOutDropbox,
-  backupToDropbox,
-  listDropboxBackups,
-  downloadFromDropbox,
-  deleteFromDropbox,
   prepareBackupData,
   generateBackupFilename,
   downloadLocalBackup,
@@ -56,7 +51,6 @@ export default function CloudBackup({ onClose }) {
   const [autoStatus, setAutoStatus] = useState(() => getAutoBackupStatus());
   const [isSignedIn, setIsSignedIn] = useState({
     google: isSignedInGoogle(),
-    dropbox: isDropboxAuthenticated()
   });
 
   const refreshAutoStatus = useCallback(() => {
@@ -68,7 +62,6 @@ export default function CloudBackup({ onClose }) {
     const interval = setInterval(() => {
       setIsSignedIn({
         google: isSignedInGoogle(),
-        dropbox: isDropboxAuthenticated()
       });
     }, 2000);
     
@@ -84,8 +77,6 @@ export default function CloudBackup({ onClose }) {
       
       if (selectedProvider === BACKUP_PROVIDERS.GOOGLE_DRIVE && isSignedIn.google) {
         backupList = await listGoogleDriveBackups();
-      } else if (selectedProvider === BACKUP_PROVIDERS.DROPBOX && isSignedIn.dropbox) {
-        backupList = await listDropboxBackups();
       }
       
       setBackups(backupList);
@@ -108,11 +99,21 @@ export default function CloudBackup({ onClose }) {
     
     try {
       if (provider === BACKUP_PROVIDERS.GOOGLE_DRIVE) {
+        const clientId = state?.settings?.googleClientId || import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+        if (!clientId) {
+          setMessage({
+            type: 'info',
+            text: isConfiguredDrive
+              ? 'Apps Script Auto-Drive Backup is already active. Direct OAuth sign-in requires a Google OAuth Client ID (googleClientId) in Settings.'
+              : 'No Google OAuth Client ID configured. Configure Apps Script URL + Folder ID in Settings for Auto-Drive Backup, or add a Google OAuth Client ID in Settings.',
+          });
+          return;
+        }
+        await initGoogleDrive(clientId);
         await signInGoogle();
         setIsSignedIn(prev => ({ ...prev, google: true }));
         setMessage({ type: 'success', text: 'Signed in to Google Drive' });
       }
-      // Dropbox uses redirect flow, handled separately
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     } finally {
@@ -124,9 +125,6 @@ export default function CloudBackup({ onClose }) {
     if (provider === BACKUP_PROVIDERS.GOOGLE_DRIVE) {
       await signOutGoogle();
       setIsSignedIn(prev => ({ ...prev, google: false }));
-    } else if (provider === BACKUP_PROVIDERS.DROPBOX) {
-      signOutDropbox();
-      setIsSignedIn(prev => ({ ...prev, dropbox: false }));
     }
     
     setMessage({ type: 'info', text: 'Signed out' });
@@ -154,14 +152,6 @@ export default function CloudBackup({ onClose }) {
           }
           break;
           
-        case BACKUP_PROVIDERS.DROPBOX:
-          if (!isSignedIn.dropbox) {
-            throw new Error('Please sign in to Dropbox first');
-          }
-          await backupToDropbox(data, filename);
-          setMessage({ type: 'success', text: 'Backup saved to Dropbox' });
-          break;
-          
         case BACKUP_PROVIDERS.LOCAL_FILE:
           downloadLocalBackup(data, filename);
           setMessage({ type: 'success', text: 'Backup downloaded' });
@@ -187,8 +177,6 @@ export default function CloudBackup({ onClose }) {
       
       if (selectedProvider === BACKUP_PROVIDERS.GOOGLE_DRIVE) {
         backupData = await downloadFromGoogleDrive(backup.id);
-      } else if (selectedProvider === BACKUP_PROVIDERS.DROPBOX) {
-        backupData = await downloadFromDropbox(backup.path_lower || backup.path_display);
       }
       
       const restoredState = restoreFromBackup(backupData, state);
@@ -212,8 +200,6 @@ export default function CloudBackup({ onClose }) {
     try {
       if (selectedProvider === BACKUP_PROVIDERS.GOOGLE_DRIVE) {
         await deleteFromGoogleDrive(backup.id);
-      } else if (selectedProvider === BACKUP_PROVIDERS.DROPBOX) {
-        await deleteFromDropbox(backup.path_lower || backup.path_display);
       }
       
       setMessage({ type: 'success', text: 'Backup deleted' });
@@ -312,11 +298,10 @@ export default function CloudBackup({ onClose }) {
           {/* Provider Selection */}
           <div className="mb-4">
             <label className="text-sm font-medium text-slate-700 mb-2 block">Backup Provider</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {[
                 { id: BACKUP_PROVIDERS.LOCAL_FILE, label: 'Local File', icon: HardDrive },
-                { id: BACKUP_PROVIDERS.GOOGLE_DRIVE, label: 'Google Drive', icon: () => <span className="font-bold text-xs">G</span> },
-                { id: BACKUP_PROVIDERS.DROPBOX, label: 'Dropbox', icon: Cloud }
+                { id: BACKUP_PROVIDERS.GOOGLE_DRIVE, label: 'Google Drive', icon: () => <span className="font-bold text-xs">G</span> }
               ].map(provider => (
                 <button
                   key={provider.id}
@@ -333,9 +318,6 @@ export default function CloudBackup({ onClose }) {
                     <span className="text-[10px] text-emerald-600 font-bold">
                       ● {isConfiguredDrive ? 'App Drive Ready' : 'Connected'}
                     </span>
-                  )}
-                  {provider.id === BACKUP_PROVIDERS.DROPBOX && isSignedIn.dropbox && (
-                    <span className="text-[10px] text-emerald-600 font-bold">● Connected</span>
                   )}
                 </button>
               ))}
@@ -470,19 +452,6 @@ export default function CloudBackup({ onClose }) {
                 </div>
               )}
 
-              {(selectedProvider === BACKUP_PROVIDERS.DROPBOX && !isSignedIn.dropbox) && (
-                <div className="text-center py-8">
-                  <CloudOff className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                  <p className="text-sm text-slate-600 mb-3">Sign in to access your Dropbox backups</p>
-                  <button
-                    onClick={() => handleSignIn(BACKUP_PROVIDERS.DROPBOX)}
-                    className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition"
-                  >
-                    Sign in to Dropbox
-                  </button>
-                </div>
-              )}
-
               {isLoading && (
                 <div className="text-center py-8">
                   <RefreshCw className="w-8 h-8 animate-spin text-blue-600 mx-auto mb-2" />
@@ -604,33 +573,6 @@ export default function CloudBackup({ onClose }) {
                       </button>
                     )}
                   </div>
-
-                  <div className="flex items-center justify-between p-3 bg-white rounded-lg border border-slate-200">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-indigo-100 rounded-full flex items-center justify-center">
-                        <Cloud className="w-5 h-5 text-indigo-700" />
-                      </div>
-                      <div>
-                        <p className="font-medium text-slate-800">Dropbox</p>
-                        <p className="text-xs text-slate-500">
-                          {isSignedIn.dropbox ? 'Connected' : 'Not connected'}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => isSignedIn.dropbox
-                        ? handleSignOut(BACKUP_PROVIDERS.DROPBOX)
-                        : handleSignIn(BACKUP_PROVIDERS.DROPBOX)
-                      }
-                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
-                        isSignedIn.dropbox
-                          ? 'text-red-600 hover:bg-red-50'
-                          : 'text-blue-600 hover:bg-blue-50'
-                      }`}
-                    >
-                      {isSignedIn.dropbox ? 'Disconnect' : 'Connect'}
-                    </button>
-                  </div>
                 </div>
               </div>
 
@@ -638,9 +580,7 @@ export default function CloudBackup({ onClose }) {
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <p className="text-xs text-amber-800">
-                    <strong>Note:</strong> For Google Drive and Dropbox integration to work, 
-                    you need to configure API keys in the application settings. 
-                    Contact your administrator to enable cloud backup.
+                    <strong>Note:</strong> Configure your Apps Script URL and Folder ID in Settings for automatic Google Drive backups, or add a Google OAuth Client ID for direct Drive OAuth sign-in.
                   </p>
                 </div>
               </div>

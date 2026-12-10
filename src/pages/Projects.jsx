@@ -38,6 +38,7 @@ import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQuality
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 import {
+  CATEGORY_INPUT_PRESETS,
   normalizeApplicationItem,
   parseAgronomicInputLog,
   getInputCategoryBadge
@@ -5559,7 +5560,7 @@ ${photosHtml}
 </body></html>`;
     const w = window.open('', '_blank');
     if (!w) {
-      toast('Please allow pop-ups to print or view the Regulatory Report.', 'error');
+      toastService.warning('Popup blocked — please allow popups to print.');
       return;
     }
     try {

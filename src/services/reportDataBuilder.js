@@ -22,7 +22,6 @@ import {
   calculateEfficacy,
 } from '../utils/categoryConfig.js';
 import { safeJsonParse } from '../utils/helpers.js';
-import { fbGetLargeScaleData } from './largeScaleService.js';
 import { performDoseResponseAnalysis } from '../utils/doseResponseUtils.js';
 import {
   calculateResidualsDiagnostics,

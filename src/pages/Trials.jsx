@@ -5651,7 +5651,7 @@ export default function Trials({ onMenuClick }) {
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      toastService.show({ msg: 'Please allow popups to print QR cards', type: 'error' });
+      toastService.warning('Popup blocked — please allow popups to print.');
       return;
     }
 
@@ -6076,7 +6076,7 @@ export default function Trials({ onMenuClick }) {
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
-      toastService.show({ msg: 'Please allow popups to print QR cards', type: 'error' });
+      toastService.warning('Popup blocked — please allow popups to print.');
       return;
     }
 

@@ -2485,7 +2485,10 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
   const handleExportMessagePDF = useCallback((msgContent, userQuestion = '') => {
     const printWin = window.open('', '_blank', 'width=900,height=700');
-    if (!printWin) return;
+    if (!printWin) {
+      toastService.warning('Popup blocked — please allow popups to print.');
+      return;
+    }
     const htmlBody = sanitizeAiContent(msgContent || '', {
       linkClass: 'font-semibold underline',
       linkStyle: 'color: #047857'

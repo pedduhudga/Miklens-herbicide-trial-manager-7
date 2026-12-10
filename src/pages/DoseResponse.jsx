@@ -8,6 +8,7 @@ import { useAppState } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { fitDoseResponse, extractDoseResponseData, compareDoseResponseCurves } from '../utils/doseResponseUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
+import { toastService } from '../services/toastService.js';
 import {
   TrendingUp, FlaskConical, Leaf, Info, Download,
   Plus, Trash2, RefreshCw, ChevronDown, BarChart3, AlertTriangle
@@ -360,7 +361,10 @@ export default function DoseResponse({ onMenuClick }) {
                     if (!canvas) { window.print(); return; }
                     const imgData = canvas.toDataURL('image/png');
                     const win = window.open('', '_blank');
-                    if (!win) { window.print(); return; }
+                    if (!win) {
+                      toastService.warning('Popup blocked — please allow popups to print.');
+                      return;
+                    }
                     win.document.write(`<!DOCTYPE html><html><head><title>Dose-Response Report</title><style>body{font-family:Arial,sans-serif;margin:20px}img{max-width:100%}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 10px;font-size:12px}th{background:#f1f5f9}</style></head><body>`);
                     win.document.write(`<h2>${activeCategory.charAt(0).toUpperCase()+activeCategory.slice(1)} Dose-Response Analysis</h2>`);
                     win.document.write(`<p><strong>Formulation:</strong> ${selectedFormulation || '—'}</p>`);

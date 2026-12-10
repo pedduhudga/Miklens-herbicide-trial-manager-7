@@ -7,7 +7,7 @@ import {
   updateDoc,
   serverTimestamp
 } from 'firebase/firestore';
-import { getFirebaseDB } from './firebase.js';
+import { getFirebaseDB, getCategoryCollection } from './firebase.js';
 
 function cleanForFirestore(obj) {
   if (!obj || typeof obj !== "object") return obj;
@@ -19,24 +19,26 @@ function cleanForFirestore(obj) {
   return out;
 }
 
-async function getProjectDoc(projectId) {
+async function getProjectDoc(projectId, category = 'herbicide') {
   const db = getFirebaseDB();
-  const snap = await getDoc(doc(db, 'projects', projectId));
+  const collectionName = getCategoryCollection(category, 'projects');
+  const snap = await getDoc(doc(db, collectionName, projectId));
   if (!snap.exists()) throw new Error('Project not found');
   return snap.data();
 }
 
-async function updateProjectDoc(projectId, data) {
+async function updateProjectDoc(projectId, data, category = 'herbicide') {
   const db = getFirebaseDB();
-  await updateDoc(doc(db, 'projects', projectId), {
+  const collectionName = getCategoryCollection(category, 'projects');
+  await updateDoc(doc(db, collectionName, projectId), {
     ...data,
     _updatedAt: serverTimestamp()
   });
 }
 
 // Add a single unified observation
-export async function fbAddObservation(projectId, obsData, userId) {
-  const proj = await getProjectDoc(projectId);
+export async function fbAddObservation(projectId, obsData, userId, category = 'herbicide') {
+  const proj = await getProjectDoc(projectId, category);
   const observations = proj.observations || [];
   const obsId = obsData.ID || obsData.id || crypto.randomUUID();
   const record = cleanForFirestore({
@@ -55,21 +57,21 @@ export async function fbAddObservation(projectId, obsData, userId) {
     observations.push(record);
   }
   
-  await updateProjectDoc(projectId, { observations });
+  await updateProjectDoc(projectId, { observations }, category);
   return record;
 }
 
 // Delete an observation
-export async function fbDeleteObservation(projectId, obsId) {
-  const proj = await getProjectDoc(projectId);
+export async function fbDeleteObservation(projectId, obsId, category = 'herbicide') {
+  const proj = await getProjectDoc(projectId, category);
   const observations = (proj.observations || []).filter(o => o.ID !== obsId);
-  await updateProjectDoc(projectId, { observations });
+  await updateProjectDoc(projectId, { observations }, category);
   return { success: true, ID: obsId };
 }
 
 // Bulk fetch compatibility layer (translates flat observations into structured map for map/charts)
-export async function fbGetLargeScaleData(projectId) {
-  const proj = await getProjectDoc(projectId);
+export async function fbGetLargeScaleData(projectId, category = 'herbicide') {
+  const proj = await getProjectDoc(projectId, category);
   const observations = proj.observations || [];
 
   // Compute sectors dynamically
@@ -155,32 +157,32 @@ export async function fbGetLargeScaleData(projectId) {
 }
 
 // Backward compatibility exports
-export async function fbGetSectors(projectId) {
-  const data = await fbGetLargeScaleData(projectId);
+export async function fbGetSectors(projectId, category = 'herbicide') {
+  const data = await fbGetLargeScaleData(projectId, category);
   return data.sectors;
 }
-export async function fbAddSector(projectId, sectorData, userId) {
+export async function fbAddSector() {
   return { success: true };
 }
-export async function fbDeleteSector(projectId, sectorId) {
+export async function fbDeleteSector() {
   return { success: true };
 }
-export async function fbGetQuadrants(projectId, sectorId) {
-  const data = await fbGetLargeScaleData(projectId);
+export async function fbGetQuadrants(projectId, sectorId, category = 'herbicide') {
+  const data = await fbGetLargeScaleData(projectId, category);
   return data.quadrantsMap[sectorId] || [];
 }
-export async function fbAddQuadrant(projectId, sectorId, quadrantData, userId) {
+export async function fbAddQuadrant() {
   return { success: true };
 }
-export async function fbDeleteQuadrant(projectId, sectorId, quadrantId) {
+export async function fbDeleteQuadrant() {
   return { success: true };
 }
-export async function fbGetVisits(projectId, sectorId, quadrantId) {
+export async function fbGetVisits() {
   return [];
 }
-export async function fbAddVisit(projectId, sectorId, quadrantId, visitData, userId) {
+export async function fbAddVisit() {
   return { success: true };
 }
-export async function fbDeleteVisit(projectId, sectorId, quadrantId, visitId) {
+export async function fbDeleteVisit() {
   return { success: true };
 }

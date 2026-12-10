@@ -1,6 +1,7 @@
 import { safeJsonParse } from '../utils/helpers.js';
 import { calculateFormulationCost, findIngredientInLibrary, parseIngredientCost, convertQuantityToBase } from '../utils/costUtils.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
+import { toastService } from './toastService.js';
 import { 
   getFormulationTrialStats, 
   getTrialCalculatedEfficacy, 
@@ -288,6 +289,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
     printWindow.document.write(html);
     printWindow.document.close();
   } else {
+    toastService.warning('Popup blocked — please allow popups to print. Downloaded HTML dossier instead.');
     // Fallback: create downloadable HTML blob
     const blob = new Blob([html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
