@@ -65,8 +65,10 @@ export default function SyncStatus() {
   const getAppState = actions?.getAppState ?? null;
   const trialsList = showQueueDetails && getAppState ? (getAppState()?.trials || []) : [];
 
-  const appPendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || !s.status).length;
+  const appPendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status).length;
+  const appSyncedCount = (appSyncQueue || []).filter(s => s.status === 'completed').length;
   const effectivePendingCount = Math.max(details?.pendingCount || 0, appPendingCount);
+  const effectiveSyncedCount = Math.max(details?.processed || 0, appSyncedCount);
 
   // Monitor browser online/offline events
   useEffect(() => {
@@ -140,24 +142,24 @@ export default function SyncStatus() {
     if (!currentlyOnline || status === SYNC_STATUS.OFFLINE) {
       if (effectivePendingCount > 0) {
         return {
-          icon: <CloudOff className="w-4 h-4" />,
-          label: `${effectivePendingCount} Queued`,
+          icon: <CloudOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />,
+          label: `${effectivePendingCount} to sync · ${effectiveSyncedCount} synced`,
           color: 'text-amber-700 bg-amber-50 border-amber-300',
           pulse: false
         };
       }
       return {
-        icon: <WifiOff className="w-4 h-4" />,
-        label: 'Offline Mode',
-        color: 'text-slate-600 bg-slate-100 border-slate-300',
+        icon: <WifiOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />,
+        label: `Offline · ${effectivePendingCount} to sync · ${effectiveSyncedCount} synced`,
+        color: 'text-slate-700 bg-slate-100 border-slate-300',
         pulse: false
       };
     }
 
     if (status === SYNC_STATUS.SYNCING) {
       return {
-        icon: <RefreshCw className="w-4 h-4 animate-spin" />,
-        label: 'Syncing...',
+        icon: <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin" />,
+        label: `Syncing · ${effectivePendingCount} left · ${effectiveSyncedCount} synced`,
         color: 'text-blue-600 bg-blue-50 border-blue-200',
         pulse: true
       };
@@ -165,7 +167,7 @@ export default function SyncStatus() {
 
     if (status === SYNC_STATUS.CONFLICTS || conflicts.length > 0) {
       return {
-        icon: <GitMerge className="w-4 h-4" />,
+        icon: <GitMerge className="w-3.5 h-3.5 sm:w-4 sm:h-4" />,
         label: `${details?.conflictCount || conflicts.length} Conflicts`,
         color: 'text-orange-600 bg-orange-50 border-orange-200',
         pulse: true
@@ -174,8 +176,8 @@ export default function SyncStatus() {
 
     if (status === SYNC_STATUS.ERROR) {
       return {
-        icon: <CloudOff className="w-4 h-4" />,
-        label: 'Sync Error',
+        icon: <CloudOff className="w-3.5 h-3.5 sm:w-4 sm:h-4" />,
+        label: `Sync Error (${effectivePendingCount} left)`,
         color: 'text-red-600 bg-red-50 border-red-200',
         pulse: false
       };
@@ -183,16 +185,16 @@ export default function SyncStatus() {
 
     if (effectivePendingCount > 0) {
       return {
-        icon: <Upload className="w-4 h-4 text-amber-600" />,
-        label: `${effectivePendingCount} Pending Sync`,
+        icon: <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600" />,
+        label: `${effectivePendingCount} to sync · ${effectiveSyncedCount} synced`,
         color: 'text-amber-700 bg-amber-50 border-amber-300',
         pulse: true
       };
     }
 
     return {
-      icon: <CheckCircle className="w-4 h-4 text-emerald-600" />,
-      label: 'Cloud Synced',
+      icon: <CheckCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600" />,
+      label: effectiveSyncedCount > 0 ? `Synced (${effectiveSyncedCount})` : 'Cloud Synced',
       color: 'text-emerald-700 bg-emerald-50 border-emerald-200',
       pulse: false
     };
@@ -208,14 +210,17 @@ export default function SyncStatus() {
           triggerHaptic('light');
           setIsExpanded(!isExpanded);
         }}
-        className={`flex items-center gap-1.5 px-3 py-1.5 md:px-3 md:py-2 rounded-xl text-xs font-semibold border transition shadow-sm touch-manipulation btn-interactive ${
+        className={`flex items-center gap-1 sm:gap-1.5 px-2 py-1 md:px-3 md:py-2 rounded-xl text-[10px] sm:text-xs font-semibold border transition shadow-sm touch-manipulation btn-interactive ${
           config.color + (config.pulse ? ' animate-micro-pulse' : '')
         }`}
         title={`Sync Status: ${config.label}`}
         aria-label={`Sync Status: ${config.label}`}
       >
         {config.icon}
-        <span className="inline text-[11px] md:text-xs font-medium">{config.label}</span>
+        <span className="hidden sm:inline text-[11px] md:text-xs font-medium">{config.label}</span>
+        <span className="sm:hidden text-[10px] font-semibold leading-none whitespace-nowrap">
+          {effectivePendingCount} / {effectiveSyncedCount}
+        </span>
         {(status === SYNC_STATUS.CONFLICTS || (effectivePendingCount > 0)) && (
           <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
         )}
@@ -248,12 +253,17 @@ export default function SyncStatus() {
                 <span className="font-medium text-slate-700 capitalize">{status}</span>
               </div>
               
-              {effectivePendingCount > 0 && (
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-500">Pending</span>
-                  <span className="font-medium text-amber-600">{effectivePendingCount} items</span>
-                </div>
-              )}
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-500">To Sync</span>
+                <span className={`font-medium ${effectivePendingCount > 0 ? 'text-amber-600' : 'text-slate-700'}`}>
+                  {effectivePendingCount} items
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-slate-500">Synced</span>
+                <span className="font-medium text-emerald-600">{effectiveSyncedCount} items</span>
+              </div>
               
               {conflicts.length > 0 && (
                 <div className="flex items-center justify-between text-sm">

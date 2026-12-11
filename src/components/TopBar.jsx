@@ -3,7 +3,7 @@ import { Menu, Sun, SunMedium, Download, LogOut, Key, User, X } from 'lucide-rea
 import SyncStatus from './SyncStatus.jsx';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 import { useAuth } from '../hooks/useAuth.js';
-import { useActiveCategory } from '../hooks/useAppState.jsx';
+import { useActiveCategory, useSyncQueue } from '../hooks/useAppState.jsx';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import safeStorage from '../utils/safeStorage.js';
@@ -11,6 +11,8 @@ import safeStorage from '../utils/safeStorage.js';
 export default function TopBar({ title, onMenuClick }) {
   const { user, logout } = useAuth();
   const activeCategory = useActiveCategory();
+  const appSyncQueue = useSyncQueue({ optional: true }) || [];
+  const [mobileOnline, setMobileOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const { confirm } = useConfirm();
   const catConfig = getCategoryConfig(activeCategory || 'herbicide');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -70,6 +72,20 @@ export default function TopBar({ title, onMenuClick }) {
   };
 
   useEffect(() => {
+    const onOnline = () => setMobileOnline(true);
+    const onOffline = () => setMobileOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const mobilePendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status).length;
+  const mobileSyncedCount = (appSyncQueue || []).filter(s => s.status === 'completed').length;
+
+  useEffect(() => {
     if (typeof document !== 'undefined' && safeStorage.getItem('field_high_contrast') === 'true') {
       document.body.classList.add('high-contrast');
       setHighContrast(true);
@@ -78,13 +94,28 @@ export default function TopBar({ title, onMenuClick }) {
 
   return (
     <header 
-      className="bg-white/80 backdrop-blur-md border-b border-slate-200/50 px-4 py-3 flex justify-between items-center flex-shrink-0 shadow-sm sticky top-0 z-20 w-full max-w-full overflow-hidden"
+      className="bg-white/80 backdrop-blur-md border-b border-slate-200/50 px-4 py-2.5 flex flex-col gap-1.5 flex-shrink-0 shadow-sm sticky top-0 z-20 w-full max-w-full"
       style={{ 
-        paddingTop: 'max(12px, env(safe-area-inset-top))',
+        paddingTop: 'max(10px, env(safe-area-inset-top))',
         paddingLeft: 'max(16px, env(safe-area-inset-left))',
         paddingRight: 'max(16px, env(safe-area-inset-right))'
       }}
     >
+      {/* Mobile-only compact top sync counter bar in small font */}
+      <div className="md:hidden flex items-center justify-between text-[10px] font-semibold leading-none px-2 py-1 rounded-md bg-slate-100/90 border border-slate-200/80">
+        <span className={mobileOnline ? 'text-emerald-700' : 'text-amber-700'}>
+          {mobileOnline ? '● Online' : '● Offline'}
+        </span>
+        <span className="text-slate-700">
+          <span className={mobilePendingCount > 0 ? 'text-amber-700 font-bold' : 'text-slate-600'}>
+            {mobilePendingCount} to sync
+          </span>
+          {' · '}
+          <span className="text-emerald-700 font-bold">{mobileSyncedCount} synced</span>
+        </span>
+      </div>
+
+      <div className="flex justify-between items-center w-full min-w-0">
       <button
         onClick={onMenuClick}
         aria-label="Toggle menu"
@@ -191,6 +222,7 @@ export default function TopBar({ title, onMenuClick }) {
             )}
           </div>
         )}
+      </div>
       </div>
     </header>
   );
