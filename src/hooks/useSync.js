@@ -5,6 +5,8 @@ import { flushMirrorQueue } from '../services/sheetMirror.js';
 import { toastService } from '../services/toastService.js';
 import { setAppBadgeCount, triggerHaptic } from '../utils/nativeCapabilities.js';
 import { logger } from '../utils/logger.js';
+import { flushFirestorePendingWrites } from '../services/syncTracker.js';
+import { getFirebaseDB, isFirebaseReady } from '../services/firebase.js';
 
 export function useSync() {
   const syncQueue = useSyncQueue();
@@ -32,6 +34,7 @@ export function useSync() {
       triggerHaptic('success');
       showToast('Back online! Syncing data...', 'info');
       flushMirrorQueue(getAppState);
+      flushFirestorePendingWrites(getFirebaseDB, isFirebaseReady);
     };
 
     const handleOffline = () => {
@@ -53,6 +56,7 @@ export function useSync() {
   useEffect(() => {
     if (isOnline) {
       flushMirrorQueue(getAppState);
+      flushFirestorePendingWrites(getFirebaseDB, isFirebaseReady);
     }
   }, [isOnline, getAppState]);
 

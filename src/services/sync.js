@@ -12,6 +12,7 @@ import { confirmDialog } from '../components/ConfirmDialogProvider.jsx';
 import { updateBridgedAppState } from './appStateBridge.js';
 import { buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
+import { recordSynced } from './syncTracker.js';
 
 function safeRefreshRelevantUI(trialId, type) {
     if (typeof window !== 'undefined' && typeof window.refreshRelevantUI === 'function') {
@@ -345,6 +346,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                             logger.log(`%c? Action Synced: ${item.action}`, "color: #16a34a;");
                             item.status = 'completed';
+                            recordSynced(1);
                             updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
                             continue;
                         } catch (e) {
@@ -748,6 +750,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         }
 
                         item.status = 'completed';
+                        recordSynced(1);
                         updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
 
                         const totalItemTime = ((Date.now() - itemStartTime) / 1000).toFixed(2);

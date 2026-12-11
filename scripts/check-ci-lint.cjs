@@ -17,6 +17,7 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/services/firebaseDB.js',
   'src/services/sync.js',
   'src/services/syncManager.js',
+  'src/services/syncTracker.js',
 ]);
 
 async function main() {

@@ -24,6 +24,7 @@ import { useSyncQueue, useAppActions } from '../hooks/useAppState.jsx';
 import { triggerHaptic, setAppBadgeCount } from '../utils/nativeCapabilities.js';
 import { confirmDialog } from './ConfirmDialogProvider.jsx';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
+import { getSyncCounts, subscribeSyncCounts } from '../services/syncTracker.js';
 
 function formatQueueItemSize(item) {
   let bytes = 0;
@@ -58,6 +59,7 @@ export default function SyncStatus() {
   const [conflicts, setConflicts] = useState([]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [syncCounts, setSyncCounts] = useState(() => getSyncCounts());
 
   const appSyncQueue = useSyncQueue({ optional: true }) || [];
   const actions = useAppActions({ optional: true });
@@ -67,18 +69,20 @@ export default function SyncStatus() {
 
   const appPendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status).length;
   const appSyncedCount = (appSyncQueue || []).filter(s => s.status === 'completed').length;
-  const effectivePendingCount = Math.max(details?.pendingCount || 0, appPendingCount);
-  const effectiveSyncedCount = Math.max(details?.processed || 0, appSyncedCount);
+  const effectivePendingCount = Math.max(details?.pendingCount || 0, appPendingCount) + (syncCounts.pendingWrites || 0);
+  const effectiveSyncedCount = Math.max(details?.processed || 0, appSyncedCount, syncCounts.syncedCount || 0);
 
-  // Monitor browser online/offline events
+  // Monitor browser online/offline events & reactive sync counts
   useEffect(() => {
     const handleOnline = () => setBrowserOnline(true);
     const handleOffline = () => setBrowserOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    const unsubscribeCounts = subscribeSyncCounts(setSyncCounts);
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      unsubscribeCounts();
     };
   }, []);
 

@@ -111,4 +111,25 @@ describe('Phase 9: Complete Offline-First Hardening', () => {
 
     expect(swSource).toContain('caches.match(request, { ignoreSearch: true })');
   });
+
+  it('syncTracker tracks offline writes and updates synced count when flushed online', async () => {
+    vi.resetModules();
+    const {
+      getSyncCounts,
+      recordOfflineWrite,
+      markOfflineWritesSynced,
+      recordSynced,
+    } = await import('../services/syncTracker.js');
+
+    const initial = getSyncCounts();
+    recordOfflineWrite(1);
+    expect(getSyncCounts().pendingWrites).toBe(initial.pendingWrites + 1);
+
+    markOfflineWritesSynced(1);
+    expect(getSyncCounts().pendingWrites).toBe(initial.pendingWrites);
+    expect(getSyncCounts().syncedCount).toBe(initial.syncedCount + 1);
+
+    recordSynced(2);
+    expect(getSyncCounts().syncedCount).toBe(initial.syncedCount + 3);
+  });
 });

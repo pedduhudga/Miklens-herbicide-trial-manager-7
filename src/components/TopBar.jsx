@@ -7,12 +7,14 @@ import { useActiveCategory, useSyncQueue } from '../hooks/useAppState.jsx';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import safeStorage from '../utils/safeStorage.js';
+import { getSyncCounts, subscribeSyncCounts } from '../services/syncTracker.js';
 
 export default function TopBar({ title, onMenuClick }) {
   const { user, logout } = useAuth();
   const activeCategory = useActiveCategory();
   const appSyncQueue = useSyncQueue({ optional: true }) || [];
   const [mobileOnline, setMobileOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [syncCounts, setSyncCounts] = useState(() => getSyncCounts());
   const { confirm } = useConfirm();
   const catConfig = getCategoryConfig(activeCategory || 'herbicide');
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -76,14 +78,21 @@ export default function TopBar({ title, onMenuClick }) {
     const onOffline = () => setMobileOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    const unsubscribeCounts = subscribeSyncCounts(setSyncCounts);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      unsubscribeCounts();
     };
   }, []);
 
-  const mobilePendingCount = (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status).length;
-  const mobileSyncedCount = (appSyncQueue || []).filter(s => s.status === 'completed').length;
+  const mobilePendingCount =
+    (appSyncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status).length +
+    (syncCounts.pendingWrites || 0);
+  const mobileSyncedCount = Math.max(
+    (appSyncQueue || []).filter(s => s.status === 'completed').length,
+    syncCounts.syncedCount || 0
+  );
 
   useEffect(() => {
     if (typeof document !== 'undefined' && safeStorage.getItem('field_high_contrast') === 'true') {

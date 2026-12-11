@@ -25,6 +25,15 @@ import { getUserIdentifiers, hasSharedEditAccess, isRecordOwnedByUser } from '..
 import { syncIncrementalRecord } from './rag/ragEngine.js';
 import { logger } from '../utils/logger.js';
 import { loadOfflineData } from './offlineStorage.js';
+import { recordOfflineWrite, markOfflineWritesSynced } from './syncTracker.js';
+
+async function runTrackedFirebaseWrite(fn) {
+  const wasOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (wasOffline) recordOfflineWrite(1);
+  const result = await fn();
+  if (wasOffline) markOfflineWritesSynced(1);
+  return result;
+}
 
 function triggerIncrementalRAGSync({ action = 'upsert', entityType = null, record = null, category = 'herbicide', getAppState }) {
   try {
@@ -512,7 +521,7 @@ export async function addTrial(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     logger.log(`[DataLayer] Adding trial to category-specific collection: ${category}`);
-    const result = await fbDB.fbCatAddTrial(category, trialData, uid);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddTrial(category, trialData, uid));
     mirror('addTrial', trialData, getAppState);
     triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: trialData, category, getAppState });
     return result;
@@ -549,7 +558,7 @@ export async function updateTrial(payload, getAppState) {
       ...(uid && !payload.UpdatedBy ? { UpdatedBy: uid } : {}),
       ...(shouldReclaimOwnership ? { CreatedBy: uid } : {}),
     };
-    const result = await fbDB.fbCatUpdateTrial(category, enrichedPayload);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateTrial(category, enrichedPayload));
     mirror('updateTrialRecord', enrichedPayload, getAppState);
     triggerIncrementalRAGSync({ action: 'upsert', entityType: 'trial', record: enrichedPayload, category, getAppState });
     return result;
@@ -571,7 +580,7 @@ export async function deleteTrial(payload, getAppState, showOverlay = true) {
     if (trialCategory !== category) {
       throw new Error(`Category isolation violation: Cannot delete ${trialCategory} trial when active category is ${category}. This would violate category boundaries and mix trial data.`);
     }
-    const result = await fbDB.fbCatDeleteTrial(category, payload.id || payload.ID);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatDeleteTrial(category, payload.id || payload.ID));
     mirror('deleteTrialRecord', payload, getAppState);
     triggerIncrementalRAGSync({ action: 'delete', entityType: 'trial', record: payload, category, getAppState });
     return result;
@@ -693,7 +702,7 @@ export async function addFormulation(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    const result = await fbDB.fbCatAddFormulation(category, formulationData, uid);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddFormulation(category, formulationData, uid));
     mirror('addFormulation', formulationData, getAppState);
     triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: formulationData, category, getAppState });
     return result;
@@ -715,7 +724,7 @@ export async function updateFormulation(payload, getAppState) {
     if (formulationCategory !== category) {
       throw new Error(`Category mismatch: Cannot update ${formulationCategory} formulation when active category is ${category}`);
     }
-    const result = await fbDB.fbCatUpdateFormulation(category, payload);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateFormulation(category, payload));
     mirror('updateFormulation', payload, getAppState);
     triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: payload, category, getAppState });
     return result;
@@ -737,7 +746,7 @@ export async function deleteFormulation(payload, getAppState) {
     if (formulationCategory !== category) {
       throw new Error(`Category mismatch: Cannot delete ${formulationCategory} formulation when active category is ${category}`);
     }
-    const result = await fbDB.fbCatDeleteFormulation(category, payload.id || payload.ID);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatDeleteFormulation(category, payload.id || payload.ID));
     mirror('deleteFormulation', payload, getAppState);
     triggerIncrementalRAGSync({ action: 'delete', entityType: 'formulation', record: payload, category, getAppState });
     return result;
@@ -777,9 +786,9 @@ export async function addIngredient(payload, getAppState) {
   if (useFirebase) {
     const uid = getUserId(getAppState);
     // Use category-aware function if available, otherwise use shared collection
-    const result = await (fbDB.fbCatAddIngredient 
+    const result = await runTrackedFirebaseWrite(() => (fbDB.fbCatAddIngredient 
       ? fbDB.fbCatAddIngredient(category, ingredientData, uid)
-      : fbDB.fbAddIngredient(ingredientData, uid));
+      : fbDB.fbAddIngredient(ingredientData, uid)));
     mirror('addIngredient', ingredientData, getAppState);
     return result;
   }
@@ -798,9 +807,9 @@ export async function deleteIngredient(payload, getAppState) {
     if (ingredientCategory && ingredientCategory !== category) {
       throw new Error(`Category mismatch: Cannot delete ${ingredientCategory} ingredient when active category is ${category}`);
     }
-    const result = await (fbDB.fbCatDeleteIngredient
+    const result = await runTrackedFirebaseWrite(() => (fbDB.fbCatDeleteIngredient
       ? fbDB.fbCatDeleteIngredient(category, payload.id || payload.ID)
-      : fbDB.fbDeleteIngredient(payload.id || payload.ID));
+      : fbDB.fbDeleteIngredient(payload.id || payload.ID)));
     mirror('deleteIngredient', payload, getAppState);
     return result;
   }
@@ -840,7 +849,7 @@ export async function addProject(payload, getAppState) {
   if (useFirebase) {
     const uid = getUserId(getAppState);
     logger.log(`[DataLayer] Adding project to category-specific collection: ${category}`);
-    const result = await fbDB.fbCatAddProject(category, projectData, uid);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddProject(category, projectData, uid));
     mirror('addProject', projectData, getAppState);
     return result;
   }
@@ -859,7 +868,7 @@ export async function updateProject(payload, getAppState) {
     if (projectCategory !== category) {
       throw new Error(`Category mismatch: Cannot update ${projectCategory} project when active category is ${category}`);
     }
-    const result = await fbDB.fbCatUpdateProject(category, payload);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateProject(category, payload));
     mirror('updateProject', payload, getAppState);
     return result;
   }
@@ -878,7 +887,7 @@ export async function deleteProject(payload, getAppState) {
     if (projectCategory !== category) {
       throw new Error(`Category mismatch: Cannot delete ${projectCategory} project when active category is ${category}`);
     }
-    const result = await fbDB.fbCatDeleteProject(category, payload.id || payload.ID);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatDeleteProject(category, payload.id || payload.ID));
     mirror('deleteProject', payload, getAppState);
     return result;
   }
@@ -910,7 +919,7 @@ export async function addBlock(payload, getAppState, showOverlay = true) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    const result = await fbDB.fbCatAddBlock(category, blockData, uid);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddBlock(category, blockData, uid));
     mirror('addBlock', blockData, getAppState);
     return result;
   }
@@ -930,7 +939,7 @@ export async function updateBlock(payload, getAppState) {
     if (blockCategory !== category) {
       throw new Error(`Category isolation violation: Cannot update ${blockCategory} block when active category is ${category}. This would violate category boundaries.`);
     }
-    const result = await fbDB.fbCatUpdateBlock(category, payload);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateBlock(category, payload));
     mirror('updateBlock', payload, getAppState);
     return result;
   }
@@ -951,7 +960,7 @@ export async function deleteBlock(payload, getAppState, showOverlay = true) {
     if (blockCategory !== category) {
       throw new Error(`Category isolation violation: Cannot delete ${blockCategory} block when active category is ${category}. This would violate category boundaries.`);
     }
-    const result = await fbDB.fbCatDeleteBlock(category, payload.id || payload.ID);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatDeleteBlock(category, payload.id || payload.ID));
     mirror('deleteBlock', payload, getAppState);
     return result;
   }
@@ -973,7 +982,7 @@ export async function addOrganisation(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const uid = getUserId(getAppState);
-    const result = await fbDB.fbAddOrganisation(payload, uid);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbAddOrganisation(payload, uid));
     mirror('addOrganisation', payload, getAppState);
     return result;
   }
@@ -986,7 +995,7 @@ export async function deleteOrganisation(payload, getAppState) {
     if (!checkOwnership('organisations', payload.id || payload.ID, getAppState)) {
       throw new Error("Permission Denied: You cannot delete another user's organisation.");
     }
-    const result = await fbDB.fbDeleteOrganisation(payload.id || payload.ID);
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbDeleteOrganisation(payload.id || payload.ID));
     mirror('deleteOrganisation', payload, getAppState);
     return result;
   }
