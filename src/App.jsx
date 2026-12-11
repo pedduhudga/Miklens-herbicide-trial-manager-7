@@ -37,6 +37,10 @@ function safeLazy(importFn) {
         /loading chunk/i.test(errorMsg);
         
       if (isChunkError) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          console.warn('[safeLazy] Offline while loading chunk; skipping cache purge/reload.');
+          throw new Error('This view is not cached for offline use yet. Connect to the internet and try again.', { cause: error });
+        }
         const reloadKey = 'chunk_reload_attempts';
         const attempts = parseInt(sessionStorage.getItem(reloadKey) || '0', 10);
         if (attempts < 2) {
@@ -308,8 +312,10 @@ function AppLayout() {
           logout();
           return;
         }
-        try {
-          const liveProfile = await fbGetUserProfile(fbAuth.currentUser.uid);
+        const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (!isOfflineNow) {
+          try {
+            const liveProfile = await fbGetUserProfile(fbAuth.currentUser.uid);
           if (cancelled) return;
           if (liveProfile) {
             if (liveProfile.IsActive === false || liveProfile.isActive === false || liveProfile.disabled === true) {
@@ -334,8 +340,9 @@ function AppLayout() {
               });
             }
           }
-        } catch (profileRefreshErr) {
-          console.warn('[Auth] Non-fatal live profile refresh skipped:', profileRefreshErr?.message || profileRefreshErr);
+          } catch (profileRefreshErr) {
+            console.warn('[Auth] Non-fatal live profile refresh skipped:', profileRefreshErr?.message || profileRefreshErr);
+          }
         }
       }
       if (cancelled) return;
@@ -384,19 +391,30 @@ function AppLayout() {
           hasLoadedInitialData: true
         });
 
-        // Trigger Daily Trial Lifecycle Auto-Finalize & Photo Reminder Check
-        import('./services/trialAutoFinalize.js').then(({ runDailyLifecycleCheck }) => {
-          runDailyLifecycleCheck(result.trials, user, getAppState);
-        }).catch(err => console.error('[AutoFinalize] Failed to run lifecycle check:', err));
+        // Skip online-only background jobs while offline
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          // Trigger Daily Trial Lifecycle Auto-Finalize & Photo Reminder Check
+          import('./services/trialAutoFinalize.js').then(({ runDailyLifecycleCheck }) => {
+            runDailyLifecycleCheck(result.trials, user, getAppState);
+          }).catch(err => console.error('[AutoFinalize] Failed to run lifecycle check:', err));
 
-        // Trigger 5-day Automatic Complete App Backup to Google Drive
-        import('./services/cloudBackup.js').then(({ runAutoDriveBackupIfDue }) => {
-          runAutoDriveBackupIfDue(getAppState);
-        }).catch(err => console.warn('[AutoDriveBackup] Startup check failed:', err));
+          // Trigger 5-day Automatic Complete App Backup to Google Drive
+          import('./services/cloudBackup.js').then(({ runAutoDriveBackupIfDue }) => {
+            runAutoDriveBackupIfDue(getAppState);
+          }).catch(err => console.warn('[AutoDriveBackup] Startup check failed:', err));
+        }
+
+        if (result?._offlineFallback) {
+          toastService.show({ msg: 'Offline mode: showing saved local data', type: 'info' });
+        }
       } catch (error) {
         if (!cancelled) {
-          const source = firebaseEnabled ? 'Firebase' : 'Google Sheet';
-          toastService.show({ msg: `Failed to load ${source} data: ${error?.message || 'Unknown error'}`, type: 'error' });
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            toastService.show({ msg: 'Offline mode: showing saved local data', type: 'info' });
+          } else {
+            const source = firebaseEnabled ? 'Firebase' : 'Google Sheet';
+            toastService.show({ msg: `Failed to load ${source} data: ${error?.message || 'Unknown error'}`, type: 'error' });
+          }
           updateState({ hasLoadedInitialData: true });
         }
       } finally {
@@ -447,12 +465,18 @@ function AppLayout() {
           blocks: Array.isArray(result?.blocks) ? result.blocks : [],
         });
 
-        // Trigger lifecycle check / self-correction for loaded category
-        import('./services/trialAutoFinalize.js').then(({ runDailyLifecycleCheck }) => {
-          runDailyLifecycleCheck(result.trials, user, getAppState);
-        }).catch(err => console.error('[AutoFinalize] Failed to run lifecycle check on category change:', err));
+        // Trigger lifecycle check / self-correction for loaded category (online only)
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          import('./services/trialAutoFinalize.js').then(({ runDailyLifecycleCheck }) => {
+            runDailyLifecycleCheck(result.trials, user, getAppState);
+          }).catch(err => console.error('[AutoFinalize] Failed to run lifecycle check on category change:', err));
+        }
       } catch (error) {
-        console.error('Category reload failed:', error);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          toastService.show({ msg: 'Offline mode: showing saved local data', type: 'info' });
+        } else {
+          console.error('Category reload failed:', error);
+        }
       } finally {
         if (!cancelled) {
           window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
@@ -467,6 +491,7 @@ function AppLayout() {
   useEffect(() => {
     if (!isAuthenticated || !isConfigured) return;
     const intervalId = setInterval(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       import('./services/cloudBackup.js').then(({ runAutoDriveBackupIfDue }) => {
         runAutoDriveBackupIfDue(getAppState);
       }).catch((err) => logger.warn('[App] Periodic auto-backup check failed:', err?.message || err));
@@ -533,6 +558,10 @@ function AppLayout() {
   }, [activeCategory]);
 
   const handleRefreshData = React.useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toastService.show({ msg: 'Offline mode: showing saved local data', type: 'info' });
+      return;
+    }
     try {
       const result = await getAllData({}, getAppState);
       if (result && !result._errType) {

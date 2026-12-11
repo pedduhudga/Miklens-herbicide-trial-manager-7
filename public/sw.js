@@ -196,22 +196,31 @@ async function handleNavigationRequest(event, request) {
       dynamicCache.put(request, networkResponse.clone()).catch(() => {});
       const staticCache = await caches.open(STATIC_CACHE);
       staticCache.put('./index.html', networkResponse.clone()).catch(() => {});
+      staticCache.put('./', networkResponse.clone()).catch(() => {});
       return networkResponse;
     }
   } catch (err) {
     // Offline or transient network error — fall back to cached shell below
   }
 
-  const cachedIndex = await caches.match('./index.html') || await caches.match('./') || await caches.match('/index.html');
+  const cachedIndex =
+    await caches.match(request, { ignoreSearch: true }) ||
+    await caches.match('./index.html', { ignoreSearch: true }) ||
+    await caches.match('/index.html', { ignoreSearch: true }) ||
+    await caches.match('./', { ignoreSearch: true }) ||
+    await caches.match('/', { ignoreSearch: true });
   if (cachedIndex) {
     return cachedIndex;
   }
 
-  return new Response('Miklens Trial Manager is offline. Please connect to the internet to load new data.', {
-    status: 503,
-    statusText: 'Offline',
-    headers: { 'Content-Type': 'text/plain' }
-  });
+  return new Response(
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline - Miklens Trial Manager</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center}main{max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;box-shadow:0 4px 20px rgba(15,23,42,.06)}h1{font-size:1.25rem;margin:0 0 8px}p{font-size:.95rem;color:#475569;margin:0 0 20px}button{background:#10b981;color:#fff;border:0;border-radius:10px;padding:10px 20px;font-weight:600;cursor:pointer}</style></head><body><main><h1>You are offline</h1><p>Miklens Trial Manager is offline and this page has not been cached yet. Reconnect to load it.</p><button onclick="window.location.reload()">Retry</button></main></body></html>',
+    {
+      status: 503,
+      statusText: 'Offline',
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    }
+  );
 }
 
 // Strategy: Cache First for immutable content-hashed Vite chunks (/assets/index-*.js)

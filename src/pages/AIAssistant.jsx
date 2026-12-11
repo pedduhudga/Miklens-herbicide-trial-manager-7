@@ -966,6 +966,18 @@ export default function AIAssistant({ onMenuClick }) {
   }, [isLoading]);
 
   // High-performance smooth scroll on new messages, instant stick scroll on stream chunks
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   useEffect(() => {
     if (streamingMessage) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
@@ -1165,6 +1177,11 @@ export default function AIAssistant({ onMenuClick }) {
   const sendMessage = useCallback(async (text) => {
     const userMsg = text.trim();
     if (!userMsg || isLoading) return;
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toastService.show({ msg: 'Offline — AI chat requires internet. Your past chat history is still readable below.', type: 'warning' });
+      return;
+    }
     
     // Check viewer permissions first
     const isViewer = state.auth?.user?.role === 'viewer';
@@ -2322,6 +2339,12 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F1F5F9]">
       <TopBar title="AI Assistant" onMenuClick={onMenuClick} />
+
+      {!isOnline && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-800 text-xs font-medium flex items-center justify-center gap-2 shrink-0">
+          <span>Offline — AI chat requires internet. Your past chat history is still readable below.</span>
+        </div>
+      )}
 
       <div className="flex-1 flex min-h-0 w-full overflow-hidden relative">
 

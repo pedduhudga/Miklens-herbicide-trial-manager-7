@@ -29,7 +29,6 @@ const ON_DEMAND_CHUNK_PREFIXES = [
   'vendor-excel',
   'vendor-pptx',
   'vendor-docx',
-  'vendor-maps',
   'pdfReportRenderer',
   'excelReportRenderer',
   'docxReportRenderer',

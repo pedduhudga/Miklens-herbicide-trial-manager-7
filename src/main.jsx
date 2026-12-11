@@ -53,6 +53,11 @@ async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId =
     sessionStorage.setItem(AUTO_RELOAD_BUILD_KEY, key);
   } catch { /* ignore */ }
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    window.dispatchEvent(new CustomEvent('sw-update-available', { detail: registration }));
+    return;
+  }
+
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
@@ -215,6 +220,10 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
 
 // Auto-heal stale PWA chunk mismatches
 function triggerSafeAutoReload() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    console.warn('[PWA] Skipping auto-reload while offline.');
+    return;
+  }
   try {
     const key = 'miklens_chunk_heal_reloaded';
     if (sessionStorage.getItem(key) === CURRENT_BUILD_ID) return;
@@ -225,6 +234,10 @@ function triggerSafeAutoReload() {
 
 if (typeof window !== 'undefined') {
   const handleStaleCache = async (errStr) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      console.warn('[PWA] Skipping cache purge/reload while offline.');
+      return;
+    }
     if (errStr.includes('Failed to fetch dynamically imported module') || errStr.includes('Loading chunk')) {
       console.warn('Detected stale cached bundle. Purging PWA caches and refreshing...');
       try {

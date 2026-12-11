@@ -1,5 +1,6 @@
 // Self-healing fallback: If initial loader is still present after 7s due to stale cache/chunk error
 setTimeout(function () {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   var loader = document.querySelector('.initial-loader');
   if (loader && !window.__appMounted) {
     console.warn('[Self-Healing] Initial load timeout detected. Clearing stale service worker & cache...');

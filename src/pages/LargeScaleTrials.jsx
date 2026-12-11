@@ -226,7 +226,12 @@ export function getThemeClasses(accentColor = 'emerald') {
   return accentMap[accentColor] || accentMap.emerald;
 }
 
-const loadTrialReports = () => import('../services/trialReports.js');
+const loadTrialReports = () => import('../services/trialReports.js').catch((err) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    toastService.show({ msg: 'Offline: connect to the internet once to cache report export tools.', type: 'warning' });
+  }
+  throw err;
+});
 
 import ReportConfigPanel from '../components/ReportConfigPanel.jsx';
 import ReportProgressModal from '../components/ReportProgressModal.jsx';

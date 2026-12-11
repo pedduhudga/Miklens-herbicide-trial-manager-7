@@ -118,12 +118,14 @@ export async function fetchWeather(lat, lon, date = null, getAppState) {
         const dateStr = date; // YYYY-MM-DD
 
         // Offline Fast-Path: If device is offline, retrieve from persistent geocache
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             const offlineCached = await getCachedGeoData('weather', latNum, lonNum, dateStr);
             if (offlineCached) {
                 console.info('[Weather] Device offline. Returning geocached weather data for', latNum, lonNum, dateStr);
                 return offlineCached;
             }
+            console.info('[Weather] Device offline and no cached weather data for', latNum, lonNum, dateStr);
+            return null;
         }
 
         const targetDate = new Date(date);
@@ -301,12 +303,14 @@ export async function fetchSoilData(lat, lon, date = null) {
         const targetDateStr = date || todayStr;
 
         // Offline Fast-Path: Check offline geocache first if disconnected in the field
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             const offlineCached = await getCachedGeoData('soil', latNum, lonNum, targetDateStr);
             if (offlineCached) {
                 console.info('[Soil] Device offline. Returning geocached soil profile for', latNum, lonNum, targetDateStr);
                 return offlineCached;
             }
+            console.info('[Soil] Device offline and no cached soil profile for', latNum, lonNum, targetDateStr);
+            return null;
         }
 
         let temp = null;
@@ -809,6 +813,11 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
             fetchWeather(latNum, lonNum, obsDate, getAppState).catch(() => null),
             fetchSoilData(latNum, lonNum, obsDate).catch(() => null)
         ]);
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false && !ambientWeather && !soilData) {
+            console.info('[Weather] Device offline and no cached observation weather for', latNum, lonNum, obsDate);
+            return null;
+        }
 
         let cumulativeRainSinceApp = null;
         let rainEventsCount = 0;

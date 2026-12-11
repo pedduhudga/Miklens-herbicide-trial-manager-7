@@ -24,6 +24,7 @@ import { hasAccess } from '../utils/categoryConfig.js';
 import { getUserIdentifiers, hasSharedEditAccess, isRecordOwnedByUser } from '../utils/permissions.js';
 import { syncIncrementalRecord } from './rag/ragEngine.js';
 import { logger } from '../utils/logger.js';
+import { loadOfflineData } from './offlineStorage.js';
 
 function triggerIncrementalRAGSync({ action = 'upsert', entityType = null, record = null, category = 'herbicide', getAppState }) {
   try {
@@ -364,10 +365,35 @@ function mirror(action, payload, getAppState) {
 
 // ─── getAllData ───────────────────────────────────────────────────────────────
 
+async function loadCategoryDataFromDexie(category) {
+  const [trials, projects, formulations, ingredients, organisations, blocks] = await Promise.all([
+    loadOfflineData('trials'),
+    loadOfflineData('projects'),
+    loadOfflineData('formulations'),
+    loadOfflineData('ingredients'),
+    loadOfflineData('organisations'),
+    loadOfflineData('blocks'),
+  ]);
+  const filtered = filterDataByCategory(
+    { trials, projects, formulations, ingredients, organisations, blocks },
+    category
+  );
+  const hasData =
+    (filtered.trials?.length || 0) > 0 ||
+    (filtered.projects?.length || 0) > 0 ||
+    (filtered.formulations?.length || 0) > 0 ||
+    (filtered.ingredients?.length || 0) > 0 ||
+    (filtered.organisations?.length || 0) > 0 ||
+    (filtered.blocks?.length || 0) > 0;
+  return { ...filtered, _offlineFallback: true, _hasData: hasData };
+}
+
 export async function getAllData(payload, getAppState) {
   const category = enforceActiveCategory(payload, getAppState, 'getAllData');
   validateCategorySpecificCollection(category, 'trials', 'getAllData');
   const { useFirebase } = getConfig(getAppState);
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
     const sharedWithUid = getSharedWithUid(getAppState);
@@ -375,13 +401,39 @@ export async function getAllData(payload, getAppState) {
     const user = state.auth?.user;
     const canSeeLibrary = isAdmin(getAppState) || hasAccess(user, category, 'read') || hasAccess(user, 'herbicide', 'read');
     logger.log(`[DataLayer] Loading all data for category: ${category} (canSeeIngredients: ${canSeeLibrary})`);
-    return fbDB.fbGetAllData(allowedUids, category, sharedWithUid, canSeeLibrary);
+    try {
+      const fbData = await fbDB.fbGetAllData(allowedUids, category, sharedWithUid, canSeeLibrary);
+      const fbEmpty = !fbData?.trials?.length && !fbData?.projects?.length && !fbData?.formulations?.length;
+      if (isOffline && fbEmpty) {
+        const dexieFallback = await loadCategoryDataFromDexie(category);
+        if (dexieFallback._hasData) return dexieFallback;
+      }
+      return fbData;
+    } catch (err) {
+      logger.warn(`[DataLayer] fbGetAllData failed (${err?.message || err}); falling back to Dexie offline store.`);
+      const dexieFallback = await loadCategoryDataFromDexie(category);
+      if (dexieFallback._hasData || isOffline) return dexieFallback;
+      throw err;
+    }
   }
+
+  if (isOffline) {
+    logger.log(`[DataLayer] Offline in Google Sheets mode; loading ${category} from Dexie.`);
+    return await loadCategoryDataFromDexie(category);
+  }
+
   // For Google Sheets, apply category filtering on the response
-  const data = await sheetDB.getAllData(payload, getAppState);
-  const filtered = filterDataByCategory(data, category);
-  logger.log(`[DataLayer] Filtered Google Sheets data for category: ${category}`);
-  return filtered;
+  try {
+    const data = await sheetDB.getAllData(payload, getAppState);
+    const filtered = filterDataByCategory(data, category);
+    logger.log(`[DataLayer] Filtered Google Sheets data for category: ${category}`);
+    return filtered;
+  } catch (err) {
+    logger.warn(`[DataLayer] sheetDB.getAllData failed (${err?.message || err}); trying Dexie offline fallback.`);
+    const dexieFallback = await loadCategoryDataFromDexie(category);
+    if (dexieFallback._hasData) return dexieFallback;
+    throw err;
+  }
 }
 
 // ─── Trials ──────────────────────────────────────────────────────────────────
@@ -390,17 +442,44 @@ export async function getTrials(payload, getAppState) {
   const category = enforceActiveCategory(payload, getAppState, 'getTrials');
   validateCategorySpecificCollection(category, 'trials', 'getTrials');
   const { useFirebase } = getConfig(getAppState);
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
     const sharedWithUid = getSharedWithUid(getAppState);
     logger.log(`[DataLayer] Loading trials for category: ${category} (category-specific collection)`);
-    return fbDB.fbCatGetTrials(category, allowedUids, sharedWithUid);
+    try {
+      const fbTrials = await fbDB.fbCatGetTrials(category, allowedUids, sharedWithUid);
+      if (isOffline && (!fbTrials || fbTrials.length === 0)) {
+        const dexieFallback = await loadCategoryDataFromDexie(category);
+        if (dexieFallback.trials.length > 0) return dexieFallback.trials;
+      }
+      return fbTrials;
+    } catch (err) {
+      logger.warn(`[DataLayer] fbCatGetTrials failed (${err?.message || err}); falling back to Dexie.`);
+      const dexieFallback = await loadCategoryDataFromDexie(category);
+      if (dexieFallback.trials.length > 0 || isOffline) return dexieFallback.trials;
+      throw err;
+    }
   }
+
+  if (isOffline) {
+    const dexieFallback = await loadCategoryDataFromDexie(category);
+    return dexieFallback.trials;
+  }
+
   // For Google Sheets, apply category filtering
-  const data = await sheetDB.getTrials(payload, getAppState);
-  const filtered = filterDataByCategory({ trials: data }, category).trials;
-  logger.log(`[DataLayer] Filtered ${filtered.length} trials for category: ${category}`);
-  return filtered;
+  try {
+    const data = await sheetDB.getTrials(payload, getAppState);
+    const filtered = filterDataByCategory({ trials: data }, category).trials;
+    logger.log(`[DataLayer] Filtered ${filtered.length} trials for category: ${category}`);
+    return filtered;
+  } catch (err) {
+    logger.warn(`[DataLayer] sheetDB.getTrials failed (${err?.message || err}); trying Dexie fallback.`);
+    const dexieFallback = await loadCategoryDataFromDexie(category);
+    if (dexieFallback.trials.length > 0) return dexieFallback.trials;
+    throw err;
+  }
 }
 
 export async function addTrial(payload, getAppState) {

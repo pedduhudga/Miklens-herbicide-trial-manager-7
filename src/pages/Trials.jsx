@@ -82,7 +82,12 @@ import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { sendPwaNotification } from '../services/pwaNotificationService.js';
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
-const loadTrialReports = () => import('../services/trialReports.js');
+const loadTrialReports = () => import('../services/trialReports.js').catch((err) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    toastService.show({ msg: 'Offline: connect to the internet once to cache report export tools.', type: 'warning' });
+  }
+  throw err;
+});
 import { fetchWeather, fetchSoilData, fetchObservationWeather } from '../services/weather.js';
 import { EPPO_CODES, BBCH_STAGES, lookupEPPO } from '../utils/eppoBBCHData.js';
 import { detectOutliers } from '../utils/statsUtils.js';

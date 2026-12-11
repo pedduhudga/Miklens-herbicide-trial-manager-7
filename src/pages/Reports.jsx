@@ -297,7 +297,11 @@ export default function Reports({ onMenuClick }) {
       toastService.show({ msg: 'Report generated successfully!', type: 'success' });
     } catch (error) {
       console.error(error);
-      toastService.show({ msg: `Failed to generate report: ${error.message}`, type: 'error' });
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        toastService.show({ msg: 'Offline: connect to the internet once to cache report export tools.', type: 'warning' });
+      } else {
+        toastService.show({ msg: `Failed to generate report: ${error.message}`, type: 'error' });
+      }
     }
   };
 
@@ -503,7 +507,11 @@ export default function Reports({ onMenuClick }) {
       console.error('[Reports] Generation failed:', error);
       setProgressSteps(prev => prev.map(s => s.status === 'active' ? { ...s, status: 'error' } : s));
       setProgressOpen(false);
-      toastService.show({ msg: `Report generation failed: ${error.message}`, type: 'error' });
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        toastService.show({ msg: 'Offline: connect to the internet once to cache report export tools.', type: 'warning' });
+      } else {
+        toastService.show({ msg: `Report generation failed: ${error.message}`, type: 'error' });
+      }
     }
   };
 
