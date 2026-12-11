@@ -190,7 +190,7 @@ export function mirrorWrite(action, payload, getAppState) {
 
 export async function flushMirrorQueue(getAppState) {
   if (_isFlushing) return;
-  if (!navigator.onLine) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
   const state = getAppState ? getAppState() : null;
   if (!state?.settings?.sheetMirrorEnabled) return;
