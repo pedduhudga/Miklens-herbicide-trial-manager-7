@@ -62,28 +62,59 @@ async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId =
   window.location.reload();
 }
 
+function waitForSwActivation(swReg, timeoutMs = 3500) {
+  if (!swReg) return Promise.resolve();
+  const worker = swReg.waiting || swReg.installing;
+  if (!worker) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    if (worker.state === 'installed' || worker.state === 'activating') {
+      worker.postMessage({ type: 'SKIP_WAITING' });
+    }
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'installed') {
+        worker.postMessage({ type: 'SKIP_WAITING' });
+      } else if (worker.state === 'activated') {
+        done();
+      }
+    });
+  });
+}
+
+function getVersionJsonUrl() {
+  const baseUrl = import.meta.env.BASE_URL || './';
+  if (typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
+    return `${window.location.origin}/version.json?t=${Date.now()}`;
+  }
+  return `${baseUrl.replace(/\/$/, '')}/version.json?t=${Date.now()}`;
+}
+
 async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
-  if (!navigator.onLine || CURRENT_BUILD_ID === 'dev') return;
+  if (!navigator.onLine || CURRENT_BUILD_ID === 'dev') return { updated: false };
   try {
     if (swReg) {
       await swReg.update().catch((err) => logger.warn('[PWA] Service worker update check failed:', err?.message || err));
     }
-    const baseUrl = import.meta.env.BASE_URL || './';
-    const versionUrl = `${baseUrl.replace(/\/$/, '')}/version.json?t=${Date.now()}`;
-    const res = await fetch(versionUrl, {
+    const res = await fetch(getVersionJsonUrl(), {
       cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache' },
     });
-    if (!res.ok) return;
+    if (!res.ok) return { updated: false };
     const data = await res.json();
     if (data?.buildId && data.buildId !== CURRENT_BUILD_ID) {
-      if (swReg?.waiting) {
-        swReg.waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
-      applyDeploymentUpdate(swReg, data.buildId, { forceOnResume });
+      await waitForSwActivation(swReg);
+      await applyDeploymentUpdate(swReg, data.buildId, { forceOnResume });
+      return { updated: true, buildId: data.buildId };
     }
+    return { updated: false, buildId: CURRENT_BUILD_ID };
   } catch {
     // Ignore transient network errors while offline/reconnecting
+    return { updated: false };
   }
 }
 
@@ -115,7 +146,7 @@ async function syncBackgroundUpdateRegistration(swReg) {
 
 if (typeof window !== 'undefined') {
   window.checkNowForAppUpdate = async () => {
-    await checkForNewDeployment(activeSwReg, { forceOnResume: true });
+    return await checkForNewDeployment(activeSwReg, { forceOnResume: true });
   };
   window.addEventListener('miklens:bg-auto-update-changed', () => {
     syncBackgroundUpdateRegistration(activeSwReg);
@@ -145,7 +176,6 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
 
           if (registration.waiting) {
             registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-            applyDeploymentUpdate(registration, 'waiting-sw');
           }
 
           registration.addEventListener('updatefound', () => {
@@ -154,7 +184,6 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
               newWorker.addEventListener('statechange', () => {
                 if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
                   newWorker.postMessage({ type: 'SKIP_WAITING' });
-                  applyDeploymentUpdate(registration, 'new-sw');
                 }
               });
             }

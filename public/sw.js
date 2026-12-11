@@ -189,8 +189,8 @@ function isImmutableHashedAsset(url) {
 // falling back to cached App Shell (./index.html) immediately when offline.
 async function handleNavigationRequest(event, request) {
   try {
-    const preloadResponse = event.preloadResponse ? await event.preloadResponse : null;
-    const networkResponse = preloadResponse || await fetch(request, { cache: 'no-store' });
+    // Always bypass browser HTTP cache and Navigation Preload cache so new deployments load immediately
+    const networkResponse = await fetch(request, { cache: 'no-store' });
     if (networkResponse && networkResponse.ok) {
       const dynamicCache = await caches.open(DYNAMIC_CACHE);
       dynamicCache.put(request, networkResponse.clone()).catch(() => {});
