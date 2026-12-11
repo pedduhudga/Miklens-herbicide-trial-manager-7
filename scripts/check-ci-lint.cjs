@@ -13,6 +13,10 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/services/aiActionHandlers.js',
   'src/hooks/useSync.js',
   'src/services/pdfPrimitives.js',
+  'src/services/dataLayer.js',
+  'src/services/firebaseDB.js',
+  'src/services/sync.js',
+  'src/services/syncManager.js',
 ]);
 
 async function main() {

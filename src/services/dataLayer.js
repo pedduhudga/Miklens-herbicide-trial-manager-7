@@ -10,11 +10,9 @@ import safeStorage from '../utils/safeStorage.js';
 import { fbGetAllUsers, fbUpdateUserProfile } from './firebaseAuth.js';
 import { 
   validateCategoryOperation, 
-  categoryValidationMiddleware,
   withCategoryValidation 
 } from '../middleware/categoryValidationMiddleware.js';
 import { 
-  validateRecordCategory,
   validateTrialProjectCategory,
   validateFormulationIngredientCategory,
   CategoryValidationError,
@@ -104,7 +102,7 @@ function validateCrossReferenceIntegrity(payload, activeCategory, operation, get
       } catch (error) {
         if (error instanceof CategoryValidationError) {
           const errorInfo = formatValidationErrorForUI(error);
-          throw new Error(`${errorInfo.title}: ${errorInfo.message} ${errorInfo.suggestion || ''}`);
+          throw new Error(`${errorInfo.title}: ${errorInfo.message} ${errorInfo.suggestion || ''}`, { cause: error });
         }
         throw error;
       }
@@ -127,7 +125,7 @@ function validateDataServiceCall(operation, payload, getAppState) {
       throw new Error(`Data service operation '${operation}' requires valid application state`);
     }
   } catch (error) {
-    throw new Error(`Data service operation '${operation}' failed to access application state: ${error.message}`);
+    throw new Error(`Data service operation '${operation}' failed to access application state: ${error.message}`, { cause: error });
   }
   
   return true;

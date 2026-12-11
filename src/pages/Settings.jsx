@@ -4,7 +4,13 @@ import { useSettings, useAuth as useAuthSlice, useAppActions } from "../hooks/us
 import { useConfirm } from "../components/ConfirmDialogProvider.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { initFirebase, isFirebaseReady, getFirebaseDB } from "../services/firebase.js";
-import { getDBStats, clearAllStores } from "../services/offlineStorage.js";
+import {
+  getDBStats,
+  clearAllStores,
+  getOfflineStorageStats,
+  cleanupOldPhotos,
+  cleanupCompletedSyncItems,
+} from "../services/offlineStorage.js";
 import {
   fbSaveUserSettings,
   fbSaveGlobalQRSettings,
@@ -114,7 +120,44 @@ export default function Settings({ onMenuClick }) {
     INGREDIENTS: 0,
     SYNC_QUEUE: 0,
     CONFLICTS: 0,
+    PHOTOS: 0,
   });
+  const [storageHealth, setStorageHealth] = useState({
+    usedBytes: 0,
+    quotaBytes: 0,
+    percent: 0,
+    supported: false,
+  });
+  const [cleaningStorage, setCleaningStorage] = useState(false);
+
+  const refreshStorageStats = async () => {
+    const [stats, quotaStats] = await Promise.all([
+      getDBStats(),
+      getOfflineStorageStats().catch(() => null),
+    ]);
+    setDbStats(stats);
+
+    let usedBytes = quotaStats?.indexedDB?.used || 0;
+    let quotaBytes = quotaStats?.indexedDB?.quota || 0;
+    let supported = quotaBytes > 0;
+
+    if (typeof navigator !== "undefined" && navigator.storage?.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        if (est && typeof est.usage === "number" && typeof est.quota === "number" && est.quota > 0) {
+          usedBytes = est.usage;
+          quotaBytes = est.quota;
+          supported = true;
+        }
+      } catch {
+        // Fallback to quotaStats
+      }
+    }
+
+    const percent = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
+    setStorageHealth({ usedBytes, quotaBytes, percent, supported });
+    return stats;
+  };
 
   // Legacy Data Migration state
   const [migrationModalOpen, setMigrationModalOpen] = useState(false);
@@ -130,10 +173,7 @@ export default function Settings({ onMenuClick }) {
     let active = true;
     async function loadStats() {
       try {
-        const stats = await getDBStats();
-        if (active) {
-          setDbStats(stats);
-        }
+        await refreshStorageStats();
       } catch (err) {
         console.error("Failed to load offline DB stats:", err);
       }
@@ -1564,12 +1604,85 @@ export default function Settings({ onMenuClick }) {
             </div>
           </div>
 
+          {/* ── Offline Storage Health ── */}
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-800">Offline Storage Health</h3>
+                <p className="text-xs text-gray-500">
+                  {storageHealth.supported
+                    ? `${(storageHealth.usedBytes / (1024 * 1024)).toFixed(1)} MB used of ${(storageHealth.quotaBytes / (1024 * 1024)).toFixed(0)} MB (${storageHealth.percent}%)`
+                    : "Browser quota estimate unavailable on this device"}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-medium text-gray-600">
+                <span>Cached Photos: <strong className="text-gray-800">{dbStats.PHOTOS || 0}</strong></span>
+                <span>Pending Sync: <strong className={dbStats.SYNC_QUEUE > 0 ? "text-amber-600" : "text-emerald-600"}>{dbStats.SYNC_QUEUE || 0}</strong></span>
+              </div>
+            </div>
+
+            <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  storageHealth.percent > 85
+                    ? "bg-red-500"
+                    : storageHealth.percent >= 70
+                    ? "bg-amber-500"
+                    : "bg-emerald-500"
+                }`}
+                style={{ width: `${Math.max(storageHealth.supported ? 2 : 0, storageHealth.percent)}%` }}
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={cleaningStorage}
+                onClick={async () => {
+                  if (!(await confirm("Remove locally cached trial photos older than 30 days? Pending uploads and cloud photos in Google Drive are never deleted.", { title: "Clean Old Cached Photos", confirmLabel: "Clean Photos" }))) return;
+                  setCleaningStorage(true);
+                  try {
+                    const removed = await cleanupOldPhotos(30);
+                    await refreshStorageStats();
+                    toast(`Cleaned ${removed} old cached photo(s) (30+ days)`, "success");
+                  } catch (err) {
+                    toast("Failed to clean cached photos: " + err.message, "error");
+                  } finally {
+                    setCleaningStorage(false);
+                  }
+                }}
+                className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
+              >
+                Clean Old Cached Photos (30+ days)
+              </button>
+              <button
+                type="button"
+                disabled={cleaningStorage}
+                onClick={async () => {
+                  if (!(await confirm("Prune completed sync history older than 14 days? Unsynced or failed items will be preserved.", { title: "Prune Completed Sync History", confirmLabel: "Prune History" }))) return;
+                  setCleaningStorage(true);
+                  try {
+                    const removed = await cleanupCompletedSyncItems(14);
+                    await refreshStorageStats();
+                    toast(`Pruned ${removed} completed sync record(s)`, "success");
+                  } catch (err) {
+                    toast("Failed to prune sync history: " + err.message, "error");
+                  } finally {
+                    setCleaningStorage(false);
+                  }
+                }}
+                className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg transition disabled:opacity-50"
+              >
+                Prune Completed Sync History
+              </button>
+            </div>
+          </div>
+
           <div className="flex gap-3 mt-2 flex-wrap">
             <button
               onClick={async () => {
                 try {
-                  const stats = await getDBStats();
-                  setDbStats(stats);
+                  await refreshStorageStats();
                   toast("Database statistics refreshed");
                 } catch (err) {
                   toast("Failed to refresh database stats: " + err.message, "error");

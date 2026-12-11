@@ -116,6 +116,8 @@ const CategoryContext = createContext();
 const PageContext = createContext();
 const LoadedContext = createContext();
 const AIChatContext = createContext();
+const OrganisationsContext = createContext();
+const UsersContext = createContext();
 
 function safeLocalStorageSet(key, value) {
   const stringVal = typeof value === 'string' ? value : JSON.stringify(value);
@@ -225,6 +227,8 @@ function StateProvider({ children, state }) {
     sessions: state.aiChatSessions || [],
     currentSessionId: state.currentAiChatSessionId ?? null
   }), [state.aiChatSessions, state.currentAiChatSessionId]);
+  const organisationsValue = useMemo(() => state.organisations || [], [state.organisations]);
+  const usersValue = useMemo(() => state.users || [], [state.users]);
 
   return (
     <AppCoreContext.Provider value={coreValue}>
@@ -235,19 +239,23 @@ function StateProvider({ children, state }) {
               <FormulationsContext.Provider value={formulationsValue}>
                 <IngredientsContext.Provider value={ingredientsValue}>
                   <BlocksContext.Provider value={blocksValue}>
-                    <SettingsContext.Provider value={settingsValue}>
-                      <SyncQueueContext.Provider value={syncQueueValue}>
-                        <FilterStateContext.Provider value={filterStateValue}>
-                          <CategoryContext.Provider value={categoryValue}>
-                            <PageContext.Provider value={pageValue}>
-                              <LoadedContext.Provider value={loadedValue}>
-                                {children}
-                              </LoadedContext.Provider>
-                            </PageContext.Provider>
-                          </CategoryContext.Provider>
-                        </FilterStateContext.Provider>
-                      </SyncQueueContext.Provider>
-                    </SettingsContext.Provider>
+                    <OrganisationsContext.Provider value={organisationsValue}>
+                      <UsersContext.Provider value={usersValue}>
+                        <SettingsContext.Provider value={settingsValue}>
+                          <SyncQueueContext.Provider value={syncQueueValue}>
+                            <FilterStateContext.Provider value={filterStateValue}>
+                              <CategoryContext.Provider value={categoryValue}>
+                                <PageContext.Provider value={pageValue}>
+                                  <LoadedContext.Provider value={loadedValue}>
+                                    {children}
+                                  </LoadedContext.Provider>
+                                </PageContext.Provider>
+                              </CategoryContext.Provider>
+                            </FilterStateContext.Provider>
+                          </SyncQueueContext.Provider>
+                        </SettingsContext.Provider>
+                      </UsersContext.Provider>
+                    </OrganisationsContext.Provider>
                   </BlocksContext.Provider>
                 </IngredientsContext.Provider>
               </FormulationsContext.Provider>
@@ -319,6 +327,22 @@ export function useSettings() {
   const context = useContext(SettingsContext);
   if (context === undefined) {
     throw new Error('useSettings must be used within AppStateProvider');
+  }
+  return context;
+}
+
+export function useOrganisations() {
+  const context = useContext(OrganisationsContext);
+  if (context === undefined) {
+    throw new Error('useOrganisations must be used within AppStateProvider');
+  }
+  return context;
+}
+
+export function useUsers() {
+  const context = useContext(UsersContext);
+  if (context === undefined) {
+    throw new Error('useUsers must be used within AppStateProvider');
   }
   return context;
 }

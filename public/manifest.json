@@ -123,15 +123,15 @@
   ],
   "screenshots": [
     {
-      "src": "./icons/icon-512x512.png",
-      "sizes": "512x512",
+      "src": "./icons/screenshot-wide.png",
+      "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide",
       "label": "Miklens Bio-Efficacy Trial Manager"
     },
     {
-      "src": "./icons/icon-512x512.png",
-      "sizes": "512x512",
+      "src": "./icons/screenshot-narrow.png",
+      "sizes": "540x960",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "Mobile Field Scouting & Bio-Evaluation"

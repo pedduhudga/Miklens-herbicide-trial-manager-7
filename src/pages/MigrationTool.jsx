@@ -4,7 +4,7 @@
 
 import React, { useState, useCallback } from 'react';
 import TopBar from '../components/TopBar.jsx';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useSettings, useAppActions } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { apiCall } from '../services/db.js';
 import { fbImportAll, fbCatBatchWrite } from '../services/firebaseDB.js';
@@ -29,7 +29,8 @@ const ENTITIES = [
 ];
 
 export default function MigrationTool({ onMenuClick }) {
-  const { state, getAppState } = useAppState();
+  const settings = useSettings();
+  const { getAppState } = useAppActions();
   const { isAdmin } = useAuth();
 
   const [step, setStep] = useState('preflight');
@@ -47,7 +48,7 @@ export default function MigrationTool({ onMenuClick }) {
   const toast = (msg, type = 'success') =>
     toastService.show({ msg, type });
 
-  const s = state.settings || {};
+  const s = settings || {};
   const firebaseReady = isFirebaseReady();
   const sheetReady = !!(s.scriptUrl && s.sheetId);
 

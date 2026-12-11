@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import TopBar from '../components/TopBar.jsx';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useSettings, useUsers, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { Users, ShieldAlert, CheckCircle, XCircle, Plus, Pencil, Trash2, X, UserCog, Leaf, Shield, Bug, Beaker, Sprout, Eye, EyeOff, RefreshCw, Link as LinkIcon } from 'lucide-react';
@@ -38,7 +38,9 @@ const emptyForm = { username: '', password: '', role: 'user', disabled: false, c
 
 export default function UserManagement({ onMenuClick }) {
   const { isAdmin, user: currentUser } = useAuth();
-  const { state, updateState } = useAppState();
+  const settings = useSettings();
+  const storedUsers = useUsers();
+  const { updateState } = useAppActions();
   const { confirm, prompt } = useConfirm();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
@@ -48,7 +50,7 @@ export default function UserManagement({ onMenuClick }) {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const firebaseEnabled = !!state.settings?.firebaseEnabled;
+  const firebaseEnabled = !!settings?.firebaseEnabled;
 
   const handleReclaimData = async (userToReclaim) => {
     if (!firebaseEnabled) {
@@ -124,12 +126,12 @@ export default function UserManagement({ onMenuClick }) {
     if (firebaseEnabled) {
       return fbUsers;
     }
-    const stored = state.users || [];
+    const stored = storedUsers || [];
     if (stored.length === 0 && currentUser) {
       return [{ id: currentUser.id || 'admin-1', username: currentUser.Username || currentUser.username || 'admin', role: 'admin', disabled: false }];
     }
     return stored;
-  }, [firebaseEnabled, fbUsers, state.users, currentUser]);
+  }, [firebaseEnabled, fbUsers, storedUsers, currentUser]);
 
   const filtered = useMemo(() =>
     users.filter(u => !search || u.username?.toLowerCase().includes(search.toLowerCase()))

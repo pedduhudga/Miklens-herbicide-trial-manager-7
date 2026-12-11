@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth.js';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useSettings, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Lock, User, Key, Eye, EyeOff, AlertCircle, ShieldCheck, Mail, X, Sprout, ArrowRight, HelpCircle, Fingerprint } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -17,7 +17,8 @@ import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/
 
 export default function Login() {
   const { login } = useAuth();
-  const { state, dispatch } = useAppState();
+  const settings = useSettings();
+  const { dispatch } = useAppActions();
   const { confirm } = useConfirm();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -36,7 +37,7 @@ export default function Login() {
   const [biometricCandidate, setBiometricCandidate] = useState(null);
   const [biometricLoading, setBiometricLoading] = useState(false);
 
-  const firebaseEnabled = !!state.settings?.firebaseEnabled;
+  const firebaseEnabled = !!settings?.firebaseEnabled;
 
   useEffect(() => {
     if (!firebaseEnabled || !isFirebaseReady() || !isWebAuthnSupported()) return;

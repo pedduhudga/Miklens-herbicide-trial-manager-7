@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { CATEGORIES, hasAccess } from '../utils/categoryConfig.js';
 import {
@@ -59,7 +59,9 @@ const COLOR_MAP = {
 };
 
 export default function CategorySelector() {
-  const { state, dispatch } = useAppState();
+  const trials = useTrials();
+  const activeCategory = useActiveCategory();
+  const { dispatch } = useAppActions();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -67,20 +69,19 @@ export default function CategorySelector() {
   const cleanUname = rawUname.includes('@') ? rawUname.split('@')[0] : rawUname;
   const displayUname = cleanUname.charAt(0).toUpperCase() + cleanUname.slice(1);
 
-  const lastUsed = state.activeCategory;
+  const lastUsed = activeCategory;
 
   // Count trials per category (look at all data for counts)
   const trialCounts = useMemo(() => {
     const counts = {};
     Object.keys(CATEGORIES).forEach(catId => { counts[catId] = 0; });
-    // Count from state.trials (these are existing herbicide trials)
-    const trials = state.trials || [];
-    trials.forEach(t => {
+    // Count from trials (these are existing herbicide trials)
+    (trials || []).forEach(t => {
       const cat = t.Category || 'herbicide';
       if (counts[cat] !== undefined) counts[cat]++;
     });
     return counts;
-  }, [state.trials]);
+  }, [trials]);
 
   const handleSelect = (categoryId) => {
     dispatch({ type: 'SET_CATEGORY', payload: categoryId });

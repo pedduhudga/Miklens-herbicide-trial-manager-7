@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useAppState } from './useAppState.jsx';
+import { useAuth as useAuthSlice, useActiveCategory, useAppActions } from './useAppState.jsx';
 import { loginUser } from '../services/db.js';
 import { fbLogin, fbLogout } from '../services/firebaseAuth.js';
 import { initFirebase, isFirebaseReady } from '../services/firebase.js';
@@ -8,7 +8,9 @@ import { purgeAllSensitiveBrowserCaches } from '../utils/security.js';
 import { clearMfaTabSession } from '../services/mfaService.js';
 
 export function useAuth() {
-  const { state, dispatch, getAppState } = useAppState();
+  const authSlice = useAuthSlice();
+  const activeCategorySlice = useActiveCategory();
+  const { dispatch, getAppState } = useAppActions();
 
   const login = useCallback(async (username, password) => {
     const settings = getAppState().settings;
@@ -78,13 +80,13 @@ export function useAuth() {
     dispatch({ type: 'LOGOUT' });
   }, [dispatch, getAppState]);
 
-  const user = state.auth?.user;
+  const user = authSlice?.user;
   const roleRaw = String(user?.Role || user?.role || '').toLowerCase();
   const isAdmin = roleRaw === 'admin';
   const isDeveloper = roleRaw === 'developer';
-  const activeCategory = state.activeCategory || 'herbicide';
+  const activeCategory = activeCategorySlice || 'herbicide';
   const isViewer = roleRaw === 'viewer' || (!isAdmin && !isDeveloper && !hasAccess(user, activeCategory, 'write'));
-  const isAuthenticated = !!user && !!state.auth?.token;
+  const isAuthenticated = !!user && !!authSlice?.token;
 
   const hasCategoryAccess = useCallback((categoryId, action = 'read') => {
     return hasAccess(user, categoryId, action);
@@ -92,7 +94,7 @@ export function useAuth() {
 
   return {
     user,
-    token: state.auth?.token,
+    token: authSlice?.token,
     isAuthenticated,
     isAdmin,
     isDeveloper,

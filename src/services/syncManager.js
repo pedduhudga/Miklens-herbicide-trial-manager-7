@@ -11,8 +11,7 @@ import {
   createConflict,
   getUnresolvedConflicts,
   resolveConflict,
-  saveToStore,
-  getFromStore
+  saveToStore
 } from './offlineStorage.js';
 
 // Sync status

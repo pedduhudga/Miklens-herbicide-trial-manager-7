@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useOrganisations, useTrials, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
@@ -11,7 +11,9 @@ import { formatDateTime } from '../utils/dateUtils.js';
 import { toastService } from '../services/toastService.js';
 
 export default function Organisations({ onMenuClick }) {
-  const { state, updateState, getAppState } = useAppState();
+  const organisations = useOrganisations();
+  const trialsList = useTrials();
+  const { updateState, getAppState } = useAppActions();
   const { confirm } = useConfirm();
   const { isViewer, user, isAdmin } = useAuth();
   const isOwnData = (record) => {
@@ -27,8 +29,8 @@ export default function Organisations({ onMenuClick }) {
   const [selectedTrialIds, setSelectedTrialIds] = useState([]);
   const [expandedOrg, setExpandedOrg] = useState(null);
 
-  const orgs = state.organisations || [];
-  const trials = state.trials || [];
+  const orgs = organisations || [];
+  const trials = trialsList || [];
 
   const filtered = useMemo(() => {
     let list = [...orgs].sort((a, b) => String(b.ID).localeCompare(String(a.ID), undefined, { numeric: true }));

@@ -447,7 +447,8 @@ export async function getDBStats() {
     FORMULATIONS: await db.formulations.count(),
     INGREDIENTS: await db.ingredients.count(),
     SYNC_QUEUE: await db.syncQueue.count(),
-    CONFLICTS: await db.conflicts.count()
+    CONFLICTS: await db.conflicts.count(),
+    PHOTOS: await db.trialPhotos.count()
   };
 }
 

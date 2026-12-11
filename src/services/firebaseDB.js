@@ -7,17 +7,13 @@ import {
   doc,
   getDoc,
   getDocs,
-  addDoc,
   setDoc,
   updateDoc,
   deleteDoc,
   query,
   where,
-  orderBy,
-  limit,
   writeBatch,
   serverTimestamp,
-  Timestamp,
 } from "firebase/firestore";
 import { getFirebaseDB, getFirebaseAuth, COLLECTIONS, getCategoryCollection } from "./firebase.js";
 import { logger } from '../utils/logger.js';
@@ -48,7 +44,8 @@ function cleanForFirestore(obj) {
         if (Array.isArray(parsed)) {
           const stripped = parsed.map(item => {
             if (item && typeof item === 'object' && item.fileData) {
-              const { fileData, ...rest } = item;
+              const rest = { ...item };
+              delete rest.fileData;
               return rest;
             }
             return item;
@@ -499,7 +496,7 @@ export async function fbAddSprayLog(data, userId) {
 
 // ─── Mass Observations (Date-keyed batch height & metric logs) ────────────────
 
-export async function fbGetMassObservations(projectId, category = null, userId = null, sharedWithUid = null) {
+export async function fbGetMassObservations(projectId, category = null) {
   const db = getFirebaseDB();
   const baseCol = collection(db, COLLECTIONS.massObservations);
   const conditions = [];
@@ -600,7 +597,7 @@ export async function fbGetAllData(allowedUids, category = 'herbicide', sharedWi
       return await promise;
     } catch (e) {
       console.error(`[Firestore Load Error] Failed for ${name}:`, e);
-      throw new Error(`"${name}" (${e.message})`);
+      throw new Error(`"${name}" (${e.message})`, { cause: e });
     }
   };
 
@@ -856,7 +853,7 @@ export async function fbReclaimOrphanedUserData(emailOrUsername, targetUid, prev
       if (docsToUpdate.size > 0) {
         const batch = writeBatch(db);
         let batchCount = 0;
-        for (const [docId, docRef] of docsToUpdate.entries()) {
+        for (const docRef of docsToUpdate.values()) {
           batch.update(docRef, {
             CreatedBy: targetUid,
             _updatedAt: serverTimestamp()
