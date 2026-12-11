@@ -1,5 +1,12 @@
 import { useState, useMemo, useRef, useDeferredValue, useEffect, useCallback } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import {
+  useTrials,
+  useProjects,
+  useFormulations,
+  useIngredients,
+  useActiveCategory,
+  useAppActions,
+} from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { useNavigate } from 'react-router-dom';
 import { Search, X, Activity, FolderOpen, FlaskConical, Leaf, Building2, Clock } from 'lucide-react';
@@ -106,7 +113,23 @@ function buildIndex(state, activeCategory) {
 const MAX_RECENT = 8;
 
 export default function SmartSearch({ onMenuClick }) {
-  const { state } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawFormulations = useFormulations();
+  const rawIngredients = useIngredients();
+  const rawActiveCategory = useActiveCategory();
+  const { getAppState } = useAppActions();
+  const state = useMemo(() => {
+    const full = getAppState ? (getAppState() || {}) : {};
+    return {
+      trials: rawTrials,
+      projects: rawProjects,
+      formulations: rawFormulations,
+      ingredients: rawIngredients,
+      organisations: full.organisations || [],
+      activeCategory: rawActiveCategory,
+    };
+  }, [rawTrials, rawProjects, rawFormulations, rawIngredients, getAppState, rawActiveCategory]);
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);

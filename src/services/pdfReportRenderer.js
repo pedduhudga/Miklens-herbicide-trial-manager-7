@@ -18,6 +18,7 @@ import {
 } from './reportDataBuilder.js';
 import { toastService } from './toastService.js';
 import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
+import { ensureSpace, drawPageNumberFooter } from './pdfPrimitives.js';
 
 // ─── Shared helpers imported from reportDataBuilder.js ─────────────────────────
 
@@ -34,11 +35,7 @@ async function toBase64(src, maxPx = 400) {
  * if not, adds a new page and resets y to 20.
  */
 function checkPageBreak(doc, y, ph, needed = 30) {
-  if (y + needed > ph - 20) {
-    doc.addPage();
-    return 20;
-  }
-  return y;
+  return ensureSpace(doc, y, needed, 20, 20);
 }
 
 /**
@@ -1143,6 +1140,11 @@ async function renderStandard(reportData, options = {}) {
 
   // ─── Footer on all pages ──────────────────────────────────────────────────
 
+  drawPageNumberFooter(doc, {
+    label: meta.projectName || 'Project Report',
+    align: 'center',
+    color: [150, 150, 150],
+  });
   const pageCount = doc.internal.getNumberOfPages();
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i);
@@ -1150,11 +1152,6 @@ async function renderStandard(reportData, options = {}) {
     doc.setTextColor(150, 150, 150);
     const fpw = doc.internal.pageSize.getWidth();
     const fph = doc.internal.pageSize.getHeight();
-    doc.text(
-      `${meta.projectName || 'Project Report'} | Page ${i} of ${pageCount}`,
-      fpw / 2, fph - 6,
-      { align: 'center' }
-    );
     doc.text(
       `Generated ${meta.reportDate || new Date().toISOString().slice(0, 10)}`,
       fpw - 14, fph - 6,
@@ -2747,11 +2744,11 @@ async function renderRegulatorySubmission(reportData, options = {}) {
   renderAuditTrailPage(doc, reportData.auditTrail, color);
 
   // Add footer "Page N of M" on every page (including audit trail page)
+  drawPageNumberFooter(doc, { align: 'right', color: [120, 120, 120] });
   const pageCount = doc.internal.getNumberOfPages();
   for (let i = 1; i <= pageCount; i++) {
     doc.setPage(i);
     doc.setFontSize(8); doc.setTextColor(120,120,120);
-    doc.text(`Page ${i} of ${pageCount}`, pw - 14, ph - 6, { align: 'right' });
     doc.text(`Study: ${meta.studyNumber || 'N/A'} | ${meta.projectName || 'Report'}`, 14, ph - 6);
     doc.setTextColor(0,0,0);
   }

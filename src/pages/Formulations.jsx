@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useFormulations, useTrials, useProjects, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
@@ -819,7 +819,22 @@ function FormulationTableView({
 
 export default function Formulations({ onMenuClick }) {
   const navigate = useNavigate();
-  const { state, updateState, getAppState } = useAppState();
+  const rawFormulations = useFormulations();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawIngredients = useIngredients();
+  const rawActiveCategory = useActiveCategory() || 'herbicide';
+  const { updateState, getAppState } = useAppActions();
+  const state = useMemo(
+    () => ({
+      formulations: rawFormulations,
+      trials: rawTrials,
+      projects: rawProjects,
+      ingredients: rawIngredients,
+      activeCategory: rawActiveCategory,
+    }),
+    [rawFormulations, rawTrials, rawProjects, rawIngredients, rawActiveCategory]
+  );
   const { confirm } = useConfirm();
   const { isViewer, user, isAdmin } = useAuth();
   const isOwnData = (record) => {

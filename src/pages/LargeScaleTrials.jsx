@@ -1,6 +1,14 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useAppState } from '../hooks/useAppState.jsx';
+import {
+  useTrials,
+  useProjects,
+  useFormulations,
+  useSettings,
+  useActiveCategory,
+  useAuth as useAuthSlice,
+  useAppActions,
+} from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
@@ -43,7 +51,7 @@ import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryVal
 import { isFormulationEligibleForTrial } from '../utils/formulationTrialUtils.js';
 import { performANOVA, performTwoWayANOVA, performTukeyHSD } from '../utils/statsUtils.js';
 import { EPPO_CODES, BBCH_STAGES, lookupEPPO } from '../utils/eppoBBCHData.js';
-import { exportToARM, importARMCSV } from '../services/armExporter.js';
+import { exportToARM } from '../services/armExporter.js';
 import { fetchWeather as fetchWeatherService, fetchSoilData, fetchObservationWeather } from '../services/weather.js';
 import { fbGetLargeScaleData } from '../services/largeScaleService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
@@ -225,7 +233,7 @@ import ReportProgressModal from '../components/ReportProgressModal.jsx';
 import { buildReportData } from '../services/reportDataBuilder.js';
 
 import L from 'leaflet';
-import QRCodeLib from 'qrcode';
+
 
 const emptySubTrialForm = () => ({
   FormulationName: '',
@@ -275,7 +283,24 @@ const emptyVisitForm = () => ({
 });
 
 export default function LargeScaleTrials({ onMenuClick }) {
-  const { state, updateState, getAppState } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawFormulations = useFormulations();
+  const rawSettings = useSettings();
+  const rawActiveCategory = useActiveCategory();
+  const authSlice = useAuthSlice();
+  const { updateState, getAppState } = useAppActions();
+  const state = useMemo(
+    () => ({
+      trials: rawTrials,
+      projects: rawProjects,
+      formulations: rawFormulations,
+      settings: rawSettings,
+      activeCategory: rawActiveCategory,
+      auth: authSlice,
+    }),
+    [rawTrials, rawProjects, rawFormulations, rawSettings, rawActiveCategory, authSlice]
+  );
   const { confirm, prompt } = useConfirm();
   const { isViewer, user } = useAuth();
   const canDownload = !isViewer && user?.tabPermissions?.['Allow Downloads'] !== false;
@@ -915,7 +940,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     });
     setIsSubTrialModalOpen(true);
     setOpenCardMenu(null);
-  }, []);
+  }, [isViewer]);
 
   const onDuplicate = useCallback((trial) => {
     if (isViewer) {
@@ -927,7 +952,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     setDuplicateDate(toDatetimeLocal(new Date()));
     setDuplicateDosage(trial.Dosage || '');
     setOpenCardMenu(null);
-  }, []);
+  }, [isViewer]);
 
   const onMoveToProject = useCallback(async (trial) => {
     if (isViewer) {
@@ -953,7 +978,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } catch {
       toastService.show({ msg: 'Failed to move sub-trial.', type: 'error' });
     }
-  }, [state.projects, state.trials, selectedSubTrialId, getAppState, updateState]);
+  }, [state.projects, state.trials, selectedSubTrialId, getAppState, updateState, isViewer, prompt]);
 
   const onActivateToggle = useCallback(async (trial) => {
     const allProjects = getAppState()?.projects || [];
@@ -1313,7 +1338,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } catch {
       toastService.show({ msg: 'Failed to finalize sub-trial.', type: 'error' });
     }
-  }, [state.trials, getAppState, updateState]);
+  }, [state.trials, getAppState, updateState, isViewer]);
 
   const onQuickRate = useCallback(async (trial, rating) => {
     if (isViewer) {
@@ -1329,7 +1354,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } catch {
       toastService.show({ msg: 'Failed to update rating.', type: 'error' });
     }
-  }, [state.trials, getAppState, updateState]);
+  }, [state.trials, getAppState, updateState, isViewer]);
 
   const onQuickPhoto = useCallback((trial) => {
     if (isViewer) {
@@ -1339,7 +1364,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     quickActionTrialRef.current = trial;
     setCameraMode('general');
     setIsCameraOpen(true);
-  }, []);
+  }, [isViewer]);
 
   const onQuickGalleryUpload = useCallback((trial) => {
     if (isViewer) {
@@ -1348,7 +1373,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }
     quickActionTrialRef.current = trial;
     fileInputRef.current?.click();
-  }, []);
+  }, [isViewer]);
 
   // Duplicate handler confirm
   const handleDuplicateConfirm = async () => {
@@ -1760,7 +1785,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } finally {
       setDetectingCover(false);
     }
-  }, [state.settings, analyzeWeedCoverFromPixels]);
+  }, [state.settings, analyzeWeedCoverFromPixels, config.aiPhotoPrompt, weedIdResult]);
 
   const getClimateRisks = useCallback((temp, wind, rain) => {
     const risks = [];
@@ -1830,7 +1855,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } finally {
       setWeedIdLoading(false);
     }
-  }, [activeCategory, updateState]);
+  }, [activeCategory]);
 
   const handleCropExistingPhoto = (idx, currentSrc) => {
     if (isViewer) {
@@ -1924,7 +1949,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
   const buildPrintableTrialUrl = (trial) => {
     const appBase = window.location.origin + window.location.pathname;
     const settings = state.settings;
-    const trialCategory = trial.Category || activeCategory || 'herbicide';
+    const trialCategory = trial?.Category || activeCategory || 'herbicide';
     if (settings?.firebaseEnabled && settings?.firebaseConfig?.apiKey) {
       const config = settings.firebaseConfig;
       const params = new URLSearchParams({
@@ -1934,49 +1959,25 @@ export default function LargeScaleTrials({ onMenuClick }) {
         storageBucket: config.storageBucket || '',
         messagingSenderId: config.messagingSenderId || '',
         appId: config.appId || '',
-        cat: trialCategory
+        cat: trialCategory,
       }).toString();
       return `${appBase}#/live/${trial.ID}?${params}`;
     }
     return `${appBase}#/live/${trial.ID}?cat=${trialCategory}`;
   };
 
-  const buildQrText = (trial, mode) => {
-    if (mode === 'online') {
-      return buildPrintableTrialUrl(trial);
-    }
-    const fields = state.settings?.qrOfflineFields || ['FormulationName','Dosage','WeedSpecies','Date','Location'];
-    const fmt = (d) => formatDate(d);
-    const lines = [`MIKLENS-TRIAL`];
-    lines.push(`ID:${trial.ID}`);
-    if (fields.includes('FormulationName') && trial.FormulationName) lines.push(`Product:${trial.FormulationName}`);
-    if (fields.includes('InvestigatorName') && trial.InvestigatorName) lines.push(`Inv:${trial.InvestigatorName}`);
-    if (fields.includes('Date') && trial.Date) lines.push(`Date:${fmt(trial.Date)}`);
-    if (fields.includes('Dosage') && trial.Dosage) lines.push(`Dose:${trial.Dosage}`);
-    if (fields.includes('Location') && trial.Location) lines.push(`Loc:${trial.Location}`);
-    if (fields.includes('WeedSpecies') && trial.WeedSpecies) lines.push(`Weeds:${trial.WeedSpecies}`);
-    if (fields.includes('Result') && trial.Result) lines.push(`Result:${trial.Result}`);
-    if (trial.Replication) lines.push(`Rep:${trial.Replication}`);
-    return lines.join('\n');
-  };
-
   const generateQR = async (trial, mode) => {
-    if (!trial || !qrCanvasRef.current) return;
-    setQrGenerated(false);
-    const resolvedMode = mode || qrMode;
-    const qrText = buildQrText(trial, resolvedMode);
-    try {
-      await QRCodeLib.toCanvas(qrCanvasRef.current, qrText, {
-        width: 220,
-        margin: 2,
-        color: { dark: '#1e293b', light: '#ffffff' },
-        errorCorrectionLevel: 'H'
-      });
-      setQrGenerated(true);
-    } catch (e) {
-      console.error('QR gen error', e);
-      toastService.show({ msg: 'QR generation failed: ' + e.message, type: 'error' });
-    }
+    const { generateTrialQrCanvas } = await import('../services/largeScaleReportService.js');
+    await generateTrialQrCanvas({
+      trial,
+      canvas: qrCanvasRef.current,
+      mode,
+      qrMode,
+      settings: state.settings,
+      activeCategory,
+      setQrGenerated,
+      toastService,
+    });
   };
 
   const downloadQR = () => {
@@ -2281,7 +2282,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } catch (err) {
       console.warn('[LargeScaleTrials] Error updating map markers:', err);
     }
-  }, [subTrials, dashboardTab, activeProjectId, selectedSubTrialId, viewMode]);
+  }, [subTrials, dashboardTab, activeProjectId, selectedSubTrialId, viewMode, theme.bg, theme.bgSecondary, theme.hoverBg]);
 
   // Listen for popup select event
   useEffect(() => {
@@ -2307,7 +2308,8 @@ export default function LargeScaleTrials({ onMenuClick }) {
     reader.onload = async (evt) => {
       const csvText = evt.target?.result;
       try {
-        const importedTrials = importARMCSV(csvText);
+        const { parseAndMapArmTrials } = await import('../services/trialArmImportService.js');
+        const importedTrials = parseAndMapArmTrials(csvText, activeCategory);
         if (importedTrials.length === 0) {
           throw new Error('No valid trials found in the CSV.');
         }
@@ -2339,7 +2341,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     };
     reader.readAsText(file);
     e.target.value = ''; // clear input
-  }, [activeProjectId, activeCategory, state.formulations, state.trials, updateState, getAppState]);
+  }, [activeProjectId, activeCategory, state.formulations, state.trials, updateState, getAppState, isViewer]);
 
   // Fetch coordinates
   const handleGetGPS = () => {
@@ -2865,71 +2867,23 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
   // Master AI report synthesis
   const handleGenerateMasterReport = async () => {
-    if (isViewer) {
-      toast('Viewer role cannot generate AI reports.', 'error');
-      return;
-    }
-    if (subTrials.length === 0) {
-      toastService.show({ msg: 'Please add sub-trials to synthesize a report.', type: 'error' });
-      return;
-    }
-    const keys = getAPIKeys('gemini');
-    if (!keys.length) {
-      toastService.show({ msg: 'Configure Gemini API key in Settings.', type: 'error' });
-      return;
-    }
-
-    setAiReportRunning(true);
-    try {
-      // Gather all sub-trial logs into a clean text summary
-const primaryObsField = getPrimaryObservationField(activeCategory);
-      const subTrialText = subTrials.map(st => {
-        const eff = validateEfficacyData(safeJsonParse(st.EfficacyDataJSON, []));
-        const obs = eff.map(o => {
-          const val = getObservationPrimaryValue(activeCategory, o) ?? 0;
-          return `DAA ${o.daa}: value=${val}${config.primaryMetric.unit || '%'} [${(o.weedDetails || []).map(w => `${w.species} ${w.cover}%`).join(', ')}]`;
-        }).join('; ');
-        return `Sub-trial formulation: ${st.FormulationName}, dosage: ${st.Dosage || 'N/A'}, replication: ${st.Replication}, plot: ${st.PlotNumber || 'N/A'}. History: ${obs}`;
-      }).join('\n\n');
-
-      const treatmentSummaryText = projectAnalysis.treatmentSummary.map(ts => {
-        return `Treatment: ${ts.label}, replicates: ${ts.n}, mean final ${config.primaryMetric.label}: ${ts.mean.toFixed(1)}${config.primaryMetric.unit || '%'}, CV: ${ts.cv.toFixed(1)}%`;
-      }).join('\n');
-
-      let anovaSummary = '';
-      let postHocSummary = '';
-      if (projectAnalysis.anova && !projectAnalysis.anova.error) {
-        anovaSummary = `ANOVA (${projectAnalysis.analysisMethod}) on final ${config.primaryMetric.label} values: F = ${projectAnalysis.anova.fStatistic?.toFixed(2) || 'N/A'}, p = ${projectAnalysis.anova.pValue?.toFixed(4) || 'N/A'}. ${projectAnalysis.anova.significant ? 'The treatment effect is statistically significant at α=0.05.' : 'No statistically significant treatment effect was detected at α=0.05.'}`;
-        if (projectAnalysis.postHoc && projectAnalysis.postHoc.groups) {
-          const groups = Object.entries(projectAnalysis.postHoc.groups)
-            .sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]))
-            .map(([name, letter]) => `${name} (${letter})`)
-            .join(', ');
-          postHocSummary = `Post-hoc Tukey HSD grouping: ${groups}.`;
-        }
-      }
-      const warningText = [projectAnalysis.balanceWarning, projectAnalysis.missingFinalWarning, projectAnalysis.insufficientWarning].filter(Boolean).join(' ');
-      const warningSummary = warningText ? `Note: ${warningText}` : '';
-
-      const prompt = `You are an expert agricultural scientist evaluating a large-scale field study for the ${config.name} category. Please write a highly professional, comprehensive executive master summary (4-6 paragraphs) synthesizing study outcomes across all monitoring spots/sub-trials:\n\nProject Name: ${activeProject.Name}\nCrop: ${activeProject.Crop || 'N/A'}\nTarget ${config.targetLabel.toLowerCase()}s: ${activeProject.TargetWeed || 'N/A'}\nLocation: ${activeProject.Location || 'N/A'}\nTrial design: ${projectAnalysis.design} with ${subTrials.length} spots/sub-trials and ${projectAnalysis.treatmentSummary.map(ts => `${ts.label} (${ts.n} reps)`).join(', ')}.\n\nTreatment summary:\n${treatmentSummaryText}\n${warningSummary ? `\n${warningSummary}` : ''}\n${anovaSummary ? `\nANOVA summary: ${anovaSummary}` : ''}\n${postHocSummary ? `\n${postHocSummary}` : ''}\n\nSub-Trial Data:\n${subTrialText}\n\nDiscuss: \n1. Overall efficacy trajectory (measured as ${config.primaryMetric.label}).\n2. ${config.targetLabel}-specific outcomes (which targets were successfully controlled/suppressed).\n3. Spatial variability (differences across replicates/spots).\n4. Definitive scientific conclusion and recommendation for future applications.`;
-
-      const summaryText = await generateTextWithAI(prompt, `You are an expert agricultural scientist evaluating a large-scale field study for the ${config.name} category.`);
-
-      // Save AI narrative summary to project document
-      const updatedProject = {
-        ...activeProject,
-        _aiMasterSummary: summaryText,
-        _aiSummaryGeneratedAt: new Date().toISOString()
-      };
-      await addProject(updatedProject, getAppState);
-      updateState({ projects: state.projects.map(p => p.ID === activeProjectId ? updatedProject : p) });
-      toastService.show({ msg: 'Master AI Synthesis Complete!', type: 'success' });
-    } catch (err) {
-      console.error(err);
-      toastService.show({ msg: 'AI synthesis failed: ' + err.message, type: 'error' });
-    } finally {
-      setAiReportRunning(false);
-    }
+    const { generateLargeScaleMasterReport } = await import('../services/largeScaleReportService.js');
+    await generateLargeScaleMasterReport({
+      isViewer,
+      toast,
+      subTrials,
+      activeCategory,
+      activeProject,
+      activeProjectId,
+      config,
+      projectAnalysis,
+      getAppState,
+      updateState,
+      projects: state.projects,
+      addProjectFn: addProject,
+      setAiReportRunning,
+      toastService,
+    });
   };
 
   const handleGenerateProReport = async (reportOptions) => {

@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useAppActions } from '../hooks/useAppState.jsx';
 import { initFirebase } from '../services/firebase.js';
 import { Settings, Flame, Database } from 'lucide-react';
 
 export default function Setup({ onComplete }) {
-  const { updateSettings } = useAppState();
+  const { updateSettings } = useAppActions();
   const [mode, setMode] = useState('firebase'); // 'firebase' | 'sheets'
 
   // Firebase fields

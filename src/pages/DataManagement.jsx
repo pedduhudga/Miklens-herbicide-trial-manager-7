@@ -1,6 +1,16 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import TopBar from '../components/TopBar.jsx';
-import { useAppState } from '../hooks/useAppState.jsx';
+import {
+  useTrials,
+  useProjects,
+  useFormulations,
+  useIngredients,
+  useSettings,
+  useSyncQueue,
+  useActiveCategory,
+  useAuth as useAuthSlice,
+  useAppActions,
+} from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, AlertCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
 import CloudBackup from '../components/CloudBackup.jsx';
@@ -23,7 +33,39 @@ let _moduleBulkAnalysisState = { isRunning: false, isPaused: false, lastProcesse
 import { useAuth } from '../hooks/useAuth.js';
 
 export default function DataManagement({ onMenuClick }) {
-  const { state, updateState, getAppState, dispatch } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawFormulations = useFormulations();
+  const rawIngredients = useIngredients();
+  const rawSettings = useSettings();
+  const rawSyncQueue = useSyncQueue();
+  const rawActiveCategory = useActiveCategory();
+  const authSlice = useAuthSlice();
+  const { updateState, getAppState, dispatch } = useAppActions();
+  const state = useMemo(() => {
+    const full = getAppState ? (getAppState() || {}) : {};
+    return {
+      ...full,
+      auth: authSlice,
+      trials: rawTrials,
+      projects: rawProjects,
+      formulations: rawFormulations,
+      ingredients: rawIngredients,
+      settings: rawSettings,
+      syncQueue: rawSyncQueue,
+      activeCategory: rawActiveCategory,
+    };
+  }, [
+    getAppState,
+    authSlice,
+    rawTrials,
+    rawProjects,
+    rawFormulations,
+    rawIngredients,
+    rawSettings,
+    rawSyncQueue,
+    rawActiveCategory,
+  ]);
   const { confirm } = useConfirm();
   const { isViewer, user } = useAuth();
   const [isReclaiming, setIsReclaiming] = useState(false);

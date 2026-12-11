@@ -1,6 +1,18 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useAppState } from '../hooks/useAppState.jsx';
+import {
+  useAIChat,
+  useTrials,
+  useProjects,
+  useFormulations,
+  useIngredients,
+  useBlocks,
+  useSettings,
+  useActiveCategory,
+  useHasLoadedInitialData,
+  useAuth as useAuthSlice,
+  useAppActions,
+} from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { 
@@ -660,7 +672,46 @@ const CATEGORY_PROMPTS = {
 };
 
 export default function AIAssistant({ onMenuClick }) {
-  const { state, updateState, getAppState } = useAppState();
+  const aiChat = useAIChat();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawFormulations = useFormulations();
+  const rawIngredients = useIngredients();
+  const rawBlocks = useBlocks();
+  const rawSettings = useSettings();
+  const rawActiveCategory = useActiveCategory();
+  const hasLoadedInitialData = useHasLoadedInitialData();
+  const authSlice = useAuthSlice();
+  const { updateState, getAppState } = useAppActions();
+  const state = useMemo(() => {
+    const full = getAppState ? (getAppState() || {}) : {};
+    return {
+      ...full,
+      auth: authSlice,
+      trials: rawTrials,
+      projects: rawProjects,
+      formulations: rawFormulations,
+      ingredients: rawIngredients,
+      blocks: rawBlocks,
+      settings: rawSettings,
+      activeCategory: rawActiveCategory,
+      hasLoadedInitialData,
+      aiChatSessions: aiChat ? aiChat.sessions : (full.aiChatSessions || []),
+      currentAiChatSessionId: aiChat ? aiChat.currentSessionId : (full.currentAiChatSessionId ?? null),
+    };
+  }, [
+    getAppState,
+    authSlice,
+    rawTrials,
+    rawProjects,
+    rawFormulations,
+    rawIngredients,
+    rawBlocks,
+    rawSettings,
+    rawActiveCategory,
+    hasLoadedInitialData,
+    aiChat,
+  ]);
   const { confirm } = useConfirm();
   const location = useLocation();
   const navigate = useNavigate();
@@ -1085,89 +1136,15 @@ export default function AIAssistant({ onMenuClick }) {
   };
 
   const handleSaveVoiceObservation = async (obsData) => {
-    if (isViewer) {
-      const msg = 'Viewer role cannot save trial observations.';
-      toastService.show({ msg, type: 'error' });
-      throw new Error(msg);
-    }
-
-    const daaNum = Number(obsData.daa);
-    const effNum = Number(obsData.efficacy);
-    if (obsData.daa === null || obsData.daa === undefined || isNaN(daaNum) || daaNum < 0 || daaNum > 365) {
-      const msg = 'DAA must be a valid number between 0 and 365 before saving.';
-      toastService.show({ msg, type: 'error' });
-      throw new Error(msg);
-    }
-    if (obsData.efficacy === null || obsData.efficacy === undefined || isNaN(effNum) || effNum < 0 || effNum > 100) {
-      const msg = 'Efficacy (%) must be a valid number between 0 and 100 before saving.';
-      toastService.show({ msg, type: 'error' });
-      throw new Error(msg);
-    }
-    if (obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && obsData.phytotoxicityPct !== '') {
-      const phytoNum = Number(obsData.phytotoxicityPct);
-      if (isNaN(phytoNum) || phytoNum < 0 || phytoNum > 100) {
-        const msg = 'Phytotoxicity (%) must be between 0 and 100.';
-        toastService.show({ msg, type: 'error' });
-        throw new Error(msg);
-      }
-    }
-
-    const catTrials = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
-    let targetTrial = null;
-    if (obsData.matchedTrialId) {
-      targetTrial = catTrials.find(t => String(t.ID) === String(obsData.matchedTrialId)) || null;
-    } else if (obsData.formulation) {
-      const formMatches = catTrials.filter(t => t.FormulationName && t.FormulationName.toLowerCase() === obsData.formulation.toLowerCase());
-      if (formMatches.length === 1) {
-        targetTrial = formMatches[0];
-      } else if (formMatches.length > 1) {
-        const msg = `Multiple trials match "${obsData.formulation}". Please select the exact target trial.`;
-        toastService.show({ msg, type: 'error' });
-        throw new Error(msg);
-      }
-    }
-
-    if (!targetTrial) {
-      const msg = 'No matching trial selected. Please select the exact target trial before saving.';
-      toastService.show({ msg, type: 'error' });
-      throw new Error(msg);
-    }
-
-    const existingEff = safeJsonParse(targetTrial.EfficacyDataJSON, []);
-    const newObs = {
-      ...(obsData.plot ? { plot: obsData.plot } : {}),
-      daa: daaNum,
-      controlPct: effNum,
-      ...(obsData.phytotoxicityPct !== null && obsData.phytotoxicityPct !== undefined && obsData.phytotoxicityPct !== ''
-        ? { phytotoxicityPct: Number(obsData.phytotoxicityPct) }
-        : {}),
-      ...(obsData.cropInjury ? { cropInjury: obsData.cropInjury } : {}),
-      notes: obsData.notes || obsData.originalTranscript || 'Recorded via Field Walk Scout',
-      originalTranscript: obsData.originalTranscript || obsData.notes || '',
-      timestamp: new Date().toISOString()
-    };
-
-    const updatedEff = [...existingEff, newObs];
-    const updatedTrial = {
-      ...targetTrial,
-      EfficacyDataJSON: JSON.stringify(updatedEff)
-    };
-
-    try {
-      await updateTrial(updatedTrial, getAppState);
-      const updatedTrials = (state.trials || []).map(t => t.ID === targetTrial.ID ? updatedTrial : t);
-      updateState({ trials: updatedTrials });
-
-      toastService.show({
-          msg: `✓ Observation successfully saved to trial ${targetTrial.FormulationName || targetTrial.ID}${obsData.plot ? ` (${obsData.plot})` : ''}!`,
-          type: 'success'
-        });
-      return { success: true, trialId: targetTrial.ID };
-    } catch (err) {
-      console.error('[AI Assistant] Failed to save observation:', err);
-      toastService.show({ msg: `Failed to save: ${err.message}`, type: 'error' });
-      throw err;
-    }
+    const { saveVoiceObservationAction } = await import('../services/aiActionHandlers.js');
+    return saveVoiceObservationAction({
+      obsData,
+      isViewer,
+      trials: state.trials,
+      activeCategory,
+      getAppState,
+      updateState,
+    });
   };
 
   /**
@@ -1175,72 +1152,14 @@ export default function AIAssistant({ onMenuClick }) {
    * Applies validated EWRS milestones and baseline updates directly to trials and Firestore.
    */
   const handleApplyDataFix = async (fixTarget) => {
-    if (isViewer) {
-      toastService.show({ msg: 'Viewer role cannot modify trial database records.', type: 'error' });
-      return;
-    }
-
-    try {
-      // 1. Batch Fix All Discrepancies
-      if (fixTarget?.type === 'batch_all') {
-        let updatedTrials, fixedCount, fixedIds;
-        if (fixTarget.updatedTrialsPayload && fixTarget.fixedIds) {
-          updatedTrials = fixTarget.updatedTrialsPayload;
-          fixedIds = fixTarget.fixedIds instanceof Set ? fixTarget.fixedIds : new Set(fixTarget.fixedIds);
-          fixedCount = fixedIds.size;
-        } else {
-          const res = repairAllFlaggedTrials(state.trials || [], fixTarget.issues || []);
-          updatedTrials = res.updatedTrials;
-          fixedCount = res.fixedCount;
-          fixedIds = res.fixedIds;
-        }
-
-        if (fixedCount > 0 && Array.isArray(updatedTrials)) {
-          // Immediately update state so all views & AI context reflect the fixed database
-          updateState({ trials: updatedTrials });
-
-          // Persist each modified trial to database concurrently in chunks
-          const trialsToSync = updatedTrials.filter(t => fixedIds.has(String(t.ID || t.id)));
-          const chunkSize = 15;
-          for (let i = 0; i < trialsToSync.length; i += chunkSize) {
-            const chunk = trialsToSync.slice(i, i + chunkSize);
-            await Promise.all(chunk.map(t => updateTrial(t, getAppState).catch(e => console.warn('[Batch Fix Sync]', e))));
-          }
-
-          toastService.show({
-              msg: `✓ 1-Click Auto-Repair Complete: Successfully repaired ${fixedCount} trial database discrepancies! 100% audit compliant.`,
-              type: 'success'
-            });
-        }
-        return;
-      }
-
-      // 2. Single Trial Fix
-      const targetId = fixTarget.ID || fixTarget.id || fixTarget.trialId;
-      const existingTrial = (state.trials || []).find(t => String(t.ID || t.id).toLowerCase() === String(targetId).toLowerCase());
-      
-      let repairedTrial = fixTarget.repairedTrialPayload || fixTarget;
-      if (existingTrial && (!repairedTrial.EfficacyDataJSON || !repairedTrial.AuditRepairedAt)) {
-        repairedTrial = repairSingleTrial(existingTrial, fixTarget);
-      }
-
-      if (repairedTrial && (repairedTrial.ID || repairedTrial.id)) {
-        const payload = {
-          ...repairedTrial,
-          ID: repairedTrial.ID || repairedTrial.id
-        };
-        await updateTrial(payload, getAppState);
-        const updatedTrials = (state.trials || []).map(t => String(t.ID || t.id) === String(payload.ID) ? payload : t);
-        updateState({ trials: updatedTrials });
-        toastService.show({
-            msg: `✓ 1-Click Fix Applied: Trial ${payload.FormulationName || payload.ID} observation timeline & EWRS compliance successfully updated in database!`,
-            type: 'success'
-          });
-      }
-    } catch (err) {
-      console.error('[AI Assistant] Failed to apply data fix:', err);
-      toastService.show({ msg: `Failed to apply fix: ${err.message}`, type: 'error' });
-    }
+    const { applyDataFixAction } = await import('../services/aiActionHandlers.js');
+    await applyDataFixAction({
+      fixTarget,
+      isViewer,
+      trials: state.trials,
+      getAppState,
+      updateState,
+    });
   };
 
   const sendMessage = useCallback(async (text) => {
@@ -2044,7 +1963,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       setThinkingPhase(0);
       setTimeout(() => inputRef.current?.focus(), 100);
     }
-  }, [isLoading, instantLocalMode, attachedImage, history, currentSessionId, allSessions, activeCategory, state.trials, state.projects, state.formulations, state.ingredients, state.auth?.user, state.currentProjectId, state.selectedProjectId, primaryObsField, config, updateState, getAppState]);
+  }, [isLoading, instantLocalMode, attachedImage, history, currentSessionId, allSessions, activeCategory, responseMode, state.trials, state.projects, state.formulations, state.ingredients, state.auth?.user, state.currentProjectId, state.selectedProjectId, state.analysisLogs, state.blocks, state.organisations, state.sprayLogs, state.settings?.enableNeuralReranker, state.settings?.enableSemanticEmbeddings, state.settings?.geminiApiKey, config, updateState, getAppState]);
 
   // Handle prefilled prompt passed via route state (e.g. from Formulations tab or Linked Trials modal)
   useEffect(() => {
@@ -2057,84 +1976,19 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
 
   // Direct 1-click formulation creation from AI candidate suggestion
   const handleSaveAiFormula = async (formula) => {
-    if (isViewer) {
-      toastService.show({ msg: 'Viewer role cannot modify or save formulations.', type: 'error' });
-      return;
-    }
-
-    const rawIngredients = Array.isArray(formula.Ingredients) ? formula.Ingredients : [];
-    const cleanIngs = rawIngredients.map(i => ({
-      name: String(i.name || i.Name || '').trim(),
-      quantity: Number(i.quantity ?? i.qty) || 0,
-      unit: String(i.unit || 'ml').trim()
-    })).filter(i => i.name !== '');
-
-    if (cleanIngs.length === 0) {
-      toastService.show({ msg: 'Formula must contain at least one valid ingredient.', type: 'error' });
-      return;
-    }
-
-    // Duplicate Check: Alert if identical formula already exists in database
-    const existingDuplicate = findDuplicateFormulation(
-      cleanIngs,
-      state.formulations || [],
-      activeCategory
-    );
-
-    if (existingDuplicate) {
-      const proceed = await confirm(
-        `⚠️ DUPLICATE FORMULA DETECTED!\n\nThis candidate has the EXACT same recipe and ingredient quantities as existing formulation "${existingDuplicate.Name}" (${existingDuplicate.Code || 'No Code'}).\n\nSaving duplicates leads to redundant, wasted field trials.\n\nDo you still wish to save this duplicate?`,
-        { title: 'Duplicate Formula Detected', confirmLabel: 'Save Anyway' }
-      );
-      if (!proceed) return;
-    }
-
-    const nowISO = new Date().toISOString();
-    const formId = Date.now().toString();
-    const prefix = activeCategory.substring(0, 3).toUpperCase();
-    const code = formula.Code?.trim() || `F-${prefix}-${Math.floor(100 + Math.random() * 900)}`;
-    const cost = calculateFormulationCost(cleanIngs, state.ingredients || []);
-
-    const payload = {
-      ID: formId,
-      Category: activeCategory,
-      Code: code,
-      Name: formula.Name?.trim() || `Novel ${config.name} Formulation`,
-      Notes: `[AI Candidate] Target: ${formula.TargetSpecs || 'Broad Spectrum'}. Predicted Efficacy: ${formula.PredictedEfficacy || 'N/A'}. Rationale: ${formula.Rationale || ''}`,
-      IngredientsJSON: JSON.stringify(cleanIngs),
-      EstimatedCost: cost,
-      CreatedAt: nowISO,
-    };
-
-    // Prepend to local state immediately
-    const newForms = [payload, ...(state.formulations || [])];
-    updateState({ formulations: newForms });
-
-    // Validate category operation
-    try {
-      await validateCategoryDataOperation('addFormulation', payload, getAppState);
-    } catch (validationError) {
-      if (validationError.validationError) {
-        const { showCategoryValidationToast } = await import('../components/CategoryValidationAlert.jsx');
-        showCategoryValidationToast(validationError);
-        return;
-      }
-      console.warn('Validation check failed:', validationError);
-    }
-
-    try {
-      await addFormulation(payload, getAppState);
-      invalidateRAGCache(activeCategory);
-      setSavedFormulas(prev => ({ ...prev, [formula.Code || formula.Name]: true }));
-      toastService.show({ msg: `Saved novel formulation "${payload.Name}" (${payload.Code})!`, type: 'success' });
-    } catch (err) {
-      if (err.validationError) {
-        const { showCategoryValidationToast } = await import('../components/CategoryValidationAlert.jsx');
-        showCategoryValidationToast(err);
-      } else {
-        toastService.show({ msg: 'Failed to save formulation', type: 'error' });
-      }
-    }
+    const { saveAiFormulaAction } = await import('../services/aiActionHandlers.js');
+    await saveAiFormulaAction({
+      formula,
+      isViewer,
+      formulations: state.formulations,
+      ingredients: state.ingredients,
+      activeCategory,
+      configName: config.name,
+      confirm,
+      getAppState,
+      updateState,
+      setSavedFormulas,
+    });
   };
 
   const handleToggleSpeak = (text, idx) => {
@@ -2432,95 +2286,30 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  const buildPlainBrief = useCallback((rawContent = '', userQuestion = '') => {
-    const cleaned = String(rawContent || '')
-      .replace(/```(?:artifact(?::[a-z_]+)?|formula|suggestions?|followups?)[\s\S]*?```/gi, '')
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .replace(/#{1,6}\s*/g, '')
-      .replace(/\*\*/g, '*')
-      .trim();
-    const header = `*Miklens ${config.name} AI Brief*${userQuestion ? `\n*Query:* ${userQuestion}` : ''}\n`;
-    return `${header}\n${cleaned}`.slice(0, 3800);
+  const handleShareWhatsApp = useCallback(async (msgContent, userQuestion = '') => {
+    const { shareBriefToWhatsApp } = await import('../services/aiChatExportService.js');
+    shareBriefToWhatsApp(msgContent, userQuestion, config.name);
   }, [config.name]);
 
-  const handleShareWhatsApp = useCallback((msgContent, userQuestion = '') => {
-    const brief = buildPlainBrief(msgContent, userQuestion);
-    try {
-      navigator.clipboard?.writeText(brief);
-    } catch { /* ignore clipboard write errors */ }
-    const url = `https://wa.me/?text=${encodeURIComponent(brief)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }, [buildPlainBrief]);
-
   const handleApproveProtocol = useCallback(async (protocol) => {
-    if (isViewer) {
-      throw new Error('Viewer role cannot create or launch projects.');
-    }
-    const activeProjectId = state.currentProjectId || state.selectedProjectId || null;
-    const activeUserId = state.auth?.user?.uid || state.auth?.user?.email || 'local';
-    const result = await createProjectFromApprovedProtocol(protocol, {
-      addProjectFn: addProject,
-      addTrialFn: addTrial,
-      deleteTrialFn: deleteTrial,
-      deleteProjectFn: deleteProject,
-      getAppState,
+    const { approveProtocolAction } = await import('../services/aiActionHandlers.js');
+    return approveProtocolAction({
+      protocol,
+      isViewer,
+      currentProjectId: state.currentProjectId,
+      selectedProjectId: state.selectedProjectId,
+      authUser: state.auth?.user,
+      projects: state.projects,
+      trials: state.trials,
       activeCategory,
-      originatingProjectId: activeProjectId
+      getAppState,
+      updateState,
     });
-    if (result?.success && result.project) {
-      updateState({
-        projects: [result.project, ...(state.projects || [])],
-        trials: [...(result.createdTrials || []), ...(state.trials || [])]
-      });
-      updateResearchMemory({
-        category: activeCategory,
-        projectId: result.projectId,
-        userId: activeUserId,
-        approvedDecision: `Launched Project ${result.projectId}: ${protocol.protocolTitle} (${result.createdPlotsCount} plots)`
-      });
-      toastService.show({ msg: `Project "${protocol.protocolTitle}" created (${result.createdPlotsCount} plots)!`, type: 'success' });
-    }
-    return result;
   }, [isViewer, state.currentProjectId, state.selectedProjectId, state.auth?.user, state.projects, state.trials, getAppState, activeCategory, updateState]);
 
-  const handleExportMessagePDF = useCallback((msgContent, userQuestion = '') => {
-    const printWin = window.open('', '_blank', 'width=900,height=700');
-    if (!printWin) {
-      toastService.warning('Popup blocked — please allow popups to print.');
-      return;
-    }
-    const htmlBody = sanitizeAiContent(msgContent || '', {
-      linkClass: 'font-semibold underline',
-      linkStyle: 'color: #047857'
-    });
-    printWin.document.write(`<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>Miklens ${config.name} AI Report</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; padding: 28px; line-height: 1.55; max-width: 820px; margin: 0 auto; }
-    .hdr { border-bottom: 2px solid #10b981; padding-bottom: 12px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: baseline; }
-    .hdr h1 { font-size: 18px; margin: 0; color: #064e3b; }
-    .meta { font-size: 11px; color: #64748b; }
-    .q { background: #f1f5f9; border-left: 4px solid #0f172a; padding: 10px 14px; border-radius: 6px; margin-bottom: 18px; font-size: 13px; }
-    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12px; }
-    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-    th { background: #f8fafc; font-weight: 700; }
-    @media print { body { padding: 12px; } }
-  </style>
-</head>
-<body>
-  <div class="hdr">
-    <h1>Miklens Bio — ${config.name} AI Intelligence Brief</h1>
-    <span class="meta">${new Date().toLocaleString()}</span>
-  </div>
-  ${userQuestion ? `<div class="q"><strong>Query:</strong> ${userQuestion.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : ''}
-  <div>${htmlBody}</div>
-  <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };</script>
-</body>
-</html>`);
-    printWin.document.close();
+  const handleExportMessagePDF = useCallback(async (msgContent, userQuestion = '') => {
+    const { exportAiMessagePdf } = await import('../services/aiChatExportService.js');
+    exportAiMessagePdf(msgContent, userQuestion, config.name);
   }, [config.name]);
 
   const filteredSessions = sessions.filter(s => {

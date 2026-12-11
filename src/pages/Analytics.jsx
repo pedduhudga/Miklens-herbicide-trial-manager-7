@@ -1,5 +1,5 @@
 import React, { useMemo, useState, memo } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useProjects, useFormulations, useActiveCategory } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import ChartCard from '../components/ChartCard.jsx';
 import { safeJsonParse, isControlPlotTrial } from '../utils/helpers.js';
@@ -20,9 +20,11 @@ const StatTile = memo(function StatTile({ label, value, sub, color = 'emerald' }
 });
 
 export default function Analytics({ onMenuClick }) {
-  const { state } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawFormulations = useFormulations();
+  const activeCategory = useActiveCategory() || 'herbicide';
   const [expandedSection, setExpandedSection] = useState(null);
-  const activeCategory = state.activeCategory || 'herbicide';
   const catConfig = getCategoryConfig(activeCategory);
 
   // 3.2 Recommendation state
@@ -32,9 +34,9 @@ export default function Analytics({ onMenuClick }) {
   // 3.3 Environmental correlation formulation filter
   const [envCorrFormulation, setEnvCorrFormulation] = useState('');
 
-  const trials = useMemo(() => (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [state.trials, activeCategory]);
-  const projects = useMemo(() => (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [state.projects, activeCategory]);
-  const formulations = useMemo(() => (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [state.formulations, activeCategory]);
+  const trials = useMemo(() => (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [rawTrials, activeCategory]);
+  const projects = useMemo(() => (rawProjects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [rawProjects, activeCategory]);
+  const formulations = useMemo(() => (rawFormulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [rawFormulations, activeCategory]);
 
   // ── Summary stats ──────────────────────────────────────────────
   const summary = useMemo(() => {

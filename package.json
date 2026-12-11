@@ -1,7 +1,7 @@
 {
-  "name": "temp-app",
+  "name": "miklens-agronomic-trial-manager",
   "private": true,
-  "version": "0.0.0",
+  "version": "7.5.0",
   "type": "module",
   "engines": {
     "node": ">=20.19.0"
@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "vite build && node inject-assets-sw.cjs",
     "lint": "eslint .",
+    "lint:ci": "node scripts/check-ci-lint.cjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

@@ -1,6 +1,14 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useAppState } from '../hooks/useAppState.jsx';
+import {
+  useProjects,
+  useTrials,
+  useBlocks,
+  useFormulations,
+  useActiveCategory,
+  useAuth as useAuthSlice,
+  useAppActions,
+} from '../hooks/useAppState.jsx';
 import { useProjectStats } from '../hooks/useProjectStats.js';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -16,6 +24,7 @@ import {
 } from 'lucide-react';
 import Chart from 'chart.js/auto';
 import { safeJsonParse } from '../utils/helpers.js';
+import { escapeHtml } from '../utils/sanitize.js';
 import { AnalysisEngine, validateEfficacyData, resolveProjectAnalysisContext, extractLatestValidTrialMetric } from '../utils/analysisUtils.js';
 const PlotMap = lazy(() => import('../components/PlotMap.jsx'));
 import { formatDate, formatDateTime, toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
@@ -34,6 +43,7 @@ const ProjectFormModal = lazy(() => import('../components/projects/ProjectFormMo
 const ProjectRandomizeModal = lazy(() => import('../components/projects/ProjectRandomizeModal.jsx'));
 const ProjectProtocolModal = lazy(() => import('../components/projects/ProjectProtocolModal.jsx'));
 const ProjectReportColumnsModal = lazy(() => import('../components/projects/ProjectReportColumnsModal.jsx'));
+import ProjectGreenhousePotGrid from '../components/projects/ProjectGreenhousePotGrid.jsx';
 import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
@@ -505,7 +515,24 @@ function BlockCard({ block, trials, activeCategory, onPlotClick, onDeleteBlock, 
 
 // ── Main component ─────────────────────────────────────────────────────────
 export default function Projects({ onMenuClick }) {
-  const { state, updateState, getAppState } = useAppState();
+  const rawProjects = useProjects();
+  const rawTrials = useTrials();
+  const rawBlocks = useBlocks();
+  const rawFormulations = useFormulations();
+  const rawActiveCategory = useActiveCategory();
+  const authSlice = useAuthSlice();
+  const { updateState, getAppState } = useAppActions();
+  const state = useMemo(
+    () => ({
+      projects: rawProjects,
+      trials: rawTrials,
+      blocks: rawBlocks,
+      formulations: rawFormulations,
+      activeCategory: rawActiveCategory,
+      auth: authSlice,
+    }),
+    [rawProjects, rawTrials, rawBlocks, rawFormulations, rawActiveCategory, authSlice]
+  );
   const { confirm } = useConfirm();
   const { isViewer, isAdmin, user } = useAuth();
   const navigate = useNavigate();
@@ -1393,7 +1420,7 @@ export default function Projects({ onMenuClick }) {
     return () => {
       chartInstances.forEach(safeDestroy);
     };
-  }, [viewMode, activeProject, analysisResults, wceTimelineData, perfChartData, state.trials, state.formulations, activeCategory]);
+  }, [viewMode, activeProject, analysisResults, wceTimelineData, perfChartData, projectAnalysisContext?.analyzedMetricLabel, state, state.trials, state.formulations, activeCategory, getAppState]);
 
   // Re-run when post-hoc method changes
   const handlePostHocChange = (method) => {
@@ -2529,324 +2556,6 @@ export default function Projects({ onMenuClick }) {
     return colors[index];
   };
 
-  const renderGreenhousePotGrid = () => {
-    if (activeProject?.Design !== 'PotTrial') return null;
-
-    const potRows = activeProject.PotRows || 9;
-    const potCols = activeProject.PotCols || 4;
-    const potLayout = activeProject.PotLayout || 'stripe';
-    const potStripeDirection = activeProject.PotStripeDirection || 'Horizontal Rows';
-    const potObsMode = activeProject.PotObsMode || 'row-wise';
-
-    const projectCategory = activeProject?.Category || activeCategory;
-    const categoryConfig = getCategoryConfig(projectCategory);
-    const obsFields = categoryConfig.observationFields || [];
-
-    const projectTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    const uniqueTreatments = [...new Set(projectTrials.map(t => t.FormulationName || 'Unnamed Treatment'))];
-
-    const projectBlocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID));
-    const blocksCount = projectBlocks.length || 3;
-    const rowsPerBlock = Math.floor(potRows / blocksCount) || 3;
-
-    // Helpers for Heatmap scaling
-    const allHeatmapVals = projectTrials.map(t => {
-      const eff = safeJsonParse(t.EfficacyDataJSON, []);
-      const latest = eff.length ? eff[eff.length - 1] : null;
-      if (heatmapMode === 'efficacy') {
-        const sorted = [...eff].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
-        if (sorted.length >= 2) {
-          const baseline = sorted[0];
-          const primaryObsField = getPrimaryObservationField(projectCategory);
-          const baseVal = parseFloat(baseline?.[primaryObsField] ?? 100) || 100;
-          const latestVal = parseFloat(sorted[sorted.length - 1]?.[primaryObsField] ?? 0) || 0;
-          return calculateEfficacy(projectCategory, latestVal, baseVal);
-        }
-      } else if (latest && heatmapMode !== 'none') {
-        return parseFloat(latest[heatmapMode]);
-      }
-      return null;
-    }).filter(v => v !== null && !isNaN(v));
-
-    const minVal = allHeatmapVals.length ? Math.min(...allHeatmapVals) : 0;
-    const maxVal = allHeatmapVals.length ? Math.max(...allHeatmapVals) : 100;
-
-    const gridRows = [];
-    for (let r = 1; r <= potRows; r++) {
-      if (potLayout === 'rcbd-pot' && potRows > 1) {
-        const isBlockStart = (r - 1) % rowsPerBlock === 0;
-        if (isBlockStart) {
-          const blockNum = Math.floor((r - 1) / rowsPerBlock) + 1;
-          const startRow = (blockNum - 1) * rowsPerBlock + 1;
-          const endRow = Math.min(blockNum * rowsPerBlock, potRows);
-          gridRows.push(
-            <div key={`block-header-${blockNum}`} className="pt-4 pb-2 border-t-2 border-dashed border-slate-200 mt-4 first:mt-0 first:pt-0 first:border-t-0 flex items-center justify-between text-[11px] font-bold text-slate-700">
-              <span className="uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
-                BLOCK {blockNum} (Replication {blockNum})
-              </span>
-              <span className="text-slate-500 font-medium">
-                Rows {startRow}–{endRow}
-              </span>
-            </div>
-          );
-        }
-      }
-
-      const rowCells = [];
-      for (let c = 1; c <= potCols; c++) {
-        let trial;
-        const blockNum = Math.floor((r - 1) / rowsPerBlock) + 1;
-        if (potLayout === 'rcbd-pot') {
-          if (potRows === 1) {
-            trial = projectTrials.find(t => {
-              if (String(t.PotCol) === String(c)) return true;
-              try {
-                const summary = JSON.parse(t.AISummariesJSON || '{}');
-                if (summary && Array.isArray(summary.cols)) {
-                  return summary.cols.map(String).includes(String(c));
-                }
-              } catch (e) {}
-              return false;
-            });
-          } else if (potObsMode === 'column-wise') {
-            trial = projectTrials.find(t => String(t.Replication) === String(blockNum) && String(t.PotCol) === String(c));
-          } else if (potObsMode === 'row-wise') {
-            trial = projectTrials.find(t => String(t.Replication) === String(blockNum) && String(t.PotRow) === String(r));
-          } else {
-            trial = projectTrials.find(t => String(t.Replication) === String(blockNum) && String(t.PotRow) === String(r) && String(t.PotCol) === String(c));
-          }
-        } else if (potObsMode === 'row-wise') {
-          if (String(potStripeDirection).toLowerCase().includes('horizontal')) {
-            trial = projectTrials.find(t => String(t.PotRow) === String(r));
-          } else {
-            trial = projectTrials.find(t => String(t.PotCol) === String(c));
-          }
-        } else {
-          trial = projectTrials.find(t => (String(t.PotRow) === String(r) && String(t.PotCol) === String(c)) || String(t.PlotNumber) === String(r * 100 + c) || t.PotLabel === `R${r}C${c}`);
-        }
-
-        const trtName = trial?.FormulationName || (trial?.FormulationID ? ((state.formulations || []).find(f => String(f.ID) === String(trial.FormulationID))?.Name) : null) || (trial ? 'Unnamed' : 'No Treatment');
-        const colorClasses = getTreatmentColor(trtName, uniqueTreatments);
-        const dataStatus = trial?.Status || 'No Data';
-
-        const matchesBlock = selectedLayoutBlock === 'all' || (trial && String(trial.BlockID) === String(selectedLayoutBlock));
-        const matchesTreatment = selectedLayoutTreatment === 'all' || (trial && trial.FormulationName === selectedLayoutTreatment);
-        const isHighlighted = matchesBlock && matchesTreatment;
-
-        let heatmapStyle = {};
-        let heatmapValLabel = '';
-        if (heatmapMode !== 'none' && trial) {
-          const eff = safeJsonParse(trial.EfficacyDataJSON, []);
-          const latest = eff.length ? eff[eff.length - 1] : null;
-          let val = null;
-          let label = '';
-          let isHighGood = true;
-
-          if (heatmapMode === 'efficacy') {
-            const sorted = [...eff].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
-            if (sorted.length >= 2) {
-              const baseline = sorted[0];
-              const primaryObsField = getPrimaryObservationField(projectCategory);
-              const baseVal = parseFloat(baseline?.[primaryObsField] ?? 100) || 100;
-              const latestVal = parseFloat(sorted[sorted.length - 1]?.[primaryObsField] ?? 0) || 0;
-              val = calculateEfficacy(projectCategory, latestVal, baseVal);
-              label = `${val.toFixed(1)}%`;
-            }
-          } else {
-            const field = obsFields.find(f => f.key === heatmapMode);
-            if (latest && field) {
-              val = parseFloat(latest[heatmapMode]);
-              label = `${val}${field.unit || ''}`;
-              isHighGood = field.isHighGood !== false;
-            }
-          }
-
-          if (val !== null && !isNaN(val)) {
-            const range = maxVal - minVal || 1;
-            const pct = (val - minVal) / range;
-            const hue = isHighGood ? (pct * 120) : ((1 - pct) * 120);
-            heatmapStyle = {
-              backgroundColor: `hsla(${hue}, 85%, 93%, 0.95)`,
-              borderColor: `hsla(${hue}, 80%, 45%, 0.8)`,
-              color: `hsla(${hue}, 90%, 20%, 1)`
-            };
-            heatmapValLabel = label;
-          }
-        }
-
-        rowCells.push(
-          <div 
-            key={`${r}-${c}`}
-            data-pdf-pot-cell="true"
-            onClick={() => trial && navigate(`/trials?focus=${trial.ID}`)}
-            style={heatmapMode !== 'none' && trial ? heatmapStyle : {}}
-            className={`flex-1 aspect-square rounded-lg border-2 flex flex-col items-center justify-center p-1.5 cursor-pointer shadow-sm relative group transition-all duration-300 ${heatmapMode !== 'none' && trial ? '' : colorClasses} ${
-              isHighlighted 
-                ? 'scale-100 ring-2 ring-emerald-500 ring-offset-1 z-10' 
-                : 'opacity-10 scale-90 border-dashed pointer-events-none'
-            }`}
-            title={`Pot R${r}C${c}: ${trtName}`}
-          >
-            <span className="text-[10px] font-bold">{(potLayout === 'rcbd-pot' || potObsMode === 'column-wise') ? `R${r}C${c}` : (trial?.PotLabel || `R${r}C${c}`)}</span>
-            
-            {heatmapMode !== 'none' && heatmapValLabel ? (
-              <span className="text-[10px] font-extrabold mt-1 text-center bg-white/70 px-1 py-0.5 rounded shadow-sm border border-slate-200/50">
-                {heatmapValLabel}
-              </span>
-            ) : (
-              <>
-                {trial && (
-                  <span className="text-[8px] opacity-75 font-semibold mt-0.5 truncate max-w-full">
-                    {potLayout === 'rcbd-pot' ? `Block ${trial.Replication && parseInt(trial.Replication) <= 50 ? trial.Replication : (trial.PotRow || '1')}` : `Col ${c} · Rep ${trial.PotRow || (trial.Replication && parseInt(trial.Replication) <= 50 ? trial.Replication : r)}`}
-                  </span>
-                )}
-                {trial && (
-                  <span className="text-[9px] font-bold mt-1 text-center truncate max-w-full leading-tight">
-                    {trtName}
-                  </span>
-                )}
-              </>
-            )}
-            
-            <div className="absolute z-20 hidden group-hover:block bg-slate-900 text-white text-[10px] rounded-lg p-2.5 shadow-xl -top-20 left-1/2 -translate-x-1/2 w-48 pointer-events-none">
-              <p className="font-bold border-b border-slate-700 pb-1 mb-1">Pot Position: Row {r}, Col {c}</p>
-              <p><span className="text-slate-400">Treatment:</span> {trtName}</p>
-              {trial?.Dosage && <p><span className="text-slate-400">Dosage:</span> {trial.Dosage}</p>}
-              {heatmapMode !== 'none' && heatmapValLabel && <p><span className="text-slate-400">Heatmap Value:</span> {heatmapValLabel}</p>}
-              <p><span className="text-slate-400">Status:</span> <span className={dataStatus === 'Final' ? 'text-emerald-400 font-bold' : 'text-amber-400'}>{dataStatus}</span></p>
-              <p className="text-[8px] text-slate-500 mt-1 italic text-center">Click to open data entry sheet</p>
-            </div>
-          </div>
-        );
-      }
-      gridRows.push(
-        <div key={r} className="flex gap-2 items-center">
-          <div 
-            onClick={() => {
-              const rowTrial = projectTrials.find(t => t.PotRow === r || t.Replication === String(r));
-              if (rowTrial) navigate(`/trials?focus=${rowTrial.ID}`);
-            }}
-            className="w-12 text-[10px] font-bold text-slate-400 hover:text-emerald-600 cursor-pointer uppercase text-right pr-2 hover:underline transition-colors"
-            title={`Click to edit Row ${r} observations`}
-          >
-            R{r}
-          </div>
-          <div className="flex-1 flex gap-2">{rowCells}</div>
-        </div>
-      );
-    }
-
-    return (
-      <div id="greenhouse-layout-container" className="bg-white rounded-xl shadow-sm border border-slate-100 p-5 space-y-4">
-        {/* Heatmap Mode Controller */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h4 className="font-bold text-slate-800 text-sm">Spatial Heatmap Overlay</h4>
-            <p className="text-xs text-slate-500">Render real-time color gradients across pots based on observation metrics.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-500">Overlay Metric:</span>
-            <select
-              value={heatmapMode}
-              onChange={e => setHeatmapMode(e.target.value)}
-              className="text-xs border rounded-lg px-2.5 py-1.5 bg-white font-medium focus:outline-none focus:ring-2 focus:ring-emerald-400"
-            >
-              <option value="none">Default (Treatment Colors)</option>
-              <option value="efficacy">Efficacy (calculated %)</option>
-              {obsFields.map(f => (
-                <option key={f.key} value={f.key}>{f.label} ({f.unit || 'rating'})</option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Project Summary Card */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-          <div>
-            <span className="block text-[10px] font-bold text-slate-400 uppercase">Design</span>
-            <span className="font-semibold text-slate-700">{potLayout === 'rcbd-pot' ? 'RCBD Pot Trial' : 'Pot Trial'}</span>
-          </div>
-          <div>
-            <span className="block text-[10px] font-bold text-slate-400 uppercase">Observation Mode</span>
-            <span className="font-semibold text-slate-700">
-              {potObsMode === 'column-wise' ? 'Treatment Column-Wise (12 Units)' : 'Plant-Wise (36 Units)'}
-            </span>
-          </div>
-          <div>
-            <span className="block text-[10px] font-bold text-slate-400 uppercase">Blocks × Treatments</span>
-            <span className="font-semibold text-slate-700">{blocksCount} × {uniqueTreatments.length || 4}</span>
-          </div>
-          <div>
-            <span className="block text-[10px] font-bold text-slate-400 uppercase">Physical Pots × Analysis</span>
-            <span className="font-semibold text-slate-700">
-              {potRows * potCols} Pots · {potLayout === 'rcbd-pot' ? 'RCBD ANOVA' : 'Standard ANOVA'}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex justify-between items-center border-b pb-3">
-          <div>
-            <h3 className="font-bold text-slate-800 text-sm">Greenhouse Layout Visualization</h3>
-            <p className="text-xs text-slate-400">Interactive 2D pot matrix. Click any pot to enter observation records.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleDownloadGreenhousePDF}
-              data-pdf-download-btn
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-all cursor-pointer"
-              title="Download full Greenhouse layout visualization as PDF"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download PDF</span>
-            </button>
-            <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Greenhouse: {potRows} Rows × {potCols} Columns
-            </div>
-          </div>
-        </div>
-
-        <div className="flex gap-2 items-center">
-          <div className="w-12 text-[10px] font-bold text-slate-400 uppercase text-right pr-2">Col</div>
-          <div className="flex-1 flex gap-2">
-            {Array.from({ length: potCols }).map((_, idx) => {
-              const colNum = idx + 1;
-              const colTrials = projectTrials.filter(t => String(t.PotCol) === String(colNum));
-              const allSameTrt = colTrials.length > 0 && colTrials.every(t => t.FormulationName === colTrials[0].FormulationName);
-              const colTrtName = allSameTrt ? colTrials[0].FormulationName : null;
-              return (
-                <div key={idx} className="flex-1 text-center bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg py-1 px-1 flex flex-col items-center shadow-2xs">
-                  <span className="text-[10px] font-extrabold text-slate-700 dark:text-slate-200">C{colNum}</span>
-                  {colTrtName && (
-                    <span className="text-[8px] font-semibold text-emerald-700 dark:text-emerald-400 truncate max-w-full">
-                      {colTrtName}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
-          {gridRows}
-        </div>
-
-        <div className="border-t border-slate-100 pt-3">
-          <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Treatments Legend</h4>
-          <div className="flex flex-wrap gap-3">
-            {uniqueTreatments.map(name => (
-              <div key={name} className="flex items-center gap-1.5">
-                <span className={`w-3 h-3 rounded border ${getTreatmentColor(name, uniqueTreatments)}`} />
-                <span className="text-xs font-semibold text-slate-700">{name}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   // ── Delete block ────────────────────────────────────────────────────────
   const handleDeleteBlock = async (blockId, blockName) => {
     if (isViewer) {
@@ -3010,652 +2719,13 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
   };
 
   const handleDownloadGreenhousePDF = async () => {
-    try {
-      const potRows = activeProject?.PotRows ? parseInt(activeProject.PotRows) : 9;
-      const potCols = activeProject?.PotCols ? parseInt(activeProject.PotCols) : 4;
-
-      const element = document.getElementById('greenhouse-layout-container');
-      if (!element) {
-        toast('Greenhouse layout container not found.', 'error');
-        return;
-      }
-
-      toast('Generating Greenhouse Layout PDF...', 'info');
-
-      // Dynamically load html2canvas and jsPDF only when export is triggered
-      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-        import('html2canvas'),
-        import('jspdf')
-      ]);
-
-      // ── OKLCH / OKLAB → RGB conversion math ─────────────────────────────
-      const parseOklch = (colorStr) => {
-        const match = colorStr.match(/oklch\(\s*([\d%.]+)\s+([\d%.]+)\s+([\d%.]+)(?:\s*\/\s*([\d%.]+))?\s*\)/i);
-        if (!match) return null;
-        let L = parseFloat(match[1]);
-        if (match[1].endsWith('%')) L = parseFloat(match[1]) / 100;
-        let C = parseFloat(match[2]);
-        if (match[2].endsWith('%')) C = parseFloat(match[2]) / 100;
-        let H = parseFloat(match[3]);
-        let A = match[4] !== undefined ? parseFloat(match[4]) : 1;
-        if (match[4] && match[4].endsWith('%')) A = parseFloat(match[4]) / 100;
-        return { L, C, H, A };
-      };
-
-      const parseOklab = (colorStr) => {
-        const match = colorStr.match(/oklab\(\s*([\d%.]+)\s+([\d%.+-]+)\s+([\d%.+-]+)(?:\s*\/\s*([\d%.]+))?\s*\)/i);
-        if (!match) return null;
-        let L = parseFloat(match[1]);
-        if (match[1].endsWith('%')) L = parseFloat(match[1]) / 100;
-        let a = parseFloat(match[2]);
-        if (match[2].endsWith('%')) a = parseFloat(match[2]) / 100;
-        let b = parseFloat(match[3]);
-        if (match[3].endsWith('%')) b = parseFloat(match[3]) / 100;
-        let A = match[4] !== undefined ? parseFloat(match[4]) : 1;
-        if (match[4] && match[4].endsWith('%')) A = parseFloat(match[4]) / 100;
-        return { L, a, b, A };
-      };
-
-      const oklchToOklab = (L, C, H) => {
-        const hRad = (H * Math.PI) / 180;
-        return { L, a: C * Math.cos(hRad), b: C * Math.sin(hRad) };
-      };
-
-      const oklabToLms = (L, a, b) => {
-        const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-        const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-        const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-        return {
-          l: Math.pow(Math.max(0, l_), 3),
-          m: Math.pow(Math.max(0, m_), 3),
-          s: Math.pow(Math.max(0, s_), 3)
-        };
-      };
-
-      const lmsToLinearSrgb = (l, m, s) => ({
-        r: +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-        g: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-        b: -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
-      });
-
-      const linearToSrgb = (c) =>
-        c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-
-      const clamp = (val) => Math.max(0, Math.min(255, Math.round(val)));
-
-      // Convert a single oklch(...) or oklab(...) occurrence to rgb()/rgba()
-      const convertSingleColorFn = (fnStr) => {
-        const trimmed = fnStr.trim().toLowerCase();
-
-        if (trimmed.startsWith('oklch(')) {
-          const parsed = parseOklch(fnStr);
-          if (parsed) {
-            const { L, C, H, A } = parsed;
-            const { a, b } = oklchToOklab(L, C, H);
-            const { l, m, s } = oklabToLms(L, a, b);
-            const lin = lmsToLinearSrgb(l, m, s);
-            const R = clamp(linearToSrgb(lin.r) * 255);
-            const G = clamp(linearToSrgb(lin.g) * 255);
-            const B = clamp(linearToSrgb(lin.b) * 255);
-            return A === 1 ? `rgb(${R}, ${G}, ${B})` : `rgba(${R}, ${G}, ${B}, ${A})`;
-          }
-        }
-
-        if (trimmed.startsWith('oklab(')) {
-          const parsed = parseOklab(fnStr);
-          if (parsed) {
-            const { L, a, b, A } = parsed;
-            const { l, m, s } = oklabToLms(L, a, b);
-            const lin = lmsToLinearSrgb(l, m, s);
-            const R = clamp(linearToSrgb(lin.r) * 255);
-            const G = clamp(linearToSrgb(lin.g) * 255);
-            const B = clamp(linearToSrgb(lin.b) * 255);
-            return A === 1 ? `rgb(${R}, ${G}, ${B})` : `rgba(${R}, ${G}, ${B}, ${A})`;
-          }
-        }
-
-        return fnStr; // unchanged
-      };
-
-      // Convert ALL oklch()/oklab() occurrences in a compound CSS value string
-      // e.g. "0px 4px 6px oklch(0.5 0.1 200), inset 0px 0px 0px oklch(0.9 0.05 120)"
-      const convertAllColorsInValue = (value) => {
-        if (!value) return value;
-        if (!value.includes('oklch(') && !value.includes('oklab(')) return value;
-        // Replace each oklch(...) or oklab(...) occurrence (including nested parens for / alpha)
-        return value.replace(/ok(?:lch|lab)\([^)]*\)/gi, (match) => convertSingleColorFn(match));
-      };
-
-      // ── Curated list of CSS properties to copy inline ───────────────────
-      const VISUAL_PROPS = [
-        'background', 'backgroundColor',
-        'color',
-        'border', 'borderColor', 'borderWidth', 'borderStyle', 'borderRadius',
-        'borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor',
-        'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
-        'borderTopStyle', 'borderRightStyle', 'borderBottomStyle', 'borderLeftStyle',
-        'boxShadow',
-        'outline', 'outlineColor',
-        'textDecoration', 'textDecorationColor',
-        'font', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight',
-        'letterSpacing', 'textAlign', 'textTransform', 'whiteSpace', 'wordBreak',
-        'display', 'flex', 'flexDirection', 'flexWrap', 'flexGrow', 'flexShrink',
-        'justifyContent', 'alignItems', 'alignSelf',
-        'gap', 'rowGap', 'columnGap',
-        'padding', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
-        'margin', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
-        'width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight',
-        'position', 'top', 'left', 'right', 'bottom',
-        'overflow', 'overflowX', 'overflowY',
-        'opacity', 'transform',
-        'zIndex', 'visibility',
-        'aspectRatio', 'boxSizing',
-        'verticalAlign', 'cursor'
-      ];
-
-      let convertedCount = 0;
-
-      // Recursively copy selected computed styles from src (original) → dest (clone)
-      const copySelectedComputedStyles = (src, dest) => {
-        const computed = window.getComputedStyle(src);
-
-        for (const prop of VISUAL_PROPS) {
-          try {
-            // getComputedStyle returns camelCase values via property access
-            let value = computed[prop];
-            if (value === undefined || value === '') continue;
-
-            // Convert any oklch/oklab values in this property
-            if (typeof value === 'string' && (value.includes('oklch(') || value.includes('oklab('))) {
-              const original = value;
-              value = convertAllColorsInValue(value);
-              convertedCount++;
-              logger.log('Element with unsupported color:', src.tagName + (src.id ? '#' + src.id : ''), 'Property:', prop);
-              logger.log('Original value:', original);
-              logger.log('Converted value:', value);
-            }
-
-            dest.style[prop] = value;
-          } catch (e) {
-            // Some shorthand properties may not be readable; skip silently
-          }
-        }
-
-        // Recurse into child elements
-        const srcChildren = src.children;
-        const destChildren = dest.children;
-        for (let i = 0; i < srcChildren.length; i++) {
-          if (destChildren[i]) {
-            copySelectedComputedStyles(srcChildren[i], destChildren[i]);
-          }
-        }
-      };
-
-      // ── Build the export clone ──────────────────────────────────────────
-      const clone = element.cloneNode(true);
-
-      // Remove the download button from the clone (so it doesn't appear in the PDF)
-      const downloadBtn = clone.querySelector('[data-pdf-download-btn]');
-      if (downloadBtn) downloadBtn.remove();
-
-      // Remove hover tooltips (hidden divs that shouldn't render)
-      clone.querySelectorAll('.group-hover\\:block, [class*="group-hover"]').forEach(el => el.remove());
-
-      // Append clone to body so getComputedStyle works on the original element
-      // Position off-screen but keep it in flow for correct layout computation
-      clone.style.position = 'fixed';
-      clone.style.top = '0';
-      clone.style.left = '-9999px';
-      clone.style.width = element.offsetWidth + 'px';
-      clone.style.height = 'auto';
-      clone.style.zIndex = '-1';
-      clone.style.backgroundColor = '#ffffff';
-      document.body.appendChild(clone);
-
-
-
-      // ── Copy computed styles from original → clone ──────────────────────
-      logger.log('[PDF Export] Starting computed style copy...');
-      copySelectedComputedStyles(element, clone);
-      logger.log(`[PDF Export] Converted ${convertedCount} oklch/oklab color values to RGB.`);
-
-      // ── Strip ALL class attributes so html2canvas never resolves Tailwind CSS ─
-      clone.removeAttribute('class');
-      clone.querySelectorAll('*').forEach(el => {
-        el.removeAttribute('class');
-      });
-      logger.log('[PDF Export] Stripped all class attributes from clone.');
-
-      // ── Remove Unwanted Sections AFTER style copy (preserving indices during copy) ──
-      // Remove Spatial Heatmap Overlay section from clone
-      clone.querySelectorAll('h4').forEach(h4 => {
-        if (h4.textContent.includes('Spatial Heatmap Overlay')) {
-          const container = h4.parentElement?.parentElement;
-          if (container) container.remove();
-        }
-      });
-
-      // Remove Greenhouse Layout Visualization title and description from clone
-      clone.querySelectorAll('h3').forEach(h3 => {
-        if (h3.textContent.includes('Greenhouse Layout Visualization')) {
-          const textContainer = h3.parentElement;
-          if (textContainer) textContainer.remove();
-        }
-      });
-
-      // ── Prepend a Beautifully Styled Header for the PDF ──────────────────
-      const headerDiv = document.createElement('div');
-      headerDiv.style.padding = '24px';
-      headerDiv.style.marginBottom = '25px';
-      headerDiv.style.borderBottom = '2px solid #e2e8f0';
-      headerDiv.style.fontFamily = 'system-ui, -apple-system, sans-serif';
-      headerDiv.style.backgroundColor = '#ffffff';
-
-      // Title Section
-      const title = document.createElement('h1');
-      title.innerText = activeProject?.Name || 'Greenhouse Trial Layout';
-      title.style.fontSize = '24px';
-      title.style.fontWeight = '800';
-      title.style.color = '#0f172a';
-      title.style.margin = '0 0 16px 0';
-      headerDiv.appendChild(title);
-
-      // Info Grid
-      const grid = document.createElement('div');
-      grid.style.display = 'grid';
-      grid.style.gridTemplateColumns = 'repeat(3, 1fr)';
-      grid.style.gap = '20px';
-      grid.style.marginBottom = '20px';
-
-      const createMetaField = (labelText, valueText, withMarginBottom = false) => {
-        const wrapper = document.createElement('div');
-        if (withMarginBottom) wrapper.style.marginBottom = '12px';
-
-        const labelEl = document.createElement('div');
-        labelEl.style.color = '#64748b';
-        labelEl.style.fontSize = '10px';
-        labelEl.style.fontWeight = '700';
-        labelEl.style.letterSpacing = '0.05em';
-        labelEl.style.textTransform = 'uppercase';
-        labelEl.textContent = labelText;
-
-        const valueEl = document.createElement('div');
-        valueEl.style.fontSize = '14px';
-        valueEl.style.color = '#1e293b';
-        valueEl.style.fontWeight = '600';
-        valueEl.style.marginTop = '2px';
-        valueEl.textContent = valueText;
-
-        wrapper.appendChild(labelEl);
-        wrapper.appendChild(valueEl);
-        return wrapper;
-      };
-
-      // Col 1: Investigator & Location
-      const col1 = document.createElement('div');
-      col1.appendChild(createMetaField('Investigator', activeProject?.Investigator || 'N/A', true));
-      col1.appendChild(createMetaField('Location', activeProject?.Location || 'N/A'));
-      grid.appendChild(col1);
-
-      // Col 2: Crop
-      const col2 = document.createElement('div');
-      col2.appendChild(createMetaField('Crop', activeProject?.Crop || 'N/A'));
-      grid.appendChild(col2);
-
-      // Col 3: Design & Metric
-      const col3 = document.createElement('div');
-      const designLabel = `${activeProject?.Design === 'PotTrial' ? 'Pot Trial' : 'RCBD Pot Trial'} (${projectBlocks?.length || 0} Blocks)`;
-      col3.appendChild(createMetaField('Design / Layout', designLabel, true));
-      col3.appendChild(createMetaField('Evaluation Metric', activeProject?.Metric || 'Weed Control Efficiency'));
-      grid.appendChild(col3);
-
-      headerDiv.appendChild(grid);
-
-      // Treatment Details list
-      const uniqueTreatmentsMap = new Map();
-      projectTrials.forEach(t => {
-        if (!t.FormulationName) return;
-        const key = `${t.FormulationName} (Dosage: ${t.Dosage || 'Default'})`;
-        uniqueTreatmentsMap.set(key, { name: t.FormulationName, dosage: t.Dosage, isControl: String(t.IsControl).toLowerCase() === 'true' });
-      });
-
-      if (uniqueTreatmentsMap.size > 0) {
-        const trSection = document.createElement('div');
-        trSection.style.marginTop = '16px';
-        trSection.style.paddingTop = '16px';
-        trSection.style.borderTop = '1px dashed #e2e8f0';
-
-        const trTitle = document.createElement('div');
-        trTitle.innerText = 'Treatment Details';
-        trTitle.style.color = '#64748b';
-        trTitle.style.fontSize = '10px';
-        trTitle.style.fontWeight = '700';
-        trTitle.style.letterSpacing = '0.05em';
-        trTitle.style.textTransform = 'uppercase';
-        trTitle.style.marginBottom = '10px';
-        trSection.appendChild(trTitle);
-
-        const trList = document.createElement('div');
-        trList.style.display = 'flex';
-        trList.style.flexWrap = 'wrap';
-        trList.style.gap = '8px';
-
-        uniqueTreatmentsMap.forEach((tr) => {
-          const badge = document.createElement('span');
-          badge.style.display = 'inline-block';
-          badge.style.padding = '5px 10px';
-          badge.style.backgroundColor = tr.isControl ? '#f8fafc' : '#f0fdf4';
-          badge.style.border = tr.isControl ? '1px solid #cbd5e1' : '1px solid #bbf7d0';
-          badge.style.color = tr.isControl ? '#475569' : '#166534';
-          badge.style.borderRadius = '8px';
-          badge.style.fontSize = '12px';
-          badge.style.fontWeight = '600';
-          badge.innerText = `${tr.name}${tr.dosage ? ` (${tr.dosage})` : ''}`;
-          trList.appendChild(badge);
-        });
-
-        trSection.appendChild(trList);
-        headerDiv.appendChild(trSection);
-      }
-
-      clone.prepend(headerDiv);
-
-      // Shrink spans inside the pot cells slightly to prevent text clipping (span-only changes, keeping layouts intact)
-      clone.querySelectorAll('[data-pdf-pot-cell] span').forEach(span => {
-        span.style.fontSize = '8px';
-        span.style.lineHeight = '1.2';
-        span.style.marginTop = '1px';
-        span.style.marginBottom = '0px';
-        span.style.whiteSpace = 'normal';
-        span.style.wordBreak = 'break-word';
-        span.style.overflow = 'visible';
-      });
-
-      // If single row with many columns, make it wrap for the PDF so it fits the page width
-      if (potRows === 1 && potCols > 10) {
-        clone.querySelectorAll('div').forEach(container => {
-          // Check if this container is the direct parent of a pot cell
-          const firstCell = container.querySelector('[data-pdf-pot-cell="true"]');
-          if (firstCell && firstCell.parentElement === container) {
-            container.style.display = 'flex';
-            container.style.flexDirection = 'row';
-            container.style.flexWrap = 'wrap';
-            container.style.gap = '8px';
-            container.style.width = '100%';
-            container.style.maxWidth = '100%';
-            container.style.overflow = 'visible';
-            
-            container.querySelectorAll('[data-pdf-pot-cell="true"]').forEach(cell => {
-              cell.style.flex = '0 0 calc(10% - 8px)';
-              cell.style.width = 'calc(10% - 8px)';
-              cell.style.aspectRatio = '1/1';
-              cell.style.minWidth = '0';
-              cell.style.minHeight = '0';
-              cell.style.boxSizing = 'border-box';
-            });
-          }
-        });
-      }
-
-      // ── Group Elements Into Clean Page Sets (To prevent page-break cutoffs) ──
-      // Find the scrollable wrapper containing the rows
-      let scrollableWrapper = Array.from(clone.querySelectorAll('div')).find(div => 
-        Array.from(div.children).some(child => child.textContent.toUpperCase().includes('BLOCK 1'))
-      );
-
-      // Fallback: Find by checking if any child contains "R1" (the first row label)
-      if (!scrollableWrapper) {
-        scrollableWrapper = Array.from(clone.querySelectorAll('div')).find(div => 
-          Array.from(div.children).some(child => child.textContent.trim().startsWith('R1'))
-        );
-      }
-
-      // Find the column headers row (the one containing C1 and C2 text, outside the wrapper)
-      const colHeadersRow = Array.from(clone.children).find(child => 
-        child.textContent.includes('C1') && child.textContent.includes('C2')
-      );
-
-      // If single row with many columns, hide the overflowing top-level C1..C30 row
-      if (potRows === 1 && potCols > 10 && colHeadersRow) {
-        colHeadersRow.style.display = 'none';
-      }
-
-      // Find the header elements (custom header, summary card, size badge row)
-      const beforeGridElements = [];
-      const childrenOfClone = Array.from(clone.children);
-      const wrapperIndex = scrollableWrapper ? childrenOfClone.indexOf(scrollableWrapper) : -1;
-      
-      childrenOfClone.forEach((child, idx) => {
-        // Everything before the column headers or wrapper goes into page 1 header elements
-        if (wrapperIndex !== -1 && idx < wrapperIndex && child !== colHeadersRow) {
-          beforeGridElements.push(child);
-        }
-      });
-
-      // Legend is the treatments legend div
-      const legendRow = childrenOfClone.find(child => child.textContent.includes('Treatments Legend'));
-
-      // Now, group the grid elements inside scrollableWrapper
-      const gridElements = scrollableWrapper ? Array.from(scrollableWrapper.children) : [];
-      let currentBlockIndex = 0;
-      
-      const block1Items = [];
-      const block2Items = [];
-      const block3Items = [];
-
-      gridElements.forEach(child => {
-        const text = child.textContent.toUpperCase();
-        if (text.includes('BLOCK 1')) {
-          currentBlockIndex = 0;
-          block1Items.push(child);
-          return;
-        }
-        if (text.includes('BLOCK 2')) {
-          currentBlockIndex = 1;
-          block2Items.push(child);
-          return;
-        }
-        if (text.includes('BLOCK 3')) {
-          currentBlockIndex = 2;
-          block3Items.push(child);
-          return;
-        }
-
-        if (currentBlockIndex === 0) {
-          block1Items.push(child);
-        } else if (currentBlockIndex === 1) {
-          block2Items.push(child);
-        } else {
-          block3Items.push(child);
-        }
-      });
-
-      // Construct Page Containers
-      const pageContainers = [];
-
-      // PAGE 1: Header elements, Col Headers, Block 1, and Legend if single page
-      const p1 = document.createElement('div');
-      p1.style.width = element.offsetWidth + 'px';
-      p1.style.backgroundColor = '#ffffff';
-      p1.style.padding = '24px';
-      p1.style.boxSizing = 'border-box';
-      p1.style.display = 'flex';
-      p1.style.flexDirection = 'column';
-      p1.style.gap = '16px';
-
-      // Add top elements
-      beforeGridElements.forEach(el => p1.appendChild(el.cloneNode(true)));
-      if (colHeadersRow) p1.appendChild(colHeadersRow.cloneNode(true));
-      
-      // Add Block 1 grid rows wrapped in a clean container
-      const w1 = document.createElement('div');
-      w1.style.display = 'flex';
-      w1.style.flexDirection = 'column';
-      w1.style.gap = '8px';
-      block1Items.forEach(el => w1.appendChild(el.cloneNode(true)));
-      p1.appendChild(w1);
-      
-      // If there are no other blocks, append legend to Page 1
-      if (block2Items.length === 0 && legendRow) {
-        p1.appendChild(legendRow.cloneNode(true));
-      }
-
-      pageContainers.push(p1);
-
-      // PAGE 2: Col Headers, Block 2
-      if (block2Items.length > 0) {
-        const p2 = document.createElement('div');
-        p2.style.width = element.offsetWidth + 'px';
-        p2.style.backgroundColor = '#ffffff';
-        p2.style.padding = '24px';
-        p2.style.boxSizing = 'border-box';
-        p2.style.display = 'flex';
-        p2.style.flexDirection = 'column';
-        p2.style.gap = '16px';
-
-        if (colHeadersRow) p2.appendChild(colHeadersRow.cloneNode(true));
-        
-        const w2 = document.createElement('div');
-        w2.style.display = 'flex';
-        w2.style.flexDirection = 'column';
-        w2.style.gap = '8px';
-        block2Items.forEach(el => w2.appendChild(el.cloneNode(true)));
-        p2.appendChild(w2);
-
-        pageContainers.push(p2);
-      }
-
-      // PAGE 3: Col Headers, Block 3, Legend
-      if (block3Items.length > 0) {
-        const p3 = document.createElement('div');
-        p3.style.width = element.offsetWidth + 'px';
-        p3.style.backgroundColor = '#ffffff';
-        p3.style.padding = '24px';
-        p3.style.boxSizing = 'border-box';
-        p3.style.display = 'flex';
-        p3.style.flexDirection = 'column';
-        p3.style.gap = '16px';
-
-        if (colHeadersRow) p3.appendChild(colHeadersRow.cloneNode(true));
-        
-        const w3 = document.createElement('div');
-        w3.style.display = 'flex';
-        w3.style.flexDirection = 'column';
-        w3.style.gap = '8px';
-        block3Items.forEach(el => w3.appendChild(el.cloneNode(true)));
-        p3.appendChild(w3);
-
-        if (legendRow) {
-          p3.appendChild(legendRow.cloneNode(true));
-        }
-
-        pageContainers.push(p3);
-      }
-
-      // Append containers to document body off-screen
-      pageContainers.forEach(container => {
-        container.style.position = 'fixed';
-        container.style.top = '0';
-        container.style.left = '-9999px';
-        container.style.zIndex = '-1';
-        document.body.appendChild(container);
-      });
-
-      // Remove original clone from body
-      document.body.removeChild(clone);
-
-      // ── Render each Page container to Canvas ──────────────────────────────
-      const canvases = [];
-      for (const container of pageContainers) {
-        // Expand scrollables
-        container.querySelectorAll('*').forEach(el => {
-          const isScrollable = el.scrollHeight > el.clientHeight ||
-            el.style.overflow === 'auto' || el.style.overflow === 'scroll' ||
-            el.style.overflowY === 'auto' || el.style.overflowY === 'scroll' ||
-            el.style.maxHeight !== 'none';
-          if (isScrollable) {
-            el.style.maxHeight = 'none';
-            el.style.height = 'auto';
-            el.style.overflow = 'visible';
-            el.style.overflowY = 'visible';
-            el.style.overflowX = 'visible';
-          }
-        });
-
-        container.style.position = 'absolute';
-        container.style.top = '0';
-        container.style.left = '0';
-        container.style.zIndex = '99999';
-        container.style.overflow = 'visible';
-        container.style.maxHeight = 'none';
-        container.style.height = container.scrollHeight + 'px';
-
-        logger.log('[PDF Export] Rendering page container with scroll height:', container.scrollHeight);
-
-        const canvas = await html2canvas(container, {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: '#ffffff',
-          logging: true,
-          windowWidth: container.scrollWidth,
-          windowHeight: container.scrollHeight
-        });
-        canvases.push(canvas);
-
-        document.body.removeChild(container);
-      }
-
-      // ── Generate PDF ────────────────────────────────────────────────────
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      const pageWidth = 210;
-      const pageHeight = 297;
-      const margin = 10;
-      const contentWidth = pageWidth - (margin * 2);
-      const contentHeight = pageHeight - (margin * 2);
-      const scaleFactor = 2;
-      const pxPerMm = (96 * scaleFactor) / 25.4; // 96 DPI * scale / mm-per-inch
-
-      canvases.forEach((canvas, idx) => {
-        const imgWidth = canvas.width;
-        const imgHeight = canvas.height;
-        const canvasWidthMm = imgWidth / pxPerMm;
-        const canvasHeightMm = imgHeight / pxPerMm;
-
-        // Scale to fit content width (190mm)
-        const ratio = contentWidth / canvasWidthMm;
-        let finalWidth = contentWidth;
-        let finalHeight = canvasHeightMm * ratio;
-
-        // If height exceeds printable content height, scale down to fit height exactly
-        if (finalHeight > contentHeight) {
-          const fitRatio = contentHeight / finalHeight;
-          finalWidth = finalWidth * fitRatio;
-          finalHeight = contentHeight;
-        }
-
-        if (idx > 0) {
-          pdf.addPage();
-        }
-
-        const imgData = canvas.toDataURL('image/png', 1.0);
-        const xOffset = margin + (contentWidth - finalWidth) / 2;
-        const yOffset = margin;
-
-        pdf.addImage(imgData, 'PNG', xOffset, yOffset, finalWidth, finalHeight);
-      });
-
-      const fileName = `${activeProject?.Name || 'Project'}-greenhouse-layout.pdf`;
-      pdf.save(fileName);
-      toast('Greenhouse layout PDF downloaded successfully!', 'success');
-    } catch (error) {
-      console.error('[PDF Export] Failed to generate PDF:', error);
-      toast('Failed to generate PDF: ' + error.message, 'error');
-    }
+    const { generateGreenhousePotPDF } = await import('../services/projectGreenhousePdf.js');
+    await generateGreenhousePotPDF({
+      project: activeProject,
+      trials: state.trials,
+      blocks: projectBlocks,
+      toast,
+    });
   };
 
 
@@ -5279,297 +4349,67 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
   };
 
   const handleExportAdvancedExcel = async () => {
-    if (!activeProject) {
-      toast('No active project selected.', 'error');
-      return;
-    }
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    if (!pTrials.length) {
-      toast('No sub-trials/plots found in this project to export.', 'error');
-      return;
-    }
-    const projectCategory = activeProject?.Category || activeCategory;
-    toast('Generating Project-wide Advanced Excel Report...', 'info');
-    try {
-      const { AdvancedReportGenerator } = await import('../services/advancedReportGenerator.js');
-      const generator = new AdvancedReportGenerator(pTrials, projectCategory, activeProject);
-      await generator.generateCompleteReport();
-      toast('Project report generated successfully!', 'success');
-    } catch (err) {
-      console.error(err);
-      toast(`Failed to generate project report: ${err.message}`, 'error');
-    }
+    const { exportAdvancedProjectExcel } = await import('../services/projectReportActions.js');
+    await exportAdvancedProjectExcel({ activeProject, trials: state.trials, activeCategory, toast });
   };
 
   // ── Regulatory DOCX Export ────────────────────────────────────────────────
   const handleRegulatoryDOCX = async () => {
-    if (!activeProject) return;
-    let currentAnalysis = analysisResults;
-    if (!currentAnalysis) {
-      toast('Running statistical analysis first...', 'info');
-      currentAnalysis = await runAnalysis();
-      if (!currentAnalysis) return;
-    }
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    try {
-      const { exportMasterDocx } = await import('../services/trialReports.js');
-      await exportMasterDocx(activeProject, pTrials, {
-        aiSummary: narrative,
-        analysis: currentAnalysis
-      });
-      toast('Regulatory DOCX generated successfully', 'success');
-    } catch (err) {
-      console.error(err);
-      toast(`Failed to generate Regulatory DOCX: ${err.message}`, 'error');
-    }
+    const { exportRegulatoryDocx } = await import('../services/projectReportActions.js');
+    await exportRegulatoryDocx({
+      activeProject,
+      analysisResults,
+      runAnalysis,
+      trials: state.trials,
+      narrative,
+      toast,
+    });
   };
 
   const handleDownloadMasterPDF = async () => {
-    if (!activeProject) return;
-    let currentAnalysis = analysisResults;
-    if (!currentAnalysis) {
-      toast('Running statistical analysis first...', 'info');
-      currentAnalysis = await runAnalysis();
-    }
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    const projectCategory = activeProject?.Category || activeCategory;
-    try {
-      const { generateMasterComprehensivePdf } = await import('../services/trialReports.js');
-      await generateMasterComprehensivePdf(activeProject, pTrials, {
-        withIngredients: true,
-        withWeeds: true,
-        withTimeline: true,
-        showPhotoDates: true,
-        formulations: state.formulations || [],
-        aiSummary: narrative,
-        analysis: currentAnalysis
-      });
-    } catch (err) {
-      console.error(err);
-      toast(`Failed to generate Master PDF: ${err.message}`, 'error');
-    }
+    const { downloadMasterProjectPdf } = await import('../services/projectReportActions.js');
+    await downloadMasterProjectPdf({
+      activeProject,
+      analysisResults,
+      runAnalysis,
+      trials: state.trials,
+      formulations: state.formulations,
+      narrative,
+      toast,
+    });
   };
 
   const handleDownloadMasterDocx = async () => {
-    if (!activeProject) return;
-    let currentAnalysis = analysisResults;
-    if (!currentAnalysis) {
-      toast('Running statistical analysis first...', 'info');
-      currentAnalysis = await runAnalysis();
-    }
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    try {
-      const { exportMasterDocx } = await import('../services/trialReports.js');
-      await exportMasterDocx(activeProject, pTrials, {
-        aiSummary: narrative,
-        analysis: currentAnalysis
-      });
-    } catch (err) {
-      console.error(err);
-      toast(`Failed to generate Master DOCX: ${err.message}`, 'error');
-    }
+    const { downloadMasterProjectDocx } = await import('../services/projectReportActions.js');
+    await downloadMasterProjectDocx({
+      activeProject,
+      analysisResults,
+      runAnalysis,
+      trials: state.trials,
+      narrative,
+      toast,
+    });
   };
 
   const handleDownloadMasterPpt = async () => {
-    if (!activeProject) return;
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    try {
-      const { generateMasterPpt } = await import('../services/trialReports.js');
-      await generateMasterPpt(activeProject, pTrials);
-    } catch (err) {
-      console.error(err);
-      toast(`Failed to generate Master PPT: ${err.message}`, 'error');
-    }
+    const { downloadMasterProjectPpt } = await import('../services/projectReportActions.js');
+    await downloadMasterProjectPpt({ activeProject, trials: state.trials, toast });
   };
 
   // ── Regulatory PDF ────────────────────────────────────────────────────
   const handleRegulatoryPDF = async () => {
-    if (!activeProject) return;
-    let currentAnalysis = analysisResults;
-    if (!currentAnalysis) {
-      toast('Running statistical analysis first...', 'info');
-      currentAnalysis = await runAnalysis();
-      if (!currentAnalysis) return;
-    }
-    const projectCategory = activeProject?.Category || activeCategory;
-    const projectConfig = getCategoryConfig(projectCategory);
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
-    const pBlocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID));
-    const ctx = resolveProjectAnalysisContext(activeProject, pTrials, pBlocks, projectCategory, currentAnalysis);
-
-    // Compute per-treatment descriptive stats directly from currentAnalysis & validated plot observations
-    const meanKeys = Object.keys(currentAnalysis.means || {});
-    const utcName =
-      meanKeys.find(n => /untreated|utc|negative\s*control/i.test(n)) ||
-      meanKeys.find(n => /control/i.test(n)) ||
-      meanKeys.find(n => /check/i.test(n));
-    const utcMean = utcName ? (currentAnalysis.means[utcName] ?? 0) : 0;
-
-    const hasValidGrouping = Array.isArray(currentAnalysis.grouping) && currentAnalysis.grouping.length > 0;
-    const cv = isFinite(currentAnalysis.anova?.cv) ? currentAnalysis.anova.cv.toFixed(1) : 'N/A';
-
-    const rows = hasValidGrouping ? currentAnalysis.grouping.map(g => {
-      const trtTrials = pTrials.filter(t => t.FormulationName === g.name);
-      const repValues = trtTrials
-        .map(t => extractLatestValidTrialMetric(t, ctx.analyzedMetricKey, projectCategory))
-        .filter(v => v !== null && Number.isFinite(v));
-      const n = repValues.length;
-      const mean = n > 0 ? repValues.reduce((s, v) => s + v, 0) / n : (isFinite(g.mean) ? g.mean : 0);
-      const variance = n > 1 ? repValues.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / (n - 1) : 0;
-      const sd = Math.sqrt(variance);
-      const trtCv = mean > 0 ? (sd / mean) * 100 : 0;
-
-      let metricCell = '—';
-      if (utcName && g.name === utcName) {
-        metricCell = 'Control (Ref)';
-      } else if (utcName && utcMean <= 0) {
-        metricCell = 'N/A – Control baseline is zero';
-      } else if (utcMean > 0) {
-        const diffPct = calculateEfficacy(projectCategory, mean, utcMean);
-        if (projectCategory === 'nutrition' || projectCategory === 'biostimulant') {
-          metricCell = `${diffPct > 0 ? '+' : ''}${diffPct.toFixed(1)}%`;
-        } else {
-          metricCell = `${diffPct.toFixed(1)}${projectConfig.primaryMetric.unit || '%'}`;
-        }
-      }
-
-      return `<tr><td style="padding:6px 10px;border:1px solid #ddd">${g.name}</td>
-        <td style="padding:6px 10px;border:1px solid #ddd;text-align:center">${n}</td>
-        <td style="padding:6px 10px;border:1px solid #ddd;text-align:center">${isFinite(mean) ? mean.toFixed(2) : '-'}</td>
-        <td style="padding:6px 10px;border:1px solid #ddd;text-align:center">${n > 1 ? sd.toFixed(2) : '—'}</td>
-        <td style="padding:6px 10px;border:1px solid #ddd;text-align:center">${n > 1 && mean > 0 ? trtCv.toFixed(1) + '%' : '—'}</td>
-        <td style="padding:6px 10px;border:1px solid #ddd;text-align:center">${metricCell}</td>
-        <td style="padding:6px 10px;border:1px solid #ddd;text-align:center;font-weight:bold;color:#059669">${g.grouping}</td></tr>`;
-    }).join('') : '';
-
-    // Gather deduplicated, non-deleted photos from project trials
-    const allPhotos = [];
-    const seenPhotoKeys = new Set();
-    pTrials.forEach(t => {
-      const pList = safeJsonParse(t.PhotoURLs, []);
-      pList.forEach(p => {
-        if (!p || p.deleted) return;
-        const resolved = resolvePhotoSrc(p) || p.fileData || p.url || p.src || '';
-        const dedupKey = String(p.driveId || p.id || resolved || '').trim();
-        if (!resolved || (dedupKey && seenPhotoKeys.has(dedupKey))) return;
-        if (dedupKey) seenPhotoKeys.add(dedupKey);
-        allPhotos.push({
-          ...p,
-          resolvedSrc: resolved,
-          trialName: t.FormulationName || 'Untreated Control',
-          rep: t.Replication || '1',
-          plotNum: t.PlotNumber || ''
-        });
-      });
+    const { printRegulatoryProjectReport } = await import('../services/projectReportActions.js');
+    await printRegulatoryProjectReport({
+      activeProject,
+      analysisResults,
+      runAnalysis,
+      activeCategory,
+      trials: state.trials,
+      blocks: state.blocks,
+      postHocMethod,
+      narrative,
+      toast,
     });
-
-    let photosHtml = '';
-    if (allPhotos.length > 0) {
-      photosHtml = `
-        <h2 style="page-break-before: always;">Photographic Evidence Log (${allPhotos.length} unique photos)</h2>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
-          ${allPhotos.map((p, idx) => {
-            const label = p.label ? `[Plot ${p.plotNum} · Rep ${p.rep} · ${p.trialName}] ${p.label}` : `Plot ${p.plotNum} · Rep ${p.rep} · ${p.trialName} — Photo ${idx + 1}`;
-            const rawDateFormatted = p.date ? (formatDateTime(p.date) !== 'N/A' ? formatDateTime(p.date) : formatDate(p.date)) : 'Not recorded';
-            const dateStr = rawDateFormatted && !/NaN/i.test(rawDateFormatted) ? rawDateFormatted : 'Not recorded';
-            return `
-              <div style="border: 1px solid #ddd; padding: 10px; border-radius: 8px; text-align: center; background: #fff; page-break-inside: avoid; break-inside: avoid;">
-                <p style="font-size: 11px; font-weight: bold; margin: 4px 0; color: #1e293b;">${label}</p>
-                <p style="font-size: 9px; color: #64748b; margin: 0 0 8px 0;">Captured: ${dateStr}</p>
-                <img src="${p.resolvedSrc}" referrerpolicy="no-referrer" style="width: 100%; height: 190px; object-fit: contain; background: #f8fafc; border-radius: 4px; display: block; margin: 0 auto;" />
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `;
-    }
-
-    const diffColHeader = (projectCategory === 'nutrition' || projectCategory === 'biostimulant')
-      ? '% vs Control'
-      : `${projectConfig.primaryMetric.label || 'Efficacy'} (${projectConfig.primaryMetric.unit || '%'})`;
-
-    const yieldStatusBanner = !ctx.hasYield
-      ? `<div style="margin:14px 0;padding:10px 14px;background:#fffbeb;border:1px solid #f59e0b;border-radius:6px;font-size:12px;color:#92400e;">
-           <strong>Yield Data Status:</strong> No harvest or yield observations have been recorded for this trial yet. The statistical analysis below evaluates recorded <strong>${ctx.analyzedMetricLabel}</strong> data only; yield performance and yield efficacy cannot yet be evaluated.
-         </div>`
-      : '';
-
-    const statsSectionHtml = hasValidGrouping ? `
-<h2>Treatment Means & Statistical Grouping — ${ctx.analyzedMetricLabel}</h2>
-<table><thead><tr><th>Treatment</th><th style="text-align:center">n</th><th style="text-align:center">Mean</th><th style="text-align:center">SD</th><th style="text-align:center">CV%</th><th style="text-align:center">${diffColHeader}</th><th style="text-align:center">Group (${postHocMethod === 'tukey' ? 'Tukey' : 'LSD'})</th></tr></thead><tbody>${rows}</tbody></table>
-<p style="font-size:11px;color:#64748b;margin-top:6px">Means sharing the same letter are not significantly different (${postHocMethod === 'tukey' ? 'Tukey HSD' : "Fisher's LSD"}, α=0.05). ${postHocMethod === 'tukey' ? 'HSD' : 'LSD'} (0.05): ${isFinite(currentAnalysis.postHoc?.value) ? currentAnalysis.postHoc.value.toFixed(2) : 'N/A'}. Independent plot-level values (1 value per experimental unit on the latest valid assessment date).</p>
-<h2>ANOVA Table (${ctx.analyzedMetricLabel})</h2>
-<table><thead><tr><th>Source</th><th style="text-align:right">DF</th><th style="text-align:right">SS</th><th style="text-align:right">MS</th><th style="text-align:right">F</th><th style="text-align:right">P</th><th style="text-align:center">Sig</th></tr></thead><tbody>
-<tr><td style="padding:6px 10px;border:1px solid #ddd">Treatment</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${currentAnalysis.anova?.dfTreat ?? '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.ssTreat) ? currentAnalysis.anova.ssTreat.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.msTreat) ? currentAnalysis.anova.msTreat.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right;font-weight:bold">${isFinite(currentAnalysis.anova?.fVal) ? currentAnalysis.anova.fVal.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.pVal) ? currentAnalysis.anova.pVal.toFixed(4) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:center" class="sig">${sigStars(currentAnalysis.anova?.pVal)}</td></tr>
-${currentAnalysis.anova?.dfBlock > 0 ? `<tr><td style="padding:6px 10px;border:1px solid #ddd">Block (Replications)</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${currentAnalysis.anova.dfBlock}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.ssBlock) ? currentAnalysis.anova.ssBlock.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.msBlock) ? currentAnalysis.anova.msBlock.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd"></td><td style="padding:6px 10px;border:1px solid #ddd"></td><td style="padding:6px 10px;border:1px solid #ddd"></td></tr>` : ''}
-<tr><td style="padding:6px 10px;border:1px solid #ddd">Error</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${currentAnalysis.anova?.dfError ?? '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.ssError) ? currentAnalysis.anova.ssError.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.msError) ? currentAnalysis.anova.msError.toFixed(2) : '-'}</td><td style="padding:6px 10px;border:1px solid #ddd"></td><td style="padding:6px 10px;border:1px solid #ddd"></td><td style="padding:6px 10px;border:1px solid #ddd"></td></tr>
-<tr style="font-weight:bold;background:#f8fafc"><td style="padding:6px 10px;border:1px solid #ddd">Total</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${currentAnalysis.anova?.dfTotal ?? '-'}</td><td style="padding:6px 10px;border:1px solid #ddd;text-align:right">${isFinite(currentAnalysis.anova?.ssTotal) ? currentAnalysis.anova.ssTotal.toFixed(2) : '-'}</td><td colspan="4" style="padding:6px 10px;border:1px solid #ddd"></td></tr>
-</tbody></table>
-<p style="font-size:11px;color:#64748b;margin-top:6px">CV: ${cv}% · Design: ${currentAnalysis.balance?.isBalanced ? 'Balanced' : 'Unbalanced'} ${ctx.designLabel} (${ctx.treatmentCount} treatments × ${ctx.effectiveBlocks} replications = ${ctx.experimentalUnits} experimental units)</p>
-` : `<div style="margin:16px 0;padding:14px;background:#fef2f2;border:1px solid #ef4444;border-radius:6px;font-size:12px;color:#991b1b;">
-       <strong>No Valid Quantitative Observations Found:</strong> No numeric observations have been recorded for <strong>${ctx.analyzedMetricLabel}</strong> yet. Statistical ANOVA and treatment comparisons are omitted until valid measurements are entered.
-     </div>`;
-
-    const html = `<!DOCTYPE html><html><head><title>Regulatory Report - ${activeProject.Name}</title>
-<style>body{font-family:Arial,sans-serif;margin:40px;color:#1e293b}h1{color:#065f46;margin-bottom:6px}h2{color:#334155;margin-top:24px;font-size:14px;text-transform:uppercase;letter-spacing:1px}table{border-collapse:collapse;width:100%}th{background:#f1f5f9;padding:8px 10px;border:1px solid #ddd;text-align:left;font-size:11px;text-transform:uppercase}td{font-size:12px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;font-size:12px;color:#475569;background:#f8fafc;padding:12px 16px;border-radius:8px;border:1px solid #e2e8f0}.meta span{font-weight:600;color:#1e293b}.sig{background:#dcfce7;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;color:#166534}@media print{img{page-break-inside:avoid;break-inside:avoid}}</style></head>
-<body><h1>${ctx.designLabel} Regulatory Report: ${activeProject.Name}</h1>
-<div class="meta">
-  <div>Trial / Project ID: <span>${activeProject.ID || 'N/A'}</span></div><div>Design: <span>${ctx.designLabel}</span></div>
-  <div>Location: <span>${ctx.location || 'Not specified'}</span></div><div>Investigator: <span>${activeProject.Investigator || 'N/A'}</span></div>
-  <div>Crop: <span>${activeProject.Crop || 'N/A'}</span></div><div>Analyzed Parameter: <span>${ctx.analyzedMetricLabel}</span></div>
-  <div>Treatments: <span>${ctx.treatmentCount}</span></div><div>Replications / Blocks: <span>${ctx.effectiveBlocks}</span></div>
-  <div>Independent Units: <span>${ctx.independentUnits} (${ctx.plotDateRecords} plot-date records)</span></div><div>Yield Data Status: <span>${ctx.hasYield ? 'Recorded' : 'Not yet harvested'}</span></div>
-  <div>Start Date: <span>${formatDateTime(activeProject.StartDate) !== 'N/A' ? formatDateTime(activeProject.StartDate) : (formatDate(activeProject.StartDate) || 'N/A')}</span></div><div>Generated: <span>${formatDateTime(new Date())}</span></div>
-  <div>Software Version: <span>${SOFTWARE_BUILD_ID}</span></div><div>Report Engine: <span>Miklens Statistical Suite</span></div>
-</div>
-${yieldStatusBanner}
-${statsSectionHtml}
-${narrative ? `<h2>Agronomist Narrative</h2><p style="font-size:13px;line-height:1.6;white-space:pre-wrap">${narrative}</p>` : ''}
-${photosHtml}
-<p style="font-size:10px;color:#94a3b8;margin-top:24px;text-align:right">Report generated by Miklens Regulatory Reporting Suite ${SOFTWARE_BUILD_ID}</p>
-<script>
-(function() {
-  var printed = false;
-  function doPrint() {
-    if (printed) return;
-    printed = true;
-    setTimeout(function() { try { window.print(); } catch (e) {} }, 150);
-  }
-  window.addEventListener('load', function() {
-    var imgs = Array.prototype.slice.call(document.images || []);
-    if (imgs.length === 0) { doPrint(); return; }
-    var remaining = imgs.length;
-    var safety = setTimeout(doPrint, 8000);
-    function done() {
-      remaining--;
-      if (remaining <= 0) { clearTimeout(safety); doPrint(); }
-    }
-    imgs.forEach(function(img) {
-      if (img.complete) {
-        if (img.decode) { img.decode().then(done, done); } else { done(); }
-      } else {
-        img.addEventListener('load', function() {
-          if (img.decode) { img.decode().then(done, done); } else { done(); }
-        }, { once: true });
-        img.addEventListener('error', done, { once: true });
-      }
-    });
-  });
-})();
-</script>
-</body></html>`;
-    const w = window.open('', '_blank');
-    if (!w) {
-      toastService.warning('Popup blocked — please allow popups to print.');
-      return;
-    }
-    try {
-      w.document.write(html);
-      w.document.close();
-      toast('Regulatory report opened — waiting for all photos to load before printing');
-    } catch (err) {
-      toast('Could not open print window: ' + err.message, 'error');
-    }
   };
 
   // ── Export helpers ──────────────────────────────────────────────────────
@@ -7203,7 +6043,20 @@ ${photosHtml}
 
                   {activeProject.Design === 'PotTrial' ? (
                     <div className="space-y-6">
-                      {renderGreenhousePotGrid()}
+                      <ProjectGreenhousePotGrid
+                        activeProject={activeProject}
+                        activeCategory={activeCategory}
+                        trials={state.trials}
+                        blocks={state.blocks}
+                        formulations={state.formulations}
+                        heatmapMode={heatmapMode}
+                        setHeatmapMode={setHeatmapMode}
+                        selectedLayoutBlock={selectedLayoutBlock}
+                        selectedLayoutTreatment={selectedLayoutTreatment}
+                        getTreatmentColor={getTreatmentColor}
+                        onDownloadPdf={handleDownloadGreenhousePDF}
+                        onNavigateToTrial={(trialId) => navigate(`/trials?focus=${trialId}`)}
+                      />
                     </div>
                   ) : projectBlocks.length > 0 ? (
                     <div className={blocksViewMode === 'grid' ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6" : "space-y-4"}>

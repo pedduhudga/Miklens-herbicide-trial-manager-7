@@ -65,8 +65,8 @@ function validateCrossReferenceIntegrity(payload, activeCategory, operation, get
   const state = getAppState ? getAppState() : {};
   
   // Validate trial-project relationships
-  if ((operation.includes('Trial') || operation.includes('trial')) && (payload.ProjectId || payload.projectId)) {
-    const projectId = payload.ProjectId || payload.projectId;
+  const projectId = payload?.ProjectID || payload?.ProjectId || payload?.projectId;
+  if ((operation.includes('Trial') || operation.includes('trial')) && projectId) {
     const project = (state.projects || []).find(p => (p.ID || p.id) === projectId);
     
     if (project) {
@@ -78,7 +78,11 @@ function validateCrossReferenceIntegrity(payload, activeCategory, operation, get
       } catch (error) {
         if (error instanceof CategoryValidationError) {
           const errorInfo = formatValidationErrorForUI(error);
-          throw new Error(`${errorInfo.title}: ${errorInfo.message} ${errorInfo.suggestion || ''}`);
+          throw new CategoryValidationError(
+            `${errorInfo.title}: ${errorInfo.message} ${errorInfo.suggestion || ''}`,
+            error.type,
+            error.details
+          );
         }
         throw error;
       }
@@ -1263,10 +1267,11 @@ export function validateDatabaseConstraints(collection, documentData, context = 
     
     // Validate collection-specific constraints
     switch (collection) {
-      case 'trials':
+      case 'trials': {
         // Validate trial-project category consistency
-        if (documentData.ProjectId && context.projects) {
-          const project = context.projects.find(p => p.ID === documentData.ProjectId);
+        const projectId = documentData.ProjectID || documentData.ProjectId || documentData.projectId;
+        if (projectId && context.projects) {
+          const project = context.projects.find(p => (p.ID || p.id) === projectId);
           if (project && project.Category && project.Category !== category) {
             violations.push({
               rule: 'trial_project_category_match',
@@ -1276,6 +1281,7 @@ export function validateDatabaseConstraints(collection, documentData, context = 
           }
         }
         break;
+      }
         
       case 'formulations':
         // Validate formulation-ingredient category consistency

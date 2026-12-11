@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useProjects, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { generateAllAlerts, getAlertCounts, ALERT_TYPES } from '../services/alertsService.js';
 import { 
@@ -21,7 +21,10 @@ import {
 } from '../services/pwaNotificationService.js';
 
 export default function SmartAlerts({ onViewTrial, compact = false }) {
-  const { state, getAppState } = useAppState();
+  const trials = useTrials();
+  const projects = useProjects();
+  const activeCategory = useActiveCategory();
+  const { getAppState } = useAppActions();
   const [alerts, setAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // all, critical, rescue, observation
@@ -93,7 +96,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
       clearInterval(interval);
       window.removeEventListener('miklens:broken-photo-detected', handleBrokenPhoto);
     };
-  }, [state.trials, state.projects, state.activeCategory, loadAlerts]);
+  }, [trials, projects, activeCategory, loadAlerts]);
 
   // Get alert counts
   const counts = useMemo(() => getAlertCounts(alerts), [alerts]);

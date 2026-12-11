@@ -21,7 +21,34 @@ import {
   ChevronRight, X, FileJson, Download, Upload
 } from 'lucide-react';
 import { useSyncQueue, useAppActions } from '../hooks/useAppState.jsx';
-import { triggerHaptic } from '../utils/nativeCapabilities.js';
+import { triggerHaptic, setAppBadgeCount } from '../utils/nativeCapabilities.js';
+import { confirmDialog } from './ConfirmDialogProvider.jsx';
+import { saveSyncQueueOffline } from '../services/offlineStorage.js';
+
+function formatQueueItemSize(item) {
+  let bytes = 0;
+  const fileData = item?.photo?.fileData;
+  if (typeof fileData === 'string') {
+    const base64Part = fileData.includes(',') ? fileData.split(',')[1] : fileData;
+    bytes = Math.round(base64Part.length * 0.75);
+  } else if (item?.payload) {
+    try {
+      bytes = JSON.stringify(item.payload).length;
+    } catch {
+      bytes = 0;
+    }
+  }
+  if (!bytes) return null;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function formatQueueTimestamp(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 export default function SyncStatus() {
   const [status, setStatus] = useState(SYNC_STATUS.ONLINE);
@@ -263,51 +290,89 @@ export default function SyncStatus() {
                 </div>
 
                 {showQueueDetails && (
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto mb-2 pr-0.5">
-                    {appSyncQueue.slice(0, 8).map((item, idx) => {
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto mb-2 pr-0.5">
+                    {appSyncQueue.slice(0, 12).map((item, idx) => {
                       const actionText = item.action || item.type || (item.photo ? 'Photo Upload' : 'Data Action');
                       const trialId = item.trialId || item.payload?.ID || item.payload?.id;
                       const relatedTrial = trialId ? (trialsList || []).find(t => String(t.ID) === String(trialId)) : null;
+                      const photoName = item.photo?.name || item.photo?.fileName || '';
                       const trialLabel = relatedTrial?.FormulationName || relatedTrial?.Name || (trialId ? `Trial ${String(trialId).slice(0, 8)}…` : '');
+                      const itemTitle = photoName ? `${photoName}${trialLabel ? ` · ${trialLabel}` : ''}` : (trialLabel || actionText);
+                      const sizeLabel = formatQueueItemSize(item);
+                      const timeLabel = formatQueueTimestamp(item.timestamp || item.createdAt);
                       const isFailed = item.status === 'failed' || item.noRetry;
                       const isUploading = item.status === 'uploading';
+                      const statusLabel = isFailed ? 'failed' : isUploading ? 'uploading' : 'pending';
 
                       return (
-                        <div key={item.id || idx} className="p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs flex items-center justify-between gap-1.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                        <div key={item.id || idx} className="p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
                                 isFailed ? 'bg-red-100 text-red-700' : isUploading ? 'bg-blue-100 text-blue-700 animate-pulse' : 'bg-amber-100 text-amber-700'
                               }`}>
-                                {isFailed ? 'Failed' : isUploading ? 'Syncing' : 'Queued'}
+                                {statusLabel}
                               </span>
                               <span className="font-semibold text-slate-700 truncate">{actionText}</span>
                             </div>
-                            {trialLabel && <p className="text-[10px] text-slate-500 truncate mt-0.5">{trialLabel}</p>}
-                            {item.lastError && (
-                              <p className="text-[9px] text-red-600 truncate mt-0.5" title={item.lastError}>
-                                {item.lastError}
-                              </p>
-                            )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!dispatch) return;
+                                  const retried = appSyncQueue.map((qItem, i) =>
+                                    i === idx
+                                      ? { ...qItem, status: 'pending', attempts: 0, noRetry: false, lastError: null }
+                                      : qItem
+                                  );
+                                  dispatch({ type: 'SET_SYNC_QUEUE', payload: retried });
+                                  await saveSyncQueueOffline(retried);
+                                  handleForceSync();
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 rounded border border-blue-200 transition"
+                                title="Retry this item now"
+                              >
+                                Retry Now
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!dispatch) return;
+                                  const confirmed = await confirmDialog(
+                                    `Discard pending "${itemTitle}" from the upload queue? Local unsynced changes for this item will not be uploaded.`,
+                                    { title: 'Discard Queued Item', confirmLabel: 'Discard', variant: 'danger' }
+                                  );
+                                  if (!confirmed) return;
+                                  const next = appSyncQueue.filter((_, i) => i !== idx);
+                                  dispatch({ type: 'SET_SYNC_QUEUE', payload: next });
+                                  await saveSyncQueueOffline(next);
+                                  const nextPending = next.filter(s => s.status === 'pending' || s.status === 'failed' || !s.status).length;
+                                  setAppBadgeCount(nextPending);
+                                }}
+                                className="p-1 text-slate-400 hover:text-red-600 hover:bg-slate-200 rounded transition shrink-0"
+                                title="Discard item from queue"
+                                aria-label="Discard Item"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (dispatch) {
-                                const next = appSyncQueue.filter((_, i) => i !== idx);
-                                dispatch({ type: 'SET_SYNC_QUEUE', payload: next });
-                              }
-                            }}
-                            className="p-1 text-slate-400 hover:text-red-600 hover:bg-slate-200 rounded transition shrink-0"
-                            title="Dismiss item from queue"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                            <span className="truncate">{itemTitle}</span>
+                            <span className="shrink-0 font-mono text-slate-400">
+                              {[sizeLabel, timeLabel].filter(Boolean).join(' · ')}
+                            </span>
+                          </div>
+                          {item.lastError && (
+                            <p className="text-[10px] text-red-600 truncate" title={item.lastError}>
+                              Error: {item.lastError}
+                            </p>
+                          )}
                         </div>
                       );
                     })}
-                    {appSyncQueue.length > 8 && (
-                      <p className="text-[10px] text-slate-400 text-center">+{appSyncQueue.length - 8} more items in queue</p>
+                    {appSyncQueue.length > 12 && (
+                      <p className="text-[10px] text-slate-400 text-center">+{appSyncQueue.length - 12} more items in queue</p>
                     )}
                   </div>
                 )}
@@ -315,7 +380,7 @@ export default function SyncStatus() {
                 <div className="grid grid-cols-2 gap-1.5 mt-2">
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (dispatch) {
                         const retried = appSyncQueue.map(i => ({
                           ...i,
@@ -325,6 +390,7 @@ export default function SyncStatus() {
                           lastError: null
                         }));
                         dispatch({ type: 'SET_SYNC_QUEUE', payload: retried });
+                        await saveSyncQueueOffline(retried);
                         handleForceSync();
                       }
                     }}
@@ -335,10 +401,13 @@ export default function SyncStatus() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (dispatch) {
                         const cleaned = appSyncQueue.filter(i => !(i.noRetry || (i.attempts && i.attempts >= 4) || i.status === 'failed'));
                         dispatch({ type: 'SET_SYNC_QUEUE', payload: cleaned });
+                        await saveSyncQueueOffline(cleaned);
+                        const nextPending = cleaned.filter(s => s.status === 'pending' || s.status === 'failed' || !s.status).length;
+                        setAppBadgeCount(nextPending);
                       }
                     }}
                     className="px-2 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-lg border border-slate-200 transition text-center"

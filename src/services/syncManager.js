@@ -13,7 +13,7 @@ import {
   resolveConflict,
   saveToStore,
   getFromStore
-} from './offlineDB.js';
+} from './offlineStorage.js';
 
 // Sync status
 export const SYNC_STATUS = {

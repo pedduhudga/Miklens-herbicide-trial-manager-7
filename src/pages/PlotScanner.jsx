@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from "react";
+import React, { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
   Camera,
@@ -22,7 +22,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import QRScanner from "../components/QRScanner.jsx";
 import TopBar from "../components/TopBar.jsx";
-import { useAppState } from "../hooks/useAppState.jsx";
+import { useTrials, useProjects, useActiveCategory, useAppActions } from "../hooks/useAppState.jsx";
 import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from "../utils/weedTrackingReconciler.js";
 import { buildAndMergeAiObservation } from "../utils/categoryObservationUtils.js";
 import CameraCapture from "../components/CameraCapture.jsx";
@@ -346,7 +346,14 @@ function ScanHistoryItem({ item, onRescan }) {
 // ─── Main PlotScanner Page ─────────────────────────────────────────────────────
 
 export default function PlotScanner({ onMenuClick }) {
-  const { state, getAppState, updateState } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawActiveCategory = useActiveCategory();
+  const { getAppState, updateState } = useAppActions();
+  const state = useMemo(
+    () => ({ trials: rawTrials, projects: rawProjects, activeCategory: rawActiveCategory }),
+    [rawTrials, rawProjects, rawActiveCategory]
+  );
   const navigate = useNavigate();
   const galleryInputRef = useRef(null);
 

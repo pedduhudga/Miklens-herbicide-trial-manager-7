@@ -294,7 +294,7 @@ export default function LargeScaleApplicationModal({
                   rain: appForm.rain
                 }}
                 formulation={activeSubTrial?.FormulationName || activeSubTrial?.FormulationID}
-                activeCategory={activeSubTrial?.Category || state?.activeCategory}
+                activeCategory={activeSubTrial?.Category || activeCategory}
               />
             </div>
           </div>

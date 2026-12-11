@@ -2,6 +2,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { calculateFormulationCost, findIngredientInLibrary, parseIngredientCost, convertQuantityToBase } from '../utils/costUtils.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { toastService } from './toastService.js';
+import { escapeHtml } from '../utils/sanitize.js';
 import { 
   getFormulationTrialStats, 
   getTrialCalculatedEfficacy, 
@@ -15,8 +16,11 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
   if (!formulation) return;
 
   const config = getCategoryConfig(activeCategory);
-  const formName = formulation.Name || 'Unnamed Formulation';
-  const formCode = formulation.Code || formulation.ID || 'N/A';
+  const rawFormName = formulation.Name || 'Unnamed Formulation';
+  const rawFormCode = formulation.Code || formulation.ID || 'N/A';
+  const formName = escapeHtml(rawFormName);
+  const formCode = escapeHtml(rawFormCode);
+  const categoryName = escapeHtml(config.name);
   const rawIngs = safeJsonParse(formulation.IngredientsJSON, []);
   const calculatedCost = calculateFormulationCost(rawIngs, libraryIngredients);
 
@@ -80,7 +84,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
   <div class="header">
     <div>
       <div class="brand">MIKLENS BIO-SCIENCES</div>
-      <div class="subtitle">Agrochemical R&D & Formulation Dossier • Category: ${config.name}</div>
+      <div class="subtitle">Agrochemical R&D & Formulation Dossier • Category: ${categoryName}</div>
       <div style="margin-top: 8px;">
         <h1 class="dossier-title">${formName}</h1>
         <span class="badge">Code: ${formCode}</span>
@@ -122,7 +126,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
   ${formulation.Notes ? `
     <div class="notes-box">
       <strong>Agronomic Rationale & Field Notes:</strong><br/>
-      ${formulation.Notes}
+      ${escapeHtml(formulation.Notes)}
     </div>
   ` : ''}
 
@@ -154,10 +158,10 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
         return `
           <tr>
             <td style="text-align: center; color: #64748b;">${idx + 1}</td>
-            <td><strong>${ing.name || 'Unknown'}</strong></td>
+            <td><strong>${escapeHtml(ing.name || 'Unknown')}</strong></td>
             <td>${usedQty}</td>
-            <td>${usedUnit}</td>
-            <td>${unitCost > 0 ? `₹${unitCost.toFixed(2)} / ${libUnit}` : '<span style="color: #94a3b8;">Not listed</span>'}</td>
+            <td>${escapeHtml(usedUnit)}</td>
+            <td>${unitCost > 0 ? `₹${unitCost.toFixed(2)} / ${escapeHtml(libUnit)}` : '<span style="color: #94a3b8;">Not listed</span>'}</td>
             <td><strong>${unitCost > 0 ? `₹${componentCost.toFixed(2)}` : '—'}</strong></td>
           </tr>
         `;
@@ -190,7 +194,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
         const rating = numAvg >= 80 ? 'Excellent' : numAvg >= 65 ? 'Good' : numAvg >= 45 ? 'Fair' : 'Poor';
         return `
           <tr>
-            <td><strong>${tgt}</strong></td>
+            <td><strong>${escapeHtml(tgt)}</strong></td>
             <td style="text-align: center;">${data.count}</td>
             <td style="text-align: center; font-weight: bold; color: ${numAvg >= 75 ? '#059669' : '#d97706'};">${avg}</td>
             <td>
@@ -220,7 +224,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
         const avg = data.avgEff !== null ? `${data.avgEff}%` : (data.winRate > 0 ? `${data.winRate}% win` : 'N/A');
         return `
           <tr>
-            <td><strong>${rate}</strong></td>
+            <td><strong>${escapeHtml(rate)}</strong></td>
             <td style="text-align: center;">${data.count}</td>
             <td style="text-align: center; font-weight: bold;">${avg}</td>
           </tr>
@@ -260,14 +264,14 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
                 ${isField ? '🚜 Field' : '🌿 Plot'}
               </span>
             </td>
-            <td><strong>${t.TrialName || t.ID}</strong></td>
+            <td><strong>${escapeHtml(t.TrialName || t.ID)}</strong></td>
             <td>${t.Date ? new Date(t.Date).toLocaleDateString() : 'N/A'}</td>
-            <td>${t.Location || '—'}</td>
-            <td>${tgt}</td>
-            <td>${t.Dosage || t.DosageRate || '—'}</td>
+            <td>${escapeHtml(t.Location || '—')}</td>
+            <td>${escapeHtml(tgt)}</td>
+            <td>${escapeHtml(t.Dosage || t.DosageRate || '—')}</td>
             <td style="text-align: center; font-weight: bold; color: ${eff !== null && eff >= 75 ? '#059669' : '#334155'};">${eff !== null ? `${eff}%` : '—'}</td>
             <td style="text-align: center;">
-              <span class="rating-pill rating-${res.toLowerCase()}">${res}</span>
+              <span class="rating-pill rating-${escapeHtml(res.toLowerCase())}">${escapeHtml(res)}</span>
             </td>
           </tr>
         `;
@@ -295,7 +299,7 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Formulation-Dossier-${formCode}.html`;
+    a.download = `Formulation-Dossier-${rawFormCode}.html`;
     a.click();
     URL.revokeObjectURL(url);
   }

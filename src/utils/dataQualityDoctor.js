@@ -11,7 +11,7 @@
  */
 
 import { safeJsonParse } from './helpers.js';
-import { normalizeReportDateKey, isOrdinalOrStageField } from '../services/advancedReportGenerator.js';
+import { normalizeReportDateKey, isOrdinalOrStageField } from './reportDateUtils.js';
 
 /**
  * Extract numeric value from an observation row for a given metric key.

@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useTrials, useProjects, useActiveCategory } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import { FileBox, Download, LayoutTemplate, GripVertical, Plus, Trash2, ChevronRight, ShieldAlert, ChevronDown, ChevronUp, BarChart2, ShieldCheck, FileText, Sparkles } from 'lucide-react';
@@ -15,7 +15,13 @@ import { generateInstitutionalPDF, generateInstitutionalDocx } from '../services
 import { toastService } from '../services/toastService.js';
 
 export default function Reports({ onMenuClick }) {
-  const { state } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawActiveCategory = useActiveCategory();
+  const state = useMemo(
+    () => ({ trials: rawTrials, projects: rawProjects, activeCategory: rawActiveCategory }),
+    [rawTrials, rawProjects, rawActiveCategory]
+  );
   const { isViewer, user } = useAuth();
   const canDownload = !isViewer && user?.tabPermissions?.['Allow Downloads'] !== false;
   const activeCategory = state.activeCategory || 'herbicide';

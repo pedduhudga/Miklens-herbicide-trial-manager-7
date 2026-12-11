@@ -148,14 +148,16 @@ export function setupGlobalQuotaListeners() {
     }
   });
 
-  window.__testQuotaExceededPopup = (trigger = true) => {
-    if (trigger) {
-      triggerQuotaAlert({
-        code: 'resource-exhausted',
-        message: 'Quota exceeded: Project daily free read/write quota exhausted.',
-      });
-    } else {
-      resetQuotaStatus();
-    }
-  };
+  if (import.meta.env.DEV) {
+    window.__testQuotaExceededPopup = (trigger = true) => {
+      if (trigger) {
+        triggerQuotaAlert({
+          code: 'resource-exhausted',
+          message: 'Quota exceeded: Project daily free read/write quota exhausted.',
+        });
+      } else {
+        resetQuotaStatus();
+      }
+    };
+  }
 }

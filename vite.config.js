@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import fs from 'node:fs'
 import path from 'node:path'
 
+const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const BUILD_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
 function pwaAutoUpdatePlugin() {
@@ -36,6 +37,7 @@ function pwaAutoUpdatePlugin() {
       if (fs.existsSync(manifestPath)) {
         try {
           const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+          manifest.version = pkg.version
           const stampIconUrl = (u) => (typeof u === 'string' ? u.replace(/(\?v=[^"'&\s]+)?$/, `?v=${BUILD_ID}`) : u)
           if (Array.isArray(manifest.icons)) {
             manifest.icons = manifest.icons.map((ic) => ({ ...ic, src: stampIconUrl(ic.src) }))
@@ -64,6 +66,7 @@ function pwaAutoUpdatePlugin() {
 export default defineConfig({
   define: {
     __APP_BUILD_ID__: JSON.stringify(BUILD_ID),
+    __APP_VERSION__: JSON.stringify(`v${pkg.version}`),
   },
   plugins: [
     react(), 
@@ -82,6 +85,9 @@ export default defineConfig({
       polyfill: false
     },
     rollupOptions: {
+      treeshake: {
+        manualPureFunctions: ['console.log', 'console.debug'],
+      },
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {

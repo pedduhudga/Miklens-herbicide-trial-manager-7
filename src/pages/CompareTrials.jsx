@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useFormulations, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { safeJsonParse } from '../utils/helpers.js';
 import { sanitizeHtml } from '../utils/sanitize.js';
@@ -23,20 +23,26 @@ const RESULT_BADGE = {
 const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f97316'];
 
 export default function CompareTrials({ onMenuClick }) {
-  const { state, updateState, getAppState } = useAppState();
+  const rawTrials = useTrials() || [];
+  const formulations = useFormulations() || [];
+  const ingredientsList = useIngredients() || [];
+  const activeCategory = useActiveCategory() || 'herbicide';
+  const { updateState, getAppState } = useAppActions();
+  const state = useMemo(() => ({ trials: rawTrials }), [rawTrials]);
   const { isViewer, user } = useAuth();
   const navigate = useNavigate();
   const [aiSummary, setAiSummary] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [selectedTrialsVersion, setSelectedTrialsVersion] = useState(0);
   const canvasRef = useRef(null);
 
-  const activeCategory = state.activeCategory || 'herbicide';
   const config = getCategoryConfig(activeCategory);
   const primaryObsField = getPrimaryObservationField(activeCategory);
 
-  const selectedTrials = state.selectedTrials || [];
-  const formulations = state.formulations || [];
-  const ingredientsList = state.ingredients || [];
+  const selectedTrials = useMemo(() => {
+    void selectedTrialsVersion;
+    return getAppState()?.selectedTrials || [];
+  }, [getAppState, selectedTrialsVersion]);
 
   // Category validation for selected trials
   const categoryValidation = useMemo(() => {
@@ -124,12 +130,14 @@ export default function CompareTrials({ onMenuClick }) {
 
   const removeFromComparison = (id) => {
     updateState({ selectedTrials: selectedTrials.filter(t => t.ID !== id) });
+    setSelectedTrialsVersion(v => v + 1);
   };
 
   // Function to remove cross-category trials
   const removeCrossCategoryTrials = () => {
     const filteredTrials = selectedTrials.filter(t => (t.Category || 'herbicide') === activeCategory);
     updateState({ selectedTrials: filteredTrials });
+    setSelectedTrialsVersion(v => v + 1);
   };
 
   // Build per-trial efficacy series and calculate parameters - using category filtered trials

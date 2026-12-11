@@ -1,10 +1,10 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import TopBar from "../components/TopBar.jsx";
-import { useAppState } from "../hooks/useAppState.jsx";
+import { useSettings, useAuth as useAuthSlice, useAppActions } from "../hooks/useAppState.jsx";
 import { useConfirm } from "../components/ConfirmDialogProvider.jsx";
 import { useAuth } from "../hooks/useAuth.js";
 import { initFirebase, isFirebaseReady, getFirebaseDB } from "../services/firebase.js";
-import { getDBStats, clearAllStores } from "../services/offlineDB.js";
+import { getDBStats, clearAllStores } from "../services/offlineStorage.js";
 import {
   fbSaveUserSettings,
   fbSaveGlobalQRSettings,
@@ -89,7 +89,10 @@ const DEFAULT_ONLINE_QR_SETTINGS = {
 };
 
 export default function Settings({ onMenuClick }) {
-  const { state, updateSettings, updateState, getAppState } = useAppState();
+  const rawSettings = useSettings();
+  const authSlice = useAuthSlice();
+  const { updateSettings, updateState, getAppState } = useAppActions();
+  const state = useMemo(() => ({ settings: rawSettings, auth: authSlice }), [rawSettings, authSlice]);
   const { confirm } = useConfirm();
   const { logout, user, isViewer } = useAuth();
   const [newKey, setNewKey] = useState("");

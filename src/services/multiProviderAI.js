@@ -3,6 +3,7 @@ import { resolvePhotoSrc } from '../utils/photoUtils.js';
 import { DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 import { validateAIAnalysisCategory } from '../utils/aiCategoryIsolation.js';
 import { apiCall } from './db.js';
+import { getBridgedAppState } from './appStateBridge.js';
 import { logger } from '../utils/logger.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import safeStorage from '../utils/safeStorage.js';
@@ -1034,18 +1035,16 @@ async function imageToBase64(dataUrlOrUrl) {
 
     // Attempt 3: Apps Script proxy using authenticated apiCall
     try {
-      if (typeof window !== 'undefined') {
-        const state = window.__getAppState ? window.__getAppState() : (window.getAppState ? window.getAppState() : null);
-        if (state?.settings?.scriptUrl) {
-          const result = await apiCall(
-            'getImageBase64',
-            { imageUrl: `https://drive.google.com/uc?export=view&id=${driveId}`, fileId: driveId },
-            false,
-            () => state
-          );
-          if (result?.success && result?.base64) {
-            return await encodeImageViaCanvas(`data:image/jpeg;base64,${result.base64}`);
-          }
+      const state = getBridgedAppState();
+      if (state?.settings?.scriptUrl) {
+        const result = await apiCall(
+          'getImageBase64',
+          { imageUrl: `https://drive.google.com/uc?export=view&id=${driveId}`, fileId: driveId },
+          false,
+          () => state
+        );
+        if (result?.success && result?.base64) {
+          return await encodeImageViaCanvas(`data:image/jpeg;base64,${result.base64}`);
         }
       }
     } catch (appsScriptErr) {
@@ -1054,16 +1053,14 @@ async function imageToBase64(dataUrlOrUrl) {
 
     // Attempt 4: Check if trial photos in app state have cached base64
     try {
-      if (typeof window !== 'undefined') {
-        const state = window.__getAppState ? window.__getAppState() : (window.getAppState ? window.getAppState() : null);
-        if (state?.trials) {
-          for (const t of state.trials) {
-            let photos = [];
-            try { photos = typeof t.PhotoURLs === 'string' ? JSON.parse(t.PhotoURLs) : (t.PhotoURLs || []); } catch { /* ignore */ }
-            const match = photos.find(p => p && (p.driveId === driveId || (typeof p.url === 'string' && p.url.includes(driveId))));
-            if (match && typeof match.fileData === 'string' && match.fileData.startsWith('data:image')) {
-              return await encodeImageViaCanvas(match.fileData);
-            }
+      const state = getBridgedAppState();
+      if (state?.trials) {
+        for (const t of state.trials) {
+          let photos = [];
+          try { photos = typeof t.PhotoURLs === 'string' ? JSON.parse(t.PhotoURLs) : (t.PhotoURLs || []); } catch { /* ignore */ }
+          const match = photos.find(p => p && (p.driveId === driveId || (typeof p.url === 'string' && p.url.includes(driveId))));
+          if (match && typeof match.fileData === 'string' && match.fileData.startsWith('data:image')) {
+            return await encodeImageViaCanvas(match.fileData);
           }
         }
       }

@@ -4,11 +4,12 @@
  */
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useFormulations, useActiveCategory } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { fitDoseResponse, extractDoseResponseData, compareDoseResponseCurves } from '../utils/doseResponseUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { toastService } from '../services/toastService.js';
+import { escapeHtml } from '../utils/sanitize.js';
 import {
   TrendingUp, FlaskConical, Leaf, Info, Download,
   Plus, Trash2, RefreshCw, ChevronDown, BarChart3, AlertTriangle
@@ -33,20 +34,21 @@ function StatPill({ label, value, unit = '', color = 'emerald', tooltip = '', cu
 }
 
 export default function DoseResponse({ onMenuClick }) {
-  const { state } = useAppState();
+  const rawTrials = useTrials();
+  const rawFormulations = useFormulations();
+  const activeCategory = useActiveCategory() || 'herbicide';
   const canvasRef = useRef(null);
 
-  const activeCategory = state.activeCategory || 'herbicide';
   const config = getCategoryConfig(activeCategory);
   const primaryObsField = getPrimaryObservationField(activeCategory);
 
   const trials = useMemo(() => {
-    return (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'));
-  }, [state.trials, activeCategory]);
+    return (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'));
+  }, [rawTrials, activeCategory]);
 
   const formulations = useMemo(() => {
-    return (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide'));
-  }, [state.formulations, activeCategory]);
+    return (rawFormulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide'));
+  }, [rawFormulations, activeCategory]);
 
   // ── Filter state
   const [selectedFormulation, setSelectedFormulation] = useState('');
@@ -365,9 +367,11 @@ export default function DoseResponse({ onMenuClick }) {
                       toastService.warning('Popup blocked — please allow popups to print.');
                       return;
                     }
+                    const safeCat = escapeHtml(activeCategory.charAt(0).toUpperCase() + activeCategory.slice(1));
+                    const safeFormulation = escapeHtml(selectedFormulation || '—');
                     win.document.write(`<!DOCTYPE html><html><head><title>Dose-Response Report</title><style>body{font-family:Arial,sans-serif;margin:20px}img{max-width:100%}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 10px;font-size:12px}th{background:#f1f5f9}</style></head><body>`);
-                    win.document.write(`<h2>${activeCategory.charAt(0).toUpperCase()+activeCategory.slice(1)} Dose-Response Analysis</h2>`);
-                    win.document.write(`<p><strong>Formulation:</strong> ${selectedFormulation || '—'}</p>`);
+                    win.document.write(`<h2>${safeCat} Dose-Response Analysis</h2>`);
+                    win.document.write(`<p><strong>Formulation:</strong> ${safeFormulation}</p>`);
                     win.document.write(`<img src="${imgData}" />`);
                     win.document.write(`<h3>Model Parameters (LL.4)</h3><table><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody>`);
                     [['ED10 (g ai/ha)', primaryFit.ed10?.toFixed(2) ?? '—'],['ED50 (g ai/ha)', primaryFit.ed50?.toFixed(2) ?? '—'],['ED90 (g ai/ha)', primaryFit.ed90?.toFixed(2) ?? '—'],['Slope (b)', primaryFit.params?.b?.toFixed(3) ?? '—'],['R²', primaryFit.r2?.toFixed(4) ?? '—']].forEach(([k,v]) => { win.document.write(`<tr><td>${k}</td><td>${v}</td></tr>`); });

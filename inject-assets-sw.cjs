@@ -24,13 +24,33 @@ if (!fs.existsSync(distDir)) {
 // Gather all files in dist
 const allFiles = walkDir(distDir);
 
-// Filter out files we don't want to cache (like sourcemaps, sw.js itself, etc.)
+const ON_DEMAND_CHUNK_PREFIXES = [
+  'vendor-pdf',
+  'vendor-excel',
+  'vendor-pptx',
+  'vendor-docx',
+  'vendor-maps',
+  'pdfReportRenderer',
+  'excelReportRenderer',
+  'docxReportRenderer',
+  'pptxReportRenderer',
+  'institutionalReportRenderer',
+  'trialReports',
+  'advancedReportGenerator',
+];
+
+// Filter out files we don't want to precache upfront (sourcemaps, sw.js, and heavy on-demand report/office/map chunks)
 const assetsToCache = allFiles
   .map(file => path.relative(distDir, file).replace(/\\/g, '/'))
   .filter(file => {
     // Don't cache sourcemaps or service worker itself
     if (file.endsWith('.map')) return false;
     if (file === 'sw.js') return false;
+    // Exclude heavy lazy report/office/map chunks from upfront SW precache (cached on first use by cacheFirstImmutable)
+    const baseName = path.posix.basename(file);
+    if (ON_DEMAND_CHUNK_PREFIXES.some(prefix => baseName.startsWith(`${prefix}-`) || baseName.startsWith(`${prefix}.`))) {
+      return false;
+    }
     return true;
   });
 

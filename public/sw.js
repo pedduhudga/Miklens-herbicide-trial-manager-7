@@ -10,11 +10,7 @@ const IMAGE_CACHE = 'images-v3.1.0';
 try {
   importScripts('./vendor/dexie.min.js');
 } catch (e) {
-  try {
-    importScripts('https://unpkg.com/dexie@4.4.4/dist/dexie.min.js');
-  } catch (err) {
-    console.warn('[SW] Could not load Dexie:', err);
-  }
+  console.warn('[SW] Could not load local Dexie (./vendor/dexie.min.js):', e);
 }
 
 const db = new self.Dexie('MiklensTrialManagerDexieDB');
@@ -32,6 +28,9 @@ db.version(1).stores({
 });
 db.version(2).stores({
   sheetMirrorQueue: 'id, action, timestamp'
+});
+db.version(3).stores({
+  geoCache: 'key, type, lat, lon, date, timestamp'
 });
 
 // Assets injected during build for full offline support and instant loading
@@ -171,14 +170,6 @@ self.addEventListener('fetch', (event) => {
 
   // 6. Other requests - Stale While Revalidate
   event.respondWith(staleWhileRevalidate(request, DYNAMIC_CACHE));
-});
-
-// Listen for skip-waiting instructions from client updates
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    console.log('[SW] Skipping waiting via client message');
-    self.skipWaiting();
-  }
 });
 
 // Helper: Check if request is navigation / HTML
@@ -433,6 +424,7 @@ self.addEventListener('message', (event) => {
   const { type, data } = event.data || {};
   
   if (type === 'SKIP_WAITING') {
+    console.log('[SW] Skipping waiting via client message');
     self.skipWaiting();
   } else if (type === 'CACHE_URL') {
     // Allow app to request caching of specific URLs
@@ -531,7 +523,7 @@ async function syncTrialData() {
       try {
         const response = await fetch(settings.scriptUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body
         });
 

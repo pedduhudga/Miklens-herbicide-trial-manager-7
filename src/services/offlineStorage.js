@@ -15,7 +15,7 @@ import safeStorage from '../utils/safeStorage.js';
 
 const STORES = ['trials', 'projects', 'formulations', 'ingredients', 'blocks', 'syncQueue', 'trialPhotos'];
 
-async function initOfflineDB() {
+export async function initOfflineDB() {
   if (!db.isOpen()) {
     await db.open();
   }
@@ -268,6 +268,187 @@ export async function createExitSnapshot(appState) {
 
 export function getLastExitSnapshotMeta() {
   return safeStorage.getJson('miklens_last_exit_snapshot', null);
+}
+
+// ── Consolidated Dexie store, sync-queue & conflict helpers (from offlineDB.js) ──
+
+function parseStoreKey(val) {
+  if (val === undefined || val === null) return '';
+  const num = Number(val);
+  return isNaN(num) ? String(val) : num;
+}
+
+export async function getAllFromStore(storeName) {
+  await initOfflineDB();
+  const table = db[storeName];
+  if (!table) throw new Error(`Table ${storeName} does not exist on Dexie db.`);
+  return await table.toArray();
+}
+
+export async function getFromStore(storeName, id) {
+  await initOfflineDB();
+  const table = db[storeName];
+  if (!table) throw new Error(`Table ${storeName} does not exist on Dexie db.`);
+  return await table.get(String(id));
+}
+
+export async function saveToStore(storeName, item) {
+  await initOfflineDB();
+  const table = db[storeName];
+  if (!table) throw new Error(`Table ${storeName} does not exist on Dexie db.`);
+
+  const keyPath = table.schema.primKey.name;
+  const normalizedKey = keyPath === 'ID'
+    ? (item.ID !== undefined ? String(item.ID) : undefined)
+    : (item.id !== undefined ? String(item.id) : undefined);
+
+  const itemWithTimestamp = {
+    ...item,
+    [keyPath]: normalizedKey || item[keyPath],
+    LastModified: new Date().toISOString()
+  };
+
+  await table.put(itemWithTimestamp);
+  return itemWithTimestamp;
+}
+
+export async function deleteFromStore(storeName, id) {
+  await initOfflineDB();
+  const table = db[storeName];
+  if (!table) throw new Error(`Table ${storeName} does not exist on Dexie db.`);
+  await table.delete(String(id));
+}
+
+export async function queueForSync(entityType, entityId, operation, data = null) {
+  await initOfflineDB();
+
+  const syncItem = {
+    entityType,
+    entityId: String(entityId),
+    operation,
+    data,
+    timestamp: new Date().toISOString(),
+    status: 'pending',
+    retryCount: 0
+  };
+
+  const id = await db.syncQueue.add(syncItem);
+
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && 'SyncManager' in window) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.sync.register('background-sync-trials');
+      logger.log('[BackgroundSync] Registered background-sync-trials tag');
+    } catch (err) {
+      console.warn('[BackgroundSync] SW registration failed, falling back to app sync loop:', err);
+    }
+  }
+
+  return id;
+}
+
+export async function getPendingSyncItems() {
+  await initOfflineDB();
+  return await db.syncQueue.where('status').equals('pending').toArray();
+}
+
+export async function updateSyncStatus(id, status, error = null) {
+  await initOfflineDB();
+
+  await db.transaction('readwrite', db.syncQueue, async () => {
+    const item = await db.syncQueue.get(parseStoreKey(id));
+    if (item) {
+      item.status = status;
+      item.lastAttempt = new Date().toISOString();
+      if (error) item.lastError = error;
+      if (status === 'failed') item.retryCount = (item.retryCount || 0) + 1;
+
+      await db.syncQueue.put(item);
+    }
+  });
+}
+
+export async function removeFromSyncQueue(id) {
+  await initOfflineDB();
+  await db.syncQueue.delete(parseStoreKey(id));
+}
+
+export async function createConflict(entityType, entityId, localData, serverData) {
+  await initOfflineDB();
+
+  const conflict = {
+    entityType,
+    entityId: String(entityId),
+    localData,
+    serverData,
+    detectedAt: new Date().toISOString(),
+    resolved: 0,
+    resolution: null
+  };
+
+  return await db.conflicts.add(conflict);
+}
+
+export async function getUnresolvedConflicts() {
+  await initOfflineDB();
+  return await db.conflicts.where('resolved').equals(0).toArray();
+}
+
+export async function resolveConflict(id, resolution, mergedData = null) {
+  await initOfflineDB();
+
+  await db.transaction('readwrite', db.conflicts, async () => {
+    const conflict = await db.conflicts.get(parseStoreKey(id));
+    if (conflict) {
+      conflict.resolved = 1;
+      conflict.resolution = resolution;
+      conflict.resolvedAt = new Date().toISOString();
+      conflict.mergedData = mergedData;
+      await db.conflicts.put(conflict);
+    }
+  });
+}
+
+export async function bulkSaveToStore(storeName, items) {
+  await initOfflineDB();
+  const table = db[storeName];
+  if (!table) throw new Error(`Table ${storeName} does not exist on Dexie db.`);
+
+  const keyPath = table.schema.primKey.name;
+
+  const normalizedItems = items.map(item => {
+    const normalizedKey = keyPath === 'ID'
+      ? (item.ID !== undefined ? String(item.ID) : undefined)
+      : (item.id !== undefined ? String(item.id) : undefined);
+
+    return {
+      ...item,
+      [keyPath]: normalizedKey || item[keyPath],
+      LastModified: new Date().toISOString()
+    };
+  });
+
+  await table.bulkPut(normalizedItems);
+  return { success: items.length, errors: [] };
+}
+
+export async function clearAllStores() {
+  await initOfflineDB();
+  const tables = [db.trials, db.projects, db.formulations, db.ingredients, db.organisations, db.blocks, db.syncQueue, db.conflicts, db.trialPhotos];
+  await Promise.all(tables.map(table => table.clear()));
+}
+
+export async function getDBStats() {
+  await initOfflineDB();
+
+  return {
+    TRIALS: await db.trials.count(),
+    PROJECTS: await db.projects.count(),
+    FORMULATIONS: await db.formulations.count(),
+    INGREDIENTS: await db.ingredients.count(),
+    SYNC_QUEUE: await db.syncQueue.count(),
+    CONFLICTS: await db.conflicts.count()
+  };
 }
 
 // Run automatic cleanup on module load (delayed)

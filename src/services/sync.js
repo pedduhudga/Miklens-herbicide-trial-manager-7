@@ -14,9 +14,7 @@ import { buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/tri
 import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
 
 function safeRefreshRelevantUI(trialId, type) {
-    if (typeof refreshRelevantUI === 'function') {
-        refreshRelevantUI(trialId, type);
-    } else if (typeof window !== 'undefined' && typeof window.refreshRelevantUI === 'function') {
+    if (typeof window !== 'undefined' && typeof window.refreshRelevantUI === 'function') {
         window.refreshRelevantUI(trialId, type);
     } else {
         logger.log('[Sync] refreshRelevantUI is not defined, state update will trigger re-render automatically.');
@@ -733,9 +731,11 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 const primaryVal = newObs[primaryField];
                                                 if (category === 'herbicide' && primaryVal && primaryVal > 0 && publicUrl) {
                                                     setTimeout(async () => {
-                                                        if (await confirmDialog(`Weed cover detected: ${primaryVal}%\n\nRefine with grid analysis? (Recommended for separating crop from weeds)`, { title: 'Refine Weed Cover', confirmLabel: 'Refine' })) {
-                                                            showGridWeedCoverModal(publicUrl, primaryVal, (gridData) => {
-                                                                updateObservationWeedCover(t.ID, eData.length - 1, gridData);
+                                                        if (typeof window !== 'undefined' && typeof window.showGridWeedCoverModal === 'function' && await confirmDialog(`Weed cover detected: ${primaryVal}%\n\nRefine with grid analysis? (Recommended for separating crop from weeds)`, { title: 'Refine Weed Cover', confirmLabel: 'Refine' })) {
+                                                            window.showGridWeedCoverModal(publicUrl, primaryVal, (gridData) => {
+                                                                if (typeof window.updateObservationWeedCover === 'function') {
+                                                                    window.updateObservationWeedCover(t.ID, eData.length - 1, gridData);
+                                                                }
                                                             });
                                                         }
                                                     }, 1000);

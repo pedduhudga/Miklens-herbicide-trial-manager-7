@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useFormulations, useActiveCategory } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { getCategoryConfig, getPrimaryObservationField, calculateEfficacy } from '../utils/categoryConfig.js';
 import { identifyMoA, analyzeFormulationSynergy } from '../utils/hracSynergy.js';
@@ -33,7 +33,13 @@ function classifyResistance(effiDrop, yearsData) {
 }
 
 export default function ResistanceTracker({ onMenuClick }) {
-  const { state } = useAppState();
+  const rawTrials = useTrials();
+  const rawFormulations = useFormulations();
+  const rawActiveCategory = useActiveCategory();
+  const state = useMemo(
+    () => ({ trials: rawTrials, formulations: rawFormulations, activeCategory: rawActiveCategory }),
+    [rawTrials, rawFormulations, rawActiveCategory]
+  );
   const navigate = useNavigate();
   const activeCategory = state.activeCategory || 'herbicide';
   const config = getCategoryConfig(activeCategory);

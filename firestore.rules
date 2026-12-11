@@ -196,7 +196,7 @@ service cloud.firestore {
     // ═══ PER-USER MFA, TRUSTED DEVICES & SECURITY LOGS ═══════════════════════
 
     match /security/{docId} {
-      allow read, write: if isSignedIn() && docId == ('mfa_' + request.auth.uid);
+      allow read, write: if isAuthorized() && docId == ('mfa_' + request.auth.uid);
     }
 
     // ═══ USER MANAGEMENT & SETTINGS ══════════════════════════════════════════
@@ -249,27 +249,33 @@ service cloud.firestore {
     }
 
     match /analysisLog/{logId} {
-      allow read, write: if isAuthorized();
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
 
     match /syncConflicts/{conflictId} {
-      allow read, write: if isAuthorized();
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
 
     match /sprayLogs/{logId} {
-      allow read, write: if isAuthorized();
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
 
     match /massObservations/{obsId} {
-      allow read, write: if isAuthorized();
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
 
     match /aiChatSessions/{sessionId} {
-      allow read, write: if isAuthorized();
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
 
     match /embeddingsAll/{embeddingId} {
-      allow read, write: if isAuthorized();
+      allow read: if isAuthorized();
+      allow write: if isNotViewer();
     }
 
     // ═══ HERBICIDE COLLECTIONS (Base Names) ══════════════════════════════════

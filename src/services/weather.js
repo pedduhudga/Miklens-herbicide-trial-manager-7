@@ -284,8 +284,8 @@ export async function fetchWeather(lat, lon, date = null, getAppState) {
                 return fallbackCached;
             }
         }
-        if (typeof showToast === 'function') {
-            showToast('Could not fetch weather data.', 'error');
+        if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+            window.showToast('Could not fetch weather data.', 'error');
         }
         return null;
     }

@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { getUsers } from '../services/dataLayer.js';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useAppActions } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import Modal from './Modal.jsx';
 import { Share2, Shield, Eye, Edit3, Loader } from 'lucide-react';
 import { toastService } from '../services/toastService.js';
 
 export default function AppSharingModal({ isOpen, onClose, initialSharedWith = [], initialSharedWithEdit = [], onSave }) {
-  const { getAppState } = useAppState();
+  const { getAppState } = useAppActions();
   const { user } = useAuth();
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);

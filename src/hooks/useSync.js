@@ -1,23 +1,28 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { useAppState } from './useAppState.jsx';
+import { useSyncQueue, useAppActions } from './useAppState.jsx';
 import { processSyncQueue } from '../services/sync.js';
 import { flushMirrorQueue } from '../services/sheetMirror.js';
+import { toastService } from '../services/toastService.js';
 import { setAppBadgeCount, triggerHaptic } from '../utils/nativeCapabilities.js';
 import { logger } from '../utils/logger.js';
 
 export function useSync() {
-  const { state, dispatch, getAppState, updateState } = useAppState();
+  const syncQueue = useSyncQueue();
+  const { dispatch, getAppState, updateState } = useAppActions();
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [isSyncing, setIsSyncing] = useState(false);
   const isSyncingRef = useRef(false);
 
-  const showToast = useCallback((msg, type) => {
-    if(state.platformAdapter && state.platformAdapter.showToast) { state.platformAdapter.showToast(msg, type); } else { logger.log("Toast:", type, msg); }
-  }, [state.platformAdapter]);
+  const showToast = useCallback((msg, type = 'info') => {
+    toastService.show({ msg, type });
+  }, []);
 
   const renderSyncStatus = useCallback(() => {
-    if(state.platformAdapter && state.platformAdapter.renderSyncStatus) { state.platformAdapter.renderSyncStatus(); }
-  }, [state.platformAdapter]);
+    const adapter = getAppState()?.platformAdapter;
+    if (adapter && adapter.renderSyncStatus) {
+      adapter.renderSyncStatus();
+    }
+  }, [getAppState]);
 
   // Consolidated online/offline handling — single source of truth (Fix #7)
   useEffect(() => {
@@ -133,7 +138,7 @@ export function useSync() {
     dispatch({ type: 'SET_SYNC_QUEUE', payload: [] });
   }, [dispatch]);
 
-  const pendingCount = (state.syncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed').length;
+  const pendingCount = (syncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed').length;
 
   // Sync native app badge with pending offline changes count
   useEffect(() => {
@@ -143,7 +148,7 @@ export function useSync() {
   return {
     isOnline,
     isSyncing,
-    syncQueue: state.syncQueue,
+    syncQueue,
     pendingCount,
     runSync,
     addToSyncQueue,

@@ -1,14 +1,13 @@
 import React from 'react';
 import { ShieldAlert, Lock } from 'lucide-react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useActiveCategory } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { getCategoryConfig, hasAccess } from '../utils/categoryConfig.js';
 import TopBar from './TopBar.jsx';
 
 export default function PermissionGuard({ tabName, onMenuClick, children }) {
-  const { state } = useAppState();
-  const { user, isAdmin, isViewer } = useAuth();
-  const activeCategory = state.activeCategory || 'herbicide';
+  const activeCategory = useActiveCategory() || 'herbicide';
+  const { user, isAdmin } = useAuth();
   const catConfig = getCategoryConfig(activeCategory);
 
   // 1. Check Admin status (always has access)

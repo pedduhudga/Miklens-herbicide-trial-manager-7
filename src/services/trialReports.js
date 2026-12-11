@@ -21,6 +21,7 @@ import { toastService } from './toastService.js';
 import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
 import safeStorage from '../utils/safeStorage.js';
 import { logger } from '../utils/logger.js';
+import { drawPageNumberFooter } from './pdfPrimitives.js';
 
 // ── COLORS ────────────────────────────────────────────────────────────────────
 const TEAL    = [13, 148, 136];
@@ -683,14 +684,7 @@ function timelineRows(efficacy, categoryId = 'herbicide', trial = null) {
   });
 }
 function pdfAddFooter(doc, label) {
-  const pw = doc.internal.pageSize.getWidth();
-  const ph = doc.internal.pageSize.getHeight();
-  const n  = doc.internal.getNumberOfPages();
-  for (let i = 1; i <= n; i++) {
-    doc.setPage(i); doc.setFontSize(8); doc.setTextColor(150, 150, 150);
-    doc.text(`${label} | Page ${i} of ${n}`, pw / 2, ph - 6, { align: 'center' });
-  }
-  doc.setTextColor(0, 0, 0);
+  drawPageNumberFooter(doc, { label, align: 'center', color: [150, 150, 150] });
 }
 function pdfHeader(doc, title, subtitle, color = TEAL) {
   const pw = doc.internal.pageSize.getWidth();

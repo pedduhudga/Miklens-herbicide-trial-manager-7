@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import React, { useMemo, useState } from 'react';
+import { useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
@@ -11,11 +11,12 @@ import { Edit, Trash2, Plus, Search, ChevronDown, ChevronUp, FlaskConical, Share
 import { toastService } from '../services/toastService.js';
 
 export default function Ingredients({ onMenuClick }) {
-  const { state, updateState, getAppState } = useAppState();
+  const ingredients = useIngredients();
+  const activeCategory = useActiveCategory() || 'herbicide';
+  const { updateState, getAppState } = useAppActions();
+  const state = useMemo(() => ({ ingredients, activeCategory }), [ingredients, activeCategory]);
   const { confirm } = useConfirm();
   const { isViewer: authIsViewer, user, isAdmin } = useAuth();
-
-  const activeCategory = state.activeCategory || 'herbicide';
   // Any scientist or user with active category or herbicide write access can add and edit ingredients
   const hasCategoryWrite = isAdmin || hasAccess(user, activeCategory, 'write') || hasAccess(user, 'herbicide', 'write');
   const hasCategoryRead = isAdmin || hasAccess(user, activeCategory, 'read') || hasAccess(user, 'herbicide', 'read');

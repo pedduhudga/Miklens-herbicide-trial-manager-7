@@ -63,13 +63,16 @@ export function computeObservationTotalCover (obs, trial) {
                 return null;
             };
 
-            export function computeControlCoverReference (trial, daa) {
+            import { getBridgedAppState } from '../services/appStateBridge.js';
+
+export function computeControlCoverReference (trial, daa, trialsOverride = null) {
                 const pid = String(trial?.ProjectID || '').trim();
-                if (!pid || !Array.isArray(state?.trials)) return null;
+                const allTrialsList = Array.isArray(trialsOverride) ? trialsOverride : (getBridgedAppState()?.trials || []);
+                if (!pid || !Array.isArray(allTrialsList) || allTrialsList.length === 0) return null;
                 const targetDaa = typeof daa === 'number' ? daa : parseFloat(daa);
                 if (!isFinite(targetDaa)) return null;
 
-                const controls = allTrials.filter(t =>
+                const controls = allTrialsList.filter(t =>
                     String(t?.ProjectID || '').trim() === pid &&
                     String(t?.IsControl || '').toLowerCase() === 'true' &&
                     String(t?.ID || '') !== String(trial?.ID || '')

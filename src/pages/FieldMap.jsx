@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import L from 'leaflet';
 import { X, Calendar, MapPin, Target, ChevronRight } from 'lucide-react';
@@ -14,7 +14,7 @@ const RESULT_COLORS = {
 };
 
 export default function FieldMap({ onMenuClick }) {
-  const { state } = useAppState();
+  const trials = useTrials();
   const navigate = useNavigate();
   const mapRef = useRef(null);
   const containerRef = useRef(null);
@@ -24,7 +24,7 @@ export default function FieldMap({ onMenuClick }) {
   useEffect(() => {
     if (!containerRef.current || typeof L === 'undefined') return;
 
-    const geoTrials = (state.trials || []).filter(t => {
+    const geoTrials = (trials || []).filter(t => {
       const lat = parseFloat(t.Lat);
       const lon = parseFloat(t.Lon);
       return isFinite(lat) && isFinite(lon) && lat !== 0 && lon !== 0;
@@ -102,9 +102,9 @@ export default function FieldMap({ onMenuClick }) {
         mapRef.current = null;
       }
     };
-  }, [state.trials, colorMode]);
+  }, [trials, colorMode]);
 
-  const geoTrials = (state.trials || []).filter(t => {
+  const geoTrials = (trials || []).filter(t => {
     const lat = parseFloat(t.Lat);
     const lon = parseFloat(t.Lon);
     return isFinite(lat) && isFinite(lon) && lat !== 0 && lon !== 0;
@@ -120,7 +120,7 @@ export default function FieldMap({ onMenuClick }) {
           <div>
             <h3 className="font-bold text-slate-800">Geospatial Distribution</h3>
             <p className="text-sm text-slate-500">
-              {geoTrialsCount} of {(state.trials || []).length} trials have GPS data.
+              {geoTrialsCount} of {(trials || []).length} trials have GPS data.
             </p>
           </div>
           <div className="flex items-center gap-3 flex-wrap">

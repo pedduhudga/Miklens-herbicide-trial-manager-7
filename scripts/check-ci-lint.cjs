@@ -1,0 +1,59 @@
+const path = require('node:path');
+const { ESLint } = require('eslint');
+
+const STRICT_ZERO_ERROR_FILES = new Set([
+  'src/services/projectGreenhousePdf.js',
+  'src/services/projectReportActions.js',
+  'src/components/projects/ProjectGreenhousePotGrid.jsx',
+  'src/services/trialQrPrintService.js',
+  'src/services/trialArmImportService.js',
+  'src/utils/reportDateUtils.js',
+  'src/services/largeScaleReportService.js',
+  'src/services/aiChatExportService.js',
+  'src/services/aiActionHandlers.js',
+  'src/hooks/useSync.js',
+  'src/services/pdfPrimitives.js',
+]);
+
+async function main() {
+  const eslint = new ESLint();
+  const results = await eslint.lintFiles(['src/']);
+
+  const noUndefErrors = [];
+  const strictFileErrors = [];
+
+  for (const result of results) {
+    const relPath = path.relative(process.cwd(), result.filePath).replace(/\\/g, '/');
+    const isStrictFile = STRICT_ZERO_ERROR_FILES.has(relPath);
+
+    for (const msg of result.messages) {
+      if (msg.severity !== 2) continue;
+
+      if (msg.ruleId === 'no-undef') {
+        noUndefErrors.push(`${relPath}:${msg.line}:${msg.column} ${msg.message}`);
+      }
+      if (isStrictFile) {
+        strictFileErrors.push(`${relPath}:${msg.line}:${msg.column} [${msg.ruleId}] ${msg.message}`);
+      }
+    }
+  }
+
+  if (noUndefErrors.length > 0) {
+    console.error(`❌ CI Lint failed: ${noUndefErrors.length} no-undef error(s) in src/:`);
+    noUndefErrors.forEach(e => console.error(`  ${e}`));
+    process.exit(1);
+  }
+
+  if (strictFileErrors.length > 0) {
+    console.error(`❌ CI Lint failed: ${strictFileErrors.length} error(s) in strict Phase 4 modules:`);
+    strictFileErrors.forEach(e => console.error(`  ${e}`));
+    process.exit(1);
+  }
+
+  console.log(`✅ CI Lint passed: 0 no-undef errors across ${results.length} files in src/ and 0 errors in strict Phase 4 modules.`);
+}
+
+main().catch((err) => {
+  console.error('CI Lint crashed:', err);
+  process.exit(1);
+});

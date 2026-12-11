@@ -1,4 +1,5 @@
 import React from 'react';
+import { useFormulations } from '../../hooks/useAppState.jsx';
 import Modal from '../Modal.jsx';
 import { EPPO_CODES, BBCH_STAGES } from '../../utils/eppoBBCHData.js';
 import { isFormulationEligibleForTrial } from '../../utils/formulationTrialUtils.js';
@@ -22,6 +23,7 @@ export default function LargeScaleSubTrialModal({
   setSubTrialForm,
   theme,
 }) {
+  const formulations = useFormulations();
   if (!isOpen) return null;
   const isSubTrialModalOpen = isOpen;
   const setIsSubTrialModalOpen = (v) => { if (!v) onClose(); };
@@ -47,7 +49,7 @@ export default function LargeScaleSubTrialModal({
                 <option value="">-- Choose Formulation --</option>
                 <option value="Untreated Check">Untreated Check (Control)</option>
                 <option value="Commercial Standard Check">Commercial Standard Check</option>
-                {(editingSubTrial ? state.formulations : state.formulations?.filter(isFormulationEligibleForTrial))?.map(f => <option key={f.ID} value={f.Name}>{f.Name}</option>)}
+                {(editingSubTrial ? formulations : formulations?.filter(isFormulationEligibleForTrial))?.map(f => <option key={f.ID} value={f.Name}>{f.Name}</option>)}
               </select>
             </div>
             <div>

@@ -14,6 +14,8 @@ import { performTypeIIIANOVA, getStudentTCritical } from '../utils/statsUtils.js
 import { calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 import { loadReportImageAsDataUrl } from '../utils/photoUtils.js';
+import { normalizeReportDateKey, isOrdinalOrStageField } from '../utils/reportDateUtils.js';
+export { normalizeReportDateKey, isOrdinalOrStageField };
 
 // Shared helpers `safeJsonParse` and `getBackupProjects` imported above.
 
@@ -366,21 +368,6 @@ function isReductionMetric(key, category) {
   return false;
 }
 
-// Helper: Normalize date string for chronological grouping
-export function normalizeReportDateKey(val) {
-  if (!val) return '';
-  const s = String(val).trim();
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
-  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
-  const parsed = new Date(s);
-  if (!isNaN(parsed.getTime())) {
-    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
-  }
-  return '';
-}
-
 /**
  * Compute TRUE cell-level parameter data completeness across observation rows × active fields.
  * Differentiates valid non-zero measurements, genuine zero readings (e.g. 0% symptoms/tillers),
@@ -485,15 +472,6 @@ function extractNumericMetricValue(obs, metricKey) {
  * Growth Stage, BBCH Stage, Phenology) where ratio percentage-improvement calculations
  * (+2420%) and parametric ANOVA on mixed stage codes are scientifically invalid.
  */
-export function isOrdinalOrStageField(field) {
-  if (!field) return false;
-  const key = typeof field === 'string' ? field : (field.key || '');
-  const label = typeof field === 'string' ? field : (field.label || '');
-  const type = typeof field === 'object' ? (field.type || '') : '';
-  if (type === 'select' || type === 'categorical' || type === 'ordinal') return true;
-  return /flowerstage|growthstage|bbch|phenolog|stage$/i.test(String(key).replace(/\s+/g, '')) ||
-    /\b(flower\s*stage|growth\s*stage|bbch|phenology\s*stage)\b/i.test(String(label));
-}
 
 /**
  * Validate measurement scale consistency across all observations for a field.

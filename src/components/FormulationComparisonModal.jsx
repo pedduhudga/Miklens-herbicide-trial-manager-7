@@ -7,7 +7,7 @@ import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { _callGeminiApiWithRetries } from '../services/ai.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { exportFormulationDossier } from '../services/formulationDossier.js';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useAppActions } from '../hooks/useAppState.jsx';
 
 import { getFormulationTrialStats } from '../utils/formulationTrialUtils.js';
 
@@ -22,7 +22,7 @@ export default function FormulationComparisonModal({
   onLaunchTrial,
   onAiOptimize
 }) {
-  const { getAppState } = useAppState();
+  const { getAppState } = useAppActions();
   const [aiAnalysis, setAiAnalysis] = useState(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
 

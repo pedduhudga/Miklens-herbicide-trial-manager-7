@@ -1,18 +1,21 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useProjects, useTrials, useActiveCategory } from '../hooks/useAppState.jsx';
 import { 
   performANOVA, performTukeyHSD, performDunnettTest, performDuncanMRT, 
   performANCOVA, performMetaAnalysis, performTypeIIIANOVA, performKruskalWallis,
   calculateEffectSizes, calculateConfidenceIntervals, calculatePower,
   performSplitPlotANOVA, performRepeatedMeasuresANOVA, performMixedModel,
   performSNKTest, performBonferroniTest,
-  performShapiroWilk, performBartlettsTest
+  performShapiroWilk, performBartlettsTest,
+  calculateResidualsDiagnostics
 } from '../utils/statsUtils.js';
+import { runAnovaInWorker, runTukeyHSDInWorker } from '../services/statsWorkerService.js';
 import { performDoseResponseAnalysis } from '../utils/doseResponseUtils.js';
 import { safeJsonParse } from '../utils/helpers.js';
 import { exportStatsPDF, exportStatsExcel } from '../services/statsExporter.js';
 import { computeTreatmentMeans, computeCorrelationMatrix } from '../services/reportDataBuilder.js';
 import PowerAnalysisPanel from '../components/PowerAnalysisPanel.jsx';
+import ResidualDiagnosticsPanel from '../components/ResidualDiagnosticsPanel.jsx';
 import { 
   BarChart3, Calculator, ChevronDown, Download, 
   AlertCircle, CheckCircle, Info, Table2, TrendingUp, 
@@ -20,16 +23,17 @@ import {
 } from 'lucide-react';
 
 export default function Statistics() {
-  const { state } = useAppState();
-  const activeCategory = state.activeCategory || 'herbicide';
+  const rawProjects = useProjects();
+  const rawTrials = useTrials();
+  const activeCategory = useActiveCategory() || 'herbicide';
   
   const projects = useMemo(() => {
-    return (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide'));
-  }, [state.projects, activeCategory]);
+    return (rawProjects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide'));
+  }, [rawProjects, activeCategory]);
   
   const trials = useMemo(() => {
-    return (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'));
-  }, [state.trials, activeCategory]);
+    return (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide'));
+  }, [rawTrials, activeCategory]);
   
   const [selectedProject, setSelectedProject] = useState('');
   const [selectedMetaProjects, setSelectedMetaProjects] = useState([]);
@@ -113,7 +117,7 @@ export default function Statistics() {
     
     setLoading(true);
     
-    setTimeout(() => {
+    setTimeout(async () => {
       const options = { 
         metric, 
         alpha,
@@ -122,6 +126,18 @@ export default function Statistics() {
         excludeOutliers,
         activeCategory
       };
+
+      // Non-blocking Web Worker offload for large datasets when Worker is available
+      let workerSnapshot = null;
+      if (typeof Worker !== 'undefined' && projectTrials.length >= 20 && (test === 'anova' || test === 'tukey')) {
+        try {
+          workerSnapshot = test === 'tukey'
+            ? await runTukeyHSDInWorker(projectTrials, metric)
+            : await runAnovaInWorker(projectTrials, metric);
+        } catch {
+          // Safe fallback to synchronous statsUtils calculation below
+        }
+      }
       
       let result;
       switch (test) {
@@ -188,6 +204,16 @@ export default function Statistics() {
         // Shapiro-Wilk on residuals
         if (result.residuals && result.residuals.length >= 3) {
           result.assumptions.shapiroWilkResult = performShapiroWilk(result.residuals, alpha);
+          if (!result.rawResiduals) {
+            result.rawResiduals = result.residuals;
+          }
+        }
+        const diagnostics = calculateResidualsDiagnostics(result);
+        if (diagnostics) {
+          result.residualDiagnostics = diagnostics;
+        }
+        if (workerSnapshot) {
+          result.workerMetrics = workerSnapshot;
         }
         // Bartlett's on treatment groups
         if (result.treatmentMeans) {
@@ -966,6 +992,10 @@ export default function Statistics() {
               </div>
             )}
           </div>
+
+          {results?.residualDiagnostics && (
+            <ResidualDiagnosticsPanel results={results} />
+          )}
 
           {/* Task 22: Correlation Panel */}
           {results?.assumptions && projectTrials.length > 0 && (() => {

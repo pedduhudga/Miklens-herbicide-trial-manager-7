@@ -124,15 +124,15 @@ function doPost(e) {
 
         // Security / 2FA Email OTP & Alert actions (Firebase-authenticated)
         if (action === 'requestLoginOtp') {
-            const otpRes = handleSecurityRequestLoginOtp_(request, payload || {});
+            const otpRes = handleSecurityRequestLoginOtp_(request, payload || {}, ss);
             return sendResponse({ status: 'success', success: true, ...otpRes });
         }
         if (action === 'verifyLoginOtp') {
-            const verifyRes = handleSecurityVerifyLoginOtp_(request, payload || {});
+            const verifyRes = handleSecurityVerifyLoginOtp_(request, payload || {}, ss);
             return sendResponse({ status: 'success', success: true, ...verifyRes });
         }
         if (action === 'sendSecurityAlert') {
-            const alertRes = handleSecuritySendAlert_(request, payload || {});
+            const alertRes = handleSecuritySendAlert_(request, payload || {}, ss);
             return sendResponse({ status: 'success', success: true, ...alertRes });
         }
 
@@ -165,10 +165,41 @@ function sha256Hex_(input) {
     return raw.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
 }
 
-function resolveSecurityRecipient_(request, payload) {
+function resolveSecurityRecipient_(request, payload, ss) {
     const candidate = String((payload && payload.alertEmail) || (request && request.authEmail) || '').trim();
     if (!candidate || candidate.indexOf('@') === -1) {
         throw new Error('No security alert email configured.');
+    }
+    const normalizedCandidate = candidate.toLowerCase();
+
+    let spreadsheet = ss;
+    if (!spreadsheet) {
+        try { spreadsheet = SpreadsheetApp.getActiveSpreadsheet(); } catch (err) { /* ignore */ }
+    }
+    if (!spreadsheet && payload && payload.spreadsheetId) {
+        try { spreadsheet = SpreadsheetApp.openById(payload.spreadsheetId); } catch (err) { /* ignore */ }
+    }
+    if (!spreadsheet) {
+        throw new Error('Unable to verify security recipient: spreadsheet unavailable.');
+    }
+
+    const usersSheet = getSheet(spreadsheet, sheetsConfig.users);
+    const users = usersSheet ? sheetToJSON(usersSheet) : [];
+    const isActiveUser = users.some(u => {
+        const activeFlag = u.IsActive;
+        const isActive = activeFlag !== false && String(activeFlag).toLowerCase() !== 'false' && String(activeFlag) !== '0';
+        if (!isActive) return false;
+        const userEmail = String(u.Email || u.email || u.Username || u.username || '').trim().toLowerCase();
+        return userEmail === normalizedCandidate;
+    });
+
+    const settings = getSettingsFromSheet(spreadsheet) || {};
+    const settingsEmail = String(settings.alertEmail || settings.adminEmail || settings.securityAlertEmail || '').trim().toLowerCase();
+    const authEmail = String((request && request.authEmail) || '').trim().toLowerCase();
+    const isAuthorizedSettingsEmail = !!settingsEmail && settingsEmail === normalizedCandidate && (!authEmail || authEmail === normalizedCandidate);
+
+    if (!isActiveUser && !isAuthorizedSettingsEmail) {
+        throw new Error('Security recipient email is not an active authorized user.');
     }
     return candidate;
 }
@@ -182,8 +213,8 @@ function escapeEmailHtml_(str) {
         .replace(/'/g, '&#39;');
 }
 
-function handleSecurityRequestLoginOtp_(request, payload) {
-    const toEmail = resolveSecurityRecipient_(request, payload);
+function handleSecurityRequestLoginOtp_(request, payload, ss) {
+    const toEmail = resolveSecurityRecipient_(request, payload, ss);
     const deviceId = String(payload.deviceId || 'unknown').slice(0, 64);
     const deviceLabel = String(payload.deviceLabel || 'Unknown Device').slice(0, 120);
     const reason = String(payload.reason || 'Login Verification').slice(0, 120);
@@ -204,7 +235,8 @@ function handleSecurityRequestLoginOtp_(request, payload) {
         throw new Error('Hourly OTP limit reached (max 5/hour). Use your Authenticator App, Passkey, or try again later.');
     }
 
-    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const entropyHex = sha256Hex_(Utilities.getUuid() + '|' + Date.now() + '|' + toEmail);
+    const code = String((parseInt(entropyHex.slice(0, 8), 16) % 900000) + 100000);
     const otpKey = 'otp_code_' + sha256Hex_(toEmail + '|' + deviceId).slice(0, 24);
     cache.put(otpKey, JSON.stringify({ hash: sha256Hex_(code), attempts: 0 }), 180);
     cache.put(rateKey, '1', 60);
@@ -264,8 +296,8 @@ function handleSecurityRequestLoginOtp_(request, payload) {
     return { sentTo: masked };
 }
 
-function handleSecurityVerifyLoginOtp_(request, payload) {
-    const toEmail = resolveSecurityRecipient_(request, payload);
+function handleSecurityVerifyLoginOtp_(request, payload, ss) {
+    const toEmail = resolveSecurityRecipient_(request, payload, ss);
     const deviceId = String(payload.deviceId || 'unknown').slice(0, 64);
     const otp = String(payload.otp || '').trim();
     if (!/^\d{6}$/.test(otp)) {
@@ -294,8 +326,8 @@ function handleSecurityVerifyLoginOtp_(request, payload) {
     return { verified: true };
 }
 
-function handleSecuritySendAlert_(request, payload) {
-    const toEmail = resolveSecurityRecipient_(request, payload);
+function handleSecuritySendAlert_(request, payload, ss) {
+    const toEmail = resolveSecurityRecipient_(request, payload, ss);
     const title = String(payload.title || 'Security Alert').slice(0, 120);
     const deviceLabel = String(payload.deviceLabel || 'Unknown Device').slice(0, 120);
     const method = String(payload.method || 'Verified').slice(0, 120);
@@ -739,6 +771,11 @@ function getAllDataAndSettings(ss, auth) {
     };
 }
 function addRecord(ss, sheetName, payload, auth) {
+    if (sheetName === sheetsConfig.users && payload && isFirebaseAuthActive_(ss)) {
+        payload = { ...payload };
+        delete payload.Password;
+        delete payload.password;
+    }
     const sheet = getSheet(ss, sheetName);
     ensureHeadersFromPayload(sheet, payload);
     const headers = getHeaders(sheet);
@@ -852,6 +889,11 @@ function isAuthorizedSheetEditor_(auth, rowOwner, rowSharedWithEdit, allowShared
 }
 
 function updateRecord(ss, sheetName, payload, auth) {
+    if (sheetName === sheetsConfig.users && payload && isFirebaseAuthActive_(ss)) {
+        payload = { ...payload };
+        delete payload.Password;
+        delete payload.password;
+    }
     const sheet = getSheet(ss, sheetName);
     ensureHeadersFromPayload(sheet, payload);
     const id = payload.ID || payload.id;
@@ -2092,7 +2134,17 @@ function scanPhotoConsistency(ss, parentFolderId) {
 // ========================================
 // AUTHENTICATION
 // ========================================
+function isFirebaseAuthActive_(ss) {
+    const settings = getSettingsFromSheet(ss) || {};
+    const fb = settings.firebaseEnabled === true || String(settings.firebaseEnabled || '').toLowerCase() === 'true';
+    const disabled = settings.disableLegacySheetLogin === true || String(settings.disableLegacySheetLogin || '').toLowerCase() === 'true';
+    return fb || disabled;
+}
+
 function loginUser(ss, username, password) {
+    if (isFirebaseAuthActive_(ss)) {
+        throw new Error('Legacy Sheet password login is disabled while Firebase Authentication is enabled.');
+    }
     const sheet = ss.getSheetByName(sheetsConfig.users);
     if (!sheet) throw new Error("Database not initialized.");
     const data = sheet.getDataRange().getValues();
@@ -2167,6 +2219,11 @@ function updateMyUserConfig(ss, auth, payload) {
         row[driveCol] = normalizeDriveFolderId(payload.DriveFolderId);
     }
 
+    const pwdCol = headers.indexOf('Password');
+    if (pwdCol !== -1 && isFirebaseAuthActive_(ss)) {
+        row[pwdCol] = '';
+    }
+
     if (keysCol !== -1 && payload.ApiKeysJSON !== undefined) {
         let parsed = [];
         try {
@@ -2223,6 +2280,11 @@ function adminUpdateUserConfig(ss, auth, payload) {
 
     if (payload.DriveFolderId !== undefined && driveCol !== -1) {
         row[driveCol] = normalizeDriveFolderId(payload.DriveFolderId);
+    }
+
+    const pwdCol = headers.indexOf('Password');
+    if (pwdCol !== -1 && isFirebaseAuthActive_(ss)) {
+        row[pwdCol] = '';
     }
 
     if ((payload.resetApiKeys === true || String(payload.resetApiKeys).toLowerCase() === 'true') && keysCol !== -1) {

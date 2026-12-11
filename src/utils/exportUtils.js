@@ -1,6 +1,7 @@
 import { saveAs } from 'file-saver';
 import jsPDF from 'jspdf';
 import pptxgen from 'pptxgenjs';
+import JSZip from 'jszip';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from './categoryConfig.js';
 import { formatDate, formatDateTime } from './dateUtils.js';
 import { resolveProjectAnalysisContext } from './analysisUtils.js';

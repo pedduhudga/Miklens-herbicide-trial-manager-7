@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useProjects, useFormulations, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import { useNavigate } from 'react-router-dom';
@@ -55,16 +55,20 @@ function ModernBar({ value, max, color = 'bg-[#154734]' }) {
 }
 
 export default function Dashboard({ onMenuClick }) {
-  const { state, getAppState } = useAppState();
+  const rawTrials = useTrials();
+  const rawProjects = useProjects();
+  const rawFormulations = useFormulations();
+  const rawIngredients = useIngredients();
+  const activeCategory = useActiveCategory() || 'herbicide';
+  const { getAppState } = useAppActions();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const activeCategory = state.activeCategory || 'herbicide';
   const catConfig = getCategoryConfig(activeCategory);
 
-  const trials = useMemo(() => (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [state.trials, activeCategory]);
-  const projects = useMemo(() => (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [state.projects, activeCategory]);
-  const formulations = useMemo(() => (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [state.formulations, activeCategory]);
-  const ingredients = useMemo(() => (state.ingredients || []).filter(i => i.Category === activeCategory || (!i.Category && activeCategory === 'herbicide')), [state.ingredients, activeCategory]);
+  const trials = useMemo(() => (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [rawTrials, activeCategory]);
+  const projects = useMemo(() => (rawProjects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [rawProjects, activeCategory]);
+  const formulations = useMemo(() => (rawFormulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [rawFormulations, activeCategory]);
+  const ingredients = useMemo(() => (rawIngredients || []).filter(i => i.Category === activeCategory || (!i.Category && activeCategory === 'herbicide')), [rawIngredients, activeCategory]);
 
   // ── Target-finder state
   const [targetQuery, setTargetQuery] = useState('');

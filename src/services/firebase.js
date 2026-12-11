@@ -23,14 +23,11 @@ export function initFirebase(config) {
   const existing = getApps().find(a => a.options.projectId === config.projectId);
   if (existing) {
     _app = existing;
+  } else if (getApps().length > 0) {
+    // Initialize a named app when another projectId is already registered
+    _app = initializeApp(config, config.projectId);
   } else {
-    // Delete any stale default app first
-    if (getApps().length > 0 && getApps()[0].name === '[DEFAULT]') {
-      // Can't delete in Firebase v9 modular, so we just re-grab
-      _app = getApps()[0];
-    } else {
-      _app = initializeApp(config);
-    }
+    _app = initializeApp(config);
   }
 
   // Use modern persistence API (replaces deprecated enableIndexedDbPersistence)
