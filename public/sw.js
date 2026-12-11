@@ -50,7 +50,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then(async (cache) => {
       console.log(`[SW] Precaching ${STATIC_ASSETS.length} application assets for instant offline speed`);
-      const BATCH_SIZE = 10;
+      const BATCH_SIZE = 20;
       for (let i = 0; i < STATIC_ASSETS.length; i += BATCH_SIZE) {
         const batch = STATIC_ASSETS.slice(i, i + BATCH_SIZE);
         await Promise.allSettled(
@@ -225,7 +225,7 @@ async function handleNavigationRequest(event, request) {
 
 // Strategy: Cache First for immutable content-hashed Vite chunks (/assets/index-*.js)
 async function cacheFirstImmutable(request, cacheName = STATIC_CACHE) {
-  const cachedResponse = await caches.match(request);
+  const cachedResponse = await caches.match(request, { ignoreSearch: true });
   if (cachedResponse) {
     return cachedResponse; // 0ms Instant Response!
   }
@@ -278,7 +278,7 @@ function isApiRequest(url) {
 
 // Strategy: Cache First - Check cache, fallback to network
 async function cacheFirst(request, cacheName = STATIC_CACHE) {
-  const cachedResponse = await caches.match(request);
+  const cachedResponse = await caches.match(request, { ignoreSearch: true });
   if (cachedResponse) {
     // Update cache in background
     fetchAndCache(request, cacheName);

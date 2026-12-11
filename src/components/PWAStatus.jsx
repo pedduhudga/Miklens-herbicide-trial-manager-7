@@ -152,14 +152,8 @@ export default function PWAStatus() {
       navigator.serviceWorker.controller.postMessage({ type: 'SKIP_WAITING' });
     }
     setShowUpdate(false);
-    try {
-      if ('caches' in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.filter((k) => k !== 'trial-photos-v3.1.0').map((k) => caches.delete(k)));
-      }
-    } catch {
-      // Ignore cache cleanup errors during SW update
-    }
+    // Do NOT delete CacheStorage here: the new Service Worker's activate handler
+    // already purges outdated cache versions while keeping its newly precached STATIC_CACHE intact.
     setTimeout(() => {
       window.location.reload();
     }, 250);

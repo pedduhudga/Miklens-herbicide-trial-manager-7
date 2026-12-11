@@ -58,12 +58,8 @@ async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId =
     return;
   }
 
-  try {
-    if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== 'trial-photos-v3.1.0').map((k) => caches.delete(k)));
-    }
-  } catch { /* ignore */ }
+  // Do NOT delete CacheStorage here: the new Service Worker's activate handler
+  // already purges outdated cache versions while preserving its newly precached STATIC_CACHE.
   window.location.reload();
 }
 

@@ -91,4 +91,24 @@ describe('Phase 9: Complete Offline-First Hardening', () => {
     expect(reportsSource).toContain('Offline: connect to the internet once to cache report export tools.');
     expect(appSource).toContain('Offline mode: showing saved local data');
   });
+
+  it('SW update handlers do not wipe newly precached STATIC_CACHE and sw.js uses ignoreSearch on asset caches', () => {
+    const mainSource = fs.readFileSync(path.join(rootDir, 'src/main.jsx'), 'utf8');
+    const pwaStatusSource = fs.readFileSync(path.join(rootDir, 'src/components/PWAStatus.jsx'), 'utf8');
+    const swSource = fs.readFileSync(path.join(rootDir, 'public/sw.js'), 'utf8');
+
+    const applyUpdateBlock = mainSource.slice(
+      mainSource.indexOf('async function applyDeploymentUpdate'),
+      mainSource.indexOf('function waitForSwActivation')
+    );
+    expect(applyUpdateBlock).not.toContain('caches.delete');
+
+    const handleUpdateClickBlock = pwaStatusSource.slice(
+      pwaStatusSource.indexOf('const handleUpdateClick ='),
+      pwaStatusSource.indexOf('const toggleWakeLock =')
+    );
+    expect(handleUpdateClickBlock).not.toContain('caches.delete');
+
+    expect(swSource).toContain('caches.match(request, { ignoreSearch: true })');
+  });
 });
