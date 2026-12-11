@@ -1340,6 +1340,10 @@ export default function Trials({ onMenuClick }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeTab, projectDisplayMode, handlePrevProject, handleNextProject]);
 
+  const calculateResultRating = useCallback((efficacyData, isControl = false, categoryId = 'herbicide', trial = null) => {
+    return computeTrialResultRating(efficacyData, isControl, categoryId, trial, getAppState().trials || []);
+  }, [getAppState]);
+
   const handleSaveInlineObservation = useCallback(async (trial, numValue, fieldKey) => {
     const trialCat = trial.Category || activeCategory || 'herbicide';
     const efficacyData = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trialCat, true);
@@ -2589,10 +2593,6 @@ export default function Trials({ onMenuClick }) {
     setEditingObsIdx(idx);
     setIsObsModalOpen(true);
   };
-
-  const calculateResultRating = useCallback((efficacyData, isControl = false, categoryId = 'herbicide', trial = null) => {
-    return computeTrialResultRating(efficacyData, isControl, categoryId, trial, getAppState().trials || []);
-  }, [getAppState]);
 
   // 2.7 — Bulk Photo Upload handler for observation
   const handleBulkObsPhotoUpload = async (files) => {
