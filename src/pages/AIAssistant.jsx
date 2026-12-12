@@ -50,6 +50,14 @@ import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
 import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
+import {
+  THINKING_PHASES,
+  extractSuggestions,
+  buildConversationalFastPathReply,
+  isGenericChatTitle,
+  isSubstantiveChatTitle,
+  isDatabaseResearchQuery
+} from '../services/ai/chatFastPath.js';
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
@@ -64,13 +72,6 @@ import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import TrialQuickPeekModal from '../components/TrialQuickPeekModal.jsx';
 import { logger } from '../utils/logger.js';
 import { toastService } from '../services/toastService.js';
-
-const THINKING_PHASES = [
-  { icon: '⚡', label: 'Running keyword + concept-cluster retrieval...' },
-  { icon: '🧬', label: 'Analyzing retrieved formulation chemistry & synergy...' },
-  { icon: '📊', label: 'Synthesizing ground-truth field plot benchmarks...' },
-  { icon: '✨', label: 'Finalizing context-aware agronomic synthesis...' }
-];
 
 // Zero-quota in-memory AI response cache (15 min TTL, isolated by user, category, project, model, prompt, and corpus)
 const AI_RESPONSE_CACHE = new Map();
@@ -87,30 +88,6 @@ export function buildAIResponseCacheKey({
   query = ''
 } = {}) {
   return `${promptVersion}::${modelName}::${String(userId || 'local')}::${String(category || 'herbicide').toLowerCase()}::${String(projectId || 'default')}::${corpusSig}::${String(query || '').toLowerCase().trim()}`;
-}
-
-/**
- * Extracts structured follow-up suggestions from model output
- */
-function extractSuggestions(content) {
-  if (!content) return { cleanContent: '', suggestions: [] };
-  const sugRegex = /```(?:suggestions?|followups?)\s*(\[[\s\S]*?\])\s*```/i;
-  const match = content.match(sugRegex);
-  if (!match) {
-    return { cleanContent: content, suggestions: [] };
-  }
-  let suggestions = [];
-  try {
-    const parsed = JSON.parse(match[1]);
-    if (Array.isArray(parsed)) {
-      suggestions = parsed.map(s => String(s).trim()).filter(Boolean).slice(0, 3);
-    }
-  } catch (e) {
-    const items = match[1].replace(/[\[\]"]/g, '').split(/,|\n/).map(s => s.trim().replace(/^[-*•\d.]+\s*/, '')).filter(Boolean);
-    suggestions = items.slice(0, 3);
-  }
-  const cleanContent = content.replace(sugRegex, '').trim();
-  return { cleanContent, suggestions };
 }
 
 /**
@@ -1273,11 +1250,9 @@ export default function AIAssistant({ onMenuClick }) {
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
         const existingTitle = String(newSessions[sessionIndex].title || '').trim();
-        const isGenericTitle = !existingTitle || /^(new conversation|hi+|hello+|hey+|thanks|thank you|help|ok|okay)$/i.test(existingTitle);
-        const isSubstantive = !/^(hi+|hello+|hey+|thanks|thank you|help|ok|okay)[!?.~]*$/i.test(userMsg.trim());
         newSessions[sessionIndex] = {
           ...newSessions[sessionIndex],
-          title: (isGenericTitle && isSubstantive)
+          title: (isGenericChatTitle(existingTitle) && isSubstantiveChatTitle(userMsg))
             ? (userMsg.substring(0, 36) + (userMsg.length > 36 ? '...' : ''))
             : existingTitle,
           messages: newHistory,
@@ -1295,64 +1270,31 @@ export default function AIAssistant({ onMenuClick }) {
     const startTime = Date.now();
     try {
       // === 0-MS CONVERSATIONAL & GREETING FAST-PATH (No unnecessary RAG/LLM dump) ===
-      const normalizedCasual = userMsg.toLowerCase().replace(/[!?.~,]+/g, '').trim();
-      const isGreeting = /^(hi+|hello+|hey+|hola|namaste|good\s*(morning|afternoon|evening)|yo|sup)(\s+(there|ai|assistant|bot|team))?$/i.test(normalizedCasual);
-      const isThanksOrAck = /^(thanks|thank\s*you|thx|ty|ok|okay|got\s*it|cool|nice|great|awesome|perfect|sounds\s*good|bye|goodbye)$/i.test(normalizedCasual);
-      const isHelpOrMeta = /^(who\s+are\s+you|what\s+can\s+you\s+do|help|how\s+to\s+use|commands?|features?)$/i.test(normalizedCasual);
-
-      if (!img && (isGreeting || isThanksOrAck || isHelpOrMeta)) {
+      if (!img) {
         const catTrialsCount = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase()).length;
         const catFormsCount = (state.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase()).length;
-        let casualReply = '';
-        let casualSuggestions = [];
-
-        if (isGreeting) {
-          casualReply = `Hi! I'm your **Miklens ${config.name} AI Assistant** — connected to **${catTrialsCount} ${activeCategory} trials** and **${catFormsCount} formulations**.\n\nWhat would you like to check or analyze today?`;
-          casualSuggestions = [
-            `Which ${activeCategory} formulation is performing best so far?`,
-            `Run a Trial Doctor audit on recent active trials`,
-            `Compare top formulations by efficacy and control duration`
-          ];
-        } else if (isThanksOrAck) {
-          casualReply = `You're welcome! Let me know whenever you want to inspect a trial, compare formulations, run ANOVA/ED50 stats, or design a new recipe.`;
-          casualSuggestions = [
-            `Show top-performing ${activeCategory} trials`,
-            `Check spray weather risks for active trials`
-          ];
-        } else {
-          casualReply = `I can help you with your **${config.name}** research (**${catTrialsCount} trials**, **${catFormsCount} formulations**):\n\n- **Search & Rank:** Find best formulations, control duration, and target-specific winners\n- **Diagnostics & Stats:** Run **Trial Doctor** audits, **One-Way ANOVA**, **Colby synergy**, or **ED50** dose-response\n- **Formulation Design:** Suggest new recipes with cost & compatibility checks (avoiding duplicates)\n- **Field Photos & Weather:** Analyze plot photos or check spray rainfastness windows\n\nType \`/\` for quick commands or \`@\` to pin a specific formulation.`;
-          casualSuggestions = [
-            `Rank top 5 ${activeCategory} formulations`,
-            `Run Trial Doctor diagnostic check`,
-            `Design a new ${activeCategory} candidate formulation`
-          ];
-        }
-
-        const casualMsgObj = {
-          role: 'assistant',
-          content: casualReply,
-          suggestions: casualSuggestions,
-          meta: {
-            duration: '0.0s (Instant)',
-            model: 'Local Assistant',
-            responseMode,
-            provenance: 'Instant Assistant',
-            timestamp: new Date().toLocaleTimeString()
+        const casualMsgObj = buildConversationalFastPathReply({
+          userMsg,
+          activeCategory,
+          categoryName: config.name,
+          trialsCount: catTrialsCount,
+          formulationsCount: catFormsCount,
+          responseMode
+        });
+        if (casualMsgObj) {
+          const sIdx = newSessions.findIndex(s => s.id === activeSessionId);
+          if (sIdx !== -1) {
+            newSessions[sIdx] = {
+              ...newSessions[sIdx],
+              messages: [...newHistory, casualMsgObj],
+              timestamp: Date.now()
+            };
+            updateState({ aiChatSessions: newSessions });
           }
-        };
-
-        const sIdx = newSessions.findIndex(s => s.id === activeSessionId);
-        if (sIdx !== -1) {
-          newSessions[sIdx] = {
-            ...newSessions[sIdx],
-            messages: [...newHistory, casualMsgObj],
-            timestamp: Date.now()
-          };
-          updateState({ aiChatSessions: newSessions });
+          setIsLoading(false);
+          setStreamingMessage('');
+          return;
         }
-        setIsLoading(false);
-        setStreamingMessage('');
-        return;
       }
 
       // === AGENTIC AGRONOMIC TOOL EXECUTION LAYER ===
@@ -1482,18 +1424,16 @@ export default function AIAssistant({ onMenuClick }) {
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
       const isRecipeDesignIntent = routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE || /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
       const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
-      const isDatabaseQuery = Boolean(
-        hasToolGroundTruth ||
-        dbIntelResult?.matched ||
-        responseMode === 'strict_db' ||
-        routedQuery?.entities?.formulation ||
-        routedQuery?.entities?.target ||
-        routedQuery?.entities?.trialId ||
-        isRecipeDesignIntent ||
-        isFeasibilityIntent ||
-        /\b(trial|trials|plot|plots|formulation|formulations|formula|recipe|ingredient|compare|rank|top|best|worst|efficacy|wce|control|days|daa|dosage|dose|rain|weather|anova|ed50|doctor|audit|data|record|project|our|my|database|db|weed|disease|pest|crop)\b/i.test(userMsg) ||
+      const isDatabaseQuery = isDatabaseResearchQuery({
+        userMsg,
+        hasToolGroundTruth,
+        dbIntelMatched: dbIntelResult?.matched,
+        responseMode,
+        routedEntities: routedQuery?.entities,
+        isRecipeDesignIntent,
+        isFeasibilityIntent,
         isFollowUp
-      );
+      });
 
       let ragResult = null;
       let ragContextText = '';
