@@ -163,7 +163,7 @@ export default function Login() {
       {/* Top right "Need Help" badge */}
       <div className="absolute right-4 sm:right-6 z-30" style={{ top: 'max(1rem, env(safe-area-inset-top))' }}>
         <a 
-          href="mailto:support@miklens.com" 
+          href="mailto:pvnbdvt13@gmail.com" 
           className="flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 hover:bg-white/10 transition text-xs font-semibold text-slate-300"
         >
           <HelpCircle className="w-4 h-4 text-emerald-400" />
