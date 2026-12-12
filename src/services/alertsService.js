@@ -36,44 +36,79 @@ export const ALERT_SEVERITY = {
  * Detect regrowth pattern in efficacy data
  * Returns true if weed cover increases after initial control
  */
-export function detectRegrowthPattern(efficacyData, threshold = 10, category = 'herbicide') {
-  if (!Array.isArray(efficacyData) || efficacyData.length < 2) return false;
+export function detectRegrowthPattern(efficacyData, threshold = 8, category = 'herbicide') {
+  if (!Array.isArray(efficacyData) || efficacyData.length < 2) return { detected: false };
   
   // Sort by DAA
   const sorted = [...efficacyData].sort((a, b) => {
-    const daaA = a.daa || a.daysAfterApplication || 0;
-    const daaB = b.daa || b.daysAfterApplication || 0;
+    const daaA = Number(a.daa ?? a.daysAfterApplication ?? a.day ?? 0);
+    const daaB = Number(b.daa ?? b.daysAfterApplication ?? b.day ?? 0);
     return daaA - daaB;
   });
   
-  // Find minimum cover (best control)
+  // Find minimum cover (best control) and peak WCE
   let minCover = 100;
   let minCoverIndex = -1;
+  let peakWce = -1;
+  let peakWceIndex = -1;
   
   sorted.forEach((obs, i) => {
-    const cover = getObservationPrimaryValue(category, obs) ?? obs.totalWeedCover ?? obs.cover ?? 100 - (obs.controlPct || obs.wce || 0);
+    const cover = getObservationPrimaryValue(category, obs) ?? obs.totalWeedCover ?? obs.cover ?? (100 - (obs.controlPct ?? obs.wce ?? 0));
+    const wce = Number(obs.wce ?? obs.controlPct ?? (100 - cover));
     if (cover < minCover) {
       minCover = cover;
       minCoverIndex = i;
     }
-  });
-  
-  // Check if cover increased significantly after best control
-  if (minCoverIndex >= 0 && minCoverIndex < sorted.length - 1) {
-    const lastObs = sorted[sorted.length - 1];
-    const lastCover = getObservationPrimaryValue(category, lastObs) ?? lastObs.totalWeedCover ?? lastObs.cover ?? 100 - (lastObs.controlPct || lastObs.wce || 0);
-    
-    // If cover increased by more than threshold after best control
-    if (lastCover > minCover + threshold) {
-      return {
-        detected: true,
-        minCover,
-        currentCover: lastCover,
-        increase: lastCover - minCover,
-        daysSinceMin: (lastObs.daa || lastObs.daysAfterApplication || 0) - 
-                      (sorted[minCoverIndex].daa || sorted[minCoverIndex].daysAfterApplication || 0)
-      };
+    if (isFinite(wce) && wce > peakWce) {
+      peakWce = wce;
+      peakWceIndex = i;
     }
+  });
+
+  const lastObs = sorted[sorted.length - 1];
+  const lastCover = getObservationPrimaryValue(category, lastObs) ?? lastObs.totalWeedCover ?? lastObs.cover ?? (100 - (lastObs.controlPct ?? lastObs.wce ?? 0));
+  const lastWce = Number(lastObs.wce ?? lastObs.controlPct ?? (100 - lastCover));
+  const lastDaa = Number(lastObs.daa ?? lastObs.daysAfterApplication ?? lastObs.day ?? 0);
+
+  // Check explicit AI/scout regrowth flags or species-level regrowth statuses
+  const regrowthSpecies = [];
+  let explicitRegrowthDaa = null;
+  sorted.forEach((obs) => {
+    const obsDaa = Number(obs.daa ?? obs.daysAfterApplication ?? obs.day ?? 0);
+    if (obs.regrowthDetected === true) {
+      if (explicitRegrowthDaa === null) explicitRegrowthDaa = obsDaa;
+    }
+    if (Array.isArray(obs.weedDetails)) {
+      obs.weedDetails.forEach((wd) => {
+        if (/regrowth|re-?emerg/i.test(String(wd?.status || ''))) {
+          const sp = wd.species || wd.name || wd.commonName;
+          if (sp && !regrowthSpecies.includes(sp)) regrowthSpecies.push(sp);
+          if (explicitRegrowthDaa === null) explicitRegrowthDaa = obsDaa;
+        }
+      });
+    }
+  });
+
+  const coverRebound = (minCoverIndex >= 0 && minCoverIndex < sorted.length - 1) ? Math.max(0, lastCover - minCover) : 0;
+  const wceDrop = (peakWceIndex >= 0 && peakWceIndex < sorted.length - 1 && isFinite(lastWce)) ? Math.max(0, peakWce - lastWce) : 0;
+  const explicitRegrowth = explicitRegrowthDaa !== null;
+
+  if (coverRebound > threshold || wceDrop >= 12 || explicitRegrowth) {
+    const refIdx = minCoverIndex >= 0 ? minCoverIndex : Math.max(0, peakWceIndex);
+    const refDaa = Number(sorted[refIdx]?.daa ?? sorted[refIdx]?.daysAfterApplication ?? sorted[refIdx]?.day ?? 0);
+    return {
+      detected: true,
+      minCover,
+      currentCover: lastCover,
+      increase: Math.round(coverRebound * 10) / 10,
+      peakWce: peakWce >= 0 ? Math.round(peakWce) : null,
+      currentWce: isFinite(lastWce) ? Math.round(lastWce) : null,
+      wceDrop: Math.round(wceDrop),
+      explicitRegrowth,
+      regrowthSpecies,
+      daaDetected: explicitRegrowthDaa ?? lastDaa,
+      daysSinceMin: Math.max(0, lastDaa - refDaa)
+    };
   }
   
   return { detected: false };
@@ -143,7 +178,7 @@ export function checkRescueRecommended(trial, projectTrials = []) {
   // 2. Control efficacy dropped below 60%, OR
   // 3. Significant efficacy decline (>25%) AND last observation >21 DAA
   
-  if (regrowth.detected && regrowth.increase > 20) {
+  if (regrowth.detected && (regrowth.increase > 12 || regrowth.wceDrop >= 15 || regrowth.explicitRegrowth)) {
     let reason = 'Significant weed regrowth detected';
     if (category === 'herbicide') {
       if (latestEfficacy?.regrowthDriver === 'RAIN_FLUSH') {

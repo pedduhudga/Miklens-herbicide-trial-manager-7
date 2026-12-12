@@ -521,7 +521,23 @@ export async function analyzePhotoForEfficacy(fileData, mimeType = 'image/jpeg',
     validateAIAnalysisCategory(categoryId, 'photo efficacy analysis');
     const primaryField = getPrimaryObservationField(categoryId);
 
-    const historyPrompt = '';
+    let historyPrompt = '';
+    if (categoryId === 'herbicide' && analysisContext.trial?.EfficacyDataJSON) {
+      try {
+        const rawHist = typeof analysisContext.trial.EfficacyDataJSON === 'string'
+          ? JSON.parse(analysisContext.trial.EfficacyDataJSON || '[]')
+          : analysisContext.trial.EfficacyDataJSON;
+        if (Array.isArray(rawHist) && rawHist.length > 0) {
+          const recent = rawHist.slice(-3).map(o => {
+            const sp = Array.isArray(o.weedDetails) && o.weedDetails.length > 0
+              ? o.weedDetails.map(w => `${w.species || w.name}: ${w.cover ?? '?'}% (${w.status || 'Observed'})`).join('; ')
+              : `Weed Cover: ${o.weedCover ?? '?'}%, WCE: ${o.wce ?? o.controlPct ?? '?'}%`;
+            return `DAA ${o.daa ?? o.day ?? '?'}: ${sp}`;
+          }).join('\n');
+          historyPrompt = `\n\nPREVIOUS TRIAL OBSERVATION HISTORY (USE THIS TO DETECT REGROWTH OR RE-EMERGENCE):\n${recent}\nIf a species dropped in cover at an earlier DAA and now shows fresh green shoots or higher cover, mark its status as "Regrowth" (or "Re-emerged" for newly germinated seedlings).`;
+        }
+      } catch { /* ignore malformed history */ }
+    }
 
     // Build category-aware prompt and JSON schema
     let prompt;
@@ -542,7 +558,7 @@ export async function analyzePhotoForEfficacy(fileData, mimeType = 'image/jpeg',
         ? `\n\nOBJECTIVE PIXEL SENSOR DATA (GROUND TRUTH — YOU MUST ANCHOR YOUR COVER ESTIMATE TO THIS):
 ${earlyPixelResult.pixelVerdict}
 Green pixel ratio: ${(earlyPixelResult.greenRatio * 100).toFixed(1)}% | Dead/desiccated pixel ratio: ${(earlyPixelResult.deadRatio * 100).toFixed(1)}%
-Your "cover" values for LIVING weeds MUST be consistent with these pixel measurements. If pixel analysis shows <15% green, do NOT report total living cover >20%. If pixel analysis shows tan/brown dominates (dead ratio >50%), do NOT mark surviving grass as "Regrowth" — it is "Controlled" or "Dead/Desiccated". Regrowth status should ONLY be used when clearly vibrant, actively growing green shoots are visible and pixel green ratio is high.`
+Your "cover" values for LIVING weeds MUST be consistent with these pixel measurements. If pixel analysis shows <15% green, do NOT report total living cover >20%. Even when tan/brown dead mulch dominates (dead ratio >50%), DO mark a weed as "Regrowth" if clearly vibrant, actively growing green shoots/tillers/buds are visibly emerging from desiccated crowns, stolons, or bare soil; only mark completely brown/tan weeds with zero green shoots as "Controlled" or "Dead/Desiccated".`
         : '';
       prompt = `As an agricultural expert analyzing a photo from a herbicide trial, scan ALL quadrants and edges of the frame to identify EVERY distinct weed species visible in the photo (grasses, broadleaves, sedges, including minor/secondary species >= 1% cover or desiccated weeds — up to 10 species, NEVER just 1 dominant weed) and estimate each species' cover/status. Respond ONLY with a single minified JSON object in this exact format: {"weedDetails": [{"species": "...", "cover": NUMBER, "status": "Controlled|Burndown|Re-emerged|Resistant|Unaffected", "notes": "..."}]}.
 - "weedDetails": An array of objects.

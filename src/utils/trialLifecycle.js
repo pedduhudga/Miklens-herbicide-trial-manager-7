@@ -258,10 +258,14 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
   let maxDAAFound = 0;
   let prevDaa = 0;
   let prevWce = null;
+  let peakWce = null;
   let effectiveControlDays = 0;
   let breakdownOccurred = false;
   let breakdownDaa = null;
   let isInterpolated = false;
+  let earlyRegrowthDetected = false;
+  let regrowthDaa = null;
+  let maxWceDropFromPeak = 0;
   let reason = 'Active sustained control';
 
   for (let i = 0; i < sortedObs.length; i++) {
@@ -324,6 +328,25 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
       continue;
     }
 
+    // Track peak WCE & early regrowth signals (significant WCE drop >= 12% or explicit regrowth flag)
+    if (computedWCE !== null) {
+      if (peakWce === null || computedWCE > peakWce) {
+        peakWce = computedWCE;
+      } else if (peakWce - computedWCE >= 12) {
+        maxWceDropFromPeak = Math.max(maxWceDropFromPeak, Math.round(peakWce - computedWCE));
+        if (!earlyRegrowthDetected) {
+          earlyRegrowthDetected = true;
+          regrowthDaa = daa;
+        }
+      }
+    }
+    const hasExplicitRegrowth = obs.regrowthDetected === true ||
+      (Array.isArray(obs.weedDetails) && obs.weedDetails.some(wd => /regrowth|re-?emerg/i.test(String(wd?.status || ''))));
+    if (hasExplicitRegrowth && !earlyRegrowthDetected) {
+      earlyRegrowthDetected = true;
+      regrowthDaa = daa;
+    }
+
     // Scientific Threshold: Effective control requires WCE >= 70%
     if (computedWCE !== null && computedWCE >= 70) {
       if (!breakdownOccurred) {
@@ -371,6 +394,9 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
     status: breakdownOccurred ? 'breakdown_regrowth' : (effectiveControlDays > 0 ? 'active_sustained' : 'ineffective'),
     breakdownDaa: breakdownDaa !== null ? breakdownDaa : effectiveControlDays,
     isInterpolated,
+    regrowthDetected: breakdownOccurred || earlyRegrowthDetected,
+    regrowthDaa: regrowthDaa ?? (breakdownOccurred ? breakdownDaa : null),
+    wceDropFromPeak: maxWceDropFromPeak,
     reason
   };
 }
