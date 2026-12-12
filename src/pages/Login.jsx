@@ -248,17 +248,12 @@ export default function Login() {
           
           {/* Animated MiklensBio Brand Logo */}
           <div className="flex justify-center mb-5">
-            <div className="relative group">
-              <div className="absolute -inset-2 rounded-3xl bg-gradient-to-r from-emerald-400/30 via-teal-400/25 to-cyan-400/30 blur-lg opacity-80 group-hover:opacity-100 animate-pulse pointer-events-none" />
-              <div className="relative bg-white/95 backdrop-blur-md px-5 py-2.5 rounded-2xl shadow-[0_10px_30px_rgba(16,185,129,0.22)] ring-1 ring-white/50 animate-float transition-transform duration-300 group-hover:scale-105">
-                <img
-                  src="./miklens-bio-logo.png"
-                  alt="MiklensBio - A New Hope"
-                  className="h-14 sm:h-16 w-auto object-contain select-none"
-                  draggable={false}
-                />
-              </div>
-            </div>
+            <img
+              src="./miklens-bio-logo.png"
+              alt="MiklensBio - A New Hope"
+              className="h-16 sm:h-20 w-auto object-contain select-none animate-float transition-transform duration-300 hover:scale-105 [filter:drop-shadow(0_0_10px_rgba(255,255,255,0.85))_drop-shadow(0_2px_18px_rgba(255,255,255,0.45))]"
+              draggable={false}
+            />
           </div>
 
           <h2 className="text-center text-white text-3xl sm:text-4xl font-bold tracking-tight">
