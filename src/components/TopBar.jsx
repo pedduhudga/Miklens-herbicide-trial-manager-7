@@ -103,7 +103,7 @@ export default function TopBar({ title, onMenuClick }) {
 
   return (
     <header 
-      className="bg-white/95 border-b border-slate-200/70 px-4 py-2.5 flex flex-col gap-1.5 flex-shrink-0 shadow-sm sticky top-0 z-20 w-full max-w-full"
+      className="bg-white/95 border-b border-slate-200/70 px-4 py-2.5 flex flex-col gap-1.5 flex-shrink-0 shadow-sm sticky top-0 z-40 w-full max-w-full"
       style={{ 
         paddingTop: 'max(10px, env(safe-area-inset-top))',
         paddingLeft: 'max(16px, env(safe-area-inset-left))',
