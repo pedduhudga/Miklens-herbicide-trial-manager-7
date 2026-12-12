@@ -158,10 +158,10 @@ export default function Login() {
   };
 
   return (
-    <div className="fixed inset-0 bg-[#020617] flex z-[20000] overflow-y-auto overflow-x-hidden text-slate-100 font-sans">
+    <div className="fixed inset-0 bg-[#020617] flex z-[20000] overflow-hidden text-slate-100 font-sans">
       
       {/* Top right "Need Help" badge */}
-      <div className="absolute top-6 right-6 z-30">
+      <div className="absolute right-4 sm:right-6 z-30" style={{ top: 'max(1rem, env(safe-area-inset-top))' }}>
         <a 
           href="mailto:support@miklens.com" 
           className="flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 hover:bg-white/10 transition text-xs font-semibold text-slate-300"
@@ -234,7 +234,7 @@ export default function Login() {
       </div>
 
       {/* Right Section - Login Card Container */}
-      <div className="flex-1 flex flex-col justify-between items-center p-4 sm:p-6 lg:p-10 relative overflow-y-auto min-h-full">
+      <div className="flex-1 flex flex-col justify-between items-center p-4 pt-14 sm:p-6 lg:p-10 relative overflow-y-auto overflow-x-hidden min-h-full">
         
         {/* Background Ambient Glows */}
         <div className="absolute top-20 left-20 w-96 h-96 bg-emerald-500/10 blur-[150px] rounded-full pointer-events-none"></div>
@@ -301,6 +301,8 @@ export default function Login() {
                 </span>
                 <input
                   type="text"
+                  inputMode="email"
+                  autoComplete="username"
                   required
                   value={username}
                   onChange={e => setUsername(e.target.value)}
@@ -334,6 +336,7 @@ export default function Login() {
                 </span>
                 <input
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={e => setPassword(e.target.value)}

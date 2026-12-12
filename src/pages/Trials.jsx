@@ -958,9 +958,10 @@ export default function Trials({ onMenuClick }) {
     }
 
     const addNew = searchParams.get('addNew');
+    const actionParam = searchParams.get('action');
     const pId = searchParams.get('projectId');
     const bId = searchParams.get('blockId');
-    if (addNew === 'true') {
+    if (addNew === 'true' || addNew === '1' || actionParam === 'new') {
       navigate('/trials', { replace: true });
       const initialForm = emptyForm(activeCategory);
       initialForm.ProjectID = pId || '';

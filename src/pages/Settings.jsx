@@ -217,14 +217,15 @@ export default function Settings({ onMenuClick }) {
       toast("Viewer role cannot modify API settings", "error");
       return;
     }
+    const trimmed = typeof key === "string" ? key.trim() : "";
     if (provider === "gemini") {
-      updateSettings({ geminiApiKey: key });
+      updateSettings({ geminiApiKey: trimmed });
+      safeStorage.setItem("AI_KEY_GEMINI", trimmed);
+      import("../services/ai.js").then(({ resetGeminiState }) => resetGeminiState()).catch(() => {});
     } else if (provider === "mistral" || provider === "pixtral") {
-      updateSettings({ mistralApiKey: key });
-      safeStorage.setItem("AI_KEY_MISTRAL", key);
+      updateSettings({ mistralApiKey: trimmed });
+      safeStorage.setItem("AI_KEY_MISTRAL", trimmed);
     }
-    const label = provider === "mistral" || provider === "pixtral" ? "Mistral" : provider.charAt(0).toUpperCase() + provider.slice(1);
-    toast(`${label} API key saved`);
   };
 
   const groqKeysList = (() => {
@@ -663,10 +664,12 @@ export default function Settings({ onMenuClick }) {
                 <Cpu className="w-4 h-4 text-indigo-500" /> Gemini API Model
               </label>
               <select
-                value={s.selectedModel || DEFAULT_GEMINI_MODEL}
-                onChange={(e) =>
-                  updateSettings({ selectedModel: e.target.value })
-                }
+                value={s.selectedModel || s.apiModel || DEFAULT_GEMINI_MODEL}
+                onChange={(e) => {
+                  const nextModel = e.target.value;
+                  updateSettings({ selectedModel: nextModel, apiModel: nextModel });
+                  import('../services/ai.js').then(({ resetGeminiState }) => resetGeminiState()).catch(() => {});
+                }}
                 className="w-full border rounded-md shadow-sm p-2 bg-white text-sm font-medium"
               >
                 <optgroup label="Active Gemini Models (Google AI Studio Free Tier)">
@@ -835,10 +838,10 @@ export default function Settings({ onMenuClick }) {
             )}
           </div>
 
-          {/* API Quota Saver */}
-          <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg">
+          {/* API Quota Saver & RAG 2.0 Intelligence */}
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg space-y-3">
             <h4 className="text-sm font-semibold text-amber-800 mb-2">
-              API Quota Saver
+              API Quota Saver &amp; RAG Intelligence
             </h4>
             <label className="flex items-center gap-3 cursor-pointer">
               <input
@@ -856,6 +859,42 @@ export default function Settings({ onMenuClick }) {
                 <p className="text-xs text-gray-500">
                   When enabled, each photo upload uses 1 API call. Disable to
                   save quota.
+                </p>
+              </div>
+            </label>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!s.enableSemanticEmbeddings}
+                onChange={(e) =>
+                  updateSettings({ enableSemanticEmbeddings: e.target.checked })
+                }
+                className="h-5 w-5 rounded border-gray-300 text-emerald-600"
+              />
+              <div>
+                <span className="text-sm font-medium text-gray-800">
+                  Cloud Semantic Embeddings (<code>gemini-embedding-001</code>)
+                </span>
+                <p className="text-xs text-gray-500">
+                  Enhances AI Assistant semantic recall and caches vectors in IndexedDB.
+                </p>
+              </div>
+            </label>
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!s.enableNeuralReranker}
+                onChange={(e) =>
+                  updateSettings({ enableNeuralReranker: e.target.checked })
+                }
+                className="h-5 w-5 rounded border-gray-300 text-emerald-600"
+              />
+              <div>
+                <span className="text-sm font-medium text-gray-800">
+                  Neural Reranker (LLM Precision Re-ranking)
+                </span>
+                <p className="text-xs text-gray-500">
+                  Re-ranks top RAG evidence with Gemini for higher-precision answers.
                 </p>
               </div>
             </label>
@@ -1075,7 +1114,7 @@ export default function Settings({ onMenuClick }) {
 
           <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
             <p className="text-xs text-amber-800">
-              <strong>Priority &amp; Quota Order:</strong> Gemini 3.5 Flash → Gemini 3.5 Flash-Lite (1000 RPD) → Gemini 3.1 Flash-Lite (1000 RPD) → Gemini Flash Latest → Groq (Qwen 3.8 Vision) → Mistral (Medium 3.5). The app automatically rotates models and providers if one hits rate limits.
+              <strong>Priority &amp; Quota Order:</strong> Gemini 3.5 Flash-Lite (1000 RPD) → Gemini 3.1 Flash-Lite (1000 RPD) → Gemini Flash Latest → Gemini 3.5 Flash → Gemini 3.6 Flash → Gemini 3.8 Flash → Groq (Qwen 3.8 Vision) → Mistral (Medium 3.5). The app automatically rotates models and providers if one hits rate limits.
             </p>
           </div>
         </div>

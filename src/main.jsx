@@ -34,11 +34,12 @@ let activeSwReg = null;
 const APP_BOOT_TIME = Date.now();
 
 async function applyDeploymentUpdate(registration = activeSwReg, targetBuildId = '', { forceOnResume = false } = {}) {
-  // Never interrupt the user if camera is open
+  // Never interrupt the user if camera is open or if they have been actively using the app (>8s)
+  // so unsaved form inputs or field observations are never wiped by an unexpected reload.
   const isCameraOpen = typeof document !== 'undefined' && document.body.classList.contains('camera-active');
   const isActivelyUsing = Date.now() - APP_BOOT_TIME > 8000;
 
-  if (isCameraOpen || (!forceOnResume && isActivelyUsing)) {
+  if (isCameraOpen || isActivelyUsing || !forceOnResume) {
     window.dispatchEvent(new CustomEvent('sw-update-available', { detail: registration }));
     return;
   }

@@ -108,7 +108,7 @@ function validateSWRegistration() {
   
   const content = fs.readFileSync(mainPath, 'utf8');
   
-  if (/serviceWorker.*register/i.test(content)) {
+  if (/serviceWorker[\s\S]*?register/i.test(content)) {
     addCheck('SW Registration', '✅', 'Service worker registration found');
   } else {
     addCheck('SW Registration', '❌', 'Service worker registration missing');

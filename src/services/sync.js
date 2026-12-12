@@ -24,8 +24,10 @@ function safeRefreshRelevantUI(trialId, type) {
 
 let _isSyncProcessing = false;
 let _lastSyncAttempt = 0;
+let _lastRetryToastAt = 0;
+let _retryTimerId = null;
 const SYNC_MIN_INTERVAL = 500;
-const SYNC_STUCK_TIMEOUT = 60000;
+const SYNC_STUCK_TIMEOUT = 90000;
 
 function getSyncItemLabel(item) {
     if (!item) return 'Unknown item';
@@ -168,10 +170,12 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                 _lastSyncAttempt = now;
 
                 const queueStartTime = Date.now();
+                let itemsToProcess;
+                try {
                 logger.log(`%c[HighTechSync] [INFO] Starting Sync Process | Queue: ${getAppState().syncQueue.length} items`, "color: #0d9488; font-weight: bold; font-size: 1.1em;");
                 renderSyncStatus();
 
-                let itemsToProcess = getAppState().syncQueue.filter(item =>
+                itemsToProcess = getAppState().syncQueue.filter(item =>
                     item.status === 'pending' ||
                     item.status === 'uploading' ||
                     (item.status === 'failed' && !item.noRetry)
@@ -414,7 +418,9 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                     renderSyncStatus();
 
                     try {
-                        const payloadSize = Math.round(item.photo.fileData.length / 1024);
+                        const rawFileData = item.photo?.fileData;
+                        const payloadBytes = rawFileData instanceof Blob ? rawFileData.size : (typeof rawFileData === 'string' ? rawFileData.length : 0);
+                        const payloadSize = Math.round(payloadBytes / 1024);
                         console.group(`[Syncing Item] ${itemLabel} (${payloadSize} KB)`);
                         logger.log(`Start Time: ${new Date(itemStartTime).toLocaleTimeString()}`);
 
@@ -575,18 +581,27 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                 const aiStart = Date.now();
                                 try {
                                     if (isWeed) {
-                                        const ids = typeof window.identifyWeedsFromPhoto === 'function' ? await window.identifyWeedsFromPhoto(item.photo.fileData, item.photo.mimeType) : [];
+                                        let ids = [];
+                                        if (typeof window.identifyWeedsFromPhoto === 'function') {
+                                            ids = await window.identifyWeedsFromPhoto(item.photo.fileData, item.photo.mimeType);
+                                        } else {
+                                            const { identifyWeedFromPhoto } = await import('./ai.js');
+                                            const res = await identifyWeedFromPhoto(item.photo.fileData);
+                                            ids = Array.isArray(res) ? res : (res?.weeds || res?.identifications || []);
+                                        }
                                         if (ids?.length > 0) {
-                                            const t = state.trials.find(x => x.ID === item.trialId);
-                                            let wPhotos = safeJsonParse(t.WeedPhotosJSON);
-                                            const pIdx = wPhotos.findIndex(p => p.tempId === item.photo.tempId);
-                                            if (pIdx > -1) {
-                                                wPhotos[pIdx].identifications = ids;
-                                                if (!wPhotos[pIdx].label || wPhotos[pIdx].label.includes('Synced')) wPhotos[pIdx].label = ids.map(i => i.name).join(', ');
-                                                t.WeedPhotosJSON = JSON.stringify(wPhotos);
-                                                await updateTrial({ ID: t.ID, WeedPhotosJSON: t.WeedPhotosJSON }, getAppState);
-                                                safeRefreshRelevantUI(item.trialId, 'weed_upload');
-                                                logger.log(`[AI Background] Weed ID finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
+                                            const t = (getAppState()?.trials || []).find(x => x.ID === item.trialId);
+                                            if (t) {
+                                                let wPhotos = safeJsonParse(t.WeedPhotosJSON);
+                                                const pIdx = wPhotos.findIndex(p => p.tempId === item.photo.tempId);
+                                                if (pIdx > -1) {
+                                                    wPhotos[pIdx].identifications = ids;
+                                                    if (!wPhotos[pIdx].label || wPhotos[pIdx].label.includes('Synced')) wPhotos[pIdx].label = ids.map(i => i.name).join(', ');
+                                                    t.WeedPhotosJSON = JSON.stringify(wPhotos);
+                                                    await updateTrial({ ID: t.ID, WeedPhotosJSON: t.WeedPhotosJSON }, getAppState);
+                                                    safeRefreshRelevantUI(item.trialId, 'weed_upload');
+                                                    logger.log(`[AI Background] Weed ID finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
+                                                }
                                             }
                                         }
                                     } else {
@@ -787,29 +802,39 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                     saveSyncQueueOffline(getAppState().syncQueue).catch(err => console.error('[HighTechSync] Failed to persist queue offline:', err));
                     renderSyncStatus();
                 }
+                } finally {
+                    _isSyncProcessing = false;
+                }
 
-                _isSyncProcessing = false;
                 const totalQueueTime = ((Date.now() - queueStartTime) / 1000).toFixed(2);
                 logger.log(`[HighTechSync] ? Queue Finished | Total Time: ${totalQueueTime}s | Pending: ${getAppState().syncQueue.filter(s => s.status === 'pending').length}`);
 
                 // Feedback for user
-                const successCount = itemsToProcess.filter(i => i.status === 'completed').length;
-                const failedCount = itemsToProcess.filter(i => i.status === 'failed' && !i.noRetry).length;
+                const safeProcessed = Array.isArray(itemsToProcess) ? itemsToProcess : [];
+                const successCount = safeProcessed.filter(i => i.status === 'completed').length;
+                const failedCount = safeProcessed.filter(i => i.status === 'failed' && !i.noRetry).length;
                 const blockedCount = getAppState().syncQueue.filter(i => i.status === 'failed' && i.noRetry).length;
                 const pendingCount = getAppState().syncQueue.filter(i => i.status === 'pending' || (i.status === 'failed' && !i.noRetry)).length;
 
                 if (successCount > 0) {
                     showToast(`✓ Sync complete! ${successCount} item(s) uploaded. ${pendingCount} pending.`, 'success');
                 } else if (failedCount > 0) {
-                    showToast(`Sync paused on ${failedCount} item(s). Retrying automatically in 15s...`, 'warning');
-                    setTimeout(() => {
+                    if (Date.now() - _lastRetryToastAt > 60000) {
+                        _lastRetryToastAt = Date.now();
+                        showToast(`Sync paused on ${failedCount} item(s). Retrying automatically...`, 'warning');
+                    }
+                    if (_retryTimerId) clearTimeout(_retryTimerId);
+                    _retryTimerId = setTimeout(() => {
+                        _retryTimerId = null;
                         if (navigator.onLine && !_isSyncProcessing) processSyncQueue(getAppState, updateAppState, showToast, renderSyncStatus);
                     }, 15000);
                 } else if (blockedCount > 0) {
                     showToast(`Sync paused: ${blockedCount} item(s) need Drive permission fix in Apps Script settings.`, 'warning');
                 } else if (pendingCount > 0) {
                     logger.log(`[HighTechSync] [INFO] ${pendingCount} items pending. Scheduling next sync pass in 6s...`);
-                    setTimeout(() => {
+                    if (_retryTimerId) clearTimeout(_retryTimerId);
+                    _retryTimerId = setTimeout(() => {
+                        _retryTimerId = null;
                         if (navigator.onLine && !_isSyncProcessing) processSyncQueue(getAppState, updateAppState, showToast, renderSyncStatus);
                     }, 6000);
                 }

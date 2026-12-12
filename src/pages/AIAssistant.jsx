@@ -1178,10 +1178,7 @@ export default function AIAssistant({ onMenuClick }) {
     const userMsg = text.trim();
     if (!userMsg || isLoading) return;
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      toastService.show({ msg: 'Offline — AI chat requires internet. Your past chat history is still readable below.', type: 'warning' });
-      return;
-    }
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     
     // Check viewer permissions first
     const isViewer = state.auth?.user?.role === 'viewer';
@@ -1371,12 +1368,17 @@ export default function AIAssistant({ onMenuClick }) {
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
       let ragResult = null;
       let ragContextText = '';
+      const activeModelName = (typeof window !== 'undefined' && window._activeApiModelOverride)
+        || getAppState()?.settings?.apiModel
+        || getAppState()?.settings?.selectedModel
+        || DEFAULT_GEMINI_MODEL;
+
       const geminiKeys = getAPIKeys('gemini');
       const geminiKey = (Array.isArray(geminiKeys) ? geminiKeys[0] : '') || state.settings?.geminiApiKey || '';
-      const embeddingConfig = (state.settings?.enableSemanticEmbeddings && geminiKey)
+      const embeddingConfig = (state.settings?.enableSemanticEmbeddings && geminiKey && !isOffline)
         ? { enabled: true, apiKey: geminiKey, model: 'gemini-embedding-001' }
         : null;
-      const rerankerFn = (state.settings?.enableNeuralReranker && geminiKey)
+      const rerankerFn = (state.settings?.enableNeuralReranker && geminiKey && !isOffline)
         ? createNeuralRerankerProvider({ apiKey: geminiKey, model: activeModelName })
         : null;
 
@@ -1662,11 +1664,6 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
         sanitizedTurns.push({ role: 'user', parts: currentParts });
       }
 
-      const activeModelName = (typeof window !== 'undefined' && window._activeApiModelOverride)
-        || getAppState()?.settings?.apiModel
-        || getAppState()?.settings?.selectedModel
-        || DEFAULT_GEMINI_MODEL;
-
       let reply = '';
       setStreamingMessage('');
 
@@ -1674,7 +1671,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       let responseProvenance = executedTool?.result?.success
         ? 'Scientific Tool'
         : (ragResult?.chunkCount ? 'Gemini + Database' : 'Gemini AI');
-      if ((dbIntelResult?.matched || instantLocalMode || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
+      if ((dbIntelResult?.matched || instantLocalMode || isOffline || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
         if (dbIntelResult?.matched) {
           reply = `### 🗄️ Database Intelligence (${activeCategory.toUpperCase()} • 0 API Tokens)\n\n${dbIntelResult.summary}`;
           responseProvenance = 'Database Intelligence';
@@ -2995,18 +2992,18 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     const isSourcesExpanded = expandedSourcesIdx === originalIndex;
 
                     return (
-                      <div key={originalIndex} className="group/msg w-full max-w-4xl mx-auto">
+                      <div key={originalIndex} className="group/msg w-full max-w-4xl mx-auto min-w-0">
                         {/* USER MESSAGE */}
                         {msg.role === 'user' ? (
-                          <div className="flex justify-end mb-4">
-                            <div className="max-w-[85%] sm:max-w-[75%] rounded-xl rounded-tr-xs px-4 py-2.5 bg-[#0F172A] text-white shadow-xs text-sm leading-relaxed">
-                              <div className="whitespace-pre-wrap font-medium">{msg.content}</div>
+                          <div className="flex justify-end mb-4 min-w-0">
+                            <div className="max-w-[85%] sm:max-w-[75%] min-w-0 rounded-xl rounded-tr-xs px-4 py-2.5 bg-[#0F172A] text-white shadow-xs text-sm leading-relaxed">
+                              <div className="whitespace-pre-wrap break-words font-medium">{msg.content}</div>
                             </div>
                           </div>
                         ) : (
                           /* ASSISTANT MESSAGE */
-                          <div className="flex justify-start mb-6">
-                            <div className="w-full rounded-xl rounded-tl-xs p-4 sm:p-5 bg-white border border-[#E2E8F0] shadow-xs text-[#0F172A] text-sm">
+                          <div className="flex justify-start mb-6 min-w-0">
+                            <div className="w-full min-w-0 rounded-xl rounded-tl-xs p-4 sm:p-5 bg-white border border-[#E2E8F0] shadow-xs text-[#0F172A] text-sm">
                               {/* Message Header Bar (Cleanly Docked with Zero Collision!) */}
                               <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-[#E2E8F0]/80">
                                 <div className="flex items-center gap-2">
@@ -3406,7 +3403,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
               </div>
 
               {/* ─── C. Message Composer (Fixed to bottom of chat workspace) ─── */}
-              <div className="px-3 sm:px-6 pt-2 pb-16 md:pb-4 bg-[#F1F5F9] border-t border-[#E2E8F0] shrink-0 relative z-20">
+              <div className="px-3 sm:px-6 pt-2 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-4 bg-[#F1F5F9] border-t border-[#E2E8F0] shrink-0 relative z-20">
                 <div className="max-w-4xl mx-auto w-full relative" ref={toolsPopoverRef}>
                   {/* Categorized Tools Popover */}
                   {isToolsDrawerOpen && (

@@ -23,7 +23,7 @@ export default function TopBar({ title, onMenuClick }) {
   const [highContrast, setHighContrast] = useState(() => {
     return typeof document !== 'undefined' && document.body.classList.contains('high-contrast');
   });
-  const [canInstall, setCanInstall] = useState(false);
+  const [canInstall, setCanInstall] = useState(() => typeof window !== 'undefined' && Boolean(window.__pwaCanInstall));
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
@@ -103,7 +103,7 @@ export default function TopBar({ title, onMenuClick }) {
 
   return (
     <header 
-      className="bg-white/80 backdrop-blur-md border-b border-slate-200/50 px-4 py-2.5 flex flex-col gap-1.5 flex-shrink-0 shadow-sm sticky top-0 z-20 w-full max-w-full"
+      className="bg-white/95 border-b border-slate-200/70 px-4 py-2.5 flex flex-col gap-1.5 flex-shrink-0 shadow-sm sticky top-0 z-20 w-full max-w-full"
       style={{ 
         paddingTop: 'max(10px, env(safe-area-inset-top))',
         paddingLeft: 'max(16px, env(safe-area-inset-left))',

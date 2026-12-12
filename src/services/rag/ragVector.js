@@ -267,9 +267,12 @@ export async function embedDocumentsBatch(texts = [], {
     let attempt = 0;
     let success = false;
     while (attempt <= maxRetries && !success) {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
       try {
         const res = await fetchFn(endpoint, {
           method: 'POST',
+          ...(controller ? { signal: controller.signal } : {}),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
         });
@@ -292,6 +295,8 @@ export async function embedDocumentsBatch(texts = [], {
           };
         }
         await new Promise(r => setTimeout(r, 150 * attempt));
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
     }
   }

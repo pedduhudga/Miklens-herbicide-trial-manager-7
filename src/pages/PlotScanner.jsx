@@ -208,7 +208,7 @@ function QuickActionModal({ trial, rawQr, onClose, onAction, activeCategory = 'h
 
   return (
     <div className="fixed inset-0 bg-black/80 z-[9999] flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm max-h-[90dvh] overflow-y-auto flex flex-col animate-in fade-in zoom-in duration-200">
         {/* Header */}
         <div className="px-5 py-4 border-b bg-emerald-50">
           <h3 className="font-bold text-lg text-emerald-800">
@@ -371,11 +371,11 @@ export default function PlotScanner({ onMenuClick }) {
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.body.classList.toggle("hide-bottom-nav", Boolean(pendingPhotoSetup));
+    document.body.classList.toggle("hide-bottom-nav", Boolean(pendingPhotoSetup || quickModal));
     return () => {
       document.body.classList.remove("hide-bottom-nav");
     };
-  }, [pendingPhotoSetup]);
+  }, [pendingPhotoSetup, quickModal]);
 
   // Cropper modal state variables
   const [cropperOpen, setCropperOpen] = useState(false);
@@ -782,6 +782,7 @@ export default function PlotScanner({ onMenuClick }) {
       ).trim() || 'Default User';
 
       const folderPath = [categoryName, userName, projectName, trialNameWithDate];
+      let driveUrl = null;
 
       try {
         const driveResult = await uploadPhotoToDrive(
@@ -799,7 +800,7 @@ export default function PlotScanner({ onMenuClick }) {
           getAppState,
         );
 
-        let driveUrl = driveResult?.url || driveResult?.fileUrl || null;
+        driveUrl = driveResult?.url || driveResult?.fileUrl || null;
         let driveFileId = driveResult?.id || (driveUrl ? getDriveFileId(driveUrl) : null);
         const tempId = `scan_${trialId}_${Date.now()}`;
 
@@ -894,6 +895,16 @@ export default function PlotScanner({ onMenuClick }) {
           });
         }
 
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await updatePhotoAiStatus(trial.ID, driveUrl || finalDataUrl, 'pending', 'Queued for AI analysis when online', null, photoKey);
+          setUploadStatus({
+            msg: 'Saved offline! AI analysis will run automatically when online.',
+            type: 'info',
+          });
+          setTimeout(() => setUploadStatus(null), 5000);
+          return;
+        }
+
         // Run Gemini AI analysis
         await updatePhotoAiStatus(trial.ID, driveUrl || finalDataUrl, 'processing', '', null, photoKey);
         const analyzePromise = analyzePhoto(finalDataUrl, {
@@ -935,6 +946,7 @@ export default function PlotScanner({ onMenuClick }) {
         }
       } catch (err) {
         console.error("Photo upload/analysis error:", err);
+        await updatePhotoAiStatus(trial.ID, driveUrl || finalDataUrl, 'failed', err?.message || 'Photo analysis failed', null, photoKey).catch(() => {});
         setUploadStatus({
           msg: `Error saving or analyzing photo: ${err.message}`,
           type: "error",

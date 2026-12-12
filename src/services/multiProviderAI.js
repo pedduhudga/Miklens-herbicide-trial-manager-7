@@ -149,8 +149,7 @@ function getOrderedProviders() {
 function getSettings() {
   try {
     const settings = safeStorage.getJson('appSettings', {}) || {};
-    // Auto-migrate to high-throughput gemini-3.5-flash-lite if previous model was gemini-3.6-flash or unset
-    if (settings.selectedModel === 'gemini-3.6-flash' || settings.apiModel === 'gemini-3.6-flash' || !settings.selectedModel) {
+    if (!settings.selectedModel && !settings.apiModel) {
       settings.selectedModel = DEFAULT_GEMINI_MODEL;
       settings.apiModel = DEFAULT_GEMINI_MODEL;
       safeStorage.setJson('appSettings', settings);
@@ -1169,7 +1168,7 @@ async function callGroq(provider, imageData, context, apiKey) {
   const timeoutMs = 30000;
   const timeoutId = setTimeout(() => {
     try {
-      controller.abort(new Error(`Gemini request timed out after ${timeoutMs / 1000}s`));
+      controller.abort(new Error(`Groq request timed out after ${timeoutMs / 1000}s`));
     } catch {
       controller.abort();
     }
@@ -1221,7 +1220,7 @@ async function callMistral(provider, imageData, context, apiKey) {
   const timeoutMs = 30000;
   const timeoutId = setTimeout(() => {
     try {
-      controller.abort(new Error(`Gemini request timed out after ${timeoutMs / 1000}s`));
+      controller.abort(new Error(`Mistral request timed out after ${timeoutMs / 1000}s`));
     } catch {
       controller.abort();
     }
@@ -1527,8 +1526,10 @@ export function getAIKey(providerId) {
 
 export async function identifyWeedFromPhoto(imageDataUrl, category = 'herbicide') {
   const geminiKeys = getAPIKeys('gemini');
-  if (!geminiKeys.length) {
-    throw new Error('No Gemini API key available in Settings');
+  const groqKeys = getAPIKeys('groq');
+  const mistralKeys = getAPIKeys('mistral');
+  if (!geminiKeys.length && !groqKeys.length && !mistralKeys.length) {
+    throw new Error('No AI API key available in Settings');
   }
 
   let categoryInstructions;
@@ -1612,11 +1613,16 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
 
     let skipModel = false;
 
-    for (const apiKey of geminiKeys) {
+    for (let ki = 0; ki < geminiKeys.length; ki++) {
+      const apiKey = geminiKeys[ki];
       if (skipModel) break;
+      if (isKeyBlocked(model, apiKey, ki)) continue;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30000);
       try {
         const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
           method: 'POST',
+          signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [
@@ -1633,6 +1639,9 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
 
         if (!resp.ok) {
           const errText = await resp.text();
+          if (resp.status === 429) {
+            blockKey(model, apiKey, ki, 60000);
+          }
           if (resp.status === 503 || resp.status === 404 || errText.includes('high demand') || errText.includes('overloaded')) {
             console.warn(`[identifyWeedFromPhoto] Model ${model} returned ${resp.status} (high demand/overload). Cooling down for 60s and skipping to next model.`);
             providerBlockedUntil[model] = Date.now() + 60000;
@@ -1672,11 +1681,176 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
       } catch (err) {
         console.warn(`Bounds detection failed with model ${model}:`, err.message);
         lastError = err;
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
   }
 
-  throw lastError || new Error('All Gemini models failed to analyze bounding boxes');
+  // Fallback to Groq / Mistral vision if Gemini keys are exhausted or unavailable
+  const fallbackSpecs = [
+    ...groqKeys.map(key => ({
+      name: 'Groq Qwen 3.8 Vision',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      model: 'qwen/qwen3.8-27b',
+      key
+    })),
+    ...mistralKeys.map(key => ({
+      name: 'Mistral Medium 3.5',
+      endpoint: 'https://api.mistral.ai/v1/chat/completions',
+      model: 'mistral-medium-latest',
+      key
+    }))
+  ];
+
+  for (const spec of fallbackSpecs) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const resp = await fetch(spec.endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Authorization': `Bearer ${spec.key}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: spec.model,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: promptText },
+              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${base64}` } }
+            ]
+          }],
+          temperature: 0.1,
+          max_tokens: 4096
+        })
+      });
+      if (!resp.ok) {
+        throw new Error(`${spec.name} HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      const txt = data?.choices?.[0]?.message?.content || '';
+      if (txt) {
+        const parsed = parseAIJson(txt);
+        if (parsed && (parsed.isValidPlotPhoto === false || parsed.isPlotPhoto === false)) {
+          return [];
+        }
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.identifications)) return parsed.identifications;
+        if (parsed && Array.isArray(parsed.weeds)) return parsed.weeds;
+        if (parsed && Array.isArray(parsed.targets)) return parsed.targets;
+      }
+    } catch (err) {
+      console.warn(`[identifyWeedFromPhoto] Fallback ${spec.name} failed:`, err.message);
+      lastError = err;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  throw lastError || new Error('All AI providers failed to analyze bounding boxes');
+}
+
+/**
+ * OpenAI-compatible SSE streaming fallback for Groq & Mistral when Gemini is unavailable/exhausted.
+ */
+export async function streamOpenAICompatibleChat({
+  contents,
+  config = {},
+  onChunk,
+} = {}) {
+  const groqKeys = getAPIKeys('groq');
+  const mistralKeys = getAPIKeys('mistral');
+  const candidates = [
+    ...groqKeys.map(key => ({
+      name: 'Groq Qwen 3.8',
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      model: 'qwen/qwen3.8-27b',
+      key
+    })),
+    ...mistralKeys.map(key => ({
+      name: 'Mistral Medium 3.5',
+      endpoint: 'https://api.mistral.ai/v1/chat/completions',
+      model: 'mistral-medium-latest',
+      key
+    }))
+  ];
+  if (candidates.length === 0) return null;
+
+  const messages = [];
+  if (config?.systemInstruction) {
+    messages.push({ role: 'system', content: String(config.systemInstruction) });
+  }
+  if (Array.isArray(contents)) {
+    for (const turn of contents) {
+      const role = turn.role === 'model' ? 'assistant' : 'user';
+      const parts = Array.isArray(turn.parts) ? turn.parts : [];
+      const textParts = parts.filter(p => p?.text).map(p => p.text).join('\n');
+      if (textParts) messages.push({ role, content: textParts });
+    }
+  } else if (typeof contents === 'string') {
+    messages.push({ role: 'user', content: contents });
+  }
+
+  for (const cand of candidates) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 35000);
+    let fullText = '';
+    try {
+      const resp = await fetch(cand.endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Authorization': `Bearer ${cand.key}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: cand.model,
+          messages,
+          stream: true,
+          temperature: config?.temperature ?? 0.3,
+          max_tokens: config?.maxOutputTokens ?? 4096
+        })
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`${cand.name} stream HTTP ${resp.status}`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const json = JSON.parse(payload);
+            const delta = json?.choices?.[0]?.delta?.content || '';
+            if (delta) {
+              fullText += delta;
+              if (typeof onChunk === 'function') onChunk(delta, fullText);
+            }
+          } catch { /* ignore partial JSON chunk */ }
+        }
+      }
+      if (fullText) return fullText;
+    } catch (err) {
+      console.warn(`[AI Stream Fallback] ${cand.name} failed:`, err.message);
+      if (fullText.length > 50) return fullText;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+  return null;
 }
 
 export async function generateTextWithAI(prompt, systemInstruction = '', onProgress = null) {

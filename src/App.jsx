@@ -614,7 +614,7 @@ function AppLayout() {
   }
 
   return (
-    <div className="flex h-[100dvh] h-screen overflow-hidden bg-slate-100 font-sans">
+    <div className="flex h-dvh overflow-hidden bg-slate-100 font-sans">
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main content area - mobile optimized */}
@@ -767,32 +767,40 @@ function AppLayout() {
             </ErrorBoundary>
           } />
           <Route path="/map" element={
-            <PermissionGuard tabName="Field Map" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <FieldMap onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Field Map" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <FieldMap onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/search" element={
-            <PermissionGuard tabName="Smart Search" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <SmartSearch onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Smart Search" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <SmartSearch onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/data" element={
-            <PermissionGuard tabName="Data Management" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <DataManagement onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Data Management" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <DataManagement onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/settings" element={
-            <PermissionGuard tabName="Settings" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <Settings onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Settings" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <Settings onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/security" element={
             <ErrorBoundary inline>
@@ -804,25 +812,31 @@ function AppLayout() {
             </ErrorBoundary>
           } />
           <Route path="/users" element={
-            <PermissionGuard tabName="User Management" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <UserManagement onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="User Management" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <UserManagement onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/compare" element={
-            <PermissionGuard tabName="Compare Trials" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <CompareTrials onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Compare Trials" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <CompareTrials onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="/migration" element={
-            <PermissionGuard tabName="Firebase Migration" onMenuClick={toggleSidebar}>
-              <Suspense fallback={<PageLoader />}>
-                <MigrationTool onMenuClick={toggleSidebar} />
-              </Suspense>
-            </PermissionGuard>
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Firebase Migration" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <MigrationTool onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
           } />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

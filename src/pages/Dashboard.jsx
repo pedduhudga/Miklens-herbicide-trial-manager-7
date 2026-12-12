@@ -508,7 +508,7 @@ export default function Dashboard({ onMenuClick }) {
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#f8faf9]">
       <TopBar title="Agronomic Command Center" onMenuClick={onMenuClick} />
 
-      <div className="flex-1 overflow-y-auto pb-12">
+      <div className="flex-1 overflow-y-auto pb-mobile-nav md:pb-12">
         {/* ══════════════════════════════════════════════════════════════════
             MINIMALIST EXECUTIVE HERO HEADER (MATCHING REFERENCE)
             ══════════════════════════════════════════════════════════════════ */}
@@ -547,7 +547,7 @@ export default function Dashboard({ onMenuClick }) {
             {/* Action Buttons */}
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
               <button
-                onClick={() => navigate('/trials')}
+                onClick={() => navigate('/trials?addNew=true')}
                 className="inline-flex items-center gap-2 bg-[#154734] hover:bg-[#0e3828] text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xs hover:shadow transition-all duration-200 cursor-pointer"
               >
                 <Plus className="w-4 h-4 stroke-[2.5]" />

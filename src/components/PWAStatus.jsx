@@ -70,6 +70,7 @@ export default function PWAStatus() {
       e.preventDefault();
       setDeferredPrompt(e);
       if (!isStandalonePWA() && !dismissed) {
+        window.__pwaCanInstall = true;
         setIsInstallable(true);
         window.dispatchEvent(new CustomEvent('pwa:can-install'));
       }
@@ -78,6 +79,7 @@ export default function PWAStatus() {
     // Listen for app installed
     const handleAppInstalled = () => {
       triggerHaptic('success');
+      window.__pwaCanInstall = false;
       setIsInstalled(true);
       setIsInstallable(false);
       setShowInstallModal(false);
@@ -110,6 +112,7 @@ export default function PWAStatus() {
 
     // Initial check for iOS PWA installation capability
     if (isIOS && !isStandalonePWA() && !dismissed) {
+      window.__pwaCanInstall = true;
       window.dispatchEvent(new CustomEvent('pwa:can-install'));
     }
 

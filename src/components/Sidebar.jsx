@@ -75,7 +75,26 @@ export default function Sidebar({ isOpen, onClose }) {
   const CatIcon = ICON_MAP[catConfig.icon] || FlaskConical;
 
   const [catDropdownOpen, setCatDropdownOpen] = useState(false);
-  const [canInstall, setCanInstall] = useState(false);
+  const [canInstall, setCanInstall] = useState(() => typeof window !== 'undefined' && Boolean(window.__pwaCanInstall));
+  const catDropdownRef = React.useRef(null);
+
+  React.useEffect(() => {
+    if (!catDropdownOpen) return;
+    const handleOutside = (e) => {
+      if (catDropdownRef.current && !catDropdownRef.current.contains(e.target)) {
+        setCatDropdownOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setCatDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [catDropdownOpen]);
 
   // Change Password Modal state
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
@@ -246,7 +265,7 @@ export default function Sidebar({ isOpen, onClose }) {
           </div>
 
           {/* Category Switcher Dropdown */}
-          <div className="relative">
+          <div className="relative" ref={catDropdownRef}>
             <button
               onClick={() => setCatDropdownOpen(!catDropdownOpen)}
               className="w-full flex items-center justify-between px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 transition"
@@ -268,7 +287,13 @@ export default function Sidebar({ isOpen, onClose }) {
                     return (
                       <button
                         key={cat.id}
-                        onClick={() => canAccess && handleCategorySwitch(cat.id)}
+                        onClick={() => {
+                          if (canAccess) {
+                            handleCategorySwitch(cat.id);
+                          } else {
+                            toastService.show({ msg: `You do not have access to ${cat.name} trials.`, type: 'warning' });
+                          }
+                        }}
                         className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-xs transition
                           ${isActive ? 'bg-slate-100 font-bold text-slate-800' : 'text-slate-600 hover:bg-slate-50'}
                           ${!canAccess ? 'text-slate-400 font-medium' : 'cursor-pointer'}
@@ -372,8 +397,7 @@ export default function Sidebar({ isOpen, onClose }) {
 
           {user && (
             <div 
-              className="mt-auto p-4 border-t border-slate-200/50 bg-white/70 backdrop-blur-sm shrink-0 pb-24 md:pb-6"
-              style={{ paddingBottom: 'max(5.5rem, calc(2rem + env(safe-area-inset-bottom, 20px)))' }}
+              className="mt-auto p-4 border-t border-slate-200/50 bg-white/80 shrink-0 pb-[max(5.5rem,calc(2rem+env(safe-area-inset-bottom,20px)))] md:pb-5"
             >
               {syncQueue && syncQueue.length > 0 && (
                 <div className="mb-4 p-3 bg-slate-50 border border-slate-100 rounded-xl space-y-1.5">

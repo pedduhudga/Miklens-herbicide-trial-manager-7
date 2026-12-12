@@ -15,6 +15,7 @@ import {
   generateTextWithAI,
   parseHarvestTextLog,
   reconcileHerbicidePhotoResult,
+  streamOpenAICompatibleChat,
   getAPIKeys,
   PROVIDERS
 } from './multiProviderAI.js';
@@ -62,11 +63,22 @@ export function getActiveApiModel(getAppState) {
   } else {
     settings = safeStorage.getJson('appSettings', {}) || {};
   }
-  const model = settings.apiModel || settings.selectedModel || DEFAULT_GEMINI_MODEL;
-  if (model === 'gemini-3.6-flash') {
-    return DEFAULT_GEMINI_MODEL;
+  return settings.apiModel || settings.selectedModel || DEFAULT_GEMINI_MODEL;
+}
+
+function getUnifiedGeminiKeys(getAppState) {
+  let settings = {};
+  if (getAppState) {
+    settings = getAppState().settings || {};
+  } else if (getBridgedAppState()) {
+    settings = getBridgedAppState().settings || {};
+  } else {
+    settings = safeStorage.getJson('appSettings', {}) || {};
   }
-  return model;
+  const primary = Array.isArray(settings.apiKeys) ? settings.apiKeys : [];
+  const pooled = getAPIKeys('gemini') || [];
+  const merged = [...primary, ...pooled].map(k => (typeof k === 'string' ? k.trim() : '')).filter(Boolean);
+  return [...new Set(merged)];
 }
 
 
@@ -88,8 +100,9 @@ export function getGenAIClient(getAppState) {
   } else {
     settings = safeStorage.getJson('appSettings', {}) || {};
   }
-  const apiKeys = settings.apiKeys || [];
-  const keyIndex = settings.currentApiKeyIndex || 0;
+  const apiKeys = getUnifiedGeminiKeys(getAppState);
+  if (apiKeys.length === 0) return null;
+  const keyIndex = (settings.currentApiKeyIndex || 0) % apiKeys.length;
   const apiKey = apiKeys[keyIndex];
   if (!apiKey) return null;
   return new GoogleGenAI({ apiKey });
@@ -116,7 +129,7 @@ function rotateApiModel(getAppState) {
 
 function rotateApiKey(getAppState) {
   const settings = getAppState ? (getAppState().settings || {}) : {};
-  const keys = settings.apiKeys || [];
+  const keys = getUnifiedGeminiKeys(getAppState);
   if (keys.length <= 1) return false;
 
   const nextIndex = ((settings.currentApiKeyIndex || 0) + 1) % keys.length;
@@ -178,7 +191,8 @@ export async function _callGeminiApiWithRetries(apiCallFunction, getAppState, re
       if (retries < maxRetries) {
         // Rotate API key first to try next project/account
         const rotatedKey = rotateApiKey(getAppState);
-        const currentIdx = settings.currentApiKeyIndex || 0;
+        const postRotateSettings = getAppState ? (getAppState().settings || {}) : {};
+        const currentIdx = postRotateSettings.currentApiKeyIndex || 0;
         // If no more keys or wrapped around, rotate to next Gemini model
         if (!rotatedKey || currentIdx === 0) {
           rotateApiModel(getAppState);
@@ -223,6 +237,8 @@ export function callGeminiApi(description, apiCallFunction, getAppState) {
 export async function callGeminiApiStream({ contents, config, onChunk, getAppState, retries = 0 }) {
   const genAI = getGenAIClient(getAppState);
   if (!genAI) {
+    const fallbackText = await streamOpenAICompatibleChat({ contents, config, onChunk });
+    if (fallbackText) return fallbackText;
     throw new Error('NO_API_KEY: No Google Gemini API key configured. Please add one in Settings.');
   }
 
@@ -293,13 +309,16 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
 
       if (retries < maxRetries) {
         const rotatedKey = rotateApiKey(getAppState);
-        const currentIdx = settings.currentApiKeyIndex || 0;
+        const postRotateSettings = getAppState ? (getAppState().settings || {}) : {};
+        const currentIdx = postRotateSettings.currentApiKeyIndex || 0;
         if (!rotatedKey || currentIdx === 0) {
           rotateApiModel(getAppState);
         }
         await new Promise(res => setTimeout(res, 1000));
         return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
       }
+      const fallbackText = await streamOpenAICompatibleChat({ contents, config, onChunk });
+      if (fallbackText) return fallbackText;
       throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.');
     }
 

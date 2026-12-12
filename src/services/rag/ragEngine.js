@@ -144,7 +144,7 @@ export async function initRAGIndex({
     : [];
   const storedEmbMap = new Map(
     (Array.isArray(storedEmbList) ? storedEmbList : [])
-      .filter(e => e && e.modelVersion === targetModelVersion && Array.isArray(e.vector) && e.vector.length > 0)
+      .filter(e => e && e.modelVersion === targetModelVersion && (Array.isArray(e.vector) || ArrayBuffer.isView(e.vector)) && e.vector.length > 0)
       .map(e => [e.id, e])
   );
 

@@ -115,8 +115,8 @@ export default function Setup({ onComplete }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-gradient-to-br from-emerald-900 via-emerald-800 to-emerald-700 p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-lg mx-auto my-4">
+    <div className="fixed inset-0 z-[200] flex items-start sm:items-center justify-center bg-gradient-to-br from-emerald-900 via-emerald-800 to-emerald-700 p-4 py-6 overflow-y-auto" style={{ paddingTop: 'max(1.5rem, env(safe-area-inset-top))', paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}>
+      <div className="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 w-full max-w-lg mx-auto my-auto">
         <div className="text-center mb-6">
           <div className="w-16 h-16 bg-emerald-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
             <Settings className="w-8 h-8 text-emerald-600" />

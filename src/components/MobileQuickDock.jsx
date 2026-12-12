@@ -9,6 +9,10 @@ import { triggerHaptic } from '../utils/nativeCapabilities.js';
 export function MobileQuickDock({ onRefreshData }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
+  const [isHidden, setIsHidden] = useState(() => {
+    if (typeof document === 'undefined') return false;
+    return document.body.classList.contains('camera-active') || document.body.classList.contains('hide-bottom-nav');
+  });
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -17,6 +21,22 @@ export function MobileQuickDock({ onRefreshData }) {
         setIsDismissed(true);
       }
     } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    const checkVisibility = () => {
+      const hidden = document.body.classList.contains('camera-active') || document.body.classList.contains('hide-bottom-nav');
+      setIsHidden(hidden);
+      if (hidden) setIsOpen(false);
+    };
+    checkVisibility();
+    const observer = new MutationObserver(checkVisibility);
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('camera:toggle', checkVisibility);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('camera:toggle', checkVisibility);
+    };
   }, []);
 
   const handleDismiss = () => {
@@ -106,14 +126,14 @@ export function MobileQuickDock({ onRefreshData }) {
     }
   };
 
-  if (isDismissed) return null;
+  if (isDismissed || isHidden) return null;
 
   return (
     <>
       {/* Floating Action Button for Mobile */}
       <div
-        className="lg:hidden fixed right-3.5 z-40"
-        style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom))' }}
+        className="md:hidden fixed right-3.5 z-[45]"
+        style={{ bottom: 'calc(5rem + env(safe-area-inset-bottom, 0px))' }}
       >
         <button
           type="button"
@@ -131,7 +151,7 @@ export function MobileQuickDock({ onRefreshData }) {
 
       {/* Mobile Action Drawer Sheet */}
       {isOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs">
+        <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs">
           <div className="flex-1" onClick={() => setIsOpen(false)} />
 
           <div className="bg-white rounded-t-3xl border-t border-slate-200 px-5 pt-3 pb-20 space-y-4 max-h-[82dvh] overflow-y-auto shadow-2xl">

@@ -494,8 +494,8 @@ input, textarea, select, [contenteditable="true"], .selectable-text, table, td, 
 }
 
 @media (max-width: 767px) {
-    /* Ensure the scrollable contents clear the floating BottomNav completely */
-    .overflow-y-auto {
+    /* Dedicated class for page-level scroll containers that need to clear the floating BottomNav */
+    .pb-mobile-nav {
         padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)) !important;
     }
 }
@@ -506,8 +506,8 @@ input, textarea, select, [contenteditable="true"], .selectable-text, table, td, 
    ========================================================================== */
 
 .animate-page-enter {
-  animation: pageEnter 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  /* will-change: auto keeps text crisp; we still get GPU accel via opacity */
+  animation: pageEnter 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  /* Do not use forwards so transform reverts to none and fixed-position descendants stay viewport-bound */
   will-change: opacity;
 }
 
@@ -639,9 +639,7 @@ span[class*="font-semibold"], span[class*="font-black"] {
 
 /* Hide mobile bottom navigation bar when camera or full-screen batch modals are active */
 body.camera-active nav[aria-label="Mobile Navigation"],
-body.camera-active [role="navigation"],
-body.hide-bottom-nav nav[aria-label="Mobile Navigation"],
-body.hide-bottom-nav [role="navigation"] {
+body.hide-bottom-nav nav[aria-label="Mobile Navigation"] {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;

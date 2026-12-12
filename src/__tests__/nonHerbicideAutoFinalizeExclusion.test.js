@@ -14,7 +14,9 @@ describe('Trial Lifecycle Exclusivity to Herbicide', () => {
 
   describe('getTrialLifecycleStatus', () => {
     it('should assign auto_finalize_due to herbicide trials with no photo for 3+ days', () => {
-      const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+      // Use a fixed Wednesday to avoid weekend/Monday-morning grace window
+      const wednesdayNow = new Date('2026-12-09T15:00:00.000Z');
+      const fourDaysAgo = new Date(wednesdayNow.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString();
       const trial = {
         ID: 'herb-1',
         Category: 'herbicide',
@@ -24,7 +26,7 @@ describe('Trial Lifecycle Exclusivity to Herbicide', () => {
         EfficacyDataJSON: '[]',
         PhotoURLs: '[]',
       };
-      const status = getTrialLifecycleStatus(trial);
+      const status = getTrialLifecycleStatus(trial, wednesdayNow);
       expect(status.status).toBe('auto_finalize_due');
       expect(status.daysSince).toBeGreaterThanOrEqual(3);
     });
@@ -80,7 +82,9 @@ describe('Trial Lifecycle Exclusivity to Herbicide', () => {
 
   describe('partitionTrialsByLifecycle', () => {
     it('should partition herbicide trials into autoFinalize but strictly exclude nutrition trials', () => {
-      const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+      // Use a fixed Wednesday to avoid weekend/Monday-morning grace window
+      const wednesdayNow = new Date('2026-12-09T15:00:00.000Z');
+      const fourDaysAgo = new Date(wednesdayNow.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString();
       const trials = [
         {
           ID: 'herb-1',
@@ -103,7 +107,7 @@ describe('Trial Lifecycle Exclusivity to Herbicide', () => {
         }
       ];
 
-      const buckets = partitionTrialsByLifecycle(trials);
+      const buckets = partitionTrialsByLifecycle(trials, null, false, wednesdayNow);
       expect(buckets.autoFinalize.some(b => b.trial.ID === 'herb-1')).toBe(true);
       expect(buckets.autoFinalize.some(b => b.trial.ID === 'nutr-1')).toBe(false);
       expect(buckets.autoFinalize.some(b => b.trial.ID === 'fung-1')).toBe(false);

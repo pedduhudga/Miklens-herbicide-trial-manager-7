@@ -98,16 +98,26 @@ export default class ErrorBoundary extends React.Component {
 
       if (this.props.inline) {
         return (
-          <div className="p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 rounded-xl text-center space-y-2">
-            <AlertTriangle className="w-6 h-6 text-red-500 mx-auto" />
-            <h4 className="text-xs font-bold text-red-800 dark:text-red-300">Tab Error</h4>
-            <p className="text-[10px] text-red-600 dark:text-red-400 font-mono break-all">{this.state.error?.message || 'Failed to render section'}</p>
-            <button
-              onClick={() => this.setState({ hasError: false, error: null })}
-              className="px-3 py-1 bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200 text-[10px] font-bold rounded hover:bg-red-200 transition"
-            >
-              Reset view
-            </button>
+          <div className="p-6 m-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 rounded-2xl text-center space-y-3 max-w-md mx-auto">
+            <AlertTriangle className="w-7 h-7 text-red-500 mx-auto" />
+            <h4 className="text-sm font-bold text-red-800 dark:text-red-300">Section Error</h4>
+            <p className="text-xs text-red-600 dark:text-red-400 font-mono break-all">{this.state.error?.message || 'Failed to render section'}</p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                onClick={this.handleGoHome}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold rounded-lg transition"
+              >
+                <Home className="w-3.5 h-3.5" />
+                Dashboard
+              </button>
+              <button
+                onClick={() => this.setState({ hasError: false, error: null })}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200 text-xs font-bold rounded-lg hover:bg-red-200 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry
+              </button>
+            </div>
           </div>
         );
       }
