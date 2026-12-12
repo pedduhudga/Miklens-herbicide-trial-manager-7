@@ -21,7 +21,8 @@ import {
   TrendingUp, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Zap,
   Activity, Stethoscope, CloudSun, ArrowRight, PanelLeftClose,
   PanelLeftOpen, ChevronDown, Layers, Wrench, BarChart2, ShieldCheck,
-  Compass, Info, Award, Eye, Share2, Printer, History
+  Compass, Info, Award, Eye, Share2, Printer, History,
+  Square, Pencil, RefreshCw, ArrowDown
 } from 'lucide-react';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
@@ -774,6 +775,11 @@ export default function AIAssistant({ onMenuClick }) {
   const [isSimulating, setIsSimulating] = useState(false);
   const [simResult, setSimResult] = useState(null);
   const messagesEndRef = useRef(null);
+  const messagesContainerRef = useRef(null);
+  const isUserNearBottomRef = useRef(true);
+  const cancelGenerationRef = useRef(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [generationStage, setGenerationStage] = useState('');
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -979,12 +985,19 @@ export default function AIAssistant({ onMenuClick }) {
   }, []);
 
   useEffect(() => {
+    if (!isUserNearBottomRef.current) return;
     if (streamingMessage) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
     } else {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [history.length, isLoading, streamingMessage]);
+
+  const scrollToBottom = useCallback(() => {
+    isUserNearBottomRef.current = true;
+    setShowScrollDown(false);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, []);
 
   const handleAttachImage = (e) => {
     const file = e.target.files?.[0];
@@ -1174,9 +1187,43 @@ export default function AIAssistant({ onMenuClick }) {
     });
   };
 
-  const sendMessage = useCallback(async (text) => {
+  const handleStopGenerating = useCallback(() => {
+    cancelGenerationRef.current = true;
+    const partial = streamingMessage?.trim();
+    if (partial && currentSessionId) {
+      const updatedSessions = allSessions.map(s => {
+        if (s.id !== currentSessionId) return s;
+        return {
+          ...s,
+          messages: [
+            ...(s.messages || []),
+            {
+              role: 'assistant',
+              content: `${partial}\n\n*(Generation stopped by user)*`,
+              meta: {
+                duration: `${elapsedSeconds}s (Stopped)`,
+                model: 'Partial',
+                responseMode,
+                provenance: 'Stopped',
+                timestamp: new Date().toLocaleTimeString()
+              }
+            }
+          ],
+          timestamp: Date.now()
+        };
+      });
+      updateState({ aiChatSessions: updatedSessions });
+    }
+    setIsLoading(false);
+    setStreamingMessage('');
+    setGenerationStage('');
+  }, [streamingMessage, currentSessionId, allSessions, elapsedSeconds, responseMode, updateState]);
+
+  const sendMessage = useCallback(async (text, { bypassCache = false } = {}) => {
     const userMsg = text.trim();
     if (!userMsg || isLoading) return;
+    cancelGenerationRef.current = false;
+    setGenerationStage('Analyzing request...');
 
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     
@@ -1225,8 +1272,14 @@ export default function AIAssistant({ onMenuClick }) {
     } else {
       const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
       if (sessionIndex !== -1) {
+        const existingTitle = String(newSessions[sessionIndex].title || '').trim();
+        const isGenericTitle = !existingTitle || /^(new conversation|hi+|hello+|hey+|thanks|thank you|help|ok|okay)$/i.test(existingTitle);
+        const isSubstantive = !/^(hi+|hello+|hey+|thanks|thank you|help|ok|okay)[!?.~]*$/i.test(userMsg.trim());
         newSessions[sessionIndex] = {
           ...newSessions[sessionIndex],
+          title: (isGenericTitle && isSubstantive)
+            ? (userMsg.substring(0, 36) + (userMsg.length > 36 ? '...' : ''))
+            : existingTitle,
           messages: newHistory,
           timestamp: Date.now(),
           category: newSessions[sessionIndex].category || activeCategory
@@ -1384,7 +1437,7 @@ export default function AIAssistant({ onMenuClick }) {
         corpusSig,
         query: userMsg
       });
-      if (!img && !isFollowUp && AI_RESPONSE_CACHE.has(respCacheKey)) {
+      if (!bypassCache && !img && !isFollowUp && AI_RESPONSE_CACHE.has(respCacheKey)) {
         const cachedEntry = AI_RESPONSE_CACHE.get(respCacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < AI_RESPONSE_CACHE_TTL_MS) {
           logger.log(`[AI Quota Saver] Zero-token cache hit for "${userMsg.slice(0, 40)}"`);
@@ -1466,6 +1519,7 @@ export default function AIAssistant({ onMenuClick }) {
         : userMsg;
 
       if (isDatabaseQuery) {
+        setGenerationStage('Searching trial database (RAG)...');
         try {
           ragResult = await retrieveRAGContext({
             query: effectiveRagQuery,
@@ -1836,6 +1890,8 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
         }
       } else {
       // === PHASE 1: REAL-TIME STREAMING CALL ===
+      if (cancelGenerationRef.current) return;
+      setGenerationStage('Streaming AI response...');
       try {
         reply = await Promise.race([
           callGeminiApiStream({
@@ -1844,7 +1900,9 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
               systemInstruction: fullSystemCtx
             },
             onChunk: (chunkText, fullAccumulated) => {
-              setStreamingMessage(fullAccumulated);
+              if (!cancelGenerationRef.current) {
+                setStreamingMessage(fullAccumulated);
+              }
             },
             getAppState
           }),
@@ -1916,6 +1974,7 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
       }
       }
 
+      if (cancelGenerationRef.current) return;
       // Ensure artifact block is included if tool was executed
       if (executedTool && executedTool.result?.artifact) {
         const art = executedTool.result.artifact;
@@ -2788,7 +2847,15 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
               {/* Conversation Messages View */}
               <div 
-                className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-6 min-h-0 custom-scrollbar"
+                ref={messagesContainerRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                  const nearBottom = distFromBottom < 80;
+                  isUserNearBottomRef.current = nearBottom;
+                  setShowScrollDown(!nearBottom && history.length > 0);
+                }}
+                className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-6 min-h-0 custom-scrollbar relative"
                 onClick={(e) => {
                   const link = e.target.closest('a');
                   if (!link) return;
@@ -3094,7 +3161,21 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       <div key={originalIndex} className="group/msg w-full max-w-4xl mx-auto min-w-0">
                         {/* USER MESSAGE */}
                         {msg.role === 'user' ? (
-                          <div className="flex justify-end mb-4 min-w-0">
+                          <div className="flex justify-end items-start gap-2 mb-4 min-w-0">
+                            {!isLoading && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const raw = String(msg.content || '').replace(/^📎 \[Image: [^\]]+\]\n/, '');
+                                  setInput(raw);
+                                  inputRef.current?.focus();
+                                }}
+                                title="Edit & resend prompt"
+                                className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 mt-1.5 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition cursor-pointer shrink-0"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <div className="max-w-[85%] sm:max-w-[75%] min-w-0 rounded-xl rounded-tr-xs px-4 py-2.5 bg-[#0F172A] text-white shadow-xs text-sm leading-relaxed">
                               <div className="whitespace-pre-wrap break-words font-medium">{msg.content}</div>
                             </div>
@@ -3158,6 +3239,20 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                     className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
                                   >
                                     <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const prevUser = originalIndex > 0 && history[originalIndex - 1]?.role === 'user'
+                                        ? String(history[originalIndex - 1].content || '').replace(/^📎 \[Image: [^\]]+\]\n/, '')
+                                        : '';
+                                      if (prevUser) sendMessage(prevUser, { bypassCache: true });
+                                    }}
+                                    disabled={isLoading || !(originalIndex > 0 && history[originalIndex - 1]?.role === 'user')}
+                                    title="Regenerate response"
+                                    className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-slate-50 transition cursor-pointer disabled:opacity-30"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
@@ -3500,6 +3595,18 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
                 <div ref={messagesEndRef} />
               </div>
+
+              {/* Floating Scroll-to-Latest Pill */}
+              {showScrollDown && (
+                <button
+                  type="button"
+                  onClick={scrollToBottom}
+                  title="Jump to latest message"
+                  className="absolute right-5 bottom-28 md:bottom-24 z-30 w-9 h-9 rounded-full bg-white border border-slate-200 shadow-lg text-slate-600 hover:text-emerald-700 hover:border-emerald-300 flex items-center justify-center transition active:scale-95 cursor-pointer"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+              )}
 
               {/* ─── C. Message Composer (Fixed to bottom of chat workspace) ─── */}
               <div className="px-3 sm:px-6 pt-2 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-4 bg-[#F1F5F9] border-t border-[#E2E8F0] shrink-0 relative z-20">
@@ -3974,17 +4081,35 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                       </div>
 
                       <div className="flex items-center gap-2.5">
-                        <span className="hidden md:inline text-[11px] text-[#64748B]">
-                          Enter to send • Shift+Enter for new line
-                        </span>
-                        <button
-                          type="submit"
-                          disabled={!input.trim() || isLoading}
-                          className="px-3.5 py-1.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                          <span>{isLoading ? 'Working...' : 'Send'}</span>
-                          <SendHorizontal className="w-3.5 h-3.5" />
-                        </button>
+                        {isLoading && generationStage ? (
+                          <span className="hidden md:inline text-[11px] text-emerald-700 font-medium animate-pulse">
+                            {generationStage} ({elapsedSeconds}s)
+                          </span>
+                        ) : (
+                          <span className="hidden md:inline text-[11px] text-[#64748B]">
+                            Enter to send • Shift+Enter for new line
+                          </span>
+                        )}
+                        {isLoading ? (
+                          <button
+                            type="button"
+                            onClick={handleStopGenerating}
+                            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+                            title="Stop generating response"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Stop</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            disabled={!input.trim()}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <span>Send</span>
+                            <SendHorizontal className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </form>
