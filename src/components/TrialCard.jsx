@@ -1,6 +1,6 @@
 import React, { memo, useMemo, useCallback, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLeft, ChevronRight, Edit, MoreVertical, Eye, Copy, FolderOpen, FileDown, ScanLine, MonitorPlay, Archive, FileCode, FileSpreadsheet, Share2, BrainCircuit, Trash2, Camera, CheckCircle, Clock, Pencil, CloudSun, Sparkles, Maximize2, Minimize2, X, ShieldCheck, FileText, AlertTriangle, ArrowLeftRight, RotateCcw, Plus } from 'lucide-react';
+import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLeft, ChevronRight, Edit, MoreVertical, Eye, Copy, FolderOpen, FileDown, ScanLine, MonitorPlay, Archive, FileCode, FileSpreadsheet, Share2, BrainCircuit, Trash2, Camera, CheckCircle, Clock, Pencil, Sparkles, Maximize2, Minimize2, X, ShieldCheck, FileText, AlertTriangle, ArrowLeftRight, RotateCcw, Plus } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
@@ -102,16 +102,10 @@ const TrialCard = memo(function TrialCard({
   onQuickObservation,
   onMarkComplete,
   onEditControlDays,
-  onRecordWeather,
   onQuickPeekFormulation,
   onComparePhotos,
   isPendingSync,
 }) {
-  const handleRecordWeather = useCallback((e) => {
-    e.stopPropagation();
-    onRecordWeather && onRecordWeather(trial);
-  }, [onRecordWeather, trial]);
-
   const handleOpenComparison = useCallback((e) => {
     if (e && e.stopPropagation) e.stopPropagation();
     if (onComparePhotos) {
@@ -798,14 +792,9 @@ const TrialCard = memo(function TrialCard({
           </div>
           <div className="flex gap-1 shrink-0" onClick={stopPropagation}>
             {isEditable && (
-              <>
-                <button onClick={handleRecordWeather} className="p-1.5 text-slate-400 hover:text-amber-500 hover:bg-amber-50 rounded" title="Record Real-time Weather Info">
-                  <CloudSun className="w-3.5 h-3.5" />
-                </button>
-                <button onClick={handleEdit} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded" title="Edit">
-                  <Edit className="w-3.5 h-3.5" />
-                </button>
-              </>
+              <button onClick={handleEdit} className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded" title="Edit">
+                <Edit className="w-3.5 h-3.5" />
+              </button>
             )}
             {/* 3-dot menu */}
             <div className="relative">
