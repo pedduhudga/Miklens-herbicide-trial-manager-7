@@ -1241,6 +1241,67 @@ export default function AIAssistant({ onMenuClick }) {
 
     const startTime = Date.now();
     try {
+      // === 0-MS CONVERSATIONAL & GREETING FAST-PATH (No unnecessary RAG/LLM dump) ===
+      const normalizedCasual = userMsg.toLowerCase().replace(/[!?.~,]+/g, '').trim();
+      const isGreeting = /^(hi+|hello+|hey+|hola|namaste|good\s*(morning|afternoon|evening)|yo|sup)(\s+(there|ai|assistant|bot|team))?$/i.test(normalizedCasual);
+      const isThanksOrAck = /^(thanks|thank\s*you|thx|ty|ok|okay|got\s*it|cool|nice|great|awesome|perfect|sounds\s*good|bye|goodbye)$/i.test(normalizedCasual);
+      const isHelpOrMeta = /^(who\s+are\s+you|what\s+can\s+you\s+do|help|how\s+to\s+use|commands?|features?)$/i.test(normalizedCasual);
+
+      if (!img && (isGreeting || isThanksOrAck || isHelpOrMeta)) {
+        const catTrialsCount = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase()).length;
+        const catFormsCount = (state.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase()).length;
+        let casualReply = '';
+        let casualSuggestions = [];
+
+        if (isGreeting) {
+          casualReply = `Hi! I'm your **Miklens ${config.name} AI Assistant** — connected to **${catTrialsCount} ${activeCategory} trials** and **${catFormsCount} formulations**.\n\nWhat would you like to check or analyze today?`;
+          casualSuggestions = [
+            `Which ${activeCategory} formulation is performing best so far?`,
+            `Run a Trial Doctor audit on recent active trials`,
+            `Compare top formulations by efficacy and control duration`
+          ];
+        } else if (isThanksOrAck) {
+          casualReply = `You're welcome! Let me know whenever you want to inspect a trial, compare formulations, run ANOVA/ED50 stats, or design a new recipe.`;
+          casualSuggestions = [
+            `Show top-performing ${activeCategory} trials`,
+            `Check spray weather risks for active trials`
+          ];
+        } else {
+          casualReply = `I can help you with your **${config.name}** research (**${catTrialsCount} trials**, **${catFormsCount} formulations**):\n\n- **Search & Rank:** Find best formulations, control duration, and target-specific winners\n- **Diagnostics & Stats:** Run **Trial Doctor** audits, **One-Way ANOVA**, **Colby synergy**, or **ED50** dose-response\n- **Formulation Design:** Suggest new recipes with cost & compatibility checks (avoiding duplicates)\n- **Field Photos & Weather:** Analyze plot photos or check spray rainfastness windows\n\nType \`/\` for quick commands or \`@\` to pin a specific formulation.`;
+          casualSuggestions = [
+            `Rank top 5 ${activeCategory} formulations`,
+            `Run Trial Doctor diagnostic check`,
+            `Design a new ${activeCategory} candidate formulation`
+          ];
+        }
+
+        const casualMsgObj = {
+          role: 'assistant',
+          content: casualReply,
+          suggestions: casualSuggestions,
+          meta: {
+            duration: '0.0s (Instant)',
+            model: 'Local Assistant',
+            responseMode,
+            provenance: 'Instant Assistant',
+            timestamp: new Date().toLocaleTimeString()
+          }
+        };
+
+        const sIdx = newSessions.findIndex(s => s.id === activeSessionId);
+        if (sIdx !== -1) {
+          newSessions[sIdx] = {
+            ...newSessions[sIdx],
+            messages: [...newHistory, casualMsgObj],
+            timestamp: Date.now()
+          };
+          updateState({ aiChatSessions: newSessions });
+        }
+        setIsLoading(false);
+        setStreamingMessage('');
+        return;
+      }
+
       // === AGENTIC AGRONOMIC TOOL EXECUTION LAYER ===
       const toolContext = {
         trials: state.trials || [],
@@ -1364,8 +1425,23 @@ export default function AIAssistant({ onMenuClick }) {
       }
 
       // === KEYWORD + CONCEPT-CLUSTER RETRIEVAL ===
-      // When an agronomic tool already computed the exhaustive DB scan, use compact RAG enrichment (topK: 6, includeFullScan: false) to avoid duplicate payload tokens.
+      // Classify whether this query actually needs database RAG retrieval or is a general agronomy question
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
+      const isRecipeDesignIntent = routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE || /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
+      const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
+      const isDatabaseQuery = Boolean(
+        hasToolGroundTruth ||
+        dbIntelResult?.matched ||
+        responseMode === 'strict_db' ||
+        routedQuery?.entities?.formulation ||
+        routedQuery?.entities?.target ||
+        routedQuery?.entities?.trialId ||
+        isRecipeDesignIntent ||
+        isFeasibilityIntent ||
+        /\b(trial|trials|plot|plots|formulation|formulations|formula|recipe|ingredient|compare|rank|top|best|worst|efficacy|wce|control|days|daa|dosage|dose|rain|weather|anova|ed50|doctor|audit|data|record|project|our|my|database|db|weed|disease|pest|crop)\b/i.test(userMsg) ||
+        isFollowUp
+      );
+
       let ragResult = null;
       let ragContextText = '';
       const activeModelName = (typeof window !== 'undefined' && window._activeApiModelOverride)
@@ -1382,33 +1458,42 @@ export default function AIAssistant({ onMenuClick }) {
         ? createNeuralRerankerProvider({ apiKey: geminiKey, model: activeModelName })
         : null;
 
-      try {
-        ragResult = await retrieveRAGContext({
-          query: userMsg,
-          conversationHistory: rawPast,
-          trials: state.trials || [],
-          formulations: state.formulations || [],
-          projects: state.projects || [],
-          ingredients: state.ingredients || [],
-          activeCategory,
-          topK: hasToolGroundTruth ? 6 : 14,
-          includeFullScan: !hasToolGroundTruth,
-          maxContextChars: hasToolGroundTruth ? 5500 : 11000,
-          embeddingConfig,
-          rerankerFn
-        });
-        if (ragResult && ragResult.contextText) {
-          ragContextText = ragResult.contextText;
-          logger.log(`[Next-Gen RAG] Retrieved ${ragResult.chunkCount} chunks in ${ragResult.retrievalDuration}ms for "${userMsg.slice(0, 40)}" (0 Firebase reads)`);
+      // Enrich short/referential follow-up queries with the prior user turn so RAG retrieves the right trials
+      const prevUserTurn = isFollowUp ? (rawPast.filter(m => m.role === 'user').slice(-1)[0]?.content || '') : '';
+      const isShortOrReferential = userMsg.split(/\s+/).length <= 7 || /\b(it|them|those|that|this|these|why|how|second|first|both|more|details|dosage)\b/i.test(userMsg);
+      const effectiveRagQuery = (isFollowUp && prevUserTurn && isShortOrReferential)
+        ? `${prevUserTurn} — ${userMsg}`
+        : userMsg;
+
+      if (isDatabaseQuery) {
+        try {
+          ragResult = await retrieveRAGContext({
+            query: effectiveRagQuery,
+            conversationHistory: rawPast,
+            trials: state.trials || [],
+            formulations: state.formulations || [],
+            projects: state.projects || [],
+            ingredients: state.ingredients || [],
+            activeCategory,
+            topK: hasToolGroundTruth ? 6 : 14,
+            includeFullScan: !hasToolGroundTruth,
+            maxContextChars: hasToolGroundTruth ? 5500 : 11000,
+            embeddingConfig,
+            rerankerFn
+          });
+          if (ragResult && ragResult.contextText) {
+            ragContextText = ragResult.contextText;
+            logger.log(`[Next-Gen RAG] Retrieved ${ragResult.chunkCount} chunks in ${ragResult.retrievalDuration}ms for "${effectiveRagQuery.slice(0, 40)}" (0 Firebase reads)`);
+          }
+        } catch (ragErr) {
+          console.warn('[Next-Gen RAG] Hybrid retrieval fallback:', ragErr);
         }
-      } catch (ragErr) {
-        console.warn('[Next-Gen RAG] Hybrid retrieval fallback:', ragErr);
       }
 
-      // Fallback context compression if RAG produced no text
+      // Fallback context compression if RAG produced no text (only for database queries)
       let compressedContext = ragContextText;
       let compressionRatio = 0;
-      if (!compressedContext) {
+      if (isDatabaseQuery && !compressedContext) {
         const { contextString: memoryContext } = buildAIMemoryContext(
           state.trials,
           state.formulations,
@@ -1416,7 +1501,7 @@ export default function AIAssistant({ onMenuClick }) {
           state.ingredients,
           activeCategory
         );
-        const comp = compressAIContext(memoryContext, userMsg);
+        const comp = compressAIContext(memoryContext, effectiveRagQuery);
         compressedContext = comp.compressedContext;
         compressionRatio = comp.compressionRatio;
       }
@@ -1474,8 +1559,6 @@ Calculated Ground Truth: ${JSON.stringify(executedTool.result.data)}
 NOTE: Do NOT echo or output raw \`\`\`artifact JSON blocks — the interactive data table/chart widget is attached automatically by the system. Directly cite and synthesize these verified calculations in a crisp, genuine scientific explanation.`
         : '';
 
-      const isRecipeDesignIntent = routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE || /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
-      const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
       const formIntelWorkflow = isRecipeDesignIntent
         ? runFormulationIntelligenceWorkflow({
             trials: state.trials || [],
@@ -1527,7 +1610,12 @@ CRITICAL: Any predicted efficacy for a novel candidate MUST be clearly labeled a
         ? `\n\nVERIFIED DATABASE INTELLIGENCE RESULT (${dbIntelResult.intent}):\n${dbIntelResult.summary}`
         : '';
 
-      const systemCtx = isCompactPrompt
+      const systemCtx = !isDatabaseQuery
+        ? `You are Miklens Bio's helpful, knowledgeable ${config.name} Agronomist AI Assistant.
+Answer the user's question directly, naturally, and concisely like an expert scientific assistant.
+- Do NOT dump a database status report or list random trials unless the user asks about their trials or formulations.
+- Use clear formatting (short paragraphs or bullet points) matched to the complexity of the question.`
+        : isCompactPrompt
         ? `You are Miklens Bio's Principal ${config.name} Agronomist AI.
 ${compactTelemetry}
 ${responseModeDirective}
@@ -1542,7 +1630,9 @@ ${researchMemContext ? `\n${researchMemContext}\n` : ''}${feasibilityDirective}$
 ${liveDbTelemetry}
 ${responseModeDirective}`;
 
-      const fullSystemCtx = isCompactPrompt
+      const fullSystemCtx = !isDatabaseQuery
+        ? systemCtx
+        : isCompactPrompt
         ? `${systemCtx}\n\n${compressedContext}`
         : `${systemCtx}
 
@@ -1874,16 +1964,25 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           });
         });
       }
-      const allVerificationChunks = [...(ragResult?.retrievedChunks || []), ...toolVerificationChunks];
-      const faithfulness = allVerificationChunks.length > 0
+      const telemetryVerificationChunk = isDatabaseQuery ? [{
+        id: 'live_db_telemetry',
+        entityId: activeCategory,
+        title: `${activeCategory} telemetry`,
+        text: `Total Field Plot Trials ${liveCatTrials.length} active ${liveActiveTrials} finalized ${liveFinalizedTrials} Formulations ${liveCatForms.length} Raw Materials ${(state.ingredients || []).length}`,
+        metadata: {}
+      }] : [];
+      const allVerificationChunks = [...(ragResult?.retrievedChunks || []), ...toolVerificationChunks, ...telemetryVerificationChunk];
+      const faithfulness = (isDatabaseQuery && allVerificationChunks.length > 0)
         ? auditResponseFaithfulness(cleanContent, allVerificationChunks)
         : null;
-      const evidenceVerification = verifyEvidenceBeforeAnswer({
-        responseText: cleanContent,
-        trials: state.trials || [],
-        formulations: state.formulations || [],
-        activeCategory
-      });
+      const evidenceVerification = isDatabaseQuery
+        ? verifyEvidenceBeforeAnswer({
+            responseText: cleanContent,
+            trials: state.trials || [],
+            formulations: state.formulations || [],
+            activeCategory
+          })
+        : null;
 
       const assistantMessageObj = {
         role: 'assistant',

@@ -16,6 +16,9 @@ import { logger } from '../../utils/logger.js';
 // In-Memory Active Category Cache
 const activeIndexCache = new Map();
 
+// Deduplicate concurrent initRAGIndex calls for the same category + corpusHash + modelVersion
+const inFlightInitCache = new Map();
+
 // In-Memory Query LRU Cache
 const queryCache = new Map();
 const MAX_QUERY_CACHE_SIZE = 60;
@@ -101,6 +104,13 @@ export async function initRAGIndex({
   if (!forceReindex && existing && existing.corpusHash === corpusHash && existing.vectorModelVersion === targetModelVersion) {
     return existing;
   }
+
+  const flightKey = `${cat}::${corpusHash}::${targetModelVersion}`;
+  if (!forceReindex && inFlightInitCache.has(flightKey)) {
+    return inFlightInitCache.get(flightKey);
+  }
+
+  const initPromise = (async () => {
 
   // Check persistent IndexedDB cache
   const storedHash = await getRAGMeta(`hash_v4_${cat}`);
@@ -205,11 +215,28 @@ export async function initRAGIndex({
     }));
   } else {
     activeModelVersion = LOCAL_VECTOR_VERSION;
-    vectorEntries = chunks.map(chunk => ({
-      id: chunk.id,
-      vector: generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`),
-      chunk
-    }));
+    const newlyComputedLocal = [];
+    vectorEntries = chunks.map(chunk => {
+      const existingVec = reusableMap.get(chunk.id);
+      if (existingVec) {
+        return { id: chunk.id, vector: existingVec, chunk };
+      }
+      const vec = generateLocalSemanticVector(`${chunk.title || ''} ${chunk.text || ''}`);
+      newlyComputedLocal.push({
+        id: chunk.id,
+        category: cat,
+        modelVersion: LOCAL_VECTOR_VERSION,
+        hash: chunk.hash || '',
+        vector: vec
+      });
+      return { id: chunk.id, vector: vec, chunk };
+    });
+    if (newlyComputedLocal.length > 0 && typeof putStoredEmbeddings === 'function') {
+      // Persist local 512D vectors in background so subsequent loads skip recomputation
+      putStoredEmbeddings(newlyComputedLocal).catch((err) =>
+        logger.warn('[RAG] Failed to persist local embeddings:', err?.message || err)
+      );
+    }
   }
 
   const resolvedDim = vectorEntries[0]?.vector?.length || VECTOR_DIM;
@@ -246,6 +273,14 @@ export async function initRAGIndex({
   activeIndexCache.set(cat, indexData);
   logger.log(`[RAG Engine] Ready: ${chunks.length} chunks indexed for ${cat} (${activeModelVersion === LOCAL_VECTOR_VERSION ? 'BM25 + concept-cluster retrieval' : `BM25 + ${activeModelVersion}`})`);
   return indexData;
+  })();
+
+  inFlightInitCache.set(flightKey, initPromise);
+  try {
+    return await initPromise;
+  } finally {
+    inFlightInitCache.delete(flightKey);
+  }
 }
 
 /**
