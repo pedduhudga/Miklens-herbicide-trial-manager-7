@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, FolderKanban, ScanQrCode, FlaskConical,
   ListChecks, FileBox, ShoppingBag, Sparkles, BarChartBig,
   MapPin, Search, Database, Settings, Users, LogOut, Calculator, Bell,
   TrendingDown, ShieldAlert, Flame, Compass, ChevronDown,
-  Leaf, Shield, Bug, Beaker, Sprout, Grid3x3, Key, Lock, Eye, EyeOff, X, CheckCircle, RefreshCw, Download
+  Leaf, Shield, Bug, Beaker, Sprout, Grid3x3, Key, Lock, Eye, EyeOff, X, CheckCircle, RefreshCw, Download, Trash2
 } from 'lucide-react';
 import { useAppUI, useAppActions, useSettings } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -16,6 +16,7 @@ import { fbUpdateUserProfile } from '../services/firebaseAuth.js';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 import { prefetchRoute } from '../utils/routePrefetch.js';
 import { toastService } from '../services/toastService.js';
+import { subscribeTrashCount } from '../services/trashService.js';
 
 const ICON_MAP = {
   Leaf, Shield, Bug, Beaker, Sprout,
@@ -76,7 +77,12 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const [catDropdownOpen, setCatDropdownOpen] = useState(false);
   const [canInstall, setCanInstall] = useState(() => typeof window !== 'undefined' && Boolean(window.__pwaCanInstall));
+  const [trashCount, setTrashCount] = useState(0);
   const catDropdownRef = React.useRef(null);
+
+  useEffect(() => {
+    return subscribeTrashCount(setTrashCount);
+  }, []);
 
   React.useEffect(() => {
     if (!catDropdownOpen) return;
@@ -209,6 +215,7 @@ export default function Sidebar({ isOpen, onClose }) {
   ];
 
   const bottomItems = [
+    { to: "/trash", icon: <Trash2 className="w-5 h-5" />, label: "Trash", badge: trashCount },
     { to: "/data", icon: <Database className="w-5 h-5" />, label: "Data Management" },
     { to: "/security", icon: <Shield className="w-5 h-5" />, label: "Account Security" },
     { to: "/settings", icon: <Settings className="w-5 h-5" />, label: "Settings" },
@@ -354,6 +361,11 @@ export default function Sidebar({ isOpen, onClose }) {
                 >
                   {item.icon}
                   <span>{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                      {item.badge}
+                    </span>
+                  )}
                 </NavLink>
               ))}
 

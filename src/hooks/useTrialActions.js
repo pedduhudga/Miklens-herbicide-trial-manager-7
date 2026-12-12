@@ -3,6 +3,7 @@ import { deleteTrial, updateTrial } from '../services/dataLayer.js';
 import { toastService } from '../services/toastService.js';
 import { getTrialCompletionDuration } from '../utils/trialLifecycle.js';
 import { promptDialog } from '../components/ConfirmDialogProvider.jsx';
+import { moveToTrash } from '../services/trashService.js';
 
 /**
  * Encapsulates bulk trial actions (bulk delete, bulk finalize) with viewer-role & per-trial guards.
@@ -51,6 +52,14 @@ export function useTrialActions({
       }
     );
     if (String(typedConfirm || '').trim() !== 'DELETE') return;
+    const deletedRecords = allTrials.filter(t => selectedIds.includes(t.ID));
+    for (const rec of deletedRecords) {
+      await moveToTrash({
+        entityType: 'trial',
+        category: rec.Category || activeCategory,
+        record: rec,
+      }).catch(() => {});
+    }
     updateState({ trials: allTrials.filter(t => !selectedIds.includes(t.ID)) });
     clearBulk();
     let failed = 0;
@@ -58,9 +67,9 @@ export function useTrialActions({
       try { await deleteTrial({ ID: id }, getAppState); } catch { failed++; }
     }
     if (failed > 0) {
-      toastService.show({ msg: `Deleted ${selectedIds.length - failed} trial(s); ${failed} queued/failed.`, type: 'warning' });
+      toastService.show({ msg: `Moved ${selectedIds.length - failed} trial(s) to Trash; ${failed} sync queued/failed.`, type: 'warning' });
     } else {
-      toastService.show({ msg: `${selectedIds.length} trial(s) deleted`, type: 'success' });
+      toastService.show({ msg: `${selectedIds.length} trial(s) moved to Trash`, type: 'success' });
     }
   }, [isViewer, activeCategory, canEditTrial, selectedForBulk, confirm, prompt, getAppState, updateState, stateTrials, clearBulk]);
 

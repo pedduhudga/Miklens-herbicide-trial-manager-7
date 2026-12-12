@@ -27,6 +27,10 @@ db.version(3).stores({
   geoCache: 'key, type, lat, lon, date, timestamp'
 });
 
+db.version(4).stores({
+  trash: 'id, entityType, category, deletedAt'
+});
+
 /**
  * Migration helper to copy data from a raw legacy IndexedDB store into a Dexie table.
  */

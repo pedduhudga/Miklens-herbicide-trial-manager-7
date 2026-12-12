@@ -81,6 +81,7 @@ import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { sendPwaNotification } from '../services/pwaNotificationService.js';
+import { moveToTrash } from '../services/trashService.js';
 import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 const loadTrialReports = () => import('../services/trialReports.js').catch((err) => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -1937,9 +1938,17 @@ export default function Trials({ onMenuClick }) {
       }
     );
     if (String(typedConfirm || '').trim() !== 'DELETE') return;
+    if (trialToDelete) {
+      await moveToTrash({
+        entityType: 'trial',
+        category: trialToDelete.Category || activeCategory,
+        record: trialToDelete,
+        deletedBy: user?.Username || user?.email || '',
+      }).catch(() => {});
+    }
     updateState({ trials: allTrials.filter(t => t.ID !== id) });
     if (activeTrialRef.current?.ID === id) setActiveTrial(null);
-    toastService.show({ msg: 'Trial deleted', type: 'success' });
+    toastService.show({ msg: 'Trial moved to Trash (recoverable for 30 days)', type: 'success' });
     deleteTrial({ ID: id }, getAppState).catch(() => {
       toastService.show({ msg: 'Failed to sync trial deletion', type: 'error' });
     });

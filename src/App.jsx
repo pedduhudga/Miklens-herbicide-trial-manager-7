@@ -88,6 +88,7 @@ const LargeScaleTrials = safeLazy(() => import('./pages/LargeScaleTrials.jsx'));
 const Ingredients = safeLazy(() => import('./pages/Ingredients.jsx'));
 const Organisations = safeLazy(() => import('./pages/Organisations.jsx'));
 const Formulations = safeLazy(() => import('./pages/Formulations.jsx'));
+const Trash = safeLazy(() => import('./pages/Trash.jsx'));
 const CompareTrials = safeLazy(() => import('./pages/CompareTrials.jsx'));
 const CategorySelector = safeLazy(() => import('./pages/CategorySelector.jsx'));
 const Setup = safeLazy(() => import('./pages/Setup.jsx'));
@@ -793,6 +794,13 @@ function AppLayout() {
                   <DataManagement onMenuClick={toggleSidebar} />
                 </Suspense>
               </PermissionGuard>
+            </ErrorBoundary>
+          } />
+          <Route path="/trash" element={
+            <ErrorBoundary inline>
+              <Suspense fallback={<PageLoader />}>
+                <Trash onMenuClick={toggleSidebar} />
+              </Suspense>
             </ErrorBoundary>
           } />
           <Route path="/settings" element={

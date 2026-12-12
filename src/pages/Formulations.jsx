@@ -23,6 +23,7 @@ import FormulationComparisonModal from '../components/FormulationComparisonModal
 import AiFormulaGeneratorModal from '../components/AiFormulaGeneratorModal.jsx';
 import FormulationQuickPeekModal from '../components/FormulationQuickPeekModal.jsx';
 import { exportFormulationDossier } from '../services/formulationDossier.js';
+import { moveToTrash } from '../services/trashService.js';
 import { 
   getFormulationTrialStats, 
   getEfficacyRatingBadge,
@@ -1292,12 +1293,21 @@ export default function Formulations({ onMenuClick }) {
     }
     if (!(await confirm('Delete this formulation?', { title: 'Delete Formulation', confirmLabel: 'Delete', variant: 'danger' }))) return;
 
+    const targetForm = (state.formulations || []).find(f => f.ID === id);
+    if (targetForm) {
+      await moveToTrash({
+        entityType: 'formulation',
+        category: targetForm.Category || activeCategory,
+        record: targetForm,
+        deletedBy: user?.Username || user?.email || '',
+      }).catch(() => {});
+    }
     const newForms = state.formulations.filter(f => f.ID !== id);
     updateState({ formulations: newForms });
 
     try {
       await deleteFormulation({ ID: id }, getAppState);
-      toastService.show({ msg: 'Formulation deleted', type: 'success' });
+      toastService.show({ msg: 'Formulation moved to Trash', type: 'success' });
     } catch (err) {
       toastService.show({ msg: 'Failed to delete formulation', type: 'error' });
     }
@@ -1347,6 +1357,12 @@ export default function Formulations({ onMenuClick }) {
     toastService.show({ msg: `Cleaning up ${toDelete.length} unused duplicate(s)...`, type: 'success' });
 
     for (const form of toDelete) {
+      await moveToTrash({
+        entityType: 'formulation',
+        category: form.Category || activeCategory,
+        record: form,
+        deletedBy: user?.Username || user?.email || '',
+      }).catch(() => {});
       await deleteFormulation({ ID: form.ID }, getAppState).catch((err) => logger.warn('[Formulations] Failed to delete duplicate:', form.ID, err?.message || err));
     }
   };

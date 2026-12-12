@@ -14,6 +14,7 @@ import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import { addProject, deleteProject, addBlock, deleteBlock, updateProject, addBatchTrials, deleteTrial, updateTrial, validateCategoryDataOperation, saveMassObservationBatch } from '../services/dataLayer.js';
+import { moveToTrash } from '../services/trashService.js';
 import {
   Plus, Trash2, Edit, Layers, Beaker, Activity, ChevronRight, ArrowLeft,
   Lock, Unlock, Download, FileText, RefreshCw, BarChart2, Shuffle,
@@ -4568,6 +4569,17 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const projectBlocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(id));
     const projectTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(id));
 
+    if (proj) {
+      await moveToTrash({
+        entityType: 'project',
+        category: proj.Category || activeCategory,
+        record: proj,
+        associatedBlocks: projectBlocks,
+        associatedTrials: projectTrials,
+        deletedBy: user?.Username || user?.email || '',
+      }).catch(() => {});
+    }
+
     // Update state to remove project, blocks, and trials
     updateState({ 
       projects: (state.projects || []).filter(p => String(p.ID) !== String(id)),
@@ -4579,13 +4591,12 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
       await deleteProject({ ID: id }, getAppState);
       
       // Delete associated blocks and trials in parallel without blocking screen overlays
-      // Delete associated blocks and trials in parallel without blocking screen overlays
       await Promise.all([
         ...projectBlocks.map(b => deleteBlock({ ID: b.ID }, getAppState, false).catch(err => console.error('Failed to delete block', b.ID, err))),
         ...projectTrials.map(t => deleteTrial({ ID: t.ID }, getAppState, false).catch(err => console.error('Failed to delete trial', t.ID, err)))
       ]);
       
-      toast('Project and all associated blocks and trials deleted');
+      toast('Project and associated blocks/trials moved to Trash');
     } catch { 
       toast('Failed to delete project', 'error'); 
     }
