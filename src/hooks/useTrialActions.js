@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { deleteTrial, updateTrial } from '../services/dataLayer.js';
 import { toastService } from '../services/toastService.js';
 import { getTrialCompletionDuration } from '../utils/trialLifecycle.js';
+import { promptDialog } from '../components/ConfirmDialogProvider.jsx';
 
 /**
  * Encapsulates bulk trial actions (bulk delete, bulk finalize) with viewer-role & per-trial guards.
@@ -13,6 +14,7 @@ export function useTrialActions({
   selectedForBulk,
   clearBulk,
   confirm,
+  prompt,
   getAppState,
   updateState,
   stateTrials
@@ -35,6 +37,20 @@ export function useTrialActions({
       return;
     }
     if (!(await confirm(`Delete ${selectedIds.length} trial(s)?`, { title: 'Delete Selected Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
+    const askPrompt = prompt || promptDialog;
+    const typedConfirm = await askPrompt(
+      `Type DELETE to permanently delete ${selectedIds.length} selected trial(s):`,
+      '',
+      {
+        title: 'Final Delete Confirmation',
+        placeholder: 'Type DELETE',
+        confirmLabel: 'Confirm Delete',
+        variant: 'danger',
+        required: true,
+        validate: (val) => (String(val).trim() === 'DELETE' ? true : 'Please type DELETE (in all caps) to confirm.'),
+      }
+    );
+    if (String(typedConfirm || '').trim() !== 'DELETE') return;
     updateState({ trials: allTrials.filter(t => !selectedIds.includes(t.ID)) });
     clearBulk();
     let failed = 0;
@@ -46,7 +62,7 @@ export function useTrialActions({
     } else {
       toastService.show({ msg: `${selectedIds.length} trial(s) deleted`, type: 'success' });
     }
-  }, [isViewer, activeCategory, canEditTrial, selectedForBulk, confirm, getAppState, updateState, stateTrials, clearBulk]);
+  }, [isViewer, activeCategory, canEditTrial, selectedForBulk, confirm, prompt, getAppState, updateState, stateTrials, clearBulk]);
 
   const handleBulkFinalize = useCallback(async () => {
     if (isViewer) {

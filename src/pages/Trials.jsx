@@ -1924,13 +1924,26 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     if (!(await confirm('Delete this trial?', { title: 'Delete Trial', confirmLabel: 'Delete', variant: 'danger' }))) return;
+    const typedConfirm = await prompt(
+      `Type DELETE to permanently delete "${trialToDelete?.FormulationName || trialToDelete?.TrialName || id}":`,
+      '',
+      {
+        title: 'Final Delete Confirmation',
+        placeholder: 'Type DELETE',
+        confirmLabel: 'Confirm Delete',
+        variant: 'danger',
+        required: true,
+        validate: (val) => (String(val).trim() === 'DELETE' ? true : 'Please type DELETE (in all caps) to confirm.'),
+      }
+    );
+    if (String(typedConfirm || '').trim() !== 'DELETE') return;
     updateState({ trials: allTrials.filter(t => t.ID !== id) });
     if (activeTrialRef.current?.ID === id) setActiveTrial(null);
     toastService.show({ msg: 'Trial deleted', type: 'success' });
     deleteTrial({ ID: id }, getAppState).catch(() => {
       toastService.show({ msg: 'Failed to sync trial deletion', type: 'error' });
     });
-  }, [isViewer, isOwnData, getAppState, updateState, confirm]);
+  }, [isViewer, isOwnData, getAppState, updateState, confirm, prompt]);
 
   const handleFinalize = async () => {
     if (isViewer) {
@@ -5731,6 +5744,7 @@ export default function Trials({ onMenuClick }) {
     selectedForBulk,
     clearBulk,
     confirm,
+    prompt,
     getAppState,
     updateState,
     stateTrials: state.trials,
