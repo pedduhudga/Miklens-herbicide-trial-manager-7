@@ -16,7 +16,7 @@ import {
 } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
-import { useTrialsFilter } from '../hooks/useTrialsFilter.js';
+import { useTrialsFilter, filterTrialsByOwner } from '../hooks/useTrialsFilter.js';
 import { useTrialActions } from '../hooks/useTrialActions.js';
 import { useTrialPhotos } from '../hooks/useTrialPhotos.js';
 import { fbGetAllUsers } from '../services/firebaseAuth.js';
@@ -6108,15 +6108,20 @@ export default function Trials({ onMenuClick }) {
 
 
 
-  // ── TABS & R&D ANALYTICS ──────────────────────────────────────────
+  // ── TABS & R&D ANALYTICS (scoped to selected owner/scientist) ─────
+  const ownerScopedTrials = useMemo(
+    () => filterTrialsByOwner(trials, { filterOwner, user, registeredUsers: state.users || [] }),
+    [trials, filterOwner, user, state.users]
+  );
+
   const tabCounts = useMemo(() => ({
-    all: trials.length,
-    active: trials.filter(t => !(t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true')).length,
-    standard: trials.filter(t => !t.ProjectID).length,
-    rcbd: trials.filter(t => !!t.ProjectID).length,
-    control: trials.filter(t => (t.IsControl === true || t.IsControl === 'true') && !t.ProjectID).length,
-    finalized: trials.filter(t => t.IsCompleted === true || t.IsCompleted === 'true').length,
-  }), [trials]);
+    all: ownerScopedTrials.length,
+    active: ownerScopedTrials.filter(t => !(t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true')).length,
+    standard: ownerScopedTrials.filter(t => !t.ProjectID).length,
+    rcbd: ownerScopedTrials.filter(t => !!t.ProjectID).length,
+    control: ownerScopedTrials.filter(t => (t.IsControl === true || t.IsControl === 'true') && !t.ProjectID).length,
+    finalized: ownerScopedTrials.filter(t => t.IsCompleted === true || t.IsCompleted === 'true').length,
+  }), [ownerScopedTrials]);
 
   // Single-pass KPI computation (avoids 3x redundant loops & JSON parses across 500+ trials)
   const { performanceCounts, avgEfficacy, avgControlDays } = useMemo(() => {
@@ -6132,7 +6137,7 @@ export default function Trials({ onMenuClick }) {
     const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
     const minThreshold = isPos ? 15 : 70;
 
-    trials.forEach(t => {
+    ownerScopedTrials.forEach(t => {
       const eff = getTrialCalculatedEfficacy(t, activeCategory);
       if (eff !== null && eff !== undefined && !isNaN(eff)) {
         effSum += eff;
@@ -6195,7 +6200,7 @@ export default function Trials({ onMenuClick }) {
       avgEfficacy: effCount > 0 ? Math.round(effSum / effCount) : 0,
       avgControlDays: daysCount > 0 ? Math.round(daysSum / daysCount) : 0
     };
-  }, [trials, activeCategory]);
+  }, [ownerScopedTrials, activeCategory]);
 
   const ownerOptions = useMemo(() => {
     const emailSet = new Set();
@@ -7189,7 +7194,7 @@ If none are present, write "None".`;
         {/* Compact Mobile Field Stats Strip */}
         <div className="sm:hidden px-3.5 py-1.5 flex items-center justify-between border-b border-slate-200/60 bg-white/60 backdrop-blur-xs text-[11px] text-slate-600">
           <div className="flex items-center gap-1.5 truncate">
-            <span className="font-bold text-slate-800">{trials.length} Plots</span>
+            <span className="font-bold text-slate-800">{ownerScopedTrials.length} Plots</span>
             <span>•</span>
             <span className="text-[#154734] font-semibold">{tabCounts.active || 0} active</span>
             <span>•</span>
@@ -7214,7 +7219,7 @@ If none are present, write "None".`;
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white flex items-center gap-2">
                 Trial Field Plots
                 <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-white/10 text-slate-200">
-                  {trials.length} Plots
+                  {ownerScopedTrials.length} Plots
                 </span>
               </h1>
               <p className="text-slate-300 text-xs mt-1 max-w-xl leading-relaxed">

@@ -3,6 +3,96 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
 import { parseCustomDate } from '../utils/dateUtils.js';
+import { getUserIdentifiers } from '../utils/permissions.js';
+
+/**
+ * Filters a trial list by the selected owner/scientist dropdown option:
+ * - 'all' (or empty): returns all trials
+ * - 'mine': returns trials owned by the signed-in user (UID, email/username, previousUids, or legacy unowned)
+ * - 'others': returns trials belonging to other scientists (shared / employee trials)
+ * - specific email/UID: returns trials belonging to that scientist
+ */
+export function filterTrialsByOwner(trials = [], { filterOwner = 'all', user = null, registeredUsers = [] } = {}) {
+  if (!Array.isArray(trials)) return [];
+  if (!filterOwner || filterOwner === 'all') return trials;
+
+  const { uid: ownUid, identifiers: ownIds } = getUserIdentifiers(user);
+  const ownIdSet = new Set(ownIds.map(id => String(id).toLowerCase().trim()));
+  const matchesOwn = (t) => {
+    const candidates = [t.CreatedBy, t.AuthorID, t.AuthorEmail, t.OwnerEmail, t.userId, t.UserId]
+      .filter(Boolean)
+      .map(v => String(v).toLowerCase().trim());
+    if (candidates.some(c => ownIdSet.has(c))) return true;
+    // Legacy unowned trial with no owner metadata
+    if (!t.CreatedBy && !t.AuthorID && !t.AuthorEmail && !t.OwnerEmail) return true;
+    return false;
+  };
+
+  if (filterOwner === 'mine') {
+    return trials.filter(matchesOwn);
+  }
+  if (filterOwner === 'others') {
+    return trials.filter(t => {
+      const hasAnyOwner = !!(t.CreatedBy || t.AuthorID || t.AuthorEmail || t.OwnerEmail);
+      if (!hasAnyOwner) return false;
+      if (ownUid && (t.CreatedBy === ownUid || t.AuthorID === ownUid)) return false;
+      return !matchesOwn(t);
+    });
+  }
+
+  const targetLower = filterOwner.toLowerCase().trim();
+  const emailPrefix = targetLower.split('@')[0].split('.')[0];
+
+  const targetUserDoc = (registeredUsers || []).find(u => {
+    const uEmail = (u.Username || u.username || u.email || '').toLowerCase().trim();
+    return uEmail === targetLower || u.id === filterOwner || u.uid === filterOwner || u.ID === filterOwner;
+  });
+
+  const userUids = new Set([filterOwner, targetLower]);
+  if (targetUserDoc) {
+    [targetUserDoc.id, targetUserDoc.uid, targetUserDoc.ID, targetUserDoc.Username, targetUserDoc.username, targetUserDoc.email]
+      .forEach(id => {
+        if (id) {
+          userUids.add(String(id));
+          userUids.add(String(id).toLowerCase().trim());
+        }
+      });
+    const prevUids = targetUserDoc.previousUids || targetUserDoc.PreviousUids;
+    if (Array.isArray(prevUids)) {
+      prevUids.forEach(p => {
+        if (p) {
+          userUids.add(String(p));
+          userUids.add(String(p).toLowerCase().trim());
+        }
+      });
+    }
+  }
+
+  const nameVariations = new Set([targetLower]);
+  if (targetUserDoc?.Name) nameVariations.add(targetUserDoc.Name.toLowerCase().trim());
+  if (targetUserDoc?.displayName) nameVariations.add(targetUserDoc.displayName.toLowerCase().trim());
+  if (emailPrefix) nameVariations.add(emailPrefix);
+
+  return trials.filter(t => {
+    if (t.CreatedBy && (userUids.has(t.CreatedBy) || userUids.has(String(t.CreatedBy).toLowerCase().trim()))) return true;
+    if (t.AuthorID && (userUids.has(t.AuthorID) || userUids.has(String(t.AuthorID).toLowerCase().trim()))) return true;
+    if (t.AuthorEmail && userUids.has(t.AuthorEmail.toLowerCase().trim())) return true;
+    if (t.OwnerEmail && userUids.has(t.OwnerEmail.toLowerCase().trim())) return true;
+
+    const invLower = (t.InvestigatorName || '').toLowerCase().trim();
+    if (!invLower) return false;
+    if (invLower === targetLower) return true;
+    if (nameVariations.has(invLower)) return true;
+
+    if (emailPrefix && emailPrefix.length >= 3) {
+      const firstWord = invLower.split(/\s+/)[0];
+      if (firstWord === emailPrefix || invLower.includes(emailPrefix) || emailPrefix.includes(firstWord)) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
 
 // Ultra-fast Levenshtein distance for fuzzy typo tolerance
 function getLevenshteinDistance(a, b) {
@@ -178,55 +268,7 @@ export function useTrialsFilter(trials, {
     }
 
     // Owner / Scientist filters
-    if (filterOwner && filterOwner !== 'all') {
-      const ownUid = user?.uid || user?.ID || user?.id;
-      if (filterOwner === 'mine') {
-        list = list.filter(t => t.CreatedBy === ownUid || t.AuthorID === ownUid || (!t.CreatedBy && !t.AuthorID));
-      } else if (filterOwner === 'others') {
-        list = list.filter(t => (t.CreatedBy && t.CreatedBy !== ownUid) || (t.AuthorID && t.AuthorID !== ownUid));
-      } else {
-        const targetLower = filterOwner.toLowerCase().trim();
-        const emailPrefix = targetLower.split('@')[0].split('.')[0];
-        
-        const targetUserDoc = (registeredUsers || []).find(u => {
-          const uEmail = (u.Username || u.username || u.email || '').toLowerCase().trim();
-          return uEmail === targetLower || u.id === filterOwner || u.uid === filterOwner || u.ID === filterOwner;
-        });
-
-        const userUids = new Set([filterOwner, targetLower]);
-        if (targetUserDoc) {
-          [targetUserDoc.id, targetUserDoc.uid, targetUserDoc.ID].forEach(id => id && userUids.add(id));
-          if (Array.isArray(targetUserDoc.previousUids)) {
-            targetUserDoc.previousUids.forEach(p => p && userUids.add(p));
-          }
-        }
-
-        const nameVariations = new Set([targetLower]);
-        if (targetUserDoc?.Name) nameVariations.add(targetUserDoc.Name.toLowerCase().trim());
-        if (targetUserDoc?.displayName) nameVariations.add(targetUserDoc.displayName.toLowerCase().trim());
-        if (emailPrefix) nameVariations.add(emailPrefix);
-
-        list = list.filter(t => {
-          if (t.CreatedBy && userUids.has(t.CreatedBy)) return true;
-          if (t.AuthorID && userUids.has(t.AuthorID)) return true;
-          if (t.AuthorEmail && (t.AuthorEmail.toLowerCase().trim() === targetLower || userUids.has(t.AuthorEmail))) return true;
-
-          const invLower = (t.InvestigatorName || '').toLowerCase().trim();
-          if (!invLower) return false;
-          if (invLower === targetLower) return true;
-          if (nameVariations.has(invLower)) return true;
-
-          // Partial prefix matching (e.g. "sandeep" matches "Sandeep K", "sandeep k")
-          if (emailPrefix && emailPrefix.length >= 3) {
-            const firstWord = invLower.split(/\s+/)[0];
-            if (firstWord === emailPrefix || invLower.includes(emailPrefix) || emailPrefix.includes(firstWord)) {
-              return true;
-            }
-          }
-          return false;
-        });
-      }
-    }
+    list = filterTrialsByOwner(list, { filterOwner, user, registeredUsers });
 
     // Advanced Relevance-Scored Search
     if (deferredSearch && deferredSearch.trim()) {
