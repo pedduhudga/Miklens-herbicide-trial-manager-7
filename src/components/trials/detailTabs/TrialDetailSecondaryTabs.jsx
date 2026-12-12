@@ -82,7 +82,7 @@ export default function TrialDetailSecondaryTabs({
                       {[0,25,50,75,100].filter(v => v <= chartDataComputed.maxCover + 5).map(v => (
                         <g key={v}>
                           <line x1={chartDataComputed.PX} y1={chartDataComputed.cy(v)} x2={chartDataComputed.W-16} y2={chartDataComputed.cy(v)} stroke="#e2e8f0" strokeWidth="1" />
-                          <text x={chartDataComputed.PX-4} y={chartDataComputed.cy(v)+4} fontSize="9" fill="#94a3b8" textAnchor="end">{v}%</text>
+                          <text x={chartDataComputed.PX-4} y={chartDataComputed.cy(v)+4} fontSize="9" fill="#94a3b8" textAnchor="end">{v}{catConfig.primaryMetric.unit === '%' || !catConfig.primaryMetric.unit ? '%' : ''}</text>
                         </g>
                       ))}
                       <polyline points={chartDataComputed.pts} fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinejoin="round" />
@@ -263,7 +263,7 @@ export default function TrialDetailSecondaryTabs({
                           <p className="text-xs text-slate-400 mb-2">Alpha = {statsData.stats.lsdResults.alpha}, LSD = {Number.isFinite(statsData.stats.lsdResults.lsd) ? statsData.stats.lsdResults.lsd.toFixed(2) : '—'}</p>
                           <div className="overflow-x-auto rounded-xl border">
                             <table className="min-w-full text-xs divide-y divide-slate-200">
-                              <thead className="bg-slate-50"><tr>{['Treatment','Mean WCE','Group'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-slate-500 uppercase text-[10px]">{h}</th>)}</tr></thead>
+                              <thead className="bg-slate-50"><tr>{['Treatment', activeCategory === 'herbicide' ? 'Mean WCE' : `Mean ${catConfig.primaryMetric.label}`, 'Group'].map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-slate-500 uppercase text-[10px]">{h}</th>)}</tr></thead>
                               <tbody className="divide-y divide-slate-100 bg-white">
                                 {statsData.stats.lsdResults.groupings.map((g, i) => (
                                   <tr key={i}>
@@ -334,7 +334,7 @@ export default function TrialDetailSecondaryTabs({
                       <p><span className="font-semibold text-slate-500">Date:</span> {fmtDate(detailTrial?.Date)}</p>
                       <p><span className="font-semibold text-slate-500">Dosage:</span> {detailTrial?.Dosage || '—'}</p>
                       <p><span className="font-semibold text-slate-500">Location:</span> {detailTrial?.Location || '—'}</p>
-                      <p><span className="font-semibold text-slate-500">{catConfig.targetLabel}:</span> {detailTrial?.[catConfig.targetField] || detailTrial?.WeedSpecies || '—'}</p>
+                      <p><span className="font-semibold text-slate-500">{catConfig.targetLabel}:</span> {detailTrial?.[catConfig.targetField] || (activeCategory === 'herbicide' ? detailTrial?.WeedSpecies : '') || '—'}</p>
                       <p><span className="font-semibold text-slate-500">Replication:</span> {detailTrial?.Replication || '—'}</p>
                       <p className="mt-2 text-slate-400">Works without internet. Scan with Plot Scanner to open this trial.</p>
                     </div>
@@ -548,6 +548,7 @@ export default function TrialDetailSecondaryTabs({
                   <h3 className="font-semibold text-slate-700 flex items-center gap-2"><FileDown className="w-4 h-4 text-slate-500" /> Export Options</h3>
 
                   {/* Miklens Bio Institutional Dossier (15-Page Regulatory Protocol) */}
+                  {activeCategory === 'herbicide' && (
                   <div className="bg-gradient-to-br from-emerald-950 via-slate-900 to-teal-950 rounded-2xl border border-emerald-500/40 p-4 shadow-sm text-white">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-2">
@@ -585,6 +586,7 @@ export default function TrialDetailSecondaryTabs({
                       </button>
                     </div>
                   </div>
+                  )}
 
                   {/* ── PDF REPORTS ── */}
                   <p className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-1">PDF Reports</p>

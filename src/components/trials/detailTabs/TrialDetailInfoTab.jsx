@@ -97,15 +97,23 @@ export default function TrialDetailInfoTab({
                         infoFields.push(
                           ['Monitoring Duration', (() => { if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d monitored`; })(), Calendar]
                         );
-                        if (Array.isArray(detailTrial.Applications) && detailTrial.Applications.length > 0) {
+                        const appLogs = (() => {
+                          try {
+                            const parsed = detailTrial.ApplicationLogJSON ? JSON.parse(detailTrial.ApplicationLogJSON) : detailTrial.Applications;
+                            return Array.isArray(parsed) ? parsed : [];
+                          } catch {
+                            return Array.isArray(detailTrial.Applications) ? detailTrial.Applications : [];
+                          }
+                        })();
+                        if (appLogs.length > 0) {
                           infoFields.push(
-                            ['Agronomic Inputs', `${detailTrial.Applications.length} applied`, Leaf]
+                            ['Agronomic Inputs', `${appLogs.length} applied`, Leaf]
                           );
                         }
                       }
 
                       if (detailTrial.YieldValue) {
-                        const yieldLabel = activeCategory === 'herbicide' ? 'Yield (t/ha)' : (catConfig.specificFields.find(f => f.key === 'YieldValue')?.label || 'Yield');
+                        const yieldLabel = catConfig.specificFields?.find(f => f.key === 'YieldValue')?.label || (activeCategory === 'herbicide' ? 'Yield (kg/ha)' : 'Yield');
                         infoFields.push([yieldLabel, detailTrial.YieldValue, Leaf]);
                       }
 

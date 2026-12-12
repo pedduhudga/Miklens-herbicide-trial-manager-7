@@ -215,7 +215,9 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
     return (o.weedCover !== null && o.weedCover !== undefined) ||
            (o.controlPct !== null && o.controlPct !== undefined) ||
            (o.wce !== null && o.wce !== undefined) ||
-           (o.weedPressurePct !== null && o.weedPressurePct !== undefined);
+           (o.weedPressurePct !== null && o.weedPressurePct !== undefined) ||
+           (o.diseaseSeverity !== null && o.diseaseSeverity !== undefined) ||
+           (o.pestCount !== null && o.pestCount !== undefined);
   });
 
   if (validObservations.length === 0) {
@@ -254,6 +256,8 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
 
   const baselineObs = sortedObs.find(o => Number(o.daa ?? 0) === 0) || sortedObs[0];
   const baselineCover = parseFloat(baselineObs?.weedCover ?? 0) || 0;
+  const baselineSeverity = parseFloat(baselineObs?.diseaseSeverity ?? 0) || 0;
+  const baselinePestCount = parseFloat(baselineObs?.pestCount ?? 0) || 0;
   
   let maxDAAFound = 0;
   let prevDaa = 0;
@@ -319,6 +323,20 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
           computedWCE = Math.max(0, Math.min(100, ((baselineCover - cover) / baselineCover) * 100));
         } else {
           computedWCE = Math.max(0, 100 - cover);
+        }
+      } else if (obs.diseaseSeverity !== undefined && obs.diseaseSeverity !== null && obs.diseaseSeverity !== '') {
+        const sev = parseFloat(obs.diseaseSeverity);
+        if (baselineSeverity > 0) {
+          computedWCE = Math.max(0, Math.min(100, ((baselineSeverity - sev) / baselineSeverity) * 100));
+        } else {
+          computedWCE = Math.max(0, 100 - sev);
+        }
+      } else if (obs.pestCount !== undefined && obs.pestCount !== null && obs.pestCount !== '') {
+        const cnt = parseFloat(obs.pestCount);
+        if (baselinePestCount > 0) {
+          computedWCE = Math.max(0, Math.min(100, ((baselinePestCount - cnt) / baselinePestCount) * 100));
+        } else {
+          computedWCE = cnt === 0 ? 100 : 0;
         }
       }
     }

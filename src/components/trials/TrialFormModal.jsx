@@ -173,7 +173,7 @@ export default function TrialFormModal({
                             })
                           ) : (
                             <li className="px-3 py-3 text-xs text-slate-500 text-center">
-                              No matching formulation found in {catConfig.label}. Save a formulation in the Formulations tab first.
+                              No matching formulation found in {catConfig.name}. Save a formulation in the Formulations tab first.
                             </li>
                           )}
                         </ul>
@@ -220,18 +220,16 @@ export default function TrialFormModal({
                   ))}
                 </select>
               </div>
-              {activeCategory !== 'herbicide' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Crop</label>
-                  <input
-                    type="text"
-                    value={formData.Crop || ''}
-                    onChange={(e) => setFormData({ ...formData, Crop: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                    placeholder="e.g. Rice, Wheat, Maize"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Crop</label>
+                <input
+                  type="text"
+                  value={formData.Crop || ''}
+                  onChange={(e) => setFormData({ ...formData, Crop: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  placeholder="e.g. Rice, Wheat, Maize"
+                />
+              </div>
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-slate-500 uppercase">Trial Design Type</label>

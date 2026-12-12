@@ -20,7 +20,8 @@ export function useTrialPhotos({
   const handleAnalyzeSinglePhoto = useCallback(async (photoSrc, photoDate) => {
     if (!activeTrial || aiGenRunning) return;
     setAiGenRunning(photoSrc || true);
-    const daa = calculateDAA(photoDate, activeTrial.Date);
+    const effectiveDate = activeTrial.Date || activeTrial.StartDate || activeTrial.CreatedAt;
+    const daa = calculateDAA(photoDate, effectiveDate);
 
     toastService.show({ msg: `Analyzing photo with AI (DAA ${daa})...`, type: 'info' });
     try {
@@ -39,13 +40,14 @@ export function useTrialPhotos({
       );
       const result = await Promise.race([analyzePromise, timeoutPromise]);
 
+      const freshTrial = (getAppState()?.trials || []).find(t => t.ID === activeTrial.ID) || activeTrial;
       if (result.success) {
         let singleWx = null;
-        if (activeTrial.Lat && activeTrial.Lon) {
-          singleWx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, photoDate, activeTrial.Date, getAppState, { category: activeTrial.Category || activeCategory }).catch(() => null);
+        if (freshTrial.Lat && freshTrial.Lon) {
+          singleWx = await fetchObservationWeather(freshTrial.Lat, freshTrial.Lon, photoDate, effectiveDate, getAppState, { category: freshTrial.Category || activeCategory }).catch(() => null);
         }
-        await createObservationFromAI(activeTrial, daa, result.data, photoDate, photoSrc, singleWx);
-        await updatePhotoAiStatus(activeTrial.ID, photoSrc, 'completed', '', result.data, singleWx);
+        await createObservationFromAI(freshTrial, daa, result.data, photoDate, photoSrc, singleWx);
+        await updatePhotoAiStatus(freshTrial.ID, photoSrc, 'completed', '', result.data, singleWx);
         const wxSummary = singleWx?.intervalSummary ? ` [${singleWx.intervalSummary}]` : '';
         const targetCount = result.data.weeds?.length || result.data.weedDetails?.length || result.data.targets?.length || 0;
         toastService.show({ msg: `AI complete! Detected ${targetCount} targets at DAA ${daa}${wxSummary}. Observation saved.`, type: singleWx?.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' });

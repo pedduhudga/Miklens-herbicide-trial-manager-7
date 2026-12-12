@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
-import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
 import { parseCustomDate } from '../utils/dateUtils.js';
 
 // Ultra-fast Levenshtein distance for fuzzy typo tolerance
@@ -299,6 +299,8 @@ export function useTrialsFilter(trials, {
         if (lastTime === 0) return true;
         return (now - lastTime) >= SEVEN_DAYS_MS;
       });
+    } else if (performanceFilter === 'regrowth') {
+      list = list.filter(t => Boolean(getDetailedControlDaysInfo(t)?.regrowthDetected));
     } else if (performanceFilter === 'has-photos') {
       list = list.filter(t => {
         const p1 = safeJsonParse(t.PhotoURLs, []);

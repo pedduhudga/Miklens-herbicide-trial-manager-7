@@ -73,7 +73,7 @@ export default function TrialRepCompareModal({
                         const val = match ? getObservationPrimaryValue(activeCategory, match) : null;
                         return (
                           <td key={daa} className="px-3 py-2 text-center font-medium text-slate-600">
-                            {val !== null ? `${val}%` : '—'}
+                            {val !== null ? `${val}${catConfig?.primaryMetric?.unit ?? '%'}` : '—'}
                           </td>
                         );
                       })}

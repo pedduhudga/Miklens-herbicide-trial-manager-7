@@ -76,7 +76,7 @@ export default function TrialDuplicateModal({
               formulationName: formMatch.Name,
               formulationId: formMatch.ID,
               dosage: proposedDosage,
-              targetWeed: duplicateModal.WeedTarget || duplicateModal.WeedSpecies || duplicateModal.Target || '',
+              targetWeed: duplicateModal.WeedTarget || duplicateModal.WeedSpecies || duplicateModal.DiseaseTarget || duplicateModal.PestTarget || duplicateModal.NutrientType || duplicateModal.BiostimulantType || duplicateModal.Target || '',
             },
             trials,
             duplicateModal.Category || activeCategory || 'herbicide',

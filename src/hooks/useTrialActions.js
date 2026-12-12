@@ -1,46 +1,109 @@
 import { useCallback } from 'react';
 import { deleteTrial, updateTrial } from '../services/dataLayer.js';
 import { toastService } from '../services/toastService.js';
+import { getTrialCompletionDuration } from '../utils/trialLifecycle.js';
 
 /**
- * Encapsulates bulk trial actions (bulk delete, bulk finalize) with viewer-role guards.
+ * Encapsulates bulk trial actions (bulk delete, bulk finalize) with viewer-role & per-trial guards.
  */
-export function useTrialActions({ isViewer, selectedForBulk, clearBulk, confirm, getAppState, updateState, stateTrials }) {
+export function useTrialActions({
+  isViewer,
+  activeCategory = 'herbicide',
+  canEditTrial = null,
+  selectedForBulk,
+  clearBulk,
+  confirm,
+  getAppState,
+  updateState,
+  stateTrials
+}) {
   const handleBulkDelete = useCallback(async () => {
     if (isViewer) {
       toastService.show({ msg: 'Viewer role cannot delete trials.', type: 'error' });
       return;
     }
-    if (!(await confirm(`Delete ${selectedForBulk.size} trial(s)?`, { title: 'Delete Selected Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
-    const ids = Array.from(selectedForBulk);
-    updateState({ trials: (getAppState().trials || stateTrials || []).filter(t => !ids.includes(t.ID)) });
-    clearBulk();
-    for (const id of ids) {
-      try { await deleteTrial({ ID: id }, getAppState); } catch { /* handled by queue */ }
+    const allTrials = getAppState().trials || stateTrials || [];
+    const selectedIds = Array.from(selectedForBulk).filter((id) => {
+      const t = allTrials.find(item => item.ID === id);
+      if (!t) return false;
+      const tCat = String(t.Category || activeCategory).toLowerCase();
+      if (tCat !== String(activeCategory).toLowerCase()) return false;
+      return typeof canEditTrial === 'function' ? canEditTrial(t) : true;
+    });
+    if (selectedIds.length === 0) {
+      toastService.show({ msg: 'No editable trials in this category selected.', type: 'warning' });
+      return;
     }
-    toastService.show({ msg: `${ids.length} trial(s) deleted`, type: 'success' });
-  }, [isViewer, selectedForBulk, confirm, getAppState, updateState, stateTrials, clearBulk]);
+    if (!(await confirm(`Delete ${selectedIds.length} trial(s)?`, { title: 'Delete Selected Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
+    updateState({ trials: allTrials.filter(t => !selectedIds.includes(t.ID)) });
+    clearBulk();
+    let failed = 0;
+    for (const id of selectedIds) {
+      try { await deleteTrial({ ID: id }, getAppState); } catch { failed++; }
+    }
+    if (failed > 0) {
+      toastService.show({ msg: `Deleted ${selectedIds.length - failed} trial(s); ${failed} queued/failed.`, type: 'warning' });
+    } else {
+      toastService.show({ msg: `${selectedIds.length} trial(s) deleted`, type: 'success' });
+    }
+  }, [isViewer, activeCategory, canEditTrial, selectedForBulk, confirm, getAppState, updateState, stateTrials, clearBulk]);
 
   const handleBulkFinalize = useCallback(async () => {
     if (isViewer) {
       toastService.show({ msg: 'Viewer role cannot finalize trials.', type: 'error' });
       return;
     }
-    if (!(await confirm(`Finalize ${selectedForBulk.size} trial(s)?`, { title: 'Finalize Selected Trials', confirmLabel: 'Finalize' }))) return;
-    const ids = Array.from(selectedForBulk);
+    const allTrials = getAppState().trials || stateTrials || [];
+    const editableIds = Array.from(selectedForBulk).filter((id) => {
+      const t = allTrials.find(item => item.ID === id);
+      if (!t) return false;
+      const tCat = String(t.Category || activeCategory).toLowerCase();
+      if (tCat !== String(activeCategory).toLowerCase()) return false;
+      return typeof canEditTrial === 'function' ? canEditTrial(t) : true;
+    });
+    if (editableIds.length === 0) {
+      toastService.show({ msg: 'No editable trials in this category selected.', type: 'warning' });
+      return;
+    }
+    if (!(await confirm(`Finalize ${editableIds.length} trial(s)?`, { title: 'Finalize Selected Trials', confirmLabel: 'Finalize' }))) return;
     const today = new Date().toISOString();
-    const updated = (getAppState().trials || stateTrials || []).map(t =>
-      ids.includes(t.ID) ? { ...t, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today } : t
-    );
+    const durationMap = new Map();
+    const updated = allTrials.map(t => {
+      if (!editableIds.includes(t.ID)) return t;
+      const dur = getTrialCompletionDuration(t, activeCategory);
+      durationMap.set(t.ID, dur);
+      return {
+        ...t,
+        IsCompleted: true,
+        ControlFinalized: true,
+        IsLive: false,
+        ManuallyReactivated: false,
+        FinalizationDate: today,
+        FinalControlDuration: dur,
+      };
+    });
     updateState({ trials: updated });
     clearBulk();
-    for (const id of ids) {
+    let failed = 0;
+    for (const id of editableIds) {
       try {
-        await updateTrial({ ID: id, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: today }, getAppState);
-      } catch { /* handled by queue */ }
+        await updateTrial({
+          ID: id,
+          IsCompleted: true,
+          ControlFinalized: true,
+          IsLive: false,
+          ManuallyReactivated: false,
+          FinalizationDate: today,
+          FinalControlDuration: durationMap.get(id) || '0',
+        }, getAppState);
+      } catch { failed++; }
     }
-    toastService.show({ msg: `${ids.length} trial(s) finalized`, type: 'success' });
-  }, [isViewer, selectedForBulk, confirm, getAppState, updateState, stateTrials, clearBulk]);
+    if (failed > 0) {
+      toastService.show({ msg: `Finalized ${editableIds.length - failed} trial(s); ${failed} queued/failed.`, type: 'warning' });
+    } else {
+      toastService.show({ msg: `${editableIds.length} trial(s) finalized`, type: 'success' });
+    }
+  }, [isViewer, activeCategory, canEditTrial, selectedForBulk, confirm, getAppState, updateState, stateTrials, clearBulk]);
 
   return { handleBulkDelete, handleBulkFinalize };
 }

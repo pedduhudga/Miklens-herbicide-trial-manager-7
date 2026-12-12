@@ -63,7 +63,14 @@ export default function TrialDetailObservationsTab({
                     timelineBadgeTooltip = controlDaysDetails.reason || 'Scientific EPPO/EWRS Standard Effective Control Days';
                   } else if (isNutritionOrBio) {
                     const daysMonitored = detailTrial.Date ? Math.max(0, Math.floor((new Date() - new Date(detailTrial.Date)) / 86400000)) : 0;
-                    const apps = Array.isArray(detailTrial.Applications) ? detailTrial.Applications.length : 0;
+                    const apps = (() => {
+                      try {
+                        const parsed = detailTrial.ApplicationLogJSON ? JSON.parse(detailTrial.ApplicationLogJSON) : detailTrial.Applications;
+                        return Array.isArray(parsed) ? parsed.length : 0;
+                      } catch {
+                        return Array.isArray(detailTrial.Applications) ? detailTrial.Applications.length : 0;
+                      }
+                    })();
                     if (detailTrial.ControlFinalized === true || detailTrial.ControlFinalized === 'true') {
                       timelineBadgeText = `🌿 ${detailTrial.FinalControlDuration || daysMonitored}d evaluation (finalized)`;
                       timelineBadgeStyle = 'bg-emerald-100 text-emerald-800 border border-emerald-300';
@@ -136,9 +143,11 @@ export default function TrialDetailObservationsTab({
                         )}
                         {!isViewer && (
                           <>
-                            <button onClick={() => setIsGridOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100">
-                              <Grid className="w-3.5 h-3.5" />Grid Tool
-                            </button>
+                            {activeCategory === 'herbicide' && (
+                              <button onClick={() => setIsGridOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100">
+                                <Grid className="w-3.5 h-3.5" />Grid Tool
+                              </button>
+                            )}
                             <button onClick={() => openObsModal(null)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">
                               <Plus className="w-3.5 h-3.5" />Log Observation
                             </button>
@@ -384,20 +393,6 @@ export default function TrialDetailObservationsTab({
                                                </span>
                                              )}
                                              {isHerbicide && bio.regrowthRisk && (
-                                               <span className="text-[9px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-1 py-0.2 rounded" title="Perennial or tuberous regrowth risk">
-                                                 ⚠️ Perennial
-                                               </span>
-                                             )}
-                                             {bio.type && (
-                                               <span className={`text-[9px] font-semibold px-1 py-0.2 rounded ${
-                                                 bio.type === 'Sedge' ? 'bg-amber-100 text-amber-800' :
-                                                 bio.type === 'Grass' ? 'bg-lime-100 text-lime-800' :
-                                                 'bg-teal-100 text-teal-800'
-                                               }`}>
-                                                 {bio.type}
-                                               </span>
-                                             )}
-                                             {bio.regrowthRisk && (
                                                <span className="text-[9px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-1 py-0.2 rounded" title="Perennial or tuberous regrowth risk">
                                                  ⚠️ Perennial
                                                </span>

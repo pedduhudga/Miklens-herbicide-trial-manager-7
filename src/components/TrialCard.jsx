@@ -1,6 +1,6 @@
 import React, { memo, useMemo, useCallback, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLeft, ChevronRight, Edit, MoreVertical, Eye, Copy, FolderOpen, FileDown, ScanLine, MonitorPlay, Archive, FileCode, FileSpreadsheet, Share2, BrainCircuit, Trash2, Camera, CheckCircle, Clock, Pencil, CloudSun, Sparkles, Maximize2, Minimize2, X, ShieldCheck, FileText, AlertTriangle, ArrowLeftRight, RotateCcw } from 'lucide-react';
+import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLeft, ChevronRight, Edit, MoreVertical, Eye, Copy, FolderOpen, FileDown, ScanLine, MonitorPlay, Archive, FileCode, FileSpreadsheet, Share2, BrainCircuit, Trash2, Camera, CheckCircle, Clock, Pencil, CloudSun, Sparkles, Maximize2, Minimize2, X, ShieldCheck, FileText, AlertTriangle, ArrowLeftRight, RotateCcw, Plus } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
@@ -99,6 +99,7 @@ const TrialCard = memo(function TrialCard({
   onQuickRate,
   onQuickPhoto,
   onQuickGalleryUpload,
+  onQuickObservation,
   onMarkComplete,
   onEditControlDays,
   onRecordWeather,
@@ -1054,7 +1055,15 @@ const TrialCard = memo(function TrialCard({
               🌱 {latestHeightInfo.val} cm
             </span>
           )}
-          {trial.YieldValue && <span className="text-xs bg-teal-50 text-teal-700 px-2 py-0.5 rounded-full font-semibold">{trial.YieldValue} t/ha</span>}
+          {trial.YieldValue && <span className="text-xs bg-teal-50 text-teal-700 px-2 py-0.5 rounded-full font-semibold">{trial.YieldValue} kg/ha</span>}
+          {categoryId === 'herbicide' && controlDaysInfo?.regrowthDetected && (
+            <span
+              className="text-xs bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full font-semibold flex items-center gap-1"
+              title={controlDaysInfo.reason || 'Weed regrowth detected after initial control'}
+            >
+              <AlertTriangle className="w-3 h-3" /> Regrowth
+            </span>
+          )}
         </div>
 
         {/* ══ JIO-MART STYLE IN-CARD PHOTO CAROUSEL ═══════════════════════ */}
@@ -1290,7 +1299,12 @@ const TrialCard = memo(function TrialCard({
 
       <div className="border-t px-3 py-2 flex items-center justify-between gap-2" onClick={stopPropagation}>
         {isEditable && (
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 flex-wrap">
+            {onQuickObservation && (
+              <button type="button" onClick={(e) => { stopPropagation(e); onQuickObservation(trial); }} title="Log field observation" className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-emerald-200 transition active:scale-95 touch-manipulation">
+                <Plus className="w-3.5 h-3.5" /> Obs
+              </button>
+            )}
             <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation">
               <Camera className="w-3.5 h-3.5" /> Photo
             </button>

@@ -37,6 +37,8 @@ const RESULT_BADGES = {
 const KanbanCard = memo(function KanbanCard({
   trial,
   project,
+  currentColId,
+  onStageChange,
   onViewDetails,
   onEdit,
   onQuickPhoto,
@@ -45,7 +47,7 @@ const KanbanCard = memo(function KanbanCard({
 }) {
   const obs = safeJsonParse(trial.EfficacyDataJSON || trial.observations, []);
   const photos = safeJsonParse(trial.PhotoURLs, []);
-  const target = trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.NutrientTarget || trial.Target || '';
+  const target = trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.Target || '';
 
   return (
     <div
@@ -137,6 +139,21 @@ const KanbanCard = memo(function KanbanCard({
           </button>
         </div>
       </div>
+      {onStageChange && (
+        <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-2 md:hidden" onClick={(e) => e.stopPropagation()}>
+          <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Stage</span>
+          <select
+            value={currentColId}
+            onChange={(e) => onStageChange(trial, e.target.value)}
+            aria-label="Move trial stage"
+            className="text-[11px] font-semibold bg-slate-50 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          >
+            {KANBAN_COLUMNS.map(c => (
+              <option key={c.id} value={c.id}>{c.label}</option>
+            ))}
+          </select>
+        </div>
+      )}
     </div>
   );
 });
@@ -249,6 +266,8 @@ const TrialKanbanBoard = memo(function TrialKanbanBoard({
                   <KanbanCard
                     key={trial.ID}
                     trial={trial}
+                    currentColId={col.id}
+                    onStageChange={onStageChange}
                     project={projectMap[trial.ProjectID]}
                     onViewDetails={onViewDetails}
                     onEdit={onEdit}

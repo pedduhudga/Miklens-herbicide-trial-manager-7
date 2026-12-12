@@ -1006,6 +1006,20 @@ export default function Trials({ onMenuClick }) {
     updateState({ selectedTrials: matched });
   }, [selectedForBulk, state.trials, updateState, activeCategory]);
 
+  // Reset bulk selections, active drawer, and category-specific filters when switching categories
+  const prevCatForResetRef = useRef(activeCategory);
+  useEffect(() => {
+    if (prevCatForResetRef.current === activeCategory) return;
+    prevCatForResetRef.current = activeCategory;
+    clearBulk();
+    setActiveTrial(null);
+    setFilterFormulation('all');
+    setFilterProject('all');
+    setFilterResult('all');
+    setPerformanceFilter('all');
+    setFocusedProjectId(null);
+  }, [activeCategory, clearBulk]);
+
 
 
   const filteredTrials = useTrialsFilter(trials, {
@@ -2545,7 +2559,11 @@ export default function Trials({ onMenuClick }) {
     }
   };
 
-  const openObsModal = async (idx = null) => {
+  const openObsModal = async (idx = null, targetTrial = null) => {
+    const resolvedTrial = targetTrial || activeTrial;
+    if (targetTrial && targetTrial.ID !== activeTrial?.ID) {
+      setActiveTrial(targetTrial);
+    }
     const primaryObsField = getPrimaryObservationField(activeCategory);
     const initialForm = {
       daa: '',
@@ -2571,7 +2589,7 @@ export default function Trials({ onMenuClick }) {
     });
 
     if (idx !== null) {
-      const obs = validateEfficacyData(safeJsonParse(activeTrial?.EfficacyDataJSON, []), activeCategory, true)[idx];
+      const obs = validateEfficacyData(safeJsonParse(resolvedTrial?.EfficacyDataJSON, []), activeCategory, true)[idx];
       const filledForm = { ...initialForm, ...obs };
       filledForm.daa = obs.daa ?? '';
       filledForm.date = obs.date || '';
@@ -2579,16 +2597,16 @@ export default function Trials({ onMenuClick }) {
       setObsForm(filledForm);
     } else {
       const today = new Date().toISOString().split('T')[0];
-      const autoDaa = activeTrial?.Date ? calculateDAA(today, activeTrial.Date) : '';
+      const autoDaa = resolvedTrial?.Date ? calculateDAA(today, resolvedTrial.Date) : '';
       const newForm = { ...initialForm, date: today, daa: autoDaa, photos: [] };
       
-      const parsed = activeTrial ? safeStorage.getJson(`obs_draft_${activeTrial.ID}`, null) : null;
+      const parsed = resolvedTrial ? safeStorage.getJson(`obs_draft_${resolvedTrial.ID}`, null) : null;
       if (parsed) {
         if (await confirm("An unsaved observation draft was found for this trial. Would you like to restore it?", { title: 'Restore Observation Draft', confirmLabel: 'Restore' })) {
           if (!Array.isArray(parsed.photos)) parsed.photos = [];
           setObsForm(parsed);
         } else {
-          safeStorage.removeItem(`obs_draft_${activeTrial.ID}`);
+          safeStorage.removeItem(`obs_draft_${resolvedTrial.ID}`);
           setObsForm(newForm);
         }
       } else {
@@ -5675,6 +5693,8 @@ export default function Trials({ onMenuClick }) {
   };
   const { handleBulkDelete, handleBulkFinalize } = useTrialActions({
     isViewer,
+    activeCategory,
+    canEditTrial,
     selectedForBulk,
     clearBulk,
     confirm,
@@ -5970,6 +5990,10 @@ export default function Trials({ onMenuClick }) {
     }
   }, []);
 
+  const handleQuickObservation = useCallback((trial) => {
+    openObsModal(null, trial);
+  }, [openObsModal]);
+
   const handleOpenPhotoComparison = useCallback((trial) => {
     setActivePhotoComparisonTrial(trial);
   }, []);
@@ -6067,6 +6091,7 @@ export default function Trials({ onMenuClick }) {
     let longControl = 0;
     let needsObs = 0;
     let hasPhotos = 0;
+    let regrowth = 0;
     let effSum = 0, effCount = 0;
     let daysSum = 0, daysCount = 0;
     const now = Date.now();
@@ -6118,6 +6143,10 @@ export default function Trials({ onMenuClick }) {
         }
       }
 
+      if (activeCategory === 'herbicide' && getDetailedControlDaysInfo(t)?.regrowthDetected) {
+        regrowth++;
+      }
+
       if ((typeof t.PhotoURLs === 'string' && t.PhotoURLs.length > 5) || (typeof t.WeedPhotosJSON === 'string' && t.WeedPhotosJSON.length > 5) || Array.isArray(t.PhotoURLs) || Array.isArray(t.WeedPhotosJSON)) {
         const p1 = safeJsonParse(t.PhotoURLs, []);
         const p2 = safeJsonParse(t.WeedPhotosJSON, []);
@@ -6129,7 +6158,7 @@ export default function Trials({ onMenuClick }) {
     });
 
     return {
-      performanceCounts: { highKill, longControl, needsObs, hasPhotos },
+      performanceCounts: { highKill, longControl, needsObs, hasPhotos, regrowth },
       avgEfficacy: effCount > 0 ? Math.round(effSum / effCount) : 0,
       avgControlDays: daysCount > 0 ? Math.round(daysSum / daysCount) : 0
     };
@@ -7894,6 +7923,7 @@ If none are present, write "None".`;
                                                     onQuickRate={handleQuickRate}
                                                     onQuickPhoto={handleQuickPhoto}
                                                     onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                                                     onMarkComplete={handleMarkComplete}
                                                     onEditControlDays={handleEditControlDays}
                                                     onRecordWeather={handleRecordWeather}
@@ -7982,6 +8012,7 @@ If none are present, write "None".`;
                                           onQuickRate={handleQuickRate}
                                           onQuickPhoto={handleQuickPhoto}
                                           onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                                           onMarkComplete={handleMarkComplete}
                                           onEditControlDays={handleEditControlDays}
                                           onRecordWeather={handleRecordWeather}
@@ -8082,6 +8113,7 @@ If none are present, write "None".`;
                                           onQuickRate={handleQuickRate}
                                           onQuickPhoto={handleQuickPhoto}
                                           onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                                           onMarkComplete={handleMarkComplete}
                                           onEditControlDays={handleEditControlDays}
                                           onRecordWeather={handleRecordWeather}
@@ -8480,6 +8512,7 @@ If none are present, write "None".`;
                                                     onQuickRate={handleQuickRate}
                                                     onQuickPhoto={handleQuickPhoto}
                                                     onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                                                     onMarkComplete={handleMarkComplete}
                                                     onEditControlDays={handleEditControlDays}
                                                     onRecordWeather={handleRecordWeather}
@@ -8567,6 +8600,7 @@ If none are present, write "None".`;
                                           onQuickRate={handleQuickRate}
                                           onQuickPhoto={handleQuickPhoto}
                                           onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                                           onMarkComplete={handleMarkComplete}
                                           onEditControlDays={handleEditControlDays}
                                           onRecordWeather={handleRecordWeather}
@@ -8648,6 +8682,7 @@ If none are present, write "None".`;
                                     onQuickRate={handleQuickRate}
                                     onQuickPhoto={handleQuickPhoto}
                                     onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                                     onMarkComplete={handleMarkComplete}
                                     onEditControlDays={handleEditControlDays}
                                     onRecordWeather={handleRecordWeather}
@@ -8708,6 +8743,7 @@ If none are present, write "None".`;
                 onQuickRate={handleQuickRate}
                 onQuickPhoto={handleQuickPhoto}
                 onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                 onMarkComplete={handleMarkComplete}
                 onEditControlDays={handleEditControlDays}
                 onRecordWeather={handleRecordWeather}
@@ -8770,6 +8806,7 @@ If none are present, write "None".`;
                       onQuickRate={handleQuickRate}
                       onQuickPhoto={handleQuickPhoto}
                       onQuickGalleryUpload={handleQuickGalleryUpload}
+onQuickObservation={handleQuickObservation}
                       onMarkComplete={handleMarkComplete}
                       onEditControlDays={handleEditControlDays}
                       onRecordWeather={handleRecordWeather}

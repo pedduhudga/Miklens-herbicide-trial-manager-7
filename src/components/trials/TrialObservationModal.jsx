@@ -288,7 +288,15 @@ export default function TrialObservationModal({
         {/* Dynamic Observation Fields */}
         <div className="grid grid-cols-1 gap-4">
           {catConfig.observationFields?.map((field) => {
-            if (field.key === 'weedDetails') return null;
+            if (
+              field.key === 'weedDetails' ||
+              field.key === 'phytotoxicityPct' ||
+              field.key === 'weatherTempAtObs' ||
+              field.key === 'weatherHumidityAtObs' ||
+              field.key === 'weatherWindAtObs'
+            ) {
+              return null;
+            }
             const isPrimary = field.key === getPrimaryObservationField(activeCategory);
             return (
               <div key={field.key} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
@@ -359,6 +367,23 @@ export default function TrialObservationModal({
                       </option>
                     ))}
                   </select>
+                ) : field.type === 'text' ? (
+                  <input
+                    type="text"
+                    value={obsForm[field.key] ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setObsForm((prev) => {
+                        const next = { ...prev, [field.key]: val };
+                        if (activeTrial) {
+                          safeStorage.setJson(`obs_draft_${activeTrial.ID}`, next);
+                        }
+                        return next;
+                      });
+                    }}
+                    placeholder={field.placeholder || `Enter ${field.label}`}
+                    className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
                 ) : (
                   <input
                     type="number"
@@ -878,7 +903,8 @@ export default function TrialObservationModal({
           </div>
         </div>
 
-        {/* Institutional / Regulatory R&D Sampling */}
+        {/* Institutional / Regulatory R&D Sampling (Herbicide only) */}
+        {activeCategory === 'herbicide' && (
         <details className="border border-emerald-200 rounded-xl bg-emerald-50/50 p-3 group">
           <summary className="text-xs font-bold text-emerald-800 uppercase flex items-center justify-between cursor-pointer select-none">
             <span className="flex items-center gap-1.5">
@@ -946,6 +972,7 @@ export default function TrialObservationModal({
             </p>
           </div>
         </details>
+        )}
 
         <div>
           <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">Notes</label>

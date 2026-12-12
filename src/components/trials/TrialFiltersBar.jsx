@@ -579,6 +579,26 @@ export default function TrialFiltersBar({
               </span>
             )}
           </button>
+          {activeCategory === 'herbicide' && (
+            <button
+              type="button"
+              onClick={() => setPerformanceFilter('regrowth')}
+              className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
+                performanceFilter === 'regrowth'
+                  ? 'bg-orange-600 text-white shadow-xs'
+                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-orange-50 hover:text-orange-700'
+              }`}
+            >
+              <span>🌱 Regrowth</span>
+              {performanceCounts?.regrowth !== undefined && (
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                  performanceFilter === 'regrowth' ? 'bg-white/20 text-white' : 'bg-orange-100 text-orange-700'
+                }`}>
+                  {performanceCounts.regrowth}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setPerformanceFilter('has-photos')}
