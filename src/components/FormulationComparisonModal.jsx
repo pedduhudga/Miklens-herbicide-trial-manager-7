@@ -174,7 +174,7 @@ Please provide an in-depth scientific evaluation covering:
                   </div>
                   <h3 className="font-bold text-slate-800 text-base leading-snug">{f.Name}</h3>
                   <div className="text-xs font-semibold text-emerald-600 mt-1">
-                    ₹{f.cost.toFixed(2)} <span className="text-slate-400 text-[10px] font-normal">/ L recipe cost</span>
+                    ₹{f.cost.toFixed(2)} <span className="text-slate-400 text-[10px] font-normal">/ unit recipe cost</span>
                   </div>
 
                   {/* Metrics Grid */}
@@ -184,11 +184,19 @@ Please provide an in-depth scientific evaluation covering:
                       <div className="text-sm font-extrabold text-slate-800">{f.winRate}%</div>
                     </div>
                     <div className="p-1.5 bg-slate-50 rounded-lg">
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Avg Efficacy</div>
-                      <div className="text-sm font-extrabold text-slate-800">{f.avgEff !== null ? f.avgEff + '%' : '—'}</div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">
+                        {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Avg Vigor' : 'Avg Efficacy'}
+                      </div>
+                      <div className="text-sm font-extrabold text-slate-800">
+                        {f.avgEff !== null ? `${(activeCategory === 'nutrition' || activeCategory === 'biostimulant') && f.avgEff > 0 ? '+' : ''}${f.avgEff}%` : '—'}
+                      </div>
                     </div>
                     <div className="p-1.5 bg-slate-50 rounded-lg">
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Ctrl Days</div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">
+                        {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Monitored' :
+                         activeCategory === 'fungicide' ? 'Protection' :
+                         activeCategory === 'pesticide' ? 'Suppression' : 'Ctrl Days'}
+                      </div>
                       <div className="text-sm font-extrabold text-slate-800">{f.avgCtrlDays !== null ? f.avgCtrlDays + 'd' : '—'}</div>
                     </div>
                   </div>
@@ -301,7 +309,7 @@ Please provide an in-depth scientific evaluation covering:
                     </tr>
                   )}
                   <tr className="bg-slate-50/80 font-bold border-t border-slate-200">
-                    <td className="py-2.5 px-3 text-slate-700">Estimated Cost / Liter (₹)</td>
+                    <td className="py-2.5 px-3 text-slate-700">Estimated Cost / Unit (₹)</td>
                     {comparedData.map((f, i) => (
                       <td key={f.ID || i} className="py-2.5 px-3 text-center text-emerald-700 font-bold text-sm">
                         ₹{f.cost.toFixed(2)}
@@ -341,16 +349,20 @@ Please provide an in-depth scientific evaluation covering:
                           if (!tData) {
                             return <td key={f.ID || i} className="py-2.5 px-3 text-center text-slate-300">—</td>;
                           }
-                          const avg = tData.validCount > 0 ? Math.round(tData.sumEff / tData.validCount) : null;
+                          const avg = (tData.avgEff !== null && tData.avgEff !== undefined) ? tData.avgEff : null;
+                          const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
+                          const goodThresh = isPos ? 20 : 85;
+                          const okThresh = isPos ? 10 : 70;
+                          const fairThresh = isPos ? 5 : 50;
                           return (
                             <td key={f.ID || i} className="py-2.5 px-3 text-center">
                               {avg !== null ? (
                                 <span className={`px-2 py-0.5 rounded-md font-bold text-xs ${
-                                  avg >= 85 ? 'bg-emerald-100 text-emerald-800' :
-                                  avg >= 70 ? 'bg-blue-100 text-blue-800' :
-                                  avg >= 50 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800'
+                                  avg >= goodThresh ? 'bg-emerald-100 text-emerald-800' :
+                                  avg >= okThresh ? 'bg-blue-100 text-blue-800' :
+                                  avg >= fairThresh ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800'
                                 }`}>
-                                  {avg}% ({tData.count}t)
+                                  {isPos && avg > 0 ? `+${avg}%` : `${avg}%`} ({tData.count}t)
                                 </span>
                               ) : (
                                 <span className="text-slate-400">{tData.count} trials</span>

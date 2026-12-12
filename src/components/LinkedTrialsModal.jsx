@@ -100,7 +100,7 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
             </div>
             <h2 className="text-xl sm:text-2xl font-black text-slate-900 truncate">{formulation.Name}</h2>
             <div className="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
-              <span>Estimated Cost: <strong className="text-emerald-700 font-bold">₹{costDisplay.toFixed(2)}/L</strong></span>
+              <span>Estimated Cost: <strong className="text-emerald-700 font-bold">₹{costDisplay.toFixed(2)}/unit</strong></span>
               <span>•</span>
               <span>Ingredients: <strong className="text-slate-700">{ingredientsList.length} Active Items</strong></span>
             </div>
@@ -147,7 +147,7 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
 
             <div className="bg-purple-50/60 p-3.5 rounded-2xl border border-purple-100 text-center">
               <span className="text-[11px] font-bold text-purple-600 uppercase tracking-wider block">
-                {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Monitoring' : activeCategory === 'fungicide' ? 'Protection' : 'Finalized Control'}
+                {activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Monitoring' : activeCategory === 'fungicide' ? 'Protection' : activeCategory === 'pesticide' ? 'Suppression' : 'Finalized Control'}
               </span>
               <span className="text-2xl font-black text-purple-700 leading-tight block mt-0.5">
                 {stats.avgCtrlDays !== null ? `${stats.avgCtrlDays}d` : 'N/A'}
@@ -170,10 +170,12 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
                 onClose();
                 navigate('/trials', {
                   state: {
+                    category: activeCategory,
                     newTrialWithFormulation: {
                       id: formulation.ID,
                       name: formulation.Name,
-                      code: formulation.Code
+                      code: formulation.Code,
+                      category: activeCategory
                     }
                   }
                 });
@@ -184,7 +186,7 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
                   : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
               }`}
             >
-              🌿 Launch Microplot Trial
+              🚀 Launch Trial
             </button>
             <button
               onClick={() => {

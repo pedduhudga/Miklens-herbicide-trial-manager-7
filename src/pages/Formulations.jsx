@@ -71,13 +71,14 @@ function FormulationCard({
   const stats = form._stats;
   const ings = form._parsedIngs || [];
   const visibleIngs = isExpanded ? ings : ings.slice(0, 3);
-  const ratingBadge = getEfficacyRatingBadge(stats?.avgEfficacy);
+  const ratingBadge = getEfficacyRatingBadge(stats?.avgEfficacy, null, form?.Category || 'herbicide');
   const synergy = useMemo(() => {
     return analyzeFormulationSynergy(ings, form?.Category || 'herbicide');
   }, [ings, form?.Category]);
 
-  const hasHighEfficacy = stats?.avgEfficacy !== null && stats?.avgEfficacy >= 90;
-  const hasGoodEfficacy = stats?.avgEfficacy !== null && stats?.avgEfficacy >= 75 && stats?.avgEfficacy < 90;
+  const isPosCat = (form?.Category || 'herbicide') === 'nutrition' || (form?.Category || 'herbicide') === 'biostimulant';
+  const hasHighEfficacy = stats?.avgEfficacy !== null && stats?.avgEfficacy >= (isPosCat ? 20 : 90);
+  const hasGoodEfficacy = stats?.avgEfficacy !== null && stats?.avgEfficacy >= (isPosCat ? 10 : 75) && stats?.avgEfficacy < (isPosCat ? 20 : 90);
   const isDuplicate = form._duplicates && form._duplicates.length > 0;
   const isEligible = isFormulationEligibleForTrial(form);
 
@@ -474,7 +475,7 @@ function FormulationCard({
                   ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-emerald-600/20'
                   : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
               }`}
-              title={isEligible ? 'Launch new trial with this formulation' : 'Add 3+ ingredients to enable trials'}
+              title={isEligible ? 'Launch new trial with this formulation' : 'Add at least 1 ingredient to enable trials'}
             >
               <Rocket className="w-3.5 h-3.5" />
               Launch Trial
@@ -511,7 +512,7 @@ function FormulationCompactCard({
   const menuRef = useRef(null);
   const stats = form._stats;
   const ings = form._parsedIngs || [];
-  const ratingBadge = getEfficacyRatingBadge(stats?.avgEfficacy);
+  const ratingBadge = getEfficacyRatingBadge(stats?.avgEfficacy, null, form?.Category || 'herbicide');
   const isEligible = isFormulationEligibleForTrial(form);
   const isDuplicate = form._duplicates && form._duplicates.length > 0;
 
@@ -600,9 +601,11 @@ function FormulationCompactCard({
                   </button>
                   {!isViewer && (
                     <>
-                      <button onClick={() => { setIsMenuOpen(false); onEdit(form); }} className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-emerald-700 flex items-center gap-1.5">
-                        <Edit className="w-3 h-3 text-emerald-600" /> Edit Formula
-                      </button>
+                      {(isOwn || isSharedEdit) && (
+                        <button onClick={() => { setIsMenuOpen(false); onEdit(form); }} className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-emerald-700 flex items-center gap-1.5">
+                          <Edit className="w-3 h-3 text-emerald-600" /> Edit Formula
+                        </button>
+                      )}
                       {isOwn && (
                         <button onClick={() => { setIsMenuOpen(false); onDelete(form.ID); }} className="w-full text-left px-3 py-1.5 hover:bg-rose-50 text-rose-600 flex items-center gap-1.5">
                           <Trash2 className="w-3 h-3 text-rose-500" /> Delete
@@ -627,7 +630,7 @@ function FormulationCompactCard({
           <span className="text-[10px] text-slate-400 font-semibold">Cost: <strong className="text-slate-800">{CURRENCY_SYMBOL}{form._costVal.toFixed(1)}</strong></span>
           <span className="text-[10px] text-slate-400 font-semibold">Trials: <strong className="text-indigo-700">{stats?.total || 0}</strong></span>
           <span className="text-[10px] text-slate-400 font-semibold">
-            {(form.Category || 'herbicide') === 'nutrition' || (form.Category || 'herbicide') === 'biostimulant' ? 'Vigor:' : (form.Category || 'herbicide') === 'fungicide' ? 'DCE:' : 'Kill:'}{' '}
+            {(form.Category || 'herbicide') === 'nutrition' || (form.Category || 'herbicide') === 'biostimulant' ? 'Vigor:' : (form.Category || 'herbicide') === 'fungicide' ? 'DCE:' : (form.Category || 'herbicide') === 'pesticide' ? 'Mort:' : 'Kill:'}{' '}
             <strong className="text-emerald-700">{stats?.avgEfficacy != null ? `${(form.Category || 'herbicide') === 'nutrition' || (form.Category || 'herbicide') === 'biostimulant' ? '+' : ''}${stats.avgEfficacy}%` : '–'}</strong>
           </span>
         </div>
@@ -684,8 +687,18 @@ function FormulationTableView({
               <th className="py-3 px-4">Formulation & Code</th>
               <th className="py-3 px-3">MoA / Classification</th>
               <th className="py-3 px-4">Recipe Summary</th>
-              <th className="py-3 px-3 text-center">Kill Rate</th>
-              <th className="py-3 px-3 text-center">Residual</th>
+              <th className="py-3 px-3 text-center">
+                {(() => {
+                  const cat = formulations[0]?.Category || 'herbicide';
+                  return cat === 'nutrition' || cat === 'biostimulant' ? 'Avg Vigor' : cat === 'fungicide' ? 'Control %' : cat === 'pesticide' ? 'Mortality' : 'Kill Rate';
+                })()}
+              </th>
+              <th className="py-3 px-3 text-center">
+                {(() => {
+                  const cat = formulations[0]?.Category || 'herbicide';
+                  return cat === 'nutrition' || cat === 'biostimulant' ? 'Monitored' : cat === 'fungicide' ? 'Protection' : cat === 'pesticide' ? 'Suppression' : 'Residual';
+                })()}
+              </th>
               <th className="py-3 px-3 text-right">Est. Cost</th>
               <th className="py-3 px-3 text-center">Field Plots</th>
               <th className="py-3 px-4 text-right">Actions</th>
@@ -695,7 +708,7 @@ function FormulationTableView({
             {formulations.map(form => {
               const stats = form._stats;
               const ings = form._parsedIngs || [];
-              const ratingBadge = getEfficacyRatingBadge(stats?.avgEfficacy);
+              const ratingBadge = getEfficacyRatingBadge(stats?.avgEfficacy, null, form?.Category || 'herbicide');
               const synergy = form._synergy;
               const isSelected = selectedForCompare.has(form.ID);
               const isEligible = isFormulationEligibleForTrial(form);
@@ -754,7 +767,7 @@ function FormulationTableView({
                   <td className="py-3 px-3 text-center">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${ratingBadge.colorClass}`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${ratingBadge.dotColor}`} />
-                      {stats?.avgEfficacy !== null ? `${stats.avgEfficacy}%` : 'Untested'}
+                      {stats?.avgEfficacy !== null ? `${((form.Category || 'herbicide') === 'nutrition' || (form.Category || 'herbicide') === 'biostimulant') && stats.avgEfficacy > 0 ? '+' : ''}${stats.avgEfficacy}%` : 'Untested'}
                     </span>
                   </td>
                   <td className="py-3 px-3 text-center">
@@ -1013,6 +1026,7 @@ export default function Formulations({ onMenuClick }) {
 
   // Form State
   const [name, setName] = useState('');
+  const [code, setCode] = useState('');
   const [notes, setNotes] = useState('');
   const [ingredients, setIngredients] = useState([{ name: '', quantity: '', unit: 'ml' }]);
   const [dynamicFields, setDynamicFields] = useState({});
@@ -1112,12 +1126,14 @@ export default function Formulations({ onMenuClick }) {
     if (form) {
       setEditingForm(duplicate ? null : form);
       setName(duplicate ? `${form.Name} (Copy)` : form.Name);
+      setCode(duplicate ? (form.Code ? `${form.Code}-v2` : '') : (form.Code || ''));
       setNotes(form.Notes || '');
       const parsedIngs = safeJsonParse(form.IngredientsJSON, [{ name: '', quantity: '', unit: 'ml' }]);
       setIngredients(parsedIngs.length > 0 ? parsedIngs : [{ name: '', quantity: '', unit: 'ml' }]);
     } else {
       setEditingForm(null);
       setName('');
+      setCode('');
       setNotes('');
       setIngredients([{ name: '', quantity: '', unit: 'ml' }]);
     }
@@ -1154,9 +1170,11 @@ export default function Formulations({ onMenuClick }) {
     const newIngs = [...ingredients];
     newIngs[index][field] = value;
 
+    const categoryIngredients = (state.ingredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
+
     // Auto-fill unit if ingredient is selected or matched in library
     if (field === 'name') {
-      const selectedLibIng = findIngredientInLibrary(value, state.ingredients || []);
+      const selectedLibIng = findIngredientInLibrary(value, categoryIngredients);
       if (selectedLibIng) {
         const baseUnit = String(selectedLibIng.Unit || selectedLibIng.unit || '').toLowerCase().trim();
         if (baseUnit === 'l' || baseUnit === 'litre' || baseUnit === 'litres' || baseUnit === 'liter' || baseUnit === 'liters' || baseUnit === 'ml' || baseUnit === 'millilitre' || baseUnit === 'millilitres') {
@@ -1175,7 +1193,8 @@ export default function Formulations({ onMenuClick }) {
 
   // Estimate cost based on ingredient library
   const calculateEstimatedCost = () => {
-    return calculateFormulationCost(ingredients, state.ingredients || []);
+    const categoryIngredients = (state.ingredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
+    return calculateFormulationCost(ingredients, categoryIngredients);
   };
 
   const handleSave = async (e) => {
@@ -1204,9 +1223,11 @@ export default function Formulations({ onMenuClick }) {
 
     const activeCategory = state.activeCategory || 'herbicide';
     const payload = {
+      ...(editingForm || {}),
       ID: editingForm ? editingForm.ID : Date.now().toString(),
       Category: activeCategory,
       Name: name,
+      Code: code.trim(),
       Notes: notes,
       IngredientsJSON: JSON.stringify(cleanIngs),
       EstimatedCost: calculateEstimatedCost(),
@@ -1228,7 +1249,8 @@ export default function Formulations({ onMenuClick }) {
       console.warn('Validation check failed:', validationError);
     }
 
-    let newForms = [...(state.formulations || [])];
+    const prevForms = state.formulations || [];
+    let newForms = [...prevForms];
     if (editingForm) {
       // Replace in-place, then re-sort will handle position
       newForms = newForms.map(f => f.ID === payload.ID ? payload : f);
@@ -1248,6 +1270,8 @@ export default function Formulations({ onMenuClick }) {
         toastService.show({ msg: 'Formulation saved', type: 'success' });
       }
     } catch (err) {
+      // Roll back optimistic state on failure
+      updateState({ formulations: prevForms });
       if (err.validationError) {
         const { showCategoryValidationToast } = await import('../components/CategoryValidationAlert.jsx');
         showCategoryValidationToast(err);
@@ -1343,13 +1367,14 @@ export default function Formulations({ onMenuClick }) {
       f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')
     );
 
+    const categoryIngredients = (state.ingredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
     const duplicateLookup = detectAllDuplicateFormulations(rawForms, activeCategory);
 
     return rawForms.map(form => {
       const stats = getFormulationTrialStats(form, state.trials, state.projects, activeCategory);
       const parsedIngs = safeJsonParse(form.IngredientsJSON, []);
       const synergy = analyzeFormulationSynergy(parsedIngs, form.Category || activeCategory);
-      const costDetails = getFormulationCostDetails(parsedIngs, state.ingredients || []);
+      const costDetails = getFormulationCostDetails(parsedIngs, categoryIngredients);
       const costVal = costDetails.totalCost > 0 ? costDetails.totalCost : parseFloat(form.EstimatedCost || 0);
       let unitLabel = '';
       if (costDetails.totalVolumeL > 0) {
@@ -1400,6 +1425,8 @@ export default function Formulations({ onMenuClick }) {
       list = list.filter(f => f._duplicates && f._duplicates.length > 0);
     } else if (performanceFilter === 'organic') {
       list = list.filter(f => f._synergy?.isOrganicBio);
+    } else if (performanceFilter === 'untested') {
+      list = list.filter(f => (f._trialsCount || 0) === 0);
     }
 
     list.sort((a, b) => {
@@ -1455,29 +1482,47 @@ export default function Formulations({ onMenuClick }) {
   const filterCounts = useMemo(() => {
     const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
     const highEffThreshold = isPos ? 15 : 90;
-    let highKill = 0, longControl = 0, broadSpectrum = 0, organic = 0, duplicates = 0, tested = 0;
+    let highKill = 0, longControl = 0, broadSpectrum = 0, organic = 0, duplicates = 0, tested = 0, untested = 0;
     formulationsWithStats.forEach(f => {
       if ((f._trialsCount || 0) > 0) tested++;
+      else untested++;
       if ((f._stats?.avgEfficacy ?? 0) >= highEffThreshold) highKill++;
       if ((f._stats?.avgCtrlDays ?? 0) >= 10) longControl++;
       if ((f._stats?.targetCount ?? 0) >= 2) broadSpectrum++;
       if (f._synergy?.isOrganicBio) organic++;
       if (f._duplicates?.length > 0) duplicates++;
     });
-    return { highKill, longControl, broadSpectrum, organic, duplicates, tested };
+    return { highKill, longControl, broadSpectrum, organic, duplicates, tested, untested };
   }, [formulationsWithStats, activeCategory]);
 
   useEffect(() => {
     setDisplayLimit(36);
   }, [searchTerm, sortBy, performanceFilter, activeCategory, viewMode]);
 
+  // Reset category-scoped selections, filters, and open modals when switching categories
+  const prevCatRef = useRef(activeCategory);
+  useEffect(() => {
+    if (prevCatRef.current === activeCategory) return;
+    prevCatRef.current = activeCategory;
+    setSelectedForCompare(new Set());
+    setPerformanceFilter('all');
+    setSearchTerm('');
+    setHighlightFormId(null);
+    setIsModalOpen(false);
+    setEditingForm(null);
+    setQuickPeekForm(null);
+    setViewingLinkedTrialsForm(null);
+    setIsCompareModalOpen(false);
+    setIsGeneratorModalOpen(false);
+  }, [activeCategory]);
+
   const visibleFormulations = useMemo(() => {
     return sortedFormulations.slice(0, displayLimit);
   }, [sortedFormulations, displayLimit]);
 
   const formulationsToCompare = useMemo(() => {
-    return (state.formulations || []).filter(f => selectedForCompare.has(f.ID));
-  }, [state.formulations, selectedForCompare]);
+    return (state.formulations || []).filter(f => (f.Category || 'herbicide') === activeCategory && selectedForCompare.has(f.ID));
+  }, [state.formulations, selectedForCompare, activeCategory]);
 
   const handleAskAIForFormulation = (form) => {
     const prompt = `Please evaluate the agronomic performance and recipe of formula "${form.Name}" in the ${activeCategory} category. How does it compare against other formulas in our trials, what is its optimal dosage, and how can we upgrade its ingredients for superior efficacy?`;
@@ -1544,7 +1589,7 @@ export default function Formulations({ onMenuClick }) {
               </span>
               <span>•</span>
               <span>
-                {formulationsWithStats.filter(f => (f._stats?.avgControlDays || 0) >= 10).length}{' '}
+                {formulationsWithStats.filter(f => (f._stats?.avgCtrlDays || 0) >= 10).length}{' '}
                 {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
                   ? 'Sustained'
                   : activeCategory === 'fungicide'
@@ -1876,6 +1921,22 @@ export default function Formulations({ onMenuClick }) {
               {filterCounts.organic}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setPerformanceFilter('untested')}
+            className={`px-3 py-1.5 rounded-xl font-semibold transition shrink-0 flex items-center gap-1.5 shadow-2xs ${
+              performanceFilter === 'untested'
+                ? 'bg-slate-700 text-white'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <span>🧪 Untested</span>
+            <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+              performanceFilter === 'untested' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
+            }`}>
+              {filterCounts.untested}
+            </span>
+          </button>
           {filterCounts.duplicates > 0 && (
             <>
               <button
@@ -2133,16 +2194,28 @@ export default function Formulations({ onMenuClick }) {
             </div>
           )}
 
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Formulation Name</label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={e => setName(e.target.value)}
-              className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
-              placeholder="e.g., Trial Mix A"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Formulation Name</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={e => setName(e.target.value)}
+                className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
+                placeholder="e.g., Trial Mix A"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Code <span className="text-xs font-normal text-slate-400">(optional)</span></label>
+              <input
+                type="text"
+                value={code}
+                onChange={e => setCode(e.target.value)}
+                className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none font-mono text-sm"
+                placeholder="e.g., F-01"
+              />
+            </div>
           </div>
 
           {(() => {
@@ -2202,7 +2275,8 @@ export default function Formulations({ onMenuClick }) {
             <div className="space-y-3 p-0.5 pr-1">
               {ingredients.map((ing, index) => {
                 const cleanName = (ing.name || '').trim();
-                const matchedLib = cleanName ? findIngredientInLibrary(cleanName, state.ingredients || []) : null;
+                const categoryIngredients = (state.ingredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
+                const matchedLib = cleanName ? findIngredientInLibrary(cleanName, categoryIngredients) : null;
                 const libCost = matchedLib ? parseIngredientCost(matchedLib) : 0;
                 const libUnit = matchedLib ? (matchedLib.Unit || matchedLib.unit || 'L') : '';
                 const rawQty = parseFloat(ing.quantity);
@@ -2226,7 +2300,13 @@ export default function Formulations({ onMenuClick }) {
                           value={ing.name}
                           onChange={e => handleIngredientChange(index, 'name', e.target.value)}
                           className="w-full px-3 py-2 text-sm font-semibold border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none bg-white text-slate-800 placeholder-slate-400 transition"
-                          placeholder="Ingredient name (e.g. Glyphosate, Pelargonic acid)"
+                          placeholder={
+                            activeCategory === 'fungicide' ? 'Ingredient name (e.g. Azoxystrobin, Copper)' :
+                            activeCategory === 'pesticide' ? 'Ingredient name (e.g. Neem oil, Spinosad)' :
+                            activeCategory === 'nutrition' ? 'Ingredient name (e.g. NPK, Chelated Zinc)' :
+                            activeCategory === 'biostimulant' ? 'Ingredient name (e.g. Seaweed extract, Humic acid)' :
+                            'Ingredient name (e.g. Glyphosate, Pelargonic acid)'
+                          }
                         />
                       </div>
                       <button
@@ -2343,7 +2423,7 @@ export default function Formulations({ onMenuClick }) {
               })}
             </div>
             <datalist id="ingredient-lib-list">
-              {state.ingredients.map(i => <option key={i.ID} value={i.Name} />)}
+              {(state.ingredients || []).filter(i => (i.Category || 'herbicide') === activeCategory).map(i => <option key={i.ID} value={i.Name} />)}
             </datalist>
             <datalist id="unit-options-list">
               <option value="ml" />
@@ -2418,23 +2498,6 @@ export default function Formulations({ onMenuClick }) {
               placeholder="Preparation instructions, mixing order..."
               rows={3}
             />
-          </div>
-
-          <div className="pt-4 flex items-center justify-end gap-3 border-t border-slate-200">
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(false)}
-              className="px-4 py-2 text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl font-medium text-sm transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn-primary px-6 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 shadow-md active:scale-95"
-            >
-              <Check className="w-4 h-4" />
-              <span>{editingForm && !name.includes('(Copy)') ? 'Save Changes' : 'Save Formulation'}</span>
-            </button>
           </div>
         </form>
       </Modal>
@@ -2517,26 +2580,10 @@ export default function Formulations({ onMenuClick }) {
               </select>
             </div>
           </div>
-
-          <div className="pt-3 flex justify-end gap-2 border-t">
-            <button
-              type="button"
-              onClick={() => setIsQuickAddIngOpen(false)}
-              className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-sm font-medium transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSavingQuickIng}
-              className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-sm font-bold shadow-xs transition active:scale-95 disabled:opacity-50 flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              {isSavingQuickIng ? 'Saving to Library...' : 'Save & Link to Recipe'}
-            </button>
-          </div>
         </form>
       </Modal>
+
+      {/* AI Recipe Generator Modal */}
 
       <AppSharingModal
         isOpen={isShareModalOpen}
@@ -2588,10 +2635,10 @@ export default function Formulations({ onMenuClick }) {
         ingredientsList={state.ingredients}
         activeCategory={activeCategory}
         onApplyTrialFilter={(name) => navigate('/trials', { state: { searchFilter: name } })}
-        onEdit={(f) => {
+        onEdit={quickPeekForm && !isViewer && (isOwnData(quickPeekForm) || isSharedEdit(quickPeekForm)) ? (f) => {
           setQuickPeekForm(null);
           handleOpenModal(f);
-        }}
+        } : undefined}
         onDeleteDuplicate={(f) => handleDelete(f.ID)}
       />
     </div>

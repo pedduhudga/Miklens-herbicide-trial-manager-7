@@ -265,20 +265,27 @@ export function getFormulationTrialStats(formulation, allTrials = [], allProject
       efficacies.push(eff);
     }
 
-    // Rating & Win count (Scientific standard: >= 70% is an effective win / excellent control)
+    // Rating & Win count (Category-aware scientific standard: >= 15% vigor for nutrition/biostimulant, >= 70% control otherwise)
     const r = (t.Result || '').trim().toLowerCase();
-    const isWin = (r === 'excellent' || r === 'good') || (eff !== null && eff >= 70);
+    const isPositiveCat = category === 'nutrition' || category === 'biostimulant';
+    const winThreshold = isPositiveCat ? 15 : 70;
+    const isWin = (r === 'excellent' || r === 'good') || (eff !== null && eff >= winThreshold);
     if (isWin) {
       winCount++;
     }
 
-    // Control Duration: Strictly calculated based on efficacy and weed regrowth (not photo dates)
+    // Control / Monitoring Duration: nutrition & biostimulant track elapsed monitoring days; protection categories track effective control days
     let ctrlDays = null;
     if (t.FinalControlDuration) {
       const days = parseInt(t.FinalControlDuration, 10);
       if (!isNaN(days) && days > 0) ctrlDays = days;
     }
-    if (ctrlDays === null) {
+    if (ctrlDays === null && isPositiveCat) {
+      if (t.Date) {
+        const days = Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000));
+        if (days > 0) ctrlDays = days;
+      }
+    } else if (ctrlDays === null) {
       // Calculate effective days based on sustained efficacy (WCE >= 70% before regrowth breakdown)
       const effDays = calculateEffectiveControlDays(t);
       if (effDays > 0) ctrlDays = effDays;
@@ -367,38 +374,43 @@ export function getFormulationTrialStats(formulation, allTrials = [], allProject
  * @param {string|null} fallbackResult - Qualitative result fallback ('Excellent', 'Good', etc.)
  * @returns {Object} { label: string, shortLabel: string, colorClass: string, dotColor: string, isUntested: boolean }
  */
-export function getEfficacyRatingBadge(avgEff, fallbackResult = null) {
+export function getEfficacyRatingBadge(avgEff, fallbackResult = null, category = 'herbicide') {
+  const isPositiveCat = category === 'nutrition' || category === 'biostimulant';
   if (avgEff !== null && avgEff !== undefined && !isNaN(avgEff)) {
-    if (avgEff >= 70) {
+    const formatted = `${isPositiveCat && avgEff > 0 ? '+' : ''}${avgEff}%`;
+    const tExc = isPositiveCat ? 20 : 70;
+    const tGood = isPositiveCat ? 10 : 55;
+    const tFair = isPositiveCat ? 5 : 40;
+    if (avgEff >= tExc) {
       return {
-        label: `${avgEff}% • Excellent`,
-        shortLabel: `${avgEff}%`,
+        label: `${formatted} • Excellent`,
+        shortLabel: formatted,
         colorClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         dotColor: 'bg-emerald-500',
         isUntested: false
       };
     }
-    if (avgEff >= 55) {
+    if (avgEff >= tGood) {
       return {
-        label: `${avgEff}% • Good`,
-        shortLabel: `${avgEff}%`,
+        label: `${formatted} • Good`,
+        shortLabel: formatted,
         colorClass: 'bg-blue-50 text-blue-700 border-blue-200',
         dotColor: 'bg-blue-500',
         isUntested: false
       };
     }
-    if (avgEff >= 40) {
+    if (avgEff >= tFair) {
       return {
-        label: `${avgEff}% • Fair`,
-        shortLabel: `${avgEff}%`,
+        label: `${formatted} • Fair`,
+        shortLabel: formatted,
         colorClass: 'bg-amber-50 text-amber-700 border-amber-200',
         dotColor: 'bg-amber-500',
         isUntested: false
       };
     }
     return {
-      label: `${avgEff}% • Poor`,
-      shortLabel: `${avgEff}%`,
+      label: `${formatted} • Poor`,
+      shortLabel: formatted,
       colorClass: 'bg-rose-50 text-rose-700 border-rose-200',
       dotColor: 'bg-rose-500',
       isUntested: false
