@@ -17,7 +17,7 @@ import {
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { useTrialsFilter, filterTrialsByOwner } from '../hooks/useTrialsFilter.js';
-import { useTrialActions } from '../hooks/useTrialActions.js';
+import { useTrialActions, confirmTypedTrialDelete } from '../hooks/useTrialActions.js';
 import { useTrialPhotos } from '../hooks/useTrialPhotos.js';
 import { fbGetAllUsers } from '../services/firebaseAuth.js';
 import TopBar from '../components/TopBar.jsx';
@@ -1924,20 +1924,8 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'This trial belongs to another scientist and cannot be deleted.', type: 'error' });
       return;
     }
-    if (!(await confirm('Delete this trial?', { title: 'Delete Trial', confirmLabel: 'Delete', variant: 'danger' }))) return;
-    const typedConfirm = await prompt(
-      `Type DELETE to permanently delete "${trialToDelete?.FormulationName || trialToDelete?.TrialName || id}":`,
-      '',
-      {
-        title: 'Final Delete Confirmation',
-        placeholder: 'Type DELETE',
-        confirmLabel: 'Confirm Delete',
-        variant: 'danger',
-        required: true,
-        validate: (val) => (String(val).trim() === 'DELETE' ? true : 'Please type DELETE (in all caps) to confirm.'),
-      }
-    );
-    if (String(typedConfirm || '').trim() !== 'DELETE') return;
+    const label = trialToDelete?.FormulationName || trialToDelete?.TrialName || id;
+    if (!(await confirmTypedTrialDelete({ label, count: 1, confirm, prompt }))) return;
     if (trialToDelete) {
       await moveToTrash({
         entityType: 'trial',
@@ -1952,7 +1940,7 @@ export default function Trials({ onMenuClick }) {
     deleteTrial({ ID: id }, getAppState).catch(() => {
       toastService.show({ msg: 'Failed to sync trial deletion', type: 'error' });
     });
-  }, [isViewer, isOwnData, getAppState, updateState, confirm, prompt]);
+  }, [isViewer, isOwnData, activeCategory, user, getAppState, updateState, confirm, prompt]);
 
   const handleFinalize = async () => {
     if (isViewer) {
@@ -4293,24 +4281,11 @@ export default function Trials({ onMenuClick }) {
     const today = new Date().toISOString().split('T')[0];
     const autoDaa = activeTrial?.Date ? calculateDAA(today, activeTrial.Date) : '';
     setObsForm({
-      daa: autoDaa,
-      date: today,
-      notes: 'Measured via grid tool',
-      weedCover: coverPct,
+      daa: autoDaa, date: today, notes: 'Measured via grid tool', weedCover: coverPct,
       weedDetails: [{ species: 'Total', cover: coverPct, status: '', notes: 'Measured via grid tool' }],
-      weatherTemp: '',
-      weatherHumidity: '',
-      weatherWind: '',
-      weatherRain: '',
-      bbchStage: '',
-      phytotoxicityPct: '',
-      phytotoxicityNotes: '',
-      sampleCount: '',
-      weedMortalityPct: '',
-      phytotoxicityScore10: '',
-      freshBiomassGrams: '',
-      dryBiomassGrams: '',
-      photos: []
+      weatherTemp: '', weatherHumidity: '', weatherWind: '', weatherRain: '', bbchStage: '',
+      phytotoxicityPct: '', phytotoxicityNotes: '', sampleCount: '', weedMortalityPct: '',
+      phytotoxicityScore10: '', freshBiomassGrams: '', dryBiomassGrams: '', photos: []
     });
     setCoverDetectResult(null);
     setEditingObsIdx(null);

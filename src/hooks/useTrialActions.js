@@ -6,6 +6,27 @@ import { promptDialog } from '../components/ConfirmDialogProvider.jsx';
 import { moveToTrash } from '../services/trashService.js';
 
 /**
+ * Shared two-step DELETE confirmation + Trash archiving helper for single & bulk trial deletes.
+ */
+export async function confirmTypedTrialDelete({ label, count = 1, confirm, prompt }) {
+  const step1Msg = count > 1 ? `Delete ${count} trial(s)?` : 'Delete this trial?';
+  const step1Title = count > 1 ? 'Delete Selected Trials' : 'Delete Trial';
+  const step1Btn = count > 1 ? 'Delete Selected' : 'Delete';
+  if (!(await confirm(step1Msg, { title: step1Title, confirmLabel: step1Btn, variant: 'danger' }))) return false;
+  const askPrompt = prompt || promptDialog;
+  const targetDesc = count > 1 ? `${count} selected trial(s)` : `"${label}"`;
+  const typed = await askPrompt(`Type DELETE to permanently delete ${targetDesc}:`, '', {
+    title: 'Final Delete Confirmation',
+    placeholder: 'Type DELETE',
+    confirmLabel: 'Confirm Delete',
+    variant: 'danger',
+    required: true,
+    validate: (val) => (String(val).trim() === 'DELETE' ? true : 'Please type DELETE (in all caps) to confirm.'),
+  });
+  return String(typed || '').trim() === 'DELETE';
+}
+
+/**
  * Encapsulates bulk trial actions (bulk delete, bulk finalize) with viewer-role & per-trial guards.
  */
 export function useTrialActions({
@@ -37,21 +58,7 @@ export function useTrialActions({
       toastService.show({ msg: 'No editable trials in this category selected.', type: 'warning' });
       return;
     }
-    if (!(await confirm(`Delete ${selectedIds.length} trial(s)?`, { title: 'Delete Selected Trials', confirmLabel: 'Delete Selected', variant: 'danger' }))) return;
-    const askPrompt = prompt || promptDialog;
-    const typedConfirm = await askPrompt(
-      `Type DELETE to permanently delete ${selectedIds.length} selected trial(s):`,
-      '',
-      {
-        title: 'Final Delete Confirmation',
-        placeholder: 'Type DELETE',
-        confirmLabel: 'Confirm Delete',
-        variant: 'danger',
-        required: true,
-        validate: (val) => (String(val).trim() === 'DELETE' ? true : 'Please type DELETE (in all caps) to confirm.'),
-      }
-    );
-    if (String(typedConfirm || '').trim() !== 'DELETE') return;
+    if (!(await confirmTypedTrialDelete({ count: selectedIds.length, confirm, prompt }))) return;
     const deletedRecords = allTrials.filter(t => selectedIds.includes(t.ID));
     for (const rec of deletedRecords) {
       await moveToTrash({
