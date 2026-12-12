@@ -601,16 +601,37 @@ export async function fbGetAllData(allowedUids, category = 'herbicide', sharedWi
     }
   };
 
+  const wrapSettled = async (name, promise) => {
+    try {
+      return await promise;
+    } catch (e) {
+      console.warn(`[Firestore Load Warning] Secondary collection "${name}" failed:`, e?.message || e);
+      return [];
+    }
+  };
+
+  const stampCategory = (arr) =>
+    Array.isArray(arr)
+      ? arr.map(item => (item && typeof item === 'object' ? { ...item, Category: item.Category ? String(item.Category).trim().toLowerCase() : category } : item))
+      : [];
+
   const [trials, formulations, ingredients, organisations, projects, blocks] =
     await Promise.all([
       wrapPromise(trialsCol, fbGetAll(trialsCol, allowedUids, sharedWithUid)),
       wrapPromise(formulationsCol, fbGetAll(formulationsCol, allowedUids, sharedWithUid)),
-      wrapPromise(ingredientsCol, fbGetAll(ingredientsCol, loadAllIngredients ? null : allowedUids, loadAllIngredients ? null : sharedWithUid)),
-      wrapPromise('organisations', fbGetOrganisations(allowedUids)),
+      wrapSettled(ingredientsCol, fbGetAll(ingredientsCol, loadAllIngredients ? null : allowedUids, loadAllIngredients ? null : sharedWithUid)),
+      wrapSettled('organisations', fbGetOrganisations(allowedUids)),
       wrapPromise(projectsCol, fbGetAll(projectsCol, allowedUids, sharedWithUid)),
-      wrapPromise(blocksCol, fbGetAll(blocksCol, allowedUids, sharedWithUid))
+      wrapSettled(blocksCol, fbGetAll(blocksCol, allowedUids, sharedWithUid))
     ]);
-  return { trials, formulations, ingredients, organisations, projects, blocks };
+  return {
+    trials: stampCategory(trials),
+    formulations: stampCategory(formulations),
+    ingredients: stampCategory(ingredients),
+    organisations,
+    projects: stampCategory(projects),
+    blocks: stampCategory(blocks),
+  };
 }
 
 // ─── Category-aware CRUD helpers ─────────────────────────────────────────────

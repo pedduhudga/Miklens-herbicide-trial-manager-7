@@ -365,7 +365,8 @@ function AppLayout() {
       }
 
       try {
-        const result = await getAllData({}, getAppState);
+        const currentCategory = getAppState()?.activeCategory || state.activeCategory || 'herbicide';
+        const result = await getAllData({ category: currentCategory }, getAppState);
 
         if (cancelled) return;
 
@@ -447,7 +448,7 @@ function AppLayout() {
     const reloadForCategory = async () => {
       window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
       try {
-        const result = await getAllData({}, getAppState);
+        const result = await getAllData({ category: activeCategory }, getAppState);
         if (cancelled) return;
         if (result && result._errType) return;
         const currentAppState = getAppState();
@@ -476,6 +477,7 @@ function AppLayout() {
           toastService.show({ msg: 'Offline mode: showing saved local data', type: 'info' });
         } else {
           console.error('Category reload failed:', error);
+          toastService.show({ msg: `Failed to load ${activeCategory} data: ${error?.message || 'Unknown error'}`, type: 'error' });
         }
       } finally {
         if (!cancelled) {

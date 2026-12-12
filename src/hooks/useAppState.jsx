@@ -506,9 +506,9 @@ export function AppStateProvider({ children }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const [isHydrated, setIsHydrated] = useState(false);
   const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
+  // Keep stateRef synchronously in sync during render so child useEffects calling getAppState()
+  // immediately after SET_CATEGORY or SET_STATE always see the updated activeCategory/state.
+  stateRef.current = state;
 
   // Wrap dispatch to include in state for providers
   const wrappedDispatch = useCallback((action) => {

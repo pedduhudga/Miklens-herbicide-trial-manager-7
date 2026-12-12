@@ -174,9 +174,12 @@ function enforceActiveCategory(payload, getAppState, operation) {
   // Enhanced cross-reference validation for data integrity
   validateCrossReferenceIntegrity(payload, activeCategory, operation, getAppState);
   
-  // For data retrieval operations, ensure we only access active category
+  // For data retrieval operations, honor explicit payload.category if valid, otherwise activeCategory
   const readOperations = ['getTrials', 'getProjects', 'getFormulations', 'getAllData', 'getIngredients', 'getBlocks'];
   if (readOperations.includes(operation)) {
+    if (payload?.category) {
+      return validateCategoryParameter(String(payload.category).toLowerCase(), operation);
+    }
     return activeCategory;
   }
   
@@ -219,10 +222,12 @@ function filterDataByCategory(data, category) {
   
   const filterArray = (arr, category) => {
     if (!Array.isArray(arr)) return arr;
+    const targetCat = String(category || 'herbicide').trim().toLowerCase();
     return arr.filter(item => {
-      const itemCategory = item?.Category || item?.category;
+      const rawCat = item?.Category || item?.category;
+      const itemCategory = rawCat ? String(rawCat).trim().toLowerCase() : '';
       // Include items that match the category, or legacy items without category (assume herbicide)
-      return itemCategory === category || (!itemCategory && category === 'herbicide');
+      return itemCategory === targetCat || (!itemCategory && targetCat === 'herbicide');
     });
   };
   
