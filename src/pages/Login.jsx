@@ -246,14 +246,42 @@ export default function Login() {
         {/* Main Login Card */}
         <div className="w-full max-w-lg backdrop-blur-xl bg-white/[0.03] border border-white/10 rounded-[28px] shadow-[0_0_50px_rgba(16,185,129,0.08)] p-6 sm:p-8 relative z-10 my-auto">
           
-          {/* Animated MiklensBio Brand Logo */}
+          {/* Animated Transparent MiklensBio Brand Logo */}
           <div className="flex justify-center mb-5">
-            <img
-              src="./miklens-bio-logo.png"
-              alt="MiklensBio - A New Hope"
-              className="h-16 sm:h-20 w-auto object-contain select-none animate-float transition-transform duration-300 hover:scale-105 [filter:drop-shadow(0_0_10px_rgba(255,255,255,0.85))_drop-shadow(0_2px_18px_rgba(255,255,255,0.45))]"
-              draggable={false}
-            />
+            <div className="flex flex-col items-center select-none animate-float group">
+              <svg
+                viewBox="0 0 120 96"
+                className="w-20 h-16 sm:w-24 sm:h-20 overflow-visible drop-shadow-[0_6px_20px_rgba(115,197,170,0.35)] transition-transform duration-300 group-hover:scale-105"
+                aria-label="MiklensBio Emblem"
+              >
+                <defs>
+                  <clipPath id="miklens-leaf-circle-clip">
+                    <circle cx="72" cy="40" r="28" />
+                  </clipPath>
+                </defs>
+                {/* Blue Leaf Base */}
+                <path
+                  d="M16 10 H84 V78 H64 C37.5 78 16 56.5 16 30 Z"
+                  fill="#1d5f94"
+                />
+                {/* Mint Circle */}
+                <circle cx="72" cy="40" r="28" fill="#73c5aa" />
+                {/* White Leaf Veins inside Mint Circle */}
+                <g clipPath="url(#miklens-leaf-circle-clip)" fill="none" stroke="#ffffff" strokeWidth="3.2" strokeLinecap="round">
+                  <path d="M44 14 C64 26 74 44 74 70" />
+                  <path d="M72 48 C74 37 82 31 99 30" />
+                  <path d="M72 10 V68" strokeWidth="2.8" />
+                </g>
+              </svg>
+              <div className="text-center -mt-1">
+                <div className="text-2xl sm:text-[28px] font-normal tracking-tight text-white leading-none drop-shadow-[0_2px_10px_rgba(255,255,255,0.2)]">
+                  Miklens<span className="font-medium text-emerald-300">Bio</span>
+                </div>
+                <div className="text-[11px] sm:text-xs font-medium tracking-[0.18em] text-cyan-200/90 mt-1">
+                  A New Hope
+                </div>
+              </div>
+            </div>
           </div>
 
           <h2 className="text-center text-white text-3xl sm:text-4xl font-bold tracking-tight">
