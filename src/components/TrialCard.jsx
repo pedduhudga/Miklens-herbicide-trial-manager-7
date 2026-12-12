@@ -162,8 +162,8 @@ const TrialCard = memo(function TrialCard({
   const isEditable = !isViewer && (isOwnData || isSharedEdit);
   const canDownloadTrial = !isViewer && isOwnData && user?.tabPermissions?.['Allow Downloads'] !== false;
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
-  const [touchStartX, setTouchStartX] = useState(null);
-  const [isCarouselHovered, setIsCarouselHovered] = useState(false);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
   const [photoFallbackSteps, setPhotoFallbackSteps] = useState({});
 
   const photos = useMemo(() => {
@@ -179,10 +179,14 @@ const TrialCard = memo(function TrialCard({
   // Aggregate trial photos, weed photos, and observation photos for seamless in-card carousel
   const allCardPhotos = useMemo(() => {
     const list = [];
+    const seenKeys = new Set();
     const pushPhotoItem = (p, fallbackId, defaultLabel, daaVal = null, dateVal = '') => {
       const src = getPhotoThumbnailSrc(p, 400) || resolvePhotoSrc(p, 400) || (typeof p === 'string' ? p : (p?.url || p?.src || p?.fileUrl || p?.photoUrl || p?.fileData || p?.dataUrl));
       if (!src || src === '[base64-removed]' || src.startsWith('local-photo-id:')) return;
-      if (list.some(x => x.src === src)) return;
+      const driveId = getDriveFileId(p) || getDriveFileId(src);
+      const dedupeKey = driveId ? `drive:${driveId}` : `src:${src}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
       list.push({
         id: (typeof p === 'object' && (p.id || p.tempId)) || fallbackId,
         src,
@@ -211,56 +215,66 @@ const TrialCard = memo(function TrialCard({
     return list;
   }, [photos, weedPhotos, efficacyData]);
 
-  // Gentle auto-preview ONLY when actively hovering over this card's photo gallery
+  const safePhotoIdx = allCardPhotos.length > 0
+    ? ((activePhotoIdx % allCardPhotos.length) + allCardPhotos.length) % allCardPhotos.length
+    : 0;
+
   useEffect(() => {
-    if (allCardPhotos.length <= 1 || !isCarouselHovered) return;
-    const interval = setInterval(() => {
-      setActivePhotoIdx(prev => (prev + 1) % allCardPhotos.length);
-    }, 3200);
-    return () => clearInterval(interval);
-  }, [allCardPhotos.length, isCarouselHovered]);
+    if (allCardPhotos.length > 0 && activePhotoIdx >= allCardPhotos.length) {
+      setActivePhotoIdx(0);
+    }
+  }, [allCardPhotos.length, activePhotoIdx]);
 
   const handlePrevPhoto = useCallback((e) => {
-    e.stopPropagation();
-    setActivePhotoIdx(prev => (prev > 0 ? prev - 1 : allCardPhotos.length - 1));
+    if (e?.stopPropagation) e.stopPropagation();
+    if (allCardPhotos.length <= 1) return;
+    setActivePhotoIdx(prev => {
+      const cur = ((prev % allCardPhotos.length) + allCardPhotos.length) % allCardPhotos.length;
+      return cur > 0 ? cur - 1 : allCardPhotos.length - 1;
+    });
   }, [allCardPhotos.length]);
 
   const handleNextPhoto = useCallback((e) => {
-    e.stopPropagation();
-    setActivePhotoIdx(prev => (prev + 1) % allCardPhotos.length);
+    if (e?.stopPropagation) e.stopPropagation();
+    if (allCardPhotos.length <= 1) return;
+    setActivePhotoIdx(prev => {
+      const cur = ((prev % allCardPhotos.length) + allCardPhotos.length) % allCardPhotos.length;
+      return (cur + 1) % allCardPhotos.length;
+    });
   }, [allCardPhotos.length]);
 
-  const touchCoordsRef = useRef({ startX: 0, startY: 0, startTime: 0, isSwipe: false });
+  const touchCoordsRef = useRef({ startX: 0, startY: 0, startTime: 0, isSwipe: false, lastSwipeAt: 0 });
 
   const handleTouchStart = useCallback((e) => {
     if (e.touches && e.touches[0]) {
       touchCoordsRef.current = {
+        ...touchCoordsRef.current,
         startX: e.touches[0].clientX,
         startY: e.touches[0].clientY,
         startTime: Date.now(),
         isSwipe: false
       };
+      setDragOffsetX(0);
+      setIsDraggingPhoto(false);
     }
   }, []);
 
   const handleTouchMove = useCallback((e) => {
-    if (!e.touches || !e.touches[0]) return;
-    const currentX = e.touches[0].clientX;
-    const currentY = e.touches[0].clientY;
-    const dx = currentX - touchCoordsRef.current.startX;
-    const dy = currentY - touchCoordsRef.current.startY;
+    if (!e.touches || !e.touches[0] || allCardPhotos.length <= 1) return;
+    const dx = e.touches[0].clientX - touchCoordsRef.current.startX;
+    const dy = e.touches[0].clientY - touchCoordsRef.current.startY;
 
-    // If horizontal movement dominates over vertical by > 8px, lock horizontal swipe
     if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
       touchCoordsRef.current.isSwipe = true;
-      if (e.cancelable) {
-        e.preventDefault();
-      }
+      setIsDraggingPhoto(true);
+      setDragOffsetX(Math.max(-140, Math.min(140, dx)));
     }
-  }, []);
+  }, [allCardPhotos.length]);
 
   const handleTouchEnd = useCallback((e) => {
-    if (!e.changedTouches || !e.changedTouches[0]) return;
+    setIsDraggingPhoto(false);
+    setDragOffsetX(0);
+    if (!e.changedTouches || !e.changedTouches[0] || allCardPhotos.length <= 1) return;
     const endX = e.changedTouches[0].clientX;
     const endY = e.changedTouches[0].clientY;
     const diffX = touchCoordsRef.current.startX - endX;
@@ -268,23 +282,63 @@ const TrialCard = memo(function TrialCard({
     const elapsed = Date.now() - touchCoordsRef.current.startTime;
 
     const isHorizontal = Math.abs(diffX) > Math.abs(diffY);
-    const isSwiped = Math.abs(diffX) > 25 || (Math.abs(diffX) > 15 && elapsed < 350);
+    const isSwiped = Math.abs(diffX) > 25 || (Math.abs(diffX) > 14 && elapsed < 320);
 
     if (isHorizontal && isSwiped) {
       touchCoordsRef.current.isSwipe = true;
+      touchCoordsRef.current.lastSwipeAt = Date.now();
       if (diffX > 0) {
-        // Swipe Left -> Next Photo
-        setActivePhotoIdx(prev => (prev + 1) % allCardPhotos.length);
+        handleNextPhoto();
       } else {
-        // Swipe Right -> Prev Photo
-        setActivePhotoIdx(prev => (prev > 0 ? prev - 1 : allCardPhotos.length - 1));
+        handlePrevPhoto();
       }
     }
-  }, [allCardPhotos.length]);
+  }, [allCardPhotos.length, handleNextPhoto, handlePrevPhoto]);
 
   const [showPhotoComparison, setShowPhotoComparison] = useState(false);
   const [photoFitMode, setPhotoFitMode] = useState('contain'); // 'contain' (Full Photo uncropped) | 'cover' (Fill)
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [lightboxHighResSrc, setLightboxHighResSrc] = useState(null);
+  const lightboxTouchRef = useRef({ startX: 0, startY: 0, startTime: 0 });
+
+  // Preload 1600px high-res image for the open lightbox photo while showing cached thumbnail immediately
+  useEffect(() => {
+    if (!lightboxPhoto) {
+      setLightboxHighResSrc(null);
+      return;
+    }
+    let cancelled = false;
+    setLightboxHighResSrc(null);
+    const targetHighRes = resolvePhotoSrc(lightboxPhoto.rawItem, 1600) || lightboxPhoto.src;
+    if (!targetHighRes || targetHighRes === lightboxPhoto.src) return;
+    const img = new window.Image();
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      if (!cancelled) setLightboxHighResSrc(targetHighRes);
+    };
+    img.src = targetHighRes;
+    return () => { cancelled = true; };
+  }, [lightboxPhoto]);
+
+  // Keyboard navigation when fullscreen lightbox is open
+  useEffect(() => {
+    if (!lightboxPhoto) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setLightboxPhoto(null);
+      } else if (e.key === 'ArrowLeft' && allCardPhotos.length > 1) {
+        const nextIdx = safePhotoIdx > 0 ? safePhotoIdx - 1 : allCardPhotos.length - 1;
+        setActivePhotoIdx(nextIdx);
+        setLightboxPhoto(allCardPhotos[nextIdx]);
+      } else if (e.key === 'ArrowRight' && allCardPhotos.length > 1) {
+        const nextIdx = (safePhotoIdx + 1) % allCardPhotos.length;
+        setActivePhotoIdx(nextIdx);
+        setLightboxPhoto(allCardPhotos[nextIdx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxPhoto, safePhotoIdx, allCardPhotos]);
 
   const isLive = String(trial.IsLive) !== 'false';
   const isCompleted = trial.IsCompleted === true || trial.IsCompleted === 'true';
@@ -1073,27 +1127,32 @@ const TrialCard = memo(function TrialCard({
             style={{ touchAction: 'pan-y' }}
             onClick={(e) => {
               stopPropagation(e);
-              if (touchCoordsRef.current.isSwipe) {
+              if (touchCoordsRef.current.isSwipe || (Date.now() - touchCoordsRef.current.lastSwipeAt) < 350) {
                 touchCoordsRef.current.isSwipe = false;
                 return;
               }
-              setLightboxPhoto(allCardPhotos[activePhotoIdx % allCardPhotos.length]);
+              setLightboxPhoto(allCardPhotos[safePhotoIdx]);
             }}
-            onMouseEnter={() => setIsCarouselHovered(true)}
-            onMouseLeave={() => setIsCarouselHovered(false)}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
           >
-            {/* Smooth Hardware-Accelerated Sliding Track (keep all slides mounted with eager loading so swiping never unmounts or blanks photos) */}
+            {/* Fast Hardware-Accelerated Sliding Track with windowed neighbor rendering */}
             <div
-              className="flex h-full w-full transition-transform duration-300 ease-[cubic-bezier(0.25,1,0.5,1)]"
+              className={`flex h-full w-full ${isDraggingPhoto ? 'transition-none' : 'transition-transform duration-150 ease-out'}`}
               style={{
-                transform: `translateX(-${(activePhotoIdx % allCardPhotos.length) * 100}%)`,
+                transform: `translate3d(calc(-${safePhotoIdx * 100}% + ${dragOffsetX}px), 0, 0)`,
+                willChange: 'transform',
               }}
             >
               {allCardPhotos.map((p, pIdx) => {
                 const photoKey = `${trial.ID || ''}:${p.id || pIdx}`;
+                const total = allCardPhotos.length;
+                const dist = Math.min(
+                  Math.abs(pIdx - safePhotoIdx),
+                  total - Math.abs(pIdx - safePhotoIdx)
+                );
+                const shouldRenderImg = total <= 3 || dist <= 1;
                 const primarySrc = p.src || getPhotoThumbnailSrc(p.rawItem, 400) || resolvePhotoSrc(p.rawItem, 400);
                 const driveId = getDriveFileId(primarySrc) || getDriveFileId(p.rawItem);
                 const step = photoFallbackSteps[photoKey] || 0;
@@ -1111,7 +1170,7 @@ const TrialCard = memo(function TrialCard({
 
                 return (
                   <div key={photoKey} className={`w-full h-full shrink-0 relative overflow-hidden ${photoFitMode === 'contain' ? 'bg-slate-900' : 'bg-slate-900/10'}`}>
-                    {resolvedSrc ? (
+                    {shouldRenderImg && resolvedSrc ? (
                       <img
                         src={resolvedSrc}
                         alt={p.label || 'Trial photo'}
@@ -1132,12 +1191,12 @@ const TrialCard = memo(function TrialCard({
                           });
                         }}
                       />
-                    ) : (
+                    ) : !resolvedSrc ? (
                       <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-100">
                         <ImageIcon className="w-5 h-5 mb-1 opacity-50" />
                         <span className="text-[10px]">Tap to open photo</span>
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 );
               })}
@@ -1146,10 +1205,10 @@ const TrialCard = memo(function TrialCard({
             {/* Top Overlay Bar: DAA Tag, Fit/Fill Toggle, Expand Fullscreen, Photo Counter (solid pills, zero backdrop-blur GPU lag) */}
             <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between z-10 pointer-events-none">
               <div>
-                {allCardPhotos[activePhotoIdx % allCardPhotos.length]?.daa !== null &&
-                allCardPhotos[activePhotoIdx % allCardPhotos.length]?.daa !== undefined ? (
+                {allCardPhotos[safePhotoIdx]?.daa !== null &&
+                allCardPhotos[safePhotoIdx]?.daa !== undefined ? (
                   <span className="text-[9px] font-bold px-2 py-0.5 rounded-md bg-emerald-700/95 text-white shadow-xs border border-white/20">
-                    DAA {allCardPhotos[activePhotoIdx % allCardPhotos.length].daa}
+                    DAA {allCardPhotos[safePhotoIdx].daa}
                   </span>
                 ) : <span />}
               </div>
@@ -1186,7 +1245,7 @@ const TrialCard = memo(function TrialCard({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setLightboxPhoto(allCardPhotos[activePhotoIdx % allCardPhotos.length]);
+                    setLightboxPhoto(allCardPhotos[safePhotoIdx]);
                   }}
                   className="pointer-events-auto w-6 h-6 rounded-md bg-slate-950/75 hover:bg-black/90 text-white flex items-center justify-center transition shadow-xs border border-white/15 active:scale-95"
                   title="Expand to Fullscreen Photo Lightbox"
@@ -1197,7 +1256,7 @@ const TrialCard = memo(function TrialCard({
                 {/* Photo Counter Badge */}
                 {allCardPhotos.length > 1 && (
                   <span className="text-[9px] font-bold px-2 py-0.5 rounded-md bg-slate-950/75 text-white shadow-xs border border-white/15">
-                    {(activePhotoIdx % allCardPhotos.length) + 1}/{allCardPhotos.length}
+                    {safePhotoIdx + 1}/{allCardPhotos.length}
                   </span>
                 )}
               </div>
@@ -1209,7 +1268,7 @@ const TrialCard = memo(function TrialCard({
                 <button
                   type="button"
                   onClick={handlePrevPhoto}
-                  className="absolute left-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-slate-950/70 hover:bg-black/90 text-white shadow-md border border-white/20 flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 z-10 active:scale-95"
+                  className="absolute left-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-slate-950/70 hover:bg-black/90 text-white shadow-md border border-white/20 flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150 z-10 active:scale-95"
                   title="Previous photo"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -1217,7 +1276,7 @@ const TrialCard = memo(function TrialCard({
                 <button
                   type="button"
                   onClick={handleNextPhoto}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-slate-950/70 hover:bg-black/90 text-white shadow-md border border-white/20 flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200 z-10 active:scale-95"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-slate-950/70 hover:bg-black/90 text-white shadow-md border border-white/20 flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-150 z-10 active:scale-95"
                   title="Next photo"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -1235,8 +1294,8 @@ const TrialCard = memo(function TrialCard({
                           setActivePhotoIdx(dotIdx);
                         }}
                         aria-label={`Go to photo ${dotIdx + 1}`}
-                        className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                          dotIdx === (activePhotoIdx % allCardPhotos.length)
+                        className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
+                          dotIdx === safePhotoIdx
                             ? 'w-4 bg-white shadow-xs'
                             : 'w-1.5 bg-white/50 hover:bg-white/85'
                         }`}
@@ -1332,7 +1391,7 @@ const TrialCard = memo(function TrialCard({
       {/* ══ FULLSCREEN PHOTO LIGHTBOX MODAL ═══════════════════════ */}
       {lightboxPhoto && (typeof document !== 'undefined' ? createPortal(
         <div
-          className="fixed inset-0 z-[10000] bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-4 select-none animate-in fade-in duration-200"
+          className="fixed inset-0 z-[10000] bg-black/95 flex flex-col items-center justify-center p-4 select-none"
           onClick={(e) => {
             e.stopPropagation();
             setLightboxPhoto(null);
@@ -1370,7 +1429,7 @@ const TrialCard = memo(function TrialCard({
                 </button>
               )}
               <span className="text-xs font-semibold text-white/80 bg-white/10 px-2.5 py-1 rounded-full">
-                {(activePhotoIdx % allCardPhotos.length) + 1} / {allCardPhotos.length}
+                {safePhotoIdx + 1} / {allCardPhotos.length}
               </span>
               <button
                 type="button"
@@ -1386,16 +1445,40 @@ const TrialCard = memo(function TrialCard({
             </div>
           </div>
 
-          {/* Main Photo View (100% Uncropped Full Resolution) */}
+          {/* Main Photo View (Instant cached thumbnail -> high-res swap + swipe navigation) */}
           <div
             className="relative max-w-5xl max-h-[82vh] w-full h-full flex items-center justify-center p-2"
+            style={{ touchAction: 'pan-y' }}
             onClick={(e) => e.stopPropagation()}
+            onTouchStart={(e) => {
+              if (e.touches && e.touches[0]) {
+                lightboxTouchRef.current = {
+                  startX: e.touches[0].clientX,
+                  startY: e.touches[0].clientY,
+                  startTime: Date.now()
+                };
+              }
+            }}
+            onTouchEnd={(e) => {
+              if (!e.changedTouches || !e.changedTouches[0] || allCardPhotos.length <= 1) return;
+              const diffX = lightboxTouchRef.current.startX - e.changedTouches[0].clientX;
+              const diffY = lightboxTouchRef.current.startY - e.changedTouches[0].clientY;
+              const elapsed = Date.now() - lightboxTouchRef.current.startTime;
+              if (Math.abs(diffX) > Math.abs(diffY) && (Math.abs(diffX) > 28 || (Math.abs(diffX) > 15 && elapsed < 320))) {
+                const nextIdx = diffX > 0
+                  ? (safePhotoIdx + 1) % allCardPhotos.length
+                  : (safePhotoIdx > 0 ? safePhotoIdx - 1 : allCardPhotos.length - 1);
+                setActivePhotoIdx(nextIdx);
+                setLightboxPhoto(allCardPhotos[nextIdx]);
+              }
+            }}
           >
             <img
-              src={resolvePhotoSrc(lightboxPhoto?.rawItem, 1600) || lightboxPhoto?.src}
+              key={`${trial.ID || ''}:${lightboxPhoto?.id || safePhotoIdx}`}
+              src={lightboxHighResSrc || lightboxPhoto?.src || resolvePhotoSrc(lightboxPhoto?.rawItem, 1600)}
               alt={lightboxPhoto?.label || 'Full trial photo'}
               referrerPolicy="no-referrer"
-              className="max-w-full max-h-[80vh] w-auto h-auto object-contain rounded-xl shadow-2xl transition-transform allow-pinch-zoom"
+              className="max-w-full max-h-[80vh] w-auto h-auto object-contain rounded-xl shadow-2xl allow-pinch-zoom"
               onError={(e) => {
                 const driveId = getDriveFileId(lightboxPhoto?.src) || getDriveFileId(lightboxPhoto?.rawItem);
                 if (!driveId) return;
@@ -1419,7 +1502,7 @@ const TrialCard = memo(function TrialCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  const nextIdx = activePhotoIdx > 0 ? activePhotoIdx - 1 : allCardPhotos.length - 1;
+                  const nextIdx = safePhotoIdx > 0 ? safePhotoIdx - 1 : allCardPhotos.length - 1;
                   setActivePhotoIdx(nextIdx);
                   setLightboxPhoto(allCardPhotos[nextIdx]);
                 }}
@@ -1436,7 +1519,7 @@ const TrialCard = memo(function TrialCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  const nextIdx = (activePhotoIdx + 1) % allCardPhotos.length;
+                  const nextIdx = (safePhotoIdx + 1) % allCardPhotos.length;
                   setActivePhotoIdx(nextIdx);
                   setLightboxPhoto(allCardPhotos[nextIdx]);
                 }}
