@@ -14,15 +14,15 @@ const KANBAN_COLUMNS = [
 ];
 
 export function getTrialKanbanStage(trial) {
-  if (trial.Status === 'Archived' || trial.IsArchived) return 'archived';
-  if (trial.IsCompleted || trial.Status === 'Completed') return 'completed';
+  if (trial.Status === 'Archived' || trial.IsArchived === true || trial.IsArchived === 'true') return 'archived';
+  if (trial.IsCompleted === true || trial.IsCompleted === 'true' || trial.ControlFinalized === true || trial.ControlFinalized === 'true' || trial.Status === 'Completed') return 'completed';
   
   const obs = safeJsonParse(trial.EfficacyDataJSON || trial.observations, []);
   const hasObservations = Array.isArray(obs) && obs.length > 0;
   const hasRating = !!trial.Result && trial.Result !== 'Control';
 
   if (hasRating || (hasObservations && obs.length >= 2)) return 'evaluated';
-  if (hasObservations || trial.IsLive) return 'ongoing';
+  if (hasObservations || trial.IsLive === true || trial.IsLive === 'true') return 'ongoing';
   return 'planned';
 }
 
@@ -46,7 +46,10 @@ const KanbanCard = memo(function KanbanCard({
   onDragStart
 }) {
   const obs = safeJsonParse(trial.EfficacyDataJSON || trial.observations, []);
-  const photos = safeJsonParse(trial.PhotoURLs, []);
+  const photos = [
+    ...(Array.isArray(safeJsonParse(trial.PhotoURLs, [])) ? safeJsonParse(trial.PhotoURLs, []) : []),
+    ...(Array.isArray(safeJsonParse(trial.WeedPhotosJSON, [])) ? safeJsonParse(trial.WeedPhotosJSON, []) : []),
+  ].filter(p => p && !p.deleted);
   const target = trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.Target || '';
 
   return (

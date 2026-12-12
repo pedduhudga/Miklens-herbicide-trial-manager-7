@@ -68,7 +68,7 @@ export function useTrialPhotos({
     if (!trial || !photoSrc) return { success: false, error: 'No photo source' };
     const effectiveTrialDate = trial.Date || trial.StartDate || trial.CreatedAt || (trial.ProjectID ? (getAppState().projects?.find(p => p.ID === trial.ProjectID)?.StartDate || getAppState().projects?.find(p => p.ID === trial.ProjectID)?.Date) : null);
     const photoDate = photo.date || effectiveTrialDate || toDatetimeLocal(new Date());
-    const daa = (photo.daa !== undefined && photo.daa !== null && !isNaN(Number(photo.daa)))
+    const daa = (photo.daa !== undefined && photo.daa !== null && String(photo.daa).trim() !== '' && !isNaN(Number(photo.daa)))
       ? Number(photo.daa)
       : calculateDAA(photoDate, effectiveTrialDate);
 

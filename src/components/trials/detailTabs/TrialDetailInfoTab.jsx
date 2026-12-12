@@ -5,6 +5,7 @@ import {
   Unlock, User, Zap,
 } from 'lucide-react';
 import { formatDateTime } from '../../../utils/dateUtils.js';
+import { getDetailedControlDaysInfo } from '../../../utils/trialLifecycle.js';
 
 export default function TrialDetailInfoTab({
   detailTrial,
@@ -81,17 +82,26 @@ export default function TrialDetailInfoTab({
                       }
 
                       if (activeCategory === 'herbicide') {
-                        infoFields.push(
-                          ['Control Days', (() => { if (detailTrial.FinalControlDuration) return `${detailTrial.FinalControlDuration}d (finalized)`; if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d (running)`; })(), Clock]
-                        );
+                        const info = getDetailedControlDaysInfo(detailTrial);
+                        const days = detailIsCompleted && detailTrial.FinalControlDuration
+                          ? detailTrial.FinalControlDuration
+                          : info.effectiveDays;
+                        const statusLabel = detailIsCompleted
+                          ? 'finalized'
+                          : (info.status === 'breakdown_regrowth' ? `regrowth @ ${info.breakdownDaa}d` : 'running');
+                        infoFields.push(['Control Days', `${days}d (${statusLabel})`, Clock]);
                       } else if (activeCategory === 'fungicide') {
-                        infoFields.push(
-                          ['Protection Period', (() => { if (detailTrial.FinalControlDuration) return `${detailTrial.FinalControlDuration}d (finalized)`; if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d (active)`; })(), Shield]
-                        );
+                        const info = getDetailedControlDaysInfo(detailTrial);
+                        const days = detailIsCompleted && detailTrial.FinalControlDuration
+                          ? detailTrial.FinalControlDuration
+                          : info.effectiveDays;
+                        infoFields.push(['Protection Period', `${days}d (${detailIsCompleted ? 'finalized' : 'active'})`, Shield]);
                       } else if (activeCategory === 'pesticide') {
-                        infoFields.push(
-                          ['Suppression Period', (() => { if (detailTrial.FinalControlDuration) return `${detailTrial.FinalControlDuration}d (finalized)`; if (!detailTrial.Date) return '—'; const d = Math.max(0, Math.round((new Date() - new Date(detailTrial.Date)) / 86400000)); return `${d}d (active)`; })(), Zap]
-                        );
+                        const info = getDetailedControlDaysInfo(detailTrial);
+                        const days = detailIsCompleted && detailTrial.FinalControlDuration
+                          ? detailTrial.FinalControlDuration
+                          : info.effectiveDays;
+                        infoFields.push(['Suppression Period', `${days}d (${detailIsCompleted ? 'finalized' : 'active'})`, Zap]);
                       } else {
                         // Nutrition / Biostimulant - strictly monitoring duration & agronomic inputs
                         infoFields.push(

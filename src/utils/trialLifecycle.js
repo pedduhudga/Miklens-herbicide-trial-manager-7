@@ -399,10 +399,15 @@ export function getDetailedControlDaysInfo(trial, controlTrial = null) {
     reason = `Sustained control across full observation window (${maxDAAFound} DAA)`;
   }
 
-  // If trial has explicit FinalControlDuration that was manually entered and no breakdown occurred, respect it
+  // If trial has explicit FinalControlDuration that was manually entered, respect manual overrides directly;
+  // otherwise only use it as a floor if no regrowth breakdown occurred.
   if (trial.FinalControlDuration && !isNaN(parseInt(trial.FinalControlDuration, 10))) {
     const manualDays = parseInt(trial.FinalControlDuration, 10);
-    if (manualDays > effectiveControlDays && !breakdownOccurred) {
+    const isManualOverride = trial.ControlDaysManualOverride === true || trial.ControlDaysManualOverride === 'true';
+    if (isManualOverride) {
+      effectiveControlDays = manualDays;
+      reason = `Manually set to ${manualDays} days`;
+    } else if (manualDays > effectiveControlDays && !breakdownOccurred) {
       effectiveControlDays = manualDays;
     }
   }

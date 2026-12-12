@@ -36,6 +36,7 @@ const TimelineGroupSection = memo(function TimelineGroupSection({
   onQuickRate,
   onQuickPhoto,
   onQuickGalleryUpload,
+  onQuickObservation,
   onMarkComplete,
   onEditControlDays,
   onRecordWeather,
@@ -109,6 +110,7 @@ const TimelineGroupSection = memo(function TimelineGroupSection({
             onQuickRate={onQuickRate}
             onQuickPhoto={onQuickPhoto}
             onQuickGalleryUpload={onQuickGalleryUpload}
+onQuickObservation={onQuickObservation}
             onMarkComplete={onMarkComplete}
             onEditControlDays={onEditControlDays}
             onRecordWeather={onRecordWeather}
@@ -163,6 +165,7 @@ const TrialTimelineView = memo(function TrialTimelineView({
   onQuickRate,
   onQuickPhoto,
   onQuickGalleryUpload,
+  onQuickObservation,
   onMarkComplete,
   onEditControlDays,
   onRecordWeather,
@@ -263,6 +266,7 @@ const TrialTimelineView = memo(function TrialTimelineView({
               onQuickRate={onQuickRate}
               onQuickPhoto={onQuickPhoto}
               onQuickGalleryUpload={onQuickGalleryUpload}
+onQuickObservation={onQuickObservation}
               onMarkComplete={onMarkComplete}
               onEditControlDays={onEditControlDays}
               onRecordWeather={onRecordWeather}

@@ -43,7 +43,7 @@ export default function TrialDetailObservationsTab({
                   let timelineBadgeTooltip;
 
                   if (isHerbicide) {
-                    if (detailTrial.ControlFinalized === true || detailTrial.ControlFinalized === 'true') {
+                    if (detailTrial.ControlFinalized === true || detailTrial.ControlFinalized === 'true' || detailTrial.IsCompleted === true || detailTrial.IsCompleted === 'true') {
                       timelineBadgeText = `⏱ ${detailTrial.FinalControlDuration || controlDaysDetails.effectiveDays} days (finalized)`;
                       timelineBadgeStyle = 'bg-emerald-100 text-emerald-800 border border-emerald-300';
                     } else if (controlDaysDetails.status === 'breakdown_regrowth') {

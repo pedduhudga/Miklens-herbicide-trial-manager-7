@@ -1013,9 +1013,9 @@ export default function Trials({ onMenuClick }) {
     prevCatForResetRef.current = activeCategory;
     setSelectedForBulk(new Set());
     setActiveTrial(null);
-    setFilterFormulation('all');
-    setFilterProject('all');
-    setFilterResult('all');
+    setFilterFormulation('');
+    setFilterProject('');
+    setFilterResult('');
     setPerformanceFilter('all');
     setFocusedProjectId(null);
   }, [activeCategory]);
@@ -1942,11 +1942,22 @@ export default function Trials({ onMenuClick }) {
       return;
     }
     if (!activeTrial || !(await confirm('Finalize this trial?', { title: 'Finalize Trial', confirmLabel: 'Finalize' }))) return;
-    const updated = { ...activeTrial, IsCompleted: true, IsLive: false, ManuallyReactivated: false };
+    const finDate = toDatetimeLocal(new Date());
+    const finalDuration = getTrialCompletionDuration(activeTrial, activeCategory);
+    const patch = {
+      ID: activeTrial.ID,
+      IsCompleted: true,
+      ControlFinalized: true,
+      IsLive: false,
+      ManuallyReactivated: false,
+      FinalizationDate: finDate,
+      FinalControlDuration: finalDuration,
+    };
+    const updated = { ...activeTrial, ...patch };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
     try {
-      await updateTrial({ ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false }, getAppState);
+      await updateTrial(patch, getAppState);
       toastService.show({ msg: 'Trial finalized', type: 'success' });
     } catch (e) {
       toastService.show({ msg: 'Failed to finalize', type: 'error' });
@@ -4257,7 +4268,29 @@ export default function Trials({ onMenuClick }) {
   const handleGridResult = async (coverPct) => {
     if (!activeTrial) return;
     setIsGridOpen(false);
-    setObsForm(prev => ({ ...prev, weedCover: coverPct, weedDetails: [{ species: 'Total', cover: coverPct, status: '', notes: 'Measured via grid tool' }] }));
+    const today = new Date().toISOString().split('T')[0];
+    const autoDaa = activeTrial?.Date ? calculateDAA(today, activeTrial.Date) : '';
+    setObsForm({
+      daa: autoDaa,
+      date: today,
+      notes: 'Measured via grid tool',
+      weedCover: coverPct,
+      weedDetails: [{ species: 'Total', cover: coverPct, status: '', notes: 'Measured via grid tool' }],
+      weatherTemp: '',
+      weatherHumidity: '',
+      weatherWind: '',
+      weatherRain: '',
+      bbchStage: '',
+      phytotoxicityPct: '',
+      phytotoxicityNotes: '',
+      sampleCount: '',
+      weedMortalityPct: '',
+      phytotoxicityScore10: '',
+      freshBiomassGrams: '',
+      dryBiomassGrams: '',
+      photos: []
+    });
+    setCoverDetectResult(null);
     setEditingObsIdx(null);
     setIsObsModalOpen(true);
   };
@@ -5157,7 +5190,7 @@ export default function Trials({ onMenuClick }) {
         const pDriveId = pObj.driveId || pObj.fileId || getDriveFileId(pObj.url || pObj.src || src);
         const pDateKey = pObj.date ? toDateKey(pObj.date) : null;
         const effectiveTrialDate = trial.Date || trial.StartDate || trial.CreatedAt || (trial.ProjectID ? (getAppState().projects?.find(p => p.ID === trial.ProjectID)?.StartDate || getAppState().projects?.find(p => p.ID === trial.ProjectID)?.Date) : null);
-        const pDaa = (pObj.daa !== undefined && pObj.daa !== null && !isNaN(Number(pObj.daa)))
+        const pDaa = (pObj.daa !== undefined && pObj.daa !== null && String(pObj.daa).trim() !== '' && !isNaN(Number(pObj.daa)))
           ? Number(pObj.daa)
           : ((pObj.date && effectiveTrialDate) ? calculateDAA(pObj.date, effectiveTrialDate) : null);
 
@@ -5277,7 +5310,7 @@ export default function Trials({ onMenuClick }) {
       const freshEffData = validateEfficacyData(safeJsonParse(freshTrial.EfficacyDataJSON, []), freshTrial.Category || activeCategory, true);
       const freshDateKey = photo.date ? toDateKey(photo.date) : null;
       const effectiveFreshDate = freshTrial.Date || freshTrial.StartDate || freshTrial.CreatedAt || (freshTrial.ProjectID ? (getAppState().projects?.find(p => p.ID === freshTrial.ProjectID)?.StartDate || getAppState().projects?.find(p => p.ID === freshTrial.ProjectID)?.Date) : null);
-      const freshDaa = (photo.daa !== undefined && photo.daa !== null && !isNaN(Number(photo.daa)))
+      const freshDaa = (photo.daa !== undefined && photo.daa !== null && String(photo.daa).trim() !== '' && !isNaN(Number(photo.daa)))
         ? Number(photo.daa)
         : ((photo.date && effectiveFreshDate) ? calculateDAA(photo.date, effectiveFreshDate) : null);
       const alreadyHasObs = freshEffData.some(obs => {
@@ -5878,10 +5911,10 @@ export default function Trials({ onMenuClick }) {
     if (!(await confirm(`Mark "${trial.FormulationName}" as completed? This will stop control day counting and deactivate the trial.`, { title: 'Complete Trial', confirmLabel: 'Mark Complete' }))) return;
     const finDate = toDatetimeLocal(new Date());
     const finalDuration = getTrialCompletionDuration(trial, activeCategory);
-    const updated = { ...trial, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    const updated = { ...trial, IsCompleted: true, ControlFinalized: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
-    const patch = { ID: updated.ID, IsCompleted: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
+    const patch = { ID: updated.ID, IsCompleted: true, ControlFinalized: true, IsLive: false, ManuallyReactivated: false, FinalizationDate: finDate, FinalControlDuration: finalDuration };
     const saved = await persistTrialUpdateWithFallback(
       trial,
       updated,
@@ -6055,7 +6088,7 @@ export default function Trials({ onMenuClick }) {
     if (val === null || val.trim() === '') return;
     const days = parseInt(val.trim(), 10);
     if (isNaN(days) || days < 0) { toastService.show({ msg: 'Invalid number', type: 'error' }); return; }
-    const updated = { ...trial, FinalControlDuration: String(days) };
+    const updated = { ...trial, FinalControlDuration: String(days), ControlDaysManualOverride: true };
     updateState({ trials: (getAppState().trials || []).map(t => t.ID === updated.ID ? updated : t) });
     if (activeTrialRef.current?.ID === updated.ID) setActiveTrial(updated);
     const successToast = activeCategory === 'nutrition' || activeCategory === 'biostimulant'
@@ -6068,7 +6101,7 @@ export default function Trials({ onMenuClick }) {
     persistTrialUpdateWithFallback(
       trial,
       updated,
-      { ID: updated.ID, FinalControlDuration: String(days) },
+      { ID: updated.ID, FinalControlDuration: String(days), ControlDaysManualOverride: true },
       { actionLabel: 'control duration', successMsg: successToast }
     );
   }, [activeCategory, updateState, getAppState, persistTrialUpdateWithFallback, prompt]);
@@ -9831,9 +9864,11 @@ onQuickObservation={handleQuickObservation}
 
       {/* ── GRID WEED COVER TOOL ── */}
       {isGridOpen && (() => {
-        const photos = safeJsonParse(activeTrial?.PhotoURLs, []);
+        const photos = safeJsonParse(activeTrial?.PhotoURLs, []).filter(p => p && !p.deleted);
         const lastPhoto = photos.length ? photos[photos.length - 1] : null;
-        const imgUrl = lastPhoto?.url || lastPhoto?.fileData || null;
+        const imgUrl = typeof lastPhoto === 'string'
+          ? lastPhoto
+          : (lastPhoto?.dataUrl || lastPhoto?.fileData || lastPhoto?.url || lastPhoto?.src || null);
         const gridModal = (
           <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-3 sm:p-4">
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90dvh] overflow-y-auto flex flex-col">
