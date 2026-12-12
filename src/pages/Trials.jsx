@@ -1948,7 +1948,7 @@ export default function Trials({ onMenuClick }) {
     }
     updateState({ trials: allTrials.filter(t => t.ID !== id) });
     if (activeTrialRef.current?.ID === id) setActiveTrial(null);
-    toastService.show({ msg: 'Trial moved to Trash (recoverable for 30 days)', type: 'success' });
+    toastService.show({ msg: 'Trial moved to Trash (recoverable for 60 days)', type: 'success' });
     deleteTrial({ ID: id }, getAppState).catch(() => {
       toastService.show({ msg: 'Failed to sync trial deletion', type: 'error' });
     });

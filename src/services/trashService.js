@@ -4,7 +4,7 @@ import { addTrial, addFormulation, addProject, addBlock, addBatchTrials } from '
 import { logger } from '../utils/logger.js';
 
 const FALLBACK_KEY = 'miklens_trash_bin_v1';
-const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const RETENTION_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
 
 const listeners = new Set();
 

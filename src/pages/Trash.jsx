@@ -172,7 +172,7 @@ export default function Trash({ onMenuClick }) {
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-800">Deleted Items & Recovery</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Deleted trials, formulations, and projects are safely held here for <strong>30 days</strong> so you can recover them anytime.
+                Deleted trials, formulations, and projects are safely held here for <strong>60 days</strong> so you can recover them anytime.
               </p>
             </div>
           </div>
