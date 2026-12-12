@@ -1011,14 +1011,14 @@ export default function Trials({ onMenuClick }) {
   useEffect(() => {
     if (prevCatForResetRef.current === activeCategory) return;
     prevCatForResetRef.current = activeCategory;
-    clearBulk();
+    setSelectedForBulk(new Set());
     setActiveTrial(null);
     setFilterFormulation('all');
     setFilterProject('all');
     setFilterResult('all');
     setPerformanceFilter('all');
     setFocusedProjectId(null);
-  }, [activeCategory, clearBulk]);
+  }, [activeCategory]);
 
 
 
