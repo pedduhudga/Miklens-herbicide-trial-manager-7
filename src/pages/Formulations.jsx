@@ -856,6 +856,10 @@ export default function Formulations({ onMenuClick }) {
     const ownUid = user?.uid || user?.ID || user?.id;
     return !record.CreatedBy || record.CreatedBy === ownUid;
   };
+  const hasSharedEdit = (record) => {
+    const ownUid = user?.uid || user?.ID || user?.id;
+    return Array.isArray(record?.SharedWithEdit) && record.SharedWithEdit.includes(ownUid);
+  };
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [sharingFormulation, setSharingFormulation] = useState(null);
@@ -2635,7 +2639,7 @@ export default function Formulations({ onMenuClick }) {
         ingredientsList={state.ingredients}
         activeCategory={activeCategory}
         onApplyTrialFilter={(name) => navigate('/trials', { state: { searchFilter: name } })}
-        onEdit={quickPeekForm && !isViewer && (isOwnData(quickPeekForm) || isSharedEdit(quickPeekForm)) ? (f) => {
+        onEdit={quickPeekForm && !isViewer && (isOwnData(quickPeekForm) || hasSharedEdit(quickPeekForm)) ? (f) => {
           setQuickPeekForm(null);
           handleOpenModal(f);
         } : undefined}
