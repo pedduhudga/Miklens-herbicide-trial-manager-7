@@ -53,6 +53,7 @@ import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 import {
   THINKING_PHASES,
   extractSuggestions,
+  getCategoryAiLabels,
   buildConversationalFastPathReply,
   isGenericChatTitle,
   isSubstantiveChatTitle,
@@ -120,7 +121,9 @@ function getContextualFollowUps(query, replyText, activeCategory, parsedSuggesti
   if (q.includes('suggest') || q.includes('novel') || q.includes('recipe') || q.includes('synergy')) {
     return [
       `How can we reduce the recipe cost of this candidate?`,
-      `Predict crop safety and phytotoxicity risk on sensitive cultivars`,
+      activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+        ? `Predict crop vigor, yield response, and nutrient safety on sensitive cultivars`
+        : `Predict crop safety and phytotoxicity risk on sensitive cultivars`,
       `Generate an interactive dose-response curve for this recipe`
     ];
   }
@@ -1727,17 +1730,18 @@ ${compressedContext}`;
       }
 
       // Add current user prompt with objective pixel sensor grounding if image attached
+      const catAiLabels = getCategoryAiLabels(activeCategory);
       const currentParts = [{ text: userMsg }];
       if (img) {
         currentParts.push({ inlineData: { data: img.base64, mimeType: img.mimeType } });
         if (img.pixelSensor) {
           currentParts.push({
             text: `OBJECTIVE PIXEL SENSOR GROUND TRUTH (IN-BROWSER SENSOR MEASUREMENTS):
-- Green living weed tissue ratio: ${img.pixelSensor.greenRatio}%
-- Necrotic/dead desiccation tissue ratio: ${img.pixelSensor.deadRatio}%
+- ${catAiLabels.sensorGreenLabel}: ${img.pixelSensor.greenRatio}%
+- ${catAiLabels.sensorStressLabel}: ${img.pixelSensor.deadRatio}%
 - VARI Vegetation Index: ${img.pixelSensor.vari}
 - Sensor Ground Truth Verdict: "${img.pixelSensor.verdict}"
-Anchor your weed species diagnosis, burn rate, and living cover estimates strictly to these physical sensor measurements.`
+${catAiLabels.sensorDirective}`
           });
         }
       }
@@ -1856,16 +1860,19 @@ Anchor your weed species diagnosis, burn rate, and living cover estimates strict
           if (executedTool && executedTool.result?.success) {
             const art = executedTool.result.artifact;
             const title = art.artifactType === 'anova' ? '📊 One-Way ANOVA Statistical Analysis'
-              : art.artifactType === 'spray_window' ? '🌦️ Spray Weather Window Advisor'
+              : art.artifactType === 'spray_window' ? catAiLabels.windowAdvisorTitle
               : art.artifactType === 'trial_doctor' ? '🩺 Trial Doctor Diagnostic Audit'
               : art.artifactType === 'comparison' ? '⚔️ Head-to-Head Benchmark Battle'
               : art.artifactType === 'data_table' || art.artifactType === 'database_query' ? '🔍 Full-Database Agronomic Query Results'
               : art.artifactType === 'dose_response' ? '📈 4-Parameter Dose-Response Simulation'
-              : art.artifactType === 'efficacy_decay_curve' ? '📉 Regrowth & Rainfastness Survival Curves'
+              : art.artifactType === 'efficacy_decay_curve' ? catAiLabels.curveAdvisorTitle
               : art.artifactType === 'photo_visual_diff' ? '📸 Side-by-Side Visual Plot Comparison'
               : art.artifactType === 'multi_tool_bundle' ? '⚡ Multi-Step Local Research Plan'
               : '🧪 Agronomic Tool Analysis';
             return `### ${title}\n\n${executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Fallback).'}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
+          }
+          if (ragResult?.localGraphAnswer) {
+            return `### ⚡ Local Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${ragResult.localGraphAnswer}`;
           }
           if (ragResult && (ragResult.retrievedChunks?.length > 0 || ragResult.contextText)) {
             const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>
@@ -3042,7 +3049,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             onClick={() => sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours?`)}
                             className="w-full text-left text-[11px] font-medium text-[#0F172A] hover:text-[#059669] py-1 px-1.5 rounded-md hover:bg-[#F1F5F9] transition flex items-center justify-between cursor-pointer"
                           >
-                            <span>Check Spray Window</span>
+                            <span>{getCategoryAiLabels(activeCategory).checkWindowBtn}</span>
                             <ArrowRight className="w-3 h-3 shrink-0" />
                           </button>
                         </div>
@@ -3692,14 +3699,14 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             type="button"
                             onClick={() => {
                               setIsToolsDrawerOpen(false);
-                              sendMessage(`Show regrowth and rainfastness survival decay curves across our top ${config.name.toLowerCase()} formulations.`);
+                              sendMessage(getCategoryAiLabels(activeCategory).curvePrompt);
                             }}
                             className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
                           >
                             <Activity className="w-3.5 h-3.5 text-[#059669] shrink-0" />
                             <div className="min-w-0">
-                              <span className="block text-xs font-medium text-[#0F172A]">Decay & Rainfastness</span>
-                              <span className="block text-[10px] text-[#64748B] truncate">Survival & regrowth curves</span>
+                              <span className="block text-xs font-medium text-[#0F172A]">{getCategoryAiLabels(activeCategory).curveTitle}</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">{getCategoryAiLabels(activeCategory).curveSub}</span>
                             </div>
                           </button>
                           <button
@@ -3755,7 +3762,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             type="button"
                             onClick={() => {
                               setIsToolsDrawerOpen(false);
-                              sendMessage(`Evaluate Colby synergy and ingredient batch cost (₹/L) for combining our top systemic formulation with a bio-penetrant adjuvant. Provide predicted weed sensitivity spectrum and check for chemical antagonism.`);
+                              sendMessage(getCategoryAiLabels(activeCategory).synergyPrompt);
                             }}
                             className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
                           >
@@ -3776,14 +3783,14 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                             type="button"
                             onClick={() => {
                               setIsToolsDrawerOpen(false);
-                              sendMessage(`Check live spray weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours with minimal drift and evaporation risk?`);
+                              sendMessage(`Check live application weather window and Delta-T conditions for our field trial location today and tomorrow. What are the optimal application hours with minimal drift and evaporation risk?`);
                             }}
                             className="w-full px-2 py-1.5 rounded-lg hover:bg-[#F1F5F9] text-left transition flex items-center gap-2 cursor-pointer"
                           >
                             <CloudSun className="w-3.5 h-3.5 text-[#059669] shrink-0" />
                             <div className="min-w-0">
-                              <span className="block text-xs font-medium text-[#0F172A]">Spray Window</span>
-                              <span className="block text-[10px] text-[#64748B] truncate">Delta-T & drift safety</span>
+                              <span className="block text-xs font-medium text-[#0F172A]">{getCategoryAiLabels(activeCategory).windowTitle}</span>
+                              <span className="block text-[10px] text-[#64748B] truncate">Delta-T & weather safety</span>
                             </div>
                           </button>
                           <button
