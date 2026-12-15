@@ -16,6 +16,7 @@ import {
   hasValidMfaTabSession,
   saveMfaTabSession,
   clearMfaTabSession,
+  getMfaTrustCache,
 } from '../services/mfaService.js';
 import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/webauthn.js';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp.js';
@@ -50,7 +51,13 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
   const [failCount, setFailCount] = useState(0);
   const [lockSecs, setLockSecs] = useState(0);
   const [hasPlatformBiometric, setHasPlatformBiometric] = useState(false);
+  const [checkingSlow, setCheckingSlow] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const otpAutoRequestedRef = useRef(false);
+  const onVerifiedRef = useRef(onVerified);
+  const onSignOutRef = useRef(onSignOut);
+  useEffect(() => { onVerifiedRef.current = onVerified; }, [onVerified]);
+  useEffect(() => { onSignOutRef.current = onSignOut; }, [onSignOut]);
 
   useEffect(() => {
     let mounted = true;
@@ -111,29 +118,60 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
 
   useEffect(() => {
     let cancelled = false;
+    setCheckingSlow(false);
+    const slowTimer = setTimeout(() => {
+      if (!cancelled) setCheckingSlow(true);
+    }, 3500);
+
+    // Hard watchdog: never allow the Checking screen to spin forever on mobile PWA resume
+    const watchdogTimer = setTimeout(() => {
+      if (cancelled) return;
+      const cached = getMfaTrustCache(uid);
+      if (cached && isDeviceTrusted(cached, device.deviceId) && !cached.requireOtpEveryLogin) {
+        saveMfaTabSession(uid, device.deviceId);
+        onVerifiedRef.current?.();
+      } else {
+        setMfaConfig(cached || {});
+        setError('Device verification timed out on mobile network. Please retry or verify below.');
+        setPhase('challenge');
+      }
+    }, 8500);
 
     async function evaluateSecurity() {
       // Only enforce Firestore MFA when Firebase Auth UID is present
       if (!uid || authUser?.authProvider === 'sheet') {
-        onVerified();
+        onVerifiedRef.current?.();
         return;
       }
 
       if (hasValidMfaTabSession(uid, device.deviceId)) {
-        onVerified();
+        onVerifiedRef.current?.();
         return;
+      }
+
+      // Fast offline / PWA cold-start path for already-trusted devices
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const cached = getMfaTrustCache(uid);
+        if (cached && isDeviceTrusted(cached, device.deviceId) && !cached.requireOtpEveryLogin) {
+          saveMfaTabSession(uid, device.deviceId);
+          onVerifiedRef.current?.();
+          return;
+        }
       }
 
       try {
         if (isFirebaseReady()) {
           const fbAuth = getFirebaseAuth();
           if (typeof fbAuth.authStateReady === 'function') {
-            await fbAuth.authStateReady();
+            await Promise.race([
+              fbAuth.authStateReady(),
+              new Promise((resolve) => setTimeout(resolve, 4500)),
+            ]);
           }
           if (cancelled) return;
           if (!fbAuth.currentUser) {
-            if (typeof onSignOut === 'function') {
-              onSignOut();
+            if (typeof onSignOutRef.current === 'function') {
+              onSignOutRef.current();
               return;
             }
             throw new Error('Firebase session expired. Please sign in again.');
@@ -146,8 +184,6 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         const newDev = !trusted;
         const trustActive = trusted && !cfg.requireOtpEveryLogin;
         const hadPriorDevices = Array.isArray(cfg.trustedDevices) && cfg.trustedDevices.length > 0;
-        // On a new/untrusted device, enforce Email OTP whenever Google Apps Script email service is configured
-        // (or if emailOtpEnabled / totpEnabled is active), so old laptops without fingerprint still verify cleanly.
         const reqEmail = Boolean(scriptUrl && ((cfg.emailOtpEnabled && (!trustActive || cfg.requireOtpEveryLogin)) || (newDev && hadPriorDevices)));
         const reqTotp = Boolean(cfg.totpEnabled && cfg.totpSecret && !trustActive);
 
@@ -158,14 +194,16 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         setTrustDevice(!cfg.requireOtpEveryLogin);
 
         if (trustActive || (!reqEmail && !reqTotp)) {
+          // Never block app entry on non-critical Firestore device-timestamp/log writes
           if (newDev) {
-            await trustDeviceInMfa(cfg, device, 15, uid);
-            await fsRecordSecurityEvent(cfg, {
-              type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
-              deviceId: device.deviceId,
-              deviceLabel: device.label,
-              detail: hadPriorDevices ? `New device signed in (${userEmail})` : `Initial device registered (${userEmail})`,
-            }, uid);
+            trustDeviceInMfa(cfg, device, 15, uid)
+              .then(() => fsRecordSecurityEvent(cfg, {
+                type: hadPriorDevices ? 'NEW_DEVICE_LOGIN' : 'DEVICE_REGISTERED',
+                deviceId: device.deviceId,
+                deviceLabel: device.label,
+                detail: hadPriorDevices ? `New device signed in (${userEmail})` : `Initial device registered (${userEmail})`,
+              }, uid))
+              .catch((err) => logger.warn('[2FA] Background device trust save skipped:', err?.message || err));
             if (hadPriorDevices && scriptUrl) {
               gsSendSecurityAlert(scriptUrl, appSecretToken, {
                 alertEmail: cfg.securityAlertEmail || userEmail,
@@ -176,19 +214,24 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
               }).catch((err) => logger.warn('[2FA] Security alert email failed:', err?.message || err));
             }
           } else {
-            await touchTrustedDevice(cfg, device, uid);
+            touchTrustedDevice(cfg, device, uid)
+              .catch((err) => logger.warn('[2FA] Background trusted device touch skipped:', err?.message || err));
           }
           saveMfaTabSession(uid, device.deviceId);
-          onVerified();
+          onVerifiedRef.current?.();
           return;
         }
 
         setPhase('challenge');
-        // Never auto-send Email OTP on mount to prevent quota exhaustion / email flooding on reloads
-        // and to let Passkey / Authenticator users unlock without triggering an email.
       } catch (err) {
         if (!cancelled) {
-          setMfaConfig({});
+          const cached = getMfaTrustCache(uid);
+          if (cached && isDeviceTrusted(cached, device.deviceId) && !cached.requireOtpEveryLogin) {
+            saveMfaTabSession(uid, device.deviceId);
+            onVerifiedRef.current?.();
+            return;
+          }
+          setMfaConfig(cached || {});
           setError('Security check failed: ' + (err.message || 'Please retry.'));
           setPhase('challenge');
         }
@@ -196,8 +239,12 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
     }
 
     evaluateSecurity();
-    return () => { cancelled = true; };
-  }, [uid, authUser?.authProvider, userEmail, device, scriptUrl, appSecretToken, onVerified, onSignOut, sendEmailOtp]);
+    return () => {
+      cancelled = true;
+      clearTimeout(slowTimer);
+      clearTimeout(watchdogTimer);
+    };
+  }, [uid, authUser?.authProvider, userEmail, device, scriptUrl, appSecretToken, retryTick]);
 
   const registerFailure = async (reason) => {
     const nextFail = failCount + 1;
@@ -360,13 +407,38 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
 
   if (phase === 'checking') {
     return (
-      <div className="fixed inset-0 bg-[#020617] flex items-center justify-center z-[20000] text-slate-100">
+      <div className="fixed inset-0 bg-[#020617] flex items-center justify-center p-4 z-[20000] text-slate-100">
         <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl">
           <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center mx-auto mb-4">
             <ShieldCheck className="w-6 h-6 text-emerald-400 animate-pulse" />
           </div>
           <h2 className="text-lg font-bold text-white">Verifying Device & Security</h2>
           <p className="text-xs text-slate-400 mt-1.5">Checking 2FA and trusted device status...</p>
+          {checkingSlow && (
+            <div className="mt-5 pt-4 border-t border-slate-800 space-y-3">
+              <p className="text-[11px] text-amber-300/90">
+                Network is taking longer than usual on mobile.
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRetryTick((t) => t + 1)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry
+                </button>
+                {typeof onSignOut === 'function' && (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <LogOut className="w-3.5 h-3.5" /> Sign Out
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );

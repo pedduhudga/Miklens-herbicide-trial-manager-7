@@ -3,7 +3,7 @@
  * Reads/writes /security/mfa_<uid> in Firestore and communicates with Apps Script for Email OTPs.
  */
 
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseDB, getFirebaseAuth, isFirebaseReady } from './firebase.js';
 import { isValidAppsScriptUrl, sanitizeJsonObject } from '../utils/security.js';
 import safeStorage from '../utils/safeStorage.js';
@@ -19,6 +19,47 @@ import {
 const TRUST_TTL_DAYS = 15;
 const SS_MFA_PASS_KEY = 'miklens_trial_mfa_tab_verified';
 const LS_BIOMETRIC_HINT_KEY = 'miklens_biometric_hint';
+const LS_MFA_TRUST_CACHE_KEY = 'miklens_mfa_trust_cache_v1';
+const FIRESTORE_MFA_TIMEOUT_MS = 6000;
+
+function withTimeout(promise, ms, label = 'Operation') {
+  let timer = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+export function saveMfaTrustCache(uid, cfg) {
+  if (!uid || !cfg) return;
+  try {
+    safeStorage.setJson(`${LS_MFA_TRUST_CACHE_KEY}_${uid}`, {
+      uid,
+      emailOtpEnabled: Boolean(cfg.emailOtpEnabled),
+      totpEnabled: Boolean(cfg.totpEnabled),
+      requireOtpEveryLogin: Boolean(cfg.requireOtpEveryLogin),
+      trustedDevices: Array.isArray(cfg.trustedDevices) ? cfg.trustedDevices : [],
+      cachedAt: Date.now(),
+    });
+  } catch { /* ignore */ }
+}
+
+export function getMfaTrustCache(uid) {
+  if (!uid) return null;
+  try {
+    const raw = safeStorage.getJson(`${LS_MFA_TRUST_CACHE_KEY}_${uid}`, null);
+    if (!raw || raw.uid !== uid) return null;
+    // Cache valid for 15 days (matching TRUST_TTL_DAYS)
+    if (Date.now() - Number(raw.cachedAt || 0) > TRUST_TTL_DAYS * 24 * 60 * 60 * 1000) return null;
+    return { ...DEFAULT_MFA_CONFIG, ...raw, _fromLocalCache: true };
+  } catch {
+    return null;
+  }
+}
 
 export function saveBiometricLoginHint({ uid, email }) {
   if (!uid || !email) return;
@@ -85,9 +126,45 @@ export async function fsGetMfaConfig(explicitUid = '') {
   if (!isFirebaseReady()) return { ...DEFAULT_MFA_CONFIG };
   const uid = resolveUid(explicitUid);
   if (!uid) return { ...DEFAULT_MFA_CONFIG };
-  const snap = await getDoc(mfaDocRef(uid));
-  if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
-  return { ...DEFAULT_MFA_CONFIG, ...snap.data() };
+  const ref = mfaDocRef(uid);
+
+  // If offline on mobile PWA, read Firestore local cache or trusted-device cache immediately
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    try {
+      const cachedSnap = await withTimeout(getDocFromCache(ref), 2000, 'MFA cache read');
+      if (cachedSnap.exists()) {
+        const merged = { ...DEFAULT_MFA_CONFIG, ...cachedSnap.data() };
+        saveMfaTrustCache(uid, merged);
+        return merged;
+      }
+    } catch { /* fall through to safeStorage cache */ }
+    const local = getMfaTrustCache(uid);
+    if (local) return local;
+  }
+
+  try {
+    const snap = await withTimeout(getDoc(ref), FIRESTORE_MFA_TIMEOUT_MS, 'MFA config check');
+    if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
+    const merged = { ...DEFAULT_MFA_CONFIG, ...snap.data() };
+    saveMfaTrustCache(uid, merged);
+    return merged;
+  } catch (err) {
+    // Fallback to Firestore cache or local trust cache on mobile socket stall / timeout
+    try {
+      const cachedSnap = await withTimeout(getDocFromCache(ref), 1500, 'MFA cache fallback');
+      if (cachedSnap.exists()) {
+        const merged = { ...DEFAULT_MFA_CONFIG, ...cachedSnap.data() };
+        saveMfaTrustCache(uid, merged);
+        return merged;
+      }
+    } catch { /* ignore cache miss */ }
+    const local = getMfaTrustCache(uid);
+    if (local) {
+      logger.warn('[MFA] Network check stalled; using local trusted-device cache:', err?.message || err);
+      return local;
+    }
+    throw err;
+  }
 }
 
 export async function fsSaveMfaConfig(patch, explicitUid = '') {
@@ -95,7 +172,16 @@ export async function fsSaveMfaConfig(patch, explicitUid = '') {
   const uid = resolveUid(explicitUid);
   if (!uid) throw new Error('User not signed in');
   const clean = sanitizeJsonObject(patch) || {};
-  await setDoc(mfaDocRef(uid), { ...clean, _updatedAt: serverTimestamp() }, { merge: true });
+  await withTimeout(
+    setDoc(mfaDocRef(uid), { ...clean, _updatedAt: serverTimestamp() }, { merge: true }),
+    FIRESTORE_MFA_TIMEOUT_MS,
+    'MFA config save'
+  );
+  // Keep local trust cache fresh when trustedDevices or flags update
+  const existingCache = getMfaTrustCache(uid);
+  if (existingCache || clean.trustedDevices) {
+    saveMfaTrustCache(uid, { ...(existingCache || DEFAULT_MFA_CONFIG), ...clean });
+  }
 }
 
 export function isDeviceTrusted(mfaConfig, deviceId) {
