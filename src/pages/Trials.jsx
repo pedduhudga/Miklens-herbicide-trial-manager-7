@@ -48,7 +48,7 @@ import { normalizeObservation, buildAndMergeAiObservation } from '../utils/categ
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
 const CameraCapture = lazy(() => import('../components/CameraCapture.jsx'));
-const CropperModal = lazy(() => import('../components/CropperModal.jsx'));
+import CropperModal from '../components/CropperModal.jsx';
 import CategoryValidationAlert, { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
 const PhotoAnalyzerView = lazy(() => import('../components/PhotoAnalyzerView.jsx'));
 const GridWeedCoverTool = lazy(() => import('../components/GridWeedCoverTool.jsx'));
@@ -77,7 +77,7 @@ const TrialBulkEditModal = lazy(() => import('../components/trials/TrialBulkEdit
 const TrialDuplicateModal = lazy(() => import('../components/trials/TrialDuplicateModal.jsx'));
 const TrialBulkQrPrintModal = lazy(() => import('../components/trials/TrialBulkQrPrintModal.jsx'));
 const TrialsByProjectView = lazy(() => import('../components/trials/TrialsByProjectView.jsx'));
-const TrialInlinePhotoModals = lazy(() => import('../components/trials/TrialInlinePhotoModals.jsx'));
+import TrialInlinePhotoModals from '../components/trials/TrialInlinePhotoModals.jsx';
 import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
@@ -8006,8 +8006,7 @@ onQuickObservation={handleQuickObservation}
         harvestForm={harvestForm}
         handleSavePicking={handleSavePicking}
       />
-      <Suspense fallback={null}>
-        <TrialInlinePhotoModals
+      <TrialInlinePhotoModals
           selectedPhotoForDetails={selectedPhotoForDetails}
           setSelectedPhotoForDetails={setSelectedPhotoForDetails}
           catConfig={catConfig}
@@ -8030,7 +8029,6 @@ onQuickObservation={handleQuickObservation}
           trials={state.trials}
           saveAndAnalyzePhoto={saveAndAnalyzePhoto}
         />
-      </Suspense>
       {/* ── BATCH PHOTO REVIEW & SETUP MODAL (Multi-Pot Continuous Camera Captures) ── */}
       {pendingBatchPhotos && pendingBatchPhotos.length > 0 && (
         <TrialBatchPhotoReviewModal
@@ -8464,6 +8462,19 @@ onQuickObservation={handleQuickObservation}
             </button>
           </div>
         </div>
+      )}
+
+      {cropperOpen && (
+        <CropperModal
+          isOpen={cropperOpen}
+          imageSrc={cropSource}
+          onClose={() => {
+            setCropperOpen(false);
+            setCropSource(null);
+            cropCallbackRef.current = null;
+          }}
+          onCropComplete={handleCropComplete}
+        />
       )}
 
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />

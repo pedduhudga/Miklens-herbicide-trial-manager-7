@@ -128,7 +128,12 @@ export default function CameraCapture({
       if (!s) return;
       s.getTracks().forEach(track => {
         try { track.onended = null; } catch { /* ignore */ }
-        try { track.applyConstraints({ advanced: [{ torch: false }] }); } catch { /* ignore */ }
+        try {
+          const torchOff = track.applyConstraints?.({ advanced: [{ torch: false }] });
+          if (torchOff && typeof torchOff.catch === 'function') {
+            torchOff.catch(() => { /* ignore unsupported torch constraint */ });
+          }
+        } catch { /* ignore */ }
         try { track.stop(); } catch { /* ignore */ }
       });
     };
@@ -278,7 +283,7 @@ export default function CameraCapture({
     };
 
     // 1080p (1920x1080) at 30fps: ultra-sharp, zero lag, phone stays cool, no blackouts
-    startCamera(DEFAULT_CONSTRAINTS);
+    startCamera(DEFAULT_CONSTRAINTS).catch(() => { /* handled inside startCamera */ });
 
     // Track video readiness & recover seamlessly from OS pauses/visibility switches
     const videoEl = videoRef.current;
@@ -564,7 +569,7 @@ export default function CameraCapture({
     if (!videoWidth || !videoHeight || video.readyState < 2) return null;
 
     // Avoid desynchronized:true which can produce black GPU readbacks on Android Chrome
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
     if (!ctx) return null;
 
     const displayWidth = video.clientWidth;

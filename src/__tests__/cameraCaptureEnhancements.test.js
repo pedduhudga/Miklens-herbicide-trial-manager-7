@@ -293,5 +293,33 @@ describe('CameraCapture Enhancements & Anti-Blur Engine', () => {
     expect(isAllBlack(() => [45, 110, 38], 1080, 1440)).toBe(false);
   });
 
+  // 10. Regression guard: torch-off cleanup handles rejected applyConstraints and canvas uses willReadFrequently
+  it('handles unsupported torch constraints cleanly and enables willReadFrequently on 2D capture canvas', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/CameraCapture.jsx'),
+      'utf-8'
+    );
+
+    expect(source).toContain('willReadFrequently: true');
+    expect(source).toContain('torchOff.catch(');
+  });
+
+  // 11. Regression guard: Trials.jsx statically imports and renders CropperModal & TrialInlinePhotoModals
+  it('renders CropperModal and TrialInlinePhotoModals eagerly in Trials.jsx so photo capture/upload never stalls', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/pages/Trials.jsx'),
+      'utf-8'
+    );
+
+    expect(source).toContain("import CropperModal from '../components/CropperModal.jsx';");
+    expect(source).toContain("import TrialInlinePhotoModals from '../components/trials/TrialInlinePhotoModals.jsx';");
+    expect(source).toContain('<CropperModal');
+    expect(source).toContain('<TrialInlinePhotoModals');
+  });
+
 });
 
