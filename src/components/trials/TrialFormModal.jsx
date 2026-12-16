@@ -1,4 +1,3 @@
-import React from 'react';
 import {
   X, ChevronDown, Info, Calculator, CloudRain, RefreshCw, Navigation, Lock,
 } from 'lucide-react';

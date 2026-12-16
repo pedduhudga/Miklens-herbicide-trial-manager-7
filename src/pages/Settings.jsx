@@ -627,7 +627,7 @@ export default function Settings({ onMenuClick }) {
     setMigrationModalOpen(true);
   };
 
-  const handleMigrationApplied = async (appliedSuggestions) => {
+  const handleMigrationApplied = async () => {
     // Refresh migration analysis after applying changes
     try {
       setLoadingMigrationAnalysis(true);

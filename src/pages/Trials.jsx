@@ -19,6 +19,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { useTrialsFilter, filterTrialsByOwner } from '../hooks/useTrialsFilter.js';
 import { useTrialActions, confirmTypedTrialDelete } from '../hooks/useTrialActions.js';
 import { useTrialPhotos } from '../hooks/useTrialPhotos.js';
+import { useTrialPhotoBackgroundSync } from '../hooks/useTrialPhotoBackgroundSync.js';
 import { fbGetAllUsers } from '../services/firebaseAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
@@ -942,18 +943,15 @@ export default function Trials({ onMenuClick }) {
 
   useEffect(() => {
     if (isModalOpen && formData) {
-      window.currentTrialDraft = {
+      safeStorage.setJson('trial_draft_unsaved', {
         formData,
         editingTrial,
         activeCategory,
         timestamp: Date.now()
-      };
+      });
     } else {
-      window.currentTrialDraft = null;
+      safeStorage.removeItem('trial_draft_unsaved');
     }
-    return () => {
-      window.currentTrialDraft = null;
-    };
   }, [isModalOpen, formData, editingTrial, activeCategory]);
 
   // ── ROUTING EFFECT ─────────────────────────────────────────────────
@@ -5372,41 +5370,8 @@ export default function Trials({ onMenuClick }) {
     return () => clearTimeout(timer);
   }, []);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && (document.hidden || document.body.classList.contains('camera-active'))) {
-        return;
-      }
-      if (!isAutoHealingRef.current && navigator.onLine) {
-        const candidates = findPhotosNeedingObservation({ includeRecentFailed: true, includeAllProcessing: true });
-        if (candidates.length > 0 && runAutoPhotoHealerRef.current) {
-          runAutoPhotoHealerRef.current(false, { includeAllProcessing: true, includeRecentFailed: true });
-        }
-      }
-    }, 90000);
-
-    const handleOnline = () => {
-      autoHealRetryCountRef.current = 0;
-      if (!isAutoHealingRef.current && runAutoPhotoHealerRef.current) {
-        setTimeout(() => {
-          if (!isAutoHealingRef.current && navigator.onLine && runAutoPhotoHealerRef.current) {
-            runAutoPhotoHealerRef.current(false, { includeAllProcessing: true, includeRecentFailed: true });
-          }
-        }, 2000);
-      }
-    };
-    window.addEventListener('online', handleOnline);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('online', handleOnline);
-      if (autoHealRetryTimerRef.current) {
-        clearTimeout(autoHealRetryTimerRef.current);
-        autoHealRetryTimerRef.current = null;
-      }
-    };
-  }, [findPhotosNeedingObservation]);
-
+  // Consolidated background photo reconciliation + AI observation retry scheduler
+  // (replaces duplicate 90s/60s intervals with exponential backoff & online/visibility reset).
   useEffect(() => {
     window.autoHealTrialPhotos = () => runAutoPhotoHealer(true, { includeAllProcessing: true });
     window.analyzeTrialPhotosById = (trialId) =>
@@ -5480,40 +5445,14 @@ export default function Trials({ onMenuClick }) {
     }
   }, [getAppState, updateState]);
 
-  useEffect(() => {
-    // Reconcile and heal any photos that previously failed to upload to Google Drive
-    const timer = setTimeout(() => {
-      reconcileUnuploadedPhotos();
-    }, 2000);
-
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && (document.hidden || document.body.classList.contains('camera-active'))) {
-        return;
-      }
-      if (navigator.onLine) {
-        reconcileUnuploadedPhotos();
-      }
-    }, 60000); // Check every 60 seconds
-
-    const handleOnline = () => {
-      setTimeout(() => reconcileUnuploadedPhotos(), 1000);
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        reconcileUnuploadedPhotos();
-      }
-    };
-
-    window.addEventListener('online', handleOnline);
-    document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      clearTimeout(timer);
-      clearInterval(interval);
-      window.removeEventListener('online', handleOnline);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [reconcileUnuploadedPhotos]);
+  useTrialPhotoBackgroundSync({
+    findPhotosNeedingObservation,
+    runAutoPhotoHealerRef,
+    reconcileUnuploadedPhotos,
+    isAutoHealingRef,
+    autoHealRetryCountRef,
+    autoHealRetryTimerRef,
+  });
 
   // ── AI SUMMARY GENERATION ─────────────────────────────────────────
   const generateAISummary = async (trial = activeTrial) => {

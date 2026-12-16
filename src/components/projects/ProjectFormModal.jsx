@@ -1,4 +1,3 @@
-import React from 'react';
 import { Loader2, MapPin } from 'lucide-react';
 import Modal from '../Modal.jsx';
 import { toDatetimeLocal } from '../../utils/dateUtils.js';

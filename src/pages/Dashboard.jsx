@@ -1,19 +1,18 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { useTrials, useProjects, useFormulations, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
+import { useMemo, useState, useRef, useEffect } from 'react';
+import { useTrials, useFormulations, useActiveCategory } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import { useNavigate } from 'react-router-dom';
 import { safeJsonParse, isControlPlotTrial } from '../utils/helpers.js';
 import SprayAdvisor from '../components/SprayAdvisor.jsx';
-import SmartAlerts from '../components/SmartAlerts.jsx';
 import {
-  Activity, FolderOpen, FlaskConical, CheckCircle, Plus,
-  TrendingUp, TrendingDown, AlertCircle, Leaf, BarChart3, Search, ChevronRight,
-  Thermometer, Droplets, Wind, CloudRain, Sprout, Filter, Grid3x3,
-  Clock, Camera, CalendarDays, CloudOff, Eye, MapPin, Zap, ShieldAlert,
-  Sparkles, ArrowRight, RefreshCw, Sun, Compass, Sliders, ChevronDown,
-  Award, Target, AlertTriangle, Layers, ArrowUpRight, Check, PlayCircle,
-  Bot, ShieldCheck, Microscope
+  Activity, FlaskConical, CheckCircle, Plus,
+  TrendingDown, Leaf, BarChart3, Search, ChevronRight,
+  Thermometer, Wind, CloudRain, Sprout, Grid3x3,
+  Camera, CalendarDays, MapPin,
+  ChevronDown,
+  Award, Target, Layers,
+  Microscope
 } from 'lucide-react';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
@@ -56,19 +55,15 @@ function ModernBar({ value, max, color = 'bg-[#154734]' }) {
 
 export default function Dashboard({ onMenuClick }) {
   const rawTrials = useTrials();
-  const rawProjects = useProjects();
   const rawFormulations = useFormulations();
-  const rawIngredients = useIngredients();
   const activeCategory = useActiveCategory() || 'herbicide';
-  const { getAppState } = useAppActions();
   const { user } = useAuth();
   const navigate = useNavigate();
   const catConfig = getCategoryConfig(activeCategory);
+  const [nowMs] = useState(() => Date.now());
 
   const trials = useMemo(() => (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [rawTrials, activeCategory]);
-  const projects = useMemo(() => (rawProjects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [rawProjects, activeCategory]);
   const formulations = useMemo(() => (rawFormulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [rawFormulations, activeCategory]);
-  const ingredients = useMemo(() => (rawIngredients || []).filter(i => i.Category === activeCategory || (!i.Category && activeCategory === 'herbicide')), [rawIngredients, activeCategory]);
 
   // ── Target-finder state
   const [targetQuery, setTargetQuery] = useState('');
@@ -126,7 +121,7 @@ export default function Dashboard({ onMenuClick }) {
 
     let reminderCount = 0;
     let autoFinalizedCount = 0;
-    const now = Date.now();
+    const now = nowMs;
 
     trials.forEach(t => {
       if (t.AutoFinalized) autoFinalizedCount++;
@@ -149,7 +144,7 @@ export default function Dashboard({ onMenuClick }) {
     });
 
     return { active: active.length, finalized: finalized.length, totalObs, successRate, resultCounts, reminderCount, autoFinalizedCount };
-  }, [trials]);
+  }, [trials, nowMs]);
 
   // ── Trials Over Time (last 12 months)
   const trialsOverTime = useMemo(() => {
@@ -247,7 +242,7 @@ export default function Dashboard({ onMenuClick }) {
 
   // ── Trial Health Data & Executive Status
   const trialHealthData = useMemo(() => {
-    const now = Date.now();
+    const now = nowMs;
     const activeTrials = trials.filter(t => t.IsCompleted !== true && t.IsCompleted !== 'true');
 
     return activeTrials.map(t => {
@@ -308,7 +303,7 @@ export default function Dashboard({ onMenuClick }) {
         hasWeatherRisk,
       };
     }).sort((a, b) => a.healthScore - b.healthScore);
-  }, [trials]);
+  }, [trials, nowMs]);
 
   // ── Executive Fleet Health Metrics
   const healthMetrics = useMemo(() => {
@@ -393,7 +388,7 @@ export default function Dashboard({ onMenuClick }) {
 
     if (locationsToCheck.length === 0) return;
     forecastCheckedRef.current = true;
-    setForecastLoading(true);
+    queueMicrotask(() => setForecastLoading(true));
 
     const toCheck = locationsToCheck.slice(0, 3);
     Promise.all(toCheck.map(async (loc) => {

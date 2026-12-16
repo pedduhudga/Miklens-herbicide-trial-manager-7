@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
-import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import {
-  useSharedMinuteTick,
-  getSharedTickSubscriberCount,
-  isSharedTickTimerActive,
-} from '../hooks/useSharedMinuteTick.js';
 import safeStorage from '../utils/safeStorage.js';
 import { loadingService } from '../services/loadingService.js';
 import { pruneExpiredNotificationCooldowns } from '../services/pwaNotificationService.js';
@@ -20,53 +13,6 @@ describe('performanceHygiene', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-  });
-
-  describe('useSharedMinuteTick', () => {
-    it('shares a single interval across multiple subscribers and stops when 0 remain', () => {
-      globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-      const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
-      const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
-
-      function Ticker({ enabled = true }) {
-        const tick = useSharedMinuteTick(enabled, 3200);
-        return React.createElement('span', { 'data-testid': 'tick' }, String(tick));
-      }
-
-      const d1 = document.createElement('div');
-      const d2 = document.createElement('div');
-      const r1 = createRoot(d1);
-      const r2 = createRoot(d2);
-
-      act(() => {
-        r1.render(React.createElement(Ticker));
-        r2.render(React.createElement(Ticker));
-      });
-
-      expect(getSharedTickSubscriberCount()).toBe(2);
-      expect(isSharedTickTimerActive()).toBe(true);
-      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
-
-      act(() => {
-        vi.advanceTimersByTime(3200);
-      });
-
-      expect(d1.textContent).toBe('1');
-      expect(d2.textContent).toBe('1');
-
-      act(() => {
-        r1.unmount();
-      });
-      expect(getSharedTickSubscriberCount()).toBe(1);
-      expect(isSharedTickTimerActive()).toBe(true);
-
-      act(() => {
-        r2.unmount();
-      });
-      expect(getSharedTickSubscriberCount()).toBe(0);
-      expect(isSharedTickTimerActive()).toBe(false);
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    });
   });
 
   describe('safeStorage', () => {

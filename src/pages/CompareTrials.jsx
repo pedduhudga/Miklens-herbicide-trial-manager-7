@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useTrials, useFormulations, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { safeJsonParse } from '../utils/helpers.js';
@@ -369,7 +369,7 @@ export default function CompareTrials({ onMenuClick }) {
     setAiSummary(null);
 
     // Gather comprehensive metrics for the AI
-    const trialPerformances = trialSeries.map(({ trial, finalWce, eff, baselineCover }) => {
+    const trialPerformances = trialSeries.map(({ trial, finalWce, eff }) => {
       // Species/Target efficacy breakdown
       const targetMetrics = {};
       eff.forEach(obs => {
@@ -753,7 +753,7 @@ ${contextData}`;
                   {allDaa.map(daa => (
                     <tr key={daa} className="hover:bg-slate-50">
                       <td className="px-5 py-3 font-bold text-slate-700 sticky left-0 bg-white">DAA {daa}</td>
-                      {trialSeries.map(({ trial, eff }, i) => {
+                      {trialSeries.map(({ trial, eff }) => {
                         const obs = eff.find(o => Number(o.daa ?? 0) === daa);
                         return (
                           <td key={trial.ID} className="px-5 py-3">

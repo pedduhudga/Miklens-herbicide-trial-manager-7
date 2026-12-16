@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useFormulations, useTrials, useProjects, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
@@ -14,8 +14,8 @@ import {
   Plus, X, Share2, Edit, Trash2, Copy, Sparkles, Layers, 
   ArrowUpDown, Scale, FileDown, Rocket, Wand2, MoreVertical, 
   ChevronDown, Check, AlertCircle, LayoutGrid, List, Table,
-  Search, SlidersHorizontal, TrendingUp, Clock, Coins, FlaskConical,
-  Beaker, Tag, ChevronUp, Info, Eye
+  Search, FlaskConical,
+  Beaker, Eye
 } from 'lucide-react';
 import AppSharingModal from '../components/AppSharingModal.jsx';
 import LinkedTrialsModal from '../components/LinkedTrialsModal.jsx';
@@ -37,7 +37,6 @@ import { VirtualizedList } from '../components/VirtualizedList.jsx';
 function FormulationCard({
   form,
   isOwn,
-  isShared,
   isSharedEdit,
   isAdmin,
   isViewer,
@@ -501,12 +500,8 @@ function FormulationCompactCard({
   onViewLinkedTrials,
   onLaunchTrial,
   onAiOptimize,
-  onExportDossier,
   onEdit,
-  onDuplicate,
-  onShare,
   onDelete,
-  isAdmin,
   isViewer,
   isSharedEdit
 }) {
@@ -668,15 +663,7 @@ function FormulationTableView({
   onQuickPeek,
   onViewLinkedTrials,
   onLaunchTrial,
-  onAiOptimize,
-  onExportDossier,
-  onEdit,
-  onDuplicate,
-  onShare,
-  onDelete,
   CURRENCY_SYMBOL,
-  isViewer,
-  isAdmin,
   isOwnData
 }) {
   return (
@@ -714,7 +701,7 @@ function FormulationTableView({
               const synergy = form._synergy;
               const isSelected = selectedForCompare.has(form.ID);
               const isEligible = isFormulationEligibleForTrial(form);
-              const isOwn = isOwnData(form);
+              isOwnData(form);
               const isDuplicate = form._duplicates && form._duplicates.length > 0;
 
               return (
@@ -839,6 +826,7 @@ export default function Formulations({ onMenuClick }) {
   const rawProjects = useProjects();
   const rawIngredients = useIngredients();
   const rawActiveCategory = useActiveCategory() || 'herbicide';
+  const activeCategory = rawActiveCategory;
   const { updateState, getAppState } = useAppActions();
   const state = useMemo(
     () => ({
@@ -932,7 +920,7 @@ export default function Formulations({ onMenuClick }) {
     try {
       await updateFormulation(updatedForm, getAppState);
       toastService.show({ msg: 'Sharing permissions updated successfully', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to update sharing permissions', type: 'error' });
       updateState({ formulations: state.formulations });
     }
@@ -972,10 +960,12 @@ export default function Formulations({ onMenuClick }) {
       });
 
       if (formToFocus) {
-        setSearchTerm('');
-        setPerformanceFilter('all');
-        setHighlightFormId(formToFocus.ID);
-        setQuickPeekForm(formToFocus);
+        queueMicrotask(() => {
+          setSearchTerm('');
+          setPerformanceFilter('all');
+          setHighlightFormId(formToFocus.ID);
+          setQuickPeekForm(formToFocus);
+        });
 
         let attempts = 0;
         const scrollInterval = setInterval(() => {
@@ -1016,10 +1006,12 @@ export default function Formulations({ onMenuClick }) {
                (fname.length > 2 && cleanFocus.includes(fname));
       });
       if (formToFocus) {
-        setSearchTerm('');
-        setPerformanceFilter('all');
-        setHighlightFormId(formToFocus.ID);
-        setQuickPeekForm(formToFocus);
+        queueMicrotask(() => {
+          setSearchTerm('');
+          setPerformanceFilter('all');
+          setHighlightFormId(formToFocus.ID);
+          setQuickPeekForm(formToFocus);
+        });
         setTimeout(() => {
           const el = document.getElementById(`form-card-${formToFocus.ID}`);
           if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1309,10 +1301,62 @@ export default function Formulations({ onMenuClick }) {
     try {
       await deleteFormulation({ ID: id }, getAppState);
       toastService.show({ msg: 'Formulation moved to Trash', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to delete formulation', type: 'error' });
     }
   };
+
+  // Helper to get a comparable timestamp from various date formats
+  const getTimestamp = (dateValue) => {
+    if (!dateValue) return 0;
+    // Firestore Timestamp object { seconds, nanoseconds }
+    if (typeof dateValue === 'object' && dateValue.seconds) {
+      return dateValue.seconds * 1000;
+    }
+    // ISO string or numeric string (Date.now().toString())
+    const parsed = new Date(dateValue).getTime();
+    return isNaN(parsed) ? 0 : parsed;
+  };
+
+  // Pre-calculate trial performance metrics and duplicate recipes for each formulation
+  const formulationsWithStats = useMemo(() => {
+    const rawForms = (rawFormulations || []).filter(
+      f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')
+    );
+
+    const categoryIngredients = (rawIngredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
+    const duplicateLookup = detectAllDuplicateFormulations(rawForms, activeCategory);
+
+    return rawForms.map(form => {
+      const stats = getFormulationTrialStats(form, rawTrials, rawProjects, activeCategory);
+      const parsedIngs = safeJsonParse(form.IngredientsJSON, []);
+      const synergy = analyzeFormulationSynergy(parsedIngs, form.Category || activeCategory);
+      const costDetails = getFormulationCostDetails(parsedIngs, categoryIngredients);
+      const costVal = costDetails.totalCost > 0 ? costDetails.totalCost : parseFloat(form.EstimatedCost || 0);
+      let unitLabel = '';
+      if (costDetails.totalVolumeL > 0) {
+        unitLabel = costDetails.totalVolumeL === 1 ? '/ L' : `/ ${costDetails.totalVolumeL >= 1 ? costDetails.totalVolumeL.toFixed(1) + 'L' : (costDetails.totalVolumeL * 1000).toFixed(0) + 'ml'}`;
+      } else if (costDetails.totalWeightKg > 0) {
+        unitLabel = costDetails.totalWeightKg === 1 ? '/ kg' : `/ ${costDetails.totalWeightKg >= 1 ? costDetails.totalWeightKg.toFixed(1) + 'kg' : (costDetails.totalWeightKg * 1000).toFixed(0) + 'gm'}`;
+      }
+      const formDuplicates = duplicateLookup.get(String(form.ID || form.id)) || [];
+
+      return {
+        ...form,
+        _stats: stats,
+        _synergy: synergy,
+        _trialsCount: stats.total,
+        _stdCount: stats.microplotCount,
+        _largeCount: stats.fieldCount,
+        _avgScore: stats.avgEfficacy,
+        _costVal: costVal,
+        _unitLabel: unitLabel,
+        _costDetails: costDetails,
+        _parsedIngs: parsedIngs,
+        _duplicates: formDuplicates
+      };
+    });
+  }, [rawFormulations, rawTrials, rawProjects, rawIngredients, activeCategory]);
 
   const handleCleanupUnusedDuplicates = async () => {
     if (isViewer) {
@@ -1367,60 +1411,6 @@ export default function Formulations({ onMenuClick }) {
       await deleteFormulation({ ID: form.ID }, getAppState).catch((err) => logger.warn('[Formulations] Failed to delete duplicate:', form.ID, err?.message || err));
     }
   };
-
-  // Helper to get a comparable timestamp from various date formats
-  const getTimestamp = (dateValue) => {
-    if (!dateValue) return 0;
-    // Firestore Timestamp object { seconds, nanoseconds }
-    if (typeof dateValue === 'object' && dateValue.seconds) {
-      return dateValue.seconds * 1000;
-    }
-    // ISO string or numeric string (Date.now().toString())
-    const parsed = new Date(dateValue).getTime();
-    return isNaN(parsed) ? 0 : parsed;
-  };
-
-  const activeCategory = state.activeCategory || 'herbicide';
-
-  // Pre-calculate trial performance metrics and duplicate recipes for each formulation
-  const formulationsWithStats = useMemo(() => {
-    const rawForms = (state.formulations || []).filter(
-      f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')
-    );
-
-    const categoryIngredients = (state.ingredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
-    const duplicateLookup = detectAllDuplicateFormulations(rawForms, activeCategory);
-
-    return rawForms.map(form => {
-      const stats = getFormulationTrialStats(form, state.trials, state.projects, activeCategory);
-      const parsedIngs = safeJsonParse(form.IngredientsJSON, []);
-      const synergy = analyzeFormulationSynergy(parsedIngs, form.Category || activeCategory);
-      const costDetails = getFormulationCostDetails(parsedIngs, categoryIngredients);
-      const costVal = costDetails.totalCost > 0 ? costDetails.totalCost : parseFloat(form.EstimatedCost || 0);
-      let unitLabel = '';
-      if (costDetails.totalVolumeL > 0) {
-        unitLabel = costDetails.totalVolumeL === 1 ? '/ L' : `/ ${costDetails.totalVolumeL >= 1 ? costDetails.totalVolumeL.toFixed(1) + 'L' : (costDetails.totalVolumeL * 1000).toFixed(0) + 'ml'}`;
-      } else if (costDetails.totalWeightKg > 0) {
-        unitLabel = costDetails.totalWeightKg === 1 ? '/ kg' : `/ ${costDetails.totalWeightKg >= 1 ? costDetails.totalWeightKg.toFixed(1) + 'kg' : (costDetails.totalWeightKg * 1000).toFixed(0) + 'gm'}`;
-      }
-      const formDuplicates = duplicateLookup.get(String(form.ID || form.id)) || [];
-
-      return {
-        ...form,
-        _stats: stats,
-        _synergy: synergy,
-        _trialsCount: stats.total,
-        _stdCount: stats.microplotCount,
-        _largeCount: stats.fieldCount,
-        _avgScore: stats.avgEfficacy,
-        _costVal: costVal,
-        _unitLabel: unitLabel,
-        _costDetails: costDetails,
-        _parsedIngs: parsedIngs,
-        _duplicates: formDuplicates
-      };
-    });
-  }, [state.formulations, state.trials, state.projects, state.ingredients, activeCategory]);
 
   const sortedFormulations = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -1517,7 +1507,7 @@ export default function Formulations({ onMenuClick }) {
   }, [formulationsWithStats, activeCategory]);
 
   useEffect(() => {
-    setDisplayLimit(36);
+    queueMicrotask(() => setDisplayLimit(36));
   }, [searchTerm, sortBy, performanceFilter, activeCategory, viewMode]);
 
   // Reset category-scoped selections, filters, and open modals when switching categories

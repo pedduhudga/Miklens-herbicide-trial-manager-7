@@ -13,6 +13,7 @@ import {
   resolveConflict,
   saveToStore
 } from './offlineStorage.js';
+import { subscribeNetworkStatus } from '../utils/nativeCapabilities.js';
 
 // Sync status
 export const SYNC_STATUS = {
@@ -29,6 +30,7 @@ const listeners = new Set();
 
 let currentStatus = SYNC_STATUS.ONLINE;
 let isInitialized = false;
+let networkUnsubscribe = null;
 
 /**
  * Subscribe to sync status changes
@@ -73,17 +75,18 @@ export function isOnline() {
  */
 export function initSyncManager() {
   if (isInitialized) return;
-  
-  // Listen for online/offline events
-  window.addEventListener('online', () => {
-    notifyStatusChange(SYNC_STATUS.ONLINE);
-    // Try to sync when back online
-    processSyncQueue();
-  });
-  
-  window.addEventListener('offline', () => {
-    notifyStatusChange(SYNC_STATUS.OFFLINE);
-  });
+
+  // Listen for online/offline events (Capacitor Network on native, window events on web/PWA)
+  if (typeof window !== 'undefined') {
+    networkUnsubscribe = subscribeNetworkStatus(({ connected }) => {
+      if (connected) {
+        notifyStatusChange(SYNC_STATUS.ONLINE);
+        processSyncQueue();
+      } else {
+        notifyStatusChange(SYNC_STATUS.OFFLINE);
+      }
+    });
+  }
   
   // Check for conflicts on init
   checkForConflicts();
@@ -94,6 +97,17 @@ export function initSyncManager() {
   }
   
   isInitialized = true;
+}
+
+/**
+ * Tear down sync manager network listeners
+ */
+export function destroySyncManager() {
+  if (typeof networkUnsubscribe === 'function') {
+    networkUnsubscribe();
+    networkUnsubscribe = null;
+  }
+  isInitialized = false;
 }
 
 /**

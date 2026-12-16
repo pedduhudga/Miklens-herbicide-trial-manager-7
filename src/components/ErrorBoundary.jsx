@@ -40,9 +40,11 @@ export default class ErrorBoundary extends React.Component {
       }
     }
 
-    if (typeof window !== 'undefined' && window.currentTrialDraft) {
-      safeStorage.setJson('trial_draft_recovery', window.currentTrialDraft);
-      logger.log('[ErrorBoundary] Cached trial draft to safeStorage for recovery.');
+    const unsavedDraft = safeStorage.getJson('trial_draft_unsaved', null);
+    if (unsavedDraft && unsavedDraft.formData) {
+      safeStorage.setJson('trial_draft_recovery', unsavedDraft);
+      safeStorage.removeItem('trial_draft_unsaved');
+      logger.log('[ErrorBoundary] Promoted unsaved trial draft to trial_draft_recovery.');
     }
   }
 

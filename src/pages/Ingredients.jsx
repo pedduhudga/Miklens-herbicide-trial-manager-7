@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -17,10 +17,9 @@ export default function Ingredients({ onMenuClick }) {
   const { updateState, getAppState } = useAppActions();
   const state = useMemo(() => ({ ingredients, activeCategory }), [ingredients, activeCategory]);
   const { confirm } = useConfirm();
-  const { isViewer: authIsViewer, user, isAdmin } = useAuth();
+  const { user, isAdmin } = useAuth();
   // Any scientist or user with active category or herbicide write access can add and edit ingredients
   const hasCategoryWrite = isAdmin || hasAccess(user, activeCategory, 'write') || hasAccess(user, 'herbicide', 'write');
-  const hasCategoryRead = isAdmin || hasAccess(user, activeCategory, 'read') || hasAccess(user, 'herbicide', 'read');
   const isViewer = !hasCategoryWrite;
 
   const canEditIngredient = (record) => {
@@ -282,7 +281,7 @@ export default function Ingredients({ onMenuClick }) {
     try {
       await addIngredient(payload, getAppState);
       toastService.show({ msg: 'Ingredient saved successfully', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to save ingredient', type: 'error' });
       // Optional: rollback optimistic update
     }
@@ -307,7 +306,7 @@ export default function Ingredients({ onMenuClick }) {
     try {
       await deleteIngredient({ ID: id }, getAppState);
       toastService.show({ msg: 'Ingredient deleted', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to delete ingredient', type: 'error' });
       // Optional: rollback optimistic update
     }

@@ -45,6 +45,18 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/utils/trialPhotoHealerUtils.js',
   'src/components/projects/ProjectListView.jsx',
   'src/components/largeScaleTrials/LargeScalePhotoAndBulkBar.jsx',
+  'src/hooks/useTrialPhotoBackgroundSync.js',
+  'src/components/trials/TrialFormModal.jsx',
+  'src/components/projects/ProjectFormModal.jsx',
+  'src/components/projects/ProjectSideBySideView.jsx',
+  'src/components/largeScale/LargeScaleProjectModal.jsx',
+  'src/components/largeScale/LargeScaleSubTrialModal.jsx',
+  'src/pages/Dashboard.jsx',
+  'src/pages/Settings.jsx',
+  'src/pages/Formulations.jsx',
+  'src/pages/Ingredients.jsx',
+  'src/pages/CompareTrials.jsx',
+  'src/components/ErrorBoundary.jsx',
 ]);
 
 async function main() {

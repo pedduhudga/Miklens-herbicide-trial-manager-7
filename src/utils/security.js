@@ -11,6 +11,7 @@ const SENSITIVE_STORAGE_KEYS = [
   'appSettings',
   'syncQueue',
   'trial_draft_recovery',
+  'trial_draft_unsaved',
   'activeCategory',
 ];
 

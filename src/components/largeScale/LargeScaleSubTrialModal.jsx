@@ -1,4 +1,3 @@
-import React from 'react';
 import { useFormulations } from '../../hooks/useAppState.jsx';
 import Modal from '../Modal.jsx';
 import { EPPO_CODES, BBCH_STAGES } from '../../utils/eppoBBCHData.js';

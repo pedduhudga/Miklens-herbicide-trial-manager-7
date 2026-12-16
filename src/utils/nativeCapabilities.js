@@ -206,3 +206,117 @@ export function getNetworkQuality() {
     rtt: conn?.rtt ?? 50
   };
 }
+
+/**
+ * Subscribe to network connectivity changes.
+ * Uses @capacitor/network in native Capacitor builds and falls back to
+ * window online/offline events in web/PWA environments.
+ *
+ * @param {(status: { connected: boolean, connectionType: string }) => void} callback
+ * @returns {() => void} Unsubscribe function
+ */
+export function subscribeNetworkStatus(callback) {
+  if (typeof callback !== 'function') return () => {};
+
+  let disposed = false;
+  let nativeHandle = null;
+
+  const emitBrowserStatus = () => {
+    if (disposed) return;
+    const connected = typeof navigator === 'undefined' ? true : Boolean(navigator.onLine);
+    const conn = typeof navigator !== 'undefined'
+      ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection)
+      : null;
+    callback({
+      connected,
+      connectionType: conn?.effectiveType || 'unknown',
+    });
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', emitBrowserStatus);
+    window.addEventListener('offline', emitBrowserStatus);
+  }
+
+  if (isNativeApp()) {
+    import('@capacitor/network')
+      .then(async ({ Network }) => {
+        if (disposed || !Network) return;
+        if (typeof Network.addListener === 'function') {
+          nativeHandle = await Network.addListener('networkStatusChange', (status) => {
+            if (disposed) return;
+            callback({
+              connected: Boolean(status?.connected),
+              connectionType: status?.connectionType || 'unknown',
+            });
+          });
+        }
+      })
+      .catch((err) => {
+        logger.warn('[NativeCapabilities] @capacitor/network unavailable, using web fallback:', err?.message || err);
+      });
+  }
+
+  return () => {
+    disposed = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', emitBrowserStatus);
+      window.removeEventListener('offline', emitBrowserStatus);
+    }
+    if (nativeHandle && typeof nativeHandle.remove === 'function') {
+      Promise.resolve(nativeHandle.remove()).catch(() => {});
+    }
+  };
+}
+
+/**
+ * Subscribe to app foreground/resume events.
+ * Uses @capacitor/app in native Capacitor builds and falls back to
+ * document visibilitychange in web/PWA environments.
+ *
+ * @param {() => void} callback
+ * @returns {() => void} Unsubscribe function
+ */
+export function subscribeAppResume(callback) {
+  if (typeof callback !== 'function') return () => {};
+
+  let disposed = false;
+  let nativeHandle = null;
+
+  const handleVisibility = () => {
+    if (!disposed && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      callback();
+    }
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
+
+  if (isNativeApp()) {
+    import('@capacitor/app')
+      .then(async ({ App }) => {
+        if (disposed || !App) return;
+        if (typeof App.addListener === 'function') {
+          nativeHandle = await App.addListener('appStateChange', ({ isActive }) => {
+            if (!disposed && isActive) {
+              callback();
+            }
+          });
+        }
+      })
+      .catch((err) => {
+        logger.warn('[NativeCapabilities] @capacitor/app unavailable, using web fallback:', err?.message || err);
+      });
+  }
+
+  return () => {
+    disposed = true;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
+    if (nativeHandle && typeof nativeHandle.remove === 'function') {
+      Promise.resolve(nativeHandle.remove()).catch(() => {});
+    }
+  };
+}
