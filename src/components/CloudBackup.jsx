@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useSettings, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { 
   BACKUP_PROVIDERS, 
@@ -36,9 +36,10 @@ import {
 } from 'lucide-react';
 
 export default function CloudBackup({ onClose }) {
-  const { state, updateState, getAppState } = useAppState();
+  const settings = useSettings();
+  const { updateState, getAppState } = useAppActions();
   const { confirm } = useConfirm();
-  const isConfiguredDrive = isConfiguredDriveAvailable(state);
+  const isConfiguredDrive = isConfiguredDriveAvailable({ settings });
 
   const [activeTab, setActiveTab] = useState('backup'); // backup, restore, settings
   const [selectedProvider, setSelectedProvider] = useState(
@@ -99,7 +100,7 @@ export default function CloudBackup({ onClose }) {
     
     try {
       if (provider === BACKUP_PROVIDERS.GOOGLE_DRIVE) {
-        const clientId = state?.settings?.googleClientId || import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
+        const clientId = settings?.googleClientId || import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
         if (!clientId) {
           setMessage({
             type: 'info',
@@ -135,7 +136,7 @@ export default function CloudBackup({ onClose }) {
     setMessage({ type: 'info', text: 'Creating backup...' });
     
     try {
-      const data = prepareBackupData(state, backupType);
+      const data = prepareBackupData(getAppState(), backupType);
       const filename = generateBackupFilename(backupType);
       
       switch (selectedProvider) {
@@ -179,7 +180,7 @@ export default function CloudBackup({ onClose }) {
         backupData = await downloadFromGoogleDrive(backup.id);
       }
       
-      const restoredState = restoreFromBackup(backupData, state);
+      const restoredState = restoreFromBackup(backupData, getAppState());
       updateState(restoredState);
       
       setMessage({ type: 'success', text: 'Backup restored successfully' });
@@ -220,7 +221,7 @@ export default function CloudBackup({ onClose }) {
     try {
       const text = await file.text();
       const backupData = JSON.parse(text);
-      const restoredState = restoreFromBackup(backupData, state);
+      const restoredState = restoreFromBackup(backupData, getAppState());
       updateState(restoredState);
       
       setMessage({ type: 'success', text: 'Backup restored from file' });

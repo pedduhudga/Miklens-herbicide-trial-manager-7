@@ -55,9 +55,10 @@ function saveQueue(q) {
 
   // 1. Primary persistence: Save to Dexie IndexedDB (no 5MB quota restrictions)
   if (db && db.sheetMirrorQueue) {
-    db.sheetMirrorQueue.clear().then(() => {
+    db.transaction('rw', db.sheetMirrorQueue, async () => {
+      await db.sheetMirrorQueue.clear();
       if (q.length > 0) {
-        return db.sheetMirrorQueue.bulkPut(q);
+        await db.sheetMirrorQueue.bulkPut(q);
       }
     }).catch(idbErr => {
       console.error('[SheetMirror] Dexie persistence error:', idbErr.message);

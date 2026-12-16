@@ -3,7 +3,7 @@
  * Renders only visible items plus overscan buffer for performance
  */
 
-import React, { useState, useEffect, useRef, useCallback, memo } from 'react';
+import { useState, useEffect, useRef, useCallback, memo } from 'react';
 
 const DEFAULT_ITEM_HEIGHT = 80;
 const DEFAULT_OVERSCAN = 5;
@@ -216,7 +216,6 @@ export const VirtualizedGrid = memo(function VirtualizedGrid({
       return { startIndex: 0, endIndex: 0 };
     }
 
-    const itemWidth = containerWidth / columns;
     const rowHeight = itemHeight;
     
     const startRow = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);

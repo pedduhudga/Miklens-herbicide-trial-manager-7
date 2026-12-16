@@ -5,7 +5,7 @@ import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { _callGeminiApiWithRetries } from '../services/ai.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useAuth, useTrials, useFormulations, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { addFormulation, validateCategoryDataOperation } from '../services/dataLayer.js';
 import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
@@ -41,11 +41,14 @@ export default function AiFormulaGeneratorModal({
   libraryIngredients = [],
   allTrials = []
 }) {
-  const { state, updateState, getAppState } = useAppState();
+  const auth = useAuth();
+  const trials = useTrials();
+  const formulations = useFormulations();
+  const { updateState, getAppState } = useAppActions();
   const { confirm } = useConfirm();
   const navigate = useNavigate();
   const config = getCategoryConfig(activeCategory);
-  const isViewer = state.auth?.user?.role === 'viewer';
+  const isViewer = auth?.user?.role === 'viewer';
 
   const [targetProblem, setTargetProblem] = useState('');
   const [targetCrop, setTargetCrop] = useState('');
@@ -59,15 +62,15 @@ export default function AiFormulaGeneratorModal({
   const [savedFormulas, setSavedFormulas] = useState({});
   const [swapTarget, setSwapTarget] = useState(null); // { candIdx, ingIdx }
 
-  const effectiveTrials = allTrials && allTrials.length > 0 ? allTrials : (state.trials || []);
+  const effectiveTrials = allTrials && allTrials.length > 0 ? allTrials : (trials || []);
 
   const studioContext = useMemo(() => buildFormulaStudioContext({
     trials: effectiveTrials,
-    formulations: state.formulations || [],
+    formulations: formulations || [],
     ingredients: libraryIngredients,
     activeCategory,
     targetProblem
-  }), [effectiveTrials, state.formulations, libraryIngredients, activeCategory, targetProblem]);
+  }), [effectiveTrials, formulations, libraryIngredients, activeCategory, targetProblem]);
 
   // Common target recommendations per category
   const commonTargets = useMemo(() => {
@@ -304,7 +307,7 @@ CRITICAL RULES:
     // Check if identical formula already exists
     const duplicate = findDuplicateFormulation(
       candidate.Ingredients,
-      state.formulations || [],
+      formulations || [],
       activeCategory
     );
     if (duplicate) {
@@ -329,7 +332,7 @@ CRITICAL RULES:
     };
 
     // Prepend to local state immediately
-    const newForms = [payload, ...(state.formulations || [])];
+    const newForms = [payload, ...(formulations || [])];
     updateState({ formulations: newForms });
 
     try {

@@ -3,8 +3,6 @@
 
 import { db } from './dexieDB.js';
 import { 
-  getIndexedDBUsage, 
-  getIndexedDBUsagePercent, 
   checkIndexedDBRisk,
   cleanupOldPhotos as quotaCleanupOldPhotos,
   cleanupCompletedSyncItems as quotaCleanupCompletedSyncItems,
@@ -14,6 +12,7 @@ import { logger } from '../utils/logger.js';
 import safeStorage from '../utils/safeStorage.js';
 
 const STORES = ['trials', 'projects', 'formulations', 'ingredients', 'blocks', 'syncQueue', 'trialPhotos'];
+const CATEGORY_SCOPED_STORES = new Set(['trials', 'projects', 'formulations', 'ingredients', 'blocks']);
 
 export async function initOfflineDB() {
   if (!db.isOpen()) {
@@ -51,22 +50,51 @@ export async function saveOfflineData(storeName, data) {
     const table = db[storeName];
     if (!table) return;
 
-    // Clear existing data in the store
-    await table.clear();
+    const activeCategory = safeStorage.getItem('activeCategory', 'herbicide');
+    const isCategoryScoped = CATEGORY_SCOPED_STORES.has(storeName);
 
-    // Add new data
-    const items = Array.isArray(data) ? data : [data];
+    const items = Array.isArray(data) ? data : (data ? [data] : []);
     const normalizedItems = [];
+    const targetCategories = new Set();
+
     items.forEach(item => {
       if (item && (item.ID !== undefined || item.id !== undefined)) {
         // Enforce ID as keyPath
         const key = item.ID !== undefined ? item.ID : item.id;
-        normalizedItems.push({ ...item, ID: String(key) });
+        const itemCategory = item.Category || activeCategory;
+        if (isCategoryScoped) {
+          targetCategories.add(itemCategory);
+          normalizedItems.push({ ...item, ID: String(key), Category: itemCategory });
+        } else {
+          normalizedItems.push({ ...item, ID: String(key) });
+        }
       }
     });
 
-    if (normalizedItems.length > 0) {
-      await table.bulkPut(normalizedItems);
+    if (isCategoryScoped) {
+      if (targetCategories.size === 0) {
+        targetCategories.add(activeCategory);
+      }
+      await db.transaction('rw', table, async () => {
+        const existing = await table.toArray();
+        const keysToDelete = existing
+          .filter(row => targetCategories.has(row.Category || 'herbicide'))
+          .map(row => row.ID ?? row.id)
+          .filter(k => k !== undefined);
+        if (keysToDelete.length > 0) {
+          await table.bulkDelete(keysToDelete);
+        }
+        if (normalizedItems.length > 0) {
+          await table.bulkPut(normalizedItems);
+        }
+      });
+    } else {
+      await db.transaction('rw', table, async () => {
+        await table.clear();
+        if (normalizedItems.length > 0) {
+          await table.bulkPut(normalizedItems);
+        }
+      });
     }
     return true;
   } catch (err) {
@@ -84,10 +112,10 @@ export async function loadOfflineData(storeName) {
     
     const results = await table.toArray();
     
-    // Fix #20: Filter trials by activeCategory to prevent cross-contamination
-    if (storeName === 'trials' && typeof window !== 'undefined') {
+    // Filter all category-scoped stores by activeCategory to prevent cross-contamination
+    if (CATEGORY_SCOPED_STORES.has(storeName)) {
       const activeCategory = safeStorage.getItem('activeCategory', 'herbicide');
-      return results.filter(t => (t.Category || 'herbicide') === activeCategory);
+      return results.filter(item => (item.Category || 'herbicide') === activeCategory);
     }
     
     return results;
@@ -110,9 +138,10 @@ export async function clearOfflineCache() {
 }
 
 function dataURLtoBlob(dataurl) {
-  const arr = dataurl.split(',');
-  const mime = arr[0].match(/:(.*?);/)[1];
-  const bstr = atob(arr[1]);
+  const arr = String(dataurl || '').split(',');
+  const mimeMatch = arr[0]?.match(/:(.*?);/);
+  const mime = (mimeMatch && mimeMatch[1]) ? mimeMatch[1] : 'image/jpeg';
+  const bstr = atob(arr[1] || '');
   let n = bstr.length;
   const u8arr = new Uint8Array(n);
   while(n--) {
@@ -124,19 +153,25 @@ function dataURLtoBlob(dataurl) {
 export async function saveSyncQueueOffline(queue) {
   try {
     await initOfflineDB();
-    await db.syncQueue.clear();
-    const normalizedQueue = queue.map(item => {
-      const id = String(item.id || item.ID);
-      const itemCopy = { ...item, ID: id };
-      if (itemCopy.photo && typeof itemCopy.photo.fileData === 'string' && itemCopy.photo.fileData.startsWith('data:')) {
-        itemCopy.photo.fileData = dataURLtoBlob(itemCopy.photo.fileData);
+    const list = Array.isArray(queue) ? queue : [];
+    const normalizedQueue = list.map((item, idx) => {
+      const id = String(item?.id ?? item?.ID ?? `sync_${Date.now()}_${idx}`);
+      const itemCopy = { ...item, id, ID: id };
+      if (itemCopy.photo && typeof itemCopy.photo === 'object') {
+        itemCopy.photo = { ...itemCopy.photo };
+        if (typeof itemCopy.photo.fileData === 'string' && itemCopy.photo.fileData.startsWith('data:')) {
+          itemCopy.photo.fileData = dataURLtoBlob(itemCopy.photo.fileData);
+        }
       }
       return itemCopy;
     });
 
-    if (normalizedQueue.length > 0) {
-      await db.syncQueue.bulkPut(normalizedQueue);
-    }
+    await db.transaction('rw', db.syncQueue, async () => {
+      await db.syncQueue.clear();
+      if (normalizedQueue.length > 0) {
+        await db.syncQueue.bulkPut(normalizedQueue);
+      }
+    });
     return true;
   } catch (err) {
     console.error('Failed to save sync queue offline:', err);

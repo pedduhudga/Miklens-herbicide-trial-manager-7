@@ -1,15 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { loadingService } from '../services/loadingService.js';
 
 export default function LoadingOverlay() {
-  const [show, setShow] = useState(false);
+  const [show, setShow] = useState(() => loadingService.isVisible());
 
   useEffect(() => {
-    const handleLoading = (e) => {
-      setShow(e.detail.show);
-    };
-
-    window.addEventListener('app:loading', handleLoading);
-    return () => window.removeEventListener('app:loading', handleLoading);
+    return loadingService.subscribe(setShow);
   }, []);
 
   if (!show) return null;

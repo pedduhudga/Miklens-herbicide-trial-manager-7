@@ -32,6 +32,7 @@ import {
 import { analyzeFormulationSynergy } from '../utils/hracSynergy.js';
 import { findDuplicateFormulation, detectAllDuplicateFormulations } from '../utils/formulationDuplicateUtils.js';
 import { toastService } from '../services/toastService.js';
+import { VirtualizedList } from '../components/VirtualizedList.jsx';
 
 function FormulationCard({
   form,
@@ -2030,6 +2031,48 @@ export default function Formulations({ onMenuClick }) {
           />
         ) : viewMode === 'compact' ? (
           <div className="space-y-4">
+          {visibleFormulations.length > 40 ? (
+            <VirtualizedList
+              items={visibleFormulations}
+              itemHeight={220}
+              overscan={4}
+              style={{ height: '72vh' }}
+              className="pr-1"
+              renderItem={(form) => {
+                const ownUid = user?.uid || user?.ID || user?.id;
+                const isOwn = isOwnData(form);
+                const isShared = !!(form.CreatedBy && form.CreatedBy !== ownUid);
+                const isSharedEdit = Array.isArray(form.SharedWithEdit) && form.SharedWithEdit.includes(ownUid);
+                const isSelectedForCompare = selectedForCompare.has(form.ID);
+                return (
+                  <div className="pb-4">
+                    <FormulationCompactCard
+                      key={form.ID}
+                      form={form}
+                      isOwn={isOwn}
+                      isShared={isShared}
+                      isSharedEdit={isSharedEdit}
+                      isAdmin={isAdmin}
+                      isViewer={isViewer}
+                      CURRENCY_SYMBOL={CURRENCY_SYMBOL}
+                      isSelectedForCompare={isSelectedForCompare}
+                      isHighlighted={highlightFormId === form.ID}
+                      onQuickPeek={() => setQuickPeekForm(form)}
+                      onToggleCompare={toggleCompareSelection}
+                      onViewLinkedTrials={() => setViewingLinkedTrialsForm(form)}
+                      onLaunchTrial={() => handleLaunchTrial(form)}
+                      onAiOptimize={() => handleAskAIForFormulation(form)}
+                      onExportDossier={() => handleExportDossier(form)}
+                      onEdit={() => handleOpenModal(form)}
+                      onDuplicate={() => handleOpenModal(form, true)}
+                      onShare={(e) => handleOpenShareModal(e, form)}
+                      onDelete={() => handleDelete(form.ID)}
+                    />
+                  </div>
+                );
+              }}
+            />
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {visibleFormulations.map(form => {
               const ownUid = user?.uid || user?.ID || user?.id;
@@ -2064,6 +2107,7 @@ export default function Formulations({ onMenuClick }) {
               );
             })}
           </div>
+          )}
           {sortedFormulations.length > displayLimit && (
             <div className="flex justify-center pt-2">
               <button
@@ -2078,6 +2122,48 @@ export default function Formulations({ onMenuClick }) {
           </div>
         ) : (
           <div className="space-y-4">
+          {visibleFormulations.length > 40 ? (
+            <VirtualizedList
+              items={visibleFormulations}
+              itemHeight={340}
+              overscan={4}
+              style={{ height: '72vh' }}
+              className="pr-1"
+              renderItem={(form) => {
+                const ownUid = user?.uid || user?.ID || user?.id;
+                const isOwn = isOwnData(form);
+                const isShared = !!(form.CreatedBy && form.CreatedBy !== ownUid);
+                const isSharedEdit = Array.isArray(form.SharedWithEdit) && form.SharedWithEdit.includes(ownUid);
+                const isSelectedForCompare = selectedForCompare.has(form.ID);
+                return (
+                  <div className="pb-5">
+                    <FormulationCard
+                      key={form.ID}
+                      form={form}
+                      isOwn={isOwn}
+                      isShared={isShared}
+                      isSharedEdit={isSharedEdit}
+                      isAdmin={isAdmin}
+                      isViewer={isViewer}
+                      CURRENCY_SYMBOL={CURRENCY_SYMBOL}
+                      isSelectedForCompare={isSelectedForCompare}
+                      isHighlighted={highlightFormId === form.ID}
+                      onQuickPeek={() => setQuickPeekForm(form)}
+                      onToggleCompare={toggleCompareSelection}
+                      onViewLinkedTrials={() => setViewingLinkedTrialsForm(form)}
+                      onLaunchTrial={() => handleLaunchTrial(form)}
+                      onAiOptimize={() => handleAskAIForFormulation(form)}
+                      onExportDossier={() => handleExportDossier(form)}
+                      onEdit={() => handleOpenModal(form)}
+                      onDuplicate={() => handleOpenModal(form, true)}
+                      onShare={(e) => handleOpenShareModal(e, form)}
+                      onDelete={() => handleDelete(form.ID)}
+                    />
+                  </div>
+                );
+              }}
+            />
+          ) : (
           <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 transition-all duration-200 ${selectedForCompare.size >= 1 ? 'pb-32 sm:pb-20' : 'pb-20 sm:pb-10'}`}>
             {visibleFormulations.map(form => {
               const ownUid = user?.uid || user?.ID || user?.id;
@@ -2112,6 +2198,7 @@ export default function Formulations({ onMenuClick }) {
               );
             })}
           </div>
+          )}
           {sortedFormulations.length > displayLimit && (
             <div className="flex justify-center pb-12">
               <button

@@ -489,14 +489,14 @@ ${contextData}`;
     exportComparisonHtml(trialSeries, allDaa, aiSummary, activeCategory);
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
     if (!canDownload) {
       toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
     const canvas = canvasRef.current;
     const chartImgData = canvas ? canvas.toDataURL('image/png') : null;
-    exportComparisonPdf(trialSeries, allDaa, aiSummary, activeCategory, chartImgData);
+    await exportComparisonPdf(trialSeries, allDaa, aiSummary, activeCategory, chartImgData);
   };
 
   if (categoryFilteredTrials.length < 2) {

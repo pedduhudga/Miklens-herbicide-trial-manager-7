@@ -1,5 +1,3 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
@@ -189,7 +187,13 @@ export function exportComparisonHtml(trialSeries, allDaa, aiSummaryText, activeC
 /**
  * Generate and download a PDF comparative report using jsPDF
  */
-export function exportComparisonPdf(trialSeries, allDaa, aiSummaryText, activeCategory = 'herbicide', chartImgData = null) {
+export async function exportComparisonPdf(trialSeries, allDaa, aiSummaryText, activeCategory = 'herbicide', chartImgData = null) {
+  const [jsPdfMod, autoTableMod] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable')
+  ]);
+  const jsPDF = jsPdfMod.default || jsPdfMod;
+  const autoTable = autoTableMod.default || autoTableMod;
   const config = getCategoryConfig(activeCategory);
   const primaryObsField = getPrimaryObservationField(activeCategory);
   const doc = new jsPDF({

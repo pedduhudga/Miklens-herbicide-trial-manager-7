@@ -32,6 +32,14 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/utils/aiChatHelpers.js',
   'src/components/ai/AiMessageSubViews.jsx',
   'src/components/ai/AiOutcomeLabView.jsx',
+  'src/services/firebaseAuth.js',
+  'src/services/mfaService.js',
+  'src/services/offlineStorage.js',
+  'src/services/sheetMirror.js',
+  'src/services/trialAutoFinalize.js',
+  'src/utils/printHelper.js',
+  'src/components/HarvestAiResultModal.jsx',
+  'src/components/VirtualizedList.jsx',
 ]);
 
 async function main() {

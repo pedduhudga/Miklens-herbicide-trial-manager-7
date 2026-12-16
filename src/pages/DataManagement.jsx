@@ -236,93 +236,55 @@ export default function DataManagement({ onMenuClick }) {
   };
 
   // ── Excel Export (All Categories) ─────────────────────────────────────────
-  const handleExportExcelAll = () => {
+  const handleExportExcelAll = async () => {
     if (!canDownload) {
       toast("Download permission is disabled for your account", "error");
       return;
     }
-    
-    // Check if SheetJS is available
-    if (typeof XLSX === 'undefined') {
-      toast('Excel export loading...', 'info');
-      // Load SheetJS dynamically
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-      script.onload = () => {
-        const dataByEntity = {
-          trials: state.trials || [],
-          projects: state.projects || [],
-          formulations: state.formulations || [],
-          ingredients: state.ingredients || [],
-          organisations: state.organisations || [],
-        };
-        exportToExcel(dataByEntity, 'Miklens_AllData');
-        toast('Excel export complete');
+
+    try {
+      const dataByEntity = {
+        trials: state.trials || [],
+        projects: state.projects || [],
+        formulations: state.formulations || [],
+        ingredients: state.ingredients || [],
+        organisations: state.organisations || [],
       };
-      script.onerror = () => toast('Failed to load Excel library', 'error');
-      document.head.appendChild(script);
-      return;
+      await exportToExcel(dataByEntity, 'Miklens_AllData');
+      toast('Excel export complete');
+    } catch {
+      toast('Failed to export Excel workbook', 'error');
     }
-    
-    const dataByEntity = {
-      trials: state.trials || [],
-      projects: state.projects || [],
-      formulations: state.formulations || [],
-      ingredients: state.ingredients || [],
-      organisations: state.organisations || [],
-    };
-    exportToExcel(dataByEntity, 'Miklens_AllData');
-    toast('Excel export complete');
   };
 
   // ── Excel Export (Current Category) ────────────────────────────────────────
-  const handleExportExcelCategory = () => {
+  const handleExportExcelCategory = async () => {
     if (!canDownload) {
       toast("Download permission is disabled for your account", "error");
       return;
     }
-    
-    if (typeof XLSX === 'undefined') {
-      toast('Excel export loading...', 'info');
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-      script.onload = () => {
-        const filteredTrials = (state.trials || []).filter(t => 
-          (t.Category === activeCategory) || (!t.Category && activeCategory === 'herbicide')
-        );
-        const dataByEntity = {
-          trials: filteredTrials,
-          projects: (state.projects || []).filter(p => 
-            (p.Category === activeCategory) || (!p.Category && activeCategory === 'herbicide')
-          ),
-          formulations: state.formulations || [],
-          ingredients: state.ingredients || [],
-        };
-        exportToExcel(dataByEntity, `Miklens_${activeCategory}`);
-        toast(`Excel export for ${catConfig.name} complete`);
+
+    try {
+      const filteredTrials = (state.trials || []).filter(t => 
+        (t.Category === activeCategory) || (!t.Category && activeCategory === 'herbicide')
+      );
+      const dataByEntity = {
+        trials: filteredTrials,
+        projects: (state.projects || []).filter(p => 
+          (p.Category === activeCategory) || (!p.Category && activeCategory === 'herbicide')
+        ),
+        formulations: state.formulations || [],
+        ingredients: state.ingredients || [],
       };
-      script.onerror = () => toast('Failed to load Excel library', 'error');
-      document.head.appendChild(script);
-      return;
+      await exportToExcel(dataByEntity, `Miklens_${activeCategory}`);
+      toast(`Excel export for ${catConfig.name} complete`);
+    } catch {
+      toast('Failed to export Excel workbook', 'error');
     }
-    
-    const filteredTrials = (state.trials || []).filter(t => 
-      (t.Category === activeCategory) || (!t.Category && activeCategory === 'herbicide')
-    );
-    const dataByEntity = {
-      trials: filteredTrials,
-      projects: (state.projects || []).filter(p => 
-        (p.Category === activeCategory) || (!p.Category && activeCategory === 'herbicide')
-      ),
-      formulations: state.formulations || [],
-      ingredients: state.ingredients || [],
-    };
-    exportToExcel(dataByEntity, `Miklens_${activeCategory}`);
-    toast(`Excel export for ${catConfig.name} complete`);
   };
 
   // ── Export Trial Observations ──────────────────────────────────────────────
-  const handleExportObservations = () => {
+  const handleExportObservations = async () => {
     if (!canDownload) {
       toast("Download permission is disabled for your account", "error");
       return;
@@ -336,22 +298,13 @@ export default function DataManagement({ onMenuClick }) {
       toast(`No trials for category "${activeCategory}" to export`, 'info');
       return;
     }
-    
-    if (typeof XLSX === 'undefined') {
-      toast('Excel export loading...', 'info');
-      const script = document.createElement('script');
-      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-      script.onload = () => {
-        exportTrialObservations(filteredTrials, activeCategory, `Observations_${activeCategory}`);
-        toast('Observations exported to Excel');
-      };
-      script.onerror = () => toast('Failed to load Excel library', 'error');
-      document.head.appendChild(script);
-      return;
+
+    try {
+      await exportTrialObservations(filteredTrials, activeCategory, `Observations_${activeCategory}`);
+      toast('Observations exported to Excel');
+    } catch {
+      toast('Failed to export observations to Excel', 'error');
     }
-    
-    exportTrialObservations(filteredTrials, activeCategory, `Observations_${activeCategory}`);
-    toast('Observations exported to Excel');
   };
 
   // ── Import ────────────────────────────────────────────────────────────────

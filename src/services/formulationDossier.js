@@ -3,6 +3,7 @@ import { calculateFormulationCost, findIngredientInLibrary, parseIngredientCost,
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { toastService } from './toastService.js';
 import { escapeHtml } from '../utils/sanitize.js';
+import { printHtmlDocument } from '../utils/printHelper.js';
 import { 
   getFormulationTrialStats, 
   getTrialCalculatedEfficacy, 
@@ -286,21 +287,12 @@ export function exportFormulationDossier(formulation, allTrials = [], libraryIng
 </body>
 </html>`;
 
-  // Open formatted print/save window
-  const printWindow = window.open('', '_blank');
-  if (printWindow) {
-    printWindow.document.open();
-    printWindow.document.write(html);
-    printWindow.document.close();
-  } else {
-    toastService.warning('Popup blocked — please allow popups to print. Downloaded HTML dossier instead.');
-    // Fallback: create downloadable HTML blob
-    const blob = new Blob([html], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Formulation-Dossier-${rawFormCode}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
+  // Open mobile-safe print dialog (falls back to downloadable HTML dossier if needed)
+  printHtmlDocument(html, {
+    downloadFallbackFilename: `Formulation-Dossier-${rawFormCode}.html`,
+  }).then((ok) => {
+    if (!ok) {
+      toastService.show?.({ msg: 'Unable to open print dialog.', type: 'warning' });
+    }
+  });
 }

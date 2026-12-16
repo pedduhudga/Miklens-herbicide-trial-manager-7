@@ -26,6 +26,8 @@ export default defineConfig([
         ...globals.browser,
         __APP_BUILD_ID__: 'readonly',
         __APP_VERSION__: 'readonly',
+        __BUILD_COMMIT__: 'readonly',
+        __BUILD_DATE__: 'readonly',
       },
       parserOptions: { ecmaFeatures: { jsx: true } },
     },

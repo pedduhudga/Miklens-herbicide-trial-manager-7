@@ -158,10 +158,23 @@ describe('Phase 1: Critical Bug Fixes, SW Sync & Free-Tier Security Hardening', 
     });
 
     it('escapes HTML in formulationDossier print output', async () => {
-      const openSpy = vi.fn(() => ({
-        document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
-      }));
-      vi.stubGlobal('window', { ...globalThis.window, open: openSpy });
+      let writtenHtml = '';
+      const mockIframe = {
+        style: {},
+        setAttribute: vi.fn(),
+        set srcdoc(val) { writtenHtml = val; },
+        get srcdoc() { return writtenHtml; },
+      };
+      vi.stubGlobal('document', {
+        createElement: vi.fn(() => mockIframe),
+        body: {
+          appendChild: vi.fn(() => {
+            mockIframe.contentWindow = { print: vi.fn(), focus: vi.fn() };
+            mockIframe.onload?.();
+          }),
+          removeChild: vi.fn(),
+        },
+      });
 
       const { exportFormulationDossier } = await import('../services/formulationDossier.js');
       exportFormulationDossier(
@@ -178,7 +191,6 @@ describe('Phase 1: Critical Bug Fixes, SW Sync & Free-Tier Security Hardening', 
         []
       );
 
-      const writtenHtml = openSpy.mock.results[0].value.document.write.mock.calls[0][0];
       expect(writtenHtml).not.toContain('<script>alert(1)</script>');
       expect(writtenHtml).not.toContain('<img src=x onerror=alert(2)>');
       expect(writtenHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');

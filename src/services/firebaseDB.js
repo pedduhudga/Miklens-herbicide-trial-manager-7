@@ -220,21 +220,28 @@ export async function fbDelete(collectionName, id) {
 
 export async function fbBatchWrite(collectionName, records, userId) {
   const db = getFirebaseDB();
-  const batch = writeBatch(db);
+  const list = Array.isArray(records) ? records : [];
   const ids = [];
-  for (const data of records) {
-    const id = data.ID || data.id || crypto.randomUUID();
-    const record = cleanForFirestore({
-      ...data,
-      ID: id,
-      CreatedBy: userId || data.CreatedBy || "",
-      _createdAt: serverTimestamp(),
-      _updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, collectionName, id), record);
-    ids.push(id);
+  const BATCH_LIMIT = 450;
+
+  for (let i = 0; i < list.length; i += BATCH_LIMIT) {
+    const chunk = list.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const data of chunk) {
+      const id = data.ID || data.id || crypto.randomUUID();
+      const record = cleanForFirestore({
+        ...data,
+        ID: id,
+        CreatedBy: userId || data.CreatedBy || "",
+        _createdAt: serverTimestamp(),
+        _updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, collectionName, id), record);
+      ids.push(id);
+    }
+    await batch.commit();
   }
-  await batch.commit();
+
   return { success: true, count: ids.length, ids };
 }
 
@@ -872,7 +879,7 @@ export async function fbReclaimOrphanedUserData(emailOrUsername, targetUid, prev
       }
 
       if (docsToUpdate.size > 0) {
-        const batch = writeBatch(db);
+        let batch = writeBatch(db);
         let batchCount = 0;
         for (const docRef of docsToUpdate.values()) {
           batch.update(docRef, {
@@ -882,6 +889,7 @@ export async function fbReclaimOrphanedUserData(emailOrUsername, targetUid, prev
           batchCount++;
           if (batchCount >= 450) { // Keep batch under Firestore 500 limit
             await batch.commit();
+            batch = writeBatch(db);
             batchCount = 0;
           }
         }

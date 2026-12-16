@@ -127,6 +127,8 @@ import TrialFormModal from '../components/trials/TrialFormModal.jsx';
 import TrialBatchPhotoReviewModal from '../components/trials/TrialBatchPhotoReviewModal.jsx';
 import TrialObservationModal from '../components/trials/TrialObservationModal.jsx';
 import TrialDetailModal from '../components/trials/TrialDetailModal.jsx';
+import { VirtualizedList } from '../components/VirtualizedList.jsx';
+import HarvestAiResultModal from '../components/HarvestAiResultModal.jsx';
 import QRCodeLib from 'qrcode';
 
 
@@ -7521,6 +7523,55 @@ onQuickObservation={handleQuickObservation}
                     )}
                   </div>
                 )}
+                {visibleGridTrials.length > 40 ? (
+                  <VirtualizedList
+                    items={visibleGridTrials}
+                    itemHeight={360}
+                    overscan={4}
+                    style={{ height: '72vh' }}
+                    className="pr-1"
+                    renderItem={(t) => (
+                      <div className="pb-4">
+                        <TrialCard
+                          key={t.ID}
+                          trial={t}
+                          project={projectMap[t.ProjectID]}
+                          isSelected={selectedForBulk.has(t.ID)}
+                          isPendingSync={isTrialPendingSync(t)}
+                          isMenuOpen={openCardMenu === t.ID}
+                          onToggleBulk={toggleBulk}
+                          onToggleMenu={handleToggleMenu}
+                          onViewDetails={handleViewDetails}
+                          onEdit={handleOpenModal}
+                          onDuplicate={handleDuplicate}
+                          onMoveToProject={handleMoveToProject}
+                          onExportPdf={handleExportPdf}
+                          onExportSciPdf={handleExportSciPdf}
+                          onExportInstitutionalDossier={handleExportInstitutionalDossier}
+                          onExportPpt={handleExportPpt}
+                          onExportHtml={exportHtmlSlide}
+                          onExportTxt={exportTxtReport}
+                          onExportCsv={exportCsv}
+                          onExportJson={exportJson}
+                          onShare={shareTrial}
+                          onAppSharing={handleOpenShareModal}
+                          onAiGenerate={handleAiSingleGenerate}
+                          onDelete={handleDelete}
+                          onActivateToggle={handleActivateToggle}
+                          onQuickRate={handleQuickRate}
+                          onQuickPhoto={handleQuickPhoto}
+                          onQuickGalleryUpload={handleQuickGalleryUpload}
+                          onQuickObservation={handleQuickObservation}
+                          onMarkComplete={handleMarkComplete}
+                          onEditControlDays={handleEditControlDays}
+                          onRecordWeather={handleRecordWeather}
+                          onQuickPeekFormulation={handleQuickPeekFormulation}
+                          onComparePhotos={handleOpenPhotoComparison}
+                        />
+                      </div>
+                    )}
+                  />
+                ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                   {visibleGridTrials.map(t => (
                     <TrialCard
@@ -7561,6 +7612,7 @@ onQuickObservation={handleQuickObservation}
                     />
                   ))}
                 </div>
+                )}
                 {filteredTrials.length > displayLimit && (
                   <div
                     ref={gridSentinelRef}
@@ -8267,79 +8319,23 @@ onQuickObservation={handleQuickObservation}
         onSave={handleSaveSharing}
       />
 
-      {pendingHarvestAiResult && (
-        <Modal
-          isOpen={true}
-          onClose={() => setPendingHarvestAiResult(null)}
-          title="AI Harvest Analysis Results"
-        >
-          <div className="space-y-4">
-            <p className="text-xs text-slate-500">
-              AI has completed the analysis. Please review the suggested values and confirm if you want to apply them:
-            </p>
-            
-            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3 rounded-lg border">
-              {pendingHarvestAiResult.harvestDate && (
-                <div className="col-span-2 border--1.5 mb-1">
-                  <span className="font-semibold text-slate-500">Suggested Date:</span>{' '}
-                  <span className="font-bold text-slate-800">{pendingHarvestAiResult.harvestDate}</span>
-                </div>
-              )}
-              <div>
-                <span className="font-semibold text-slate-500">Fruit Count:</span>{' '}
-                <span className="font-bold text-slate-800">{pendingHarvestAiResult.fruitCount}</span>
-              </div>
-              <div>
-                <span className="font-semibold text-slate-500">Defects/Notes:</span>{' '}
-                <span className="font-bold text-slate-800 truncate block">{pendingHarvestAiResult.defects || 'None'}</span>
-              </div>
-              <div className="col-span-2 border-t pt-2 mt-1">
-                <p className="font-bold text-slate-700 mb-1 flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-purple-600" /> Suggested Weights (Needs Confirmation)
-                </p>
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="bg-emerald-50 border border-emerald-100 p-2 rounded">
-                    <span className="block text-slate-500 font-semibold">Marketable Weight:</span>
-                    <span className="text-emerald-700 font-bold text-sm">{pendingHarvestAiResult.marketableWeight} g</span>
-                  </div>
-                  <div className="bg-red-50 border border-red-100 p-2 rounded">
-                    <span className="block text-slate-500 font-semibold">Unmarketable Weight:</span>
-                    <span className="text-red-700 font-bold text-sm">{pendingHarvestAiResult.unmarketableWeight} g</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setPendingHarvestAiResult(null)}
-                className="flex-1 py-2 border rounded-xl text-xs font-bold text-slate-600 bg-white hover:bg-slate-50 transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setHarvestForm(prev => ({
-                    ...prev,
-                    harvestDate: pendingHarvestAiResult.harvestDate || prev.harvestDate || new Date().toISOString().split('T')[0],
-                    actualFruitCount: pendingHarvestAiResult.fruitCount ?? prev.actualFruitCount,
-                    actualMarketableWeight: pendingHarvestAiResult.marketableWeight ?? prev.actualMarketableWeight,
-                    actualUnmarketableWeight: pendingHarvestAiResult.unmarketableWeight ?? prev.actualUnmarketableWeight,
-                    notes: pendingHarvestAiResult.defects ? `${prev.notes ? prev.notes + ' | ' : ''}AI: ${pendingHarvestAiResult.defects}` : prev.notes
-                  }));
-                  setPendingHarvestAiResult(null);
-                  toastService.show({ msg: 'AI values applied successfully!', type: 'success' });
-                }}
-                className="flex-1 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold rounded-xl shadow transition"
-              >
-                Accept Suggestions & Apply
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
+      <HarvestAiResultModal
+        result={pendingHarvestAiResult}
+        onClose={() => setPendingHarvestAiResult(null)}
+        acceptLabel="Accept Suggestions & Apply"
+        onAccept={(res) => {
+          setHarvestForm(prev => ({
+            ...prev,
+            harvestDate: res.harvestDate || prev.harvestDate || new Date().toISOString().split('T')[0],
+            actualFruitCount: res.fruitCount ?? prev.actualFruitCount,
+            actualMarketableWeight: res.marketableWeight ?? prev.actualMarketableWeight,
+            actualUnmarketableWeight: res.unmarketableWeight ?? prev.actualUnmarketableWeight,
+            notes: res.defects ? `${prev.notes ? prev.notes + ' | ' : ''}AI: ${res.defects}` : prev.notes
+          }));
+          setPendingHarvestAiResult(null);
+          toastService.show({ msg: 'AI values applied successfully!', type: 'success' });
+        }}
+      />
 
       {quickPeekForm && (
         <FormulationQuickPeekModal

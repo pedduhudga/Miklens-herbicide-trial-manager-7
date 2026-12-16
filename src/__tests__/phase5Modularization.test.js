@@ -37,16 +37,28 @@ describe('Phase 5: Chunk Isolation, LargeScaleTrials & AIAssistant Modularizatio
   });
 
   it('escapes HTML in aiChatExportService.js print header while sanitizing markdown body', async () => {
-    const writeSpy = vi.fn();
-    const openSpy = vi.fn(() => ({
-      document: { write: writeSpy, close: vi.fn() },
-    }));
-    vi.stubGlobal('window', { ...globalThis.window, open: openSpy });
+    const captured = [];
+    const mockIframe = {
+      style: {},
+      setAttribute: vi.fn(),
+      set srcdoc(val) { captured.push(val); },
+      get srcdoc() { return captured[captured.length - 1] || ''; },
+    };
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => mockIframe),
+      body: {
+        appendChild: vi.fn(() => {
+          mockIframe.contentWindow = { print: vi.fn(), focus: vi.fn() };
+          mockIframe.onload?.();
+        }),
+        removeChild: vi.fn(),
+      },
+    });
 
     const { exportAiMessagePdf } = await import('../services/aiChatExportService.js');
-    exportAiMessagePdf('**Result:** 88%', '<script>alert(1)</script>', 'Herbicide<img src=x>');
+    await exportAiMessagePdf('**Result:** 88%', '<script>alert(1)</script>', 'Herbicide<img src=x>');
 
-    const html = writeSpy.mock.calls[0][0];
+    const html = captured[0];
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).toContain('Herbicide&lt;img src=x&gt;');

@@ -182,7 +182,8 @@ export async function runDailyLifecycleCheck(trials, user, getAppState) {
   }
 
   const userEmail = user?.email || user?.AuthorEmail || null;
-  const isAdmin = user?.role === 'admin';
+  const role = String(user?.Role || user?.role || '').toLowerCase();
+  const isAdmin = role === 'admin' || role === 'developer';
 
   const { reminders, autoFinalize, bulkStale } = partitionTrialsByLifecycle(herbicideTrials, userEmail, isAdmin);
 

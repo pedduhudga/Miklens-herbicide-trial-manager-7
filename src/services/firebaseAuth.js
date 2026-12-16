@@ -55,7 +55,7 @@ async function createUserProfile(uid, profileData) {
       });
       previousUids = [...new Set(previousUids)];
     }
-  } catch (e) {
+  } catch {
     // If rules block listing users, we assume not first
   }
 
@@ -106,7 +106,7 @@ export async function fbLogin(email, password) {
       } catch (profileErr) {
         console.error('[Firebase] Failed to create user profile in Firestore:', profileErr);
         await signOut(auth).catch(() => {});
-        throw new Error('Account not provisioned by administrator. Please contact your admin for access.');
+        throw new Error('Account not provisioned by administrator. Please contact your admin for access.', { cause: profileErr });
       }
     }
     if (profile.IsActive === false) {

@@ -61,15 +61,23 @@ describe('Codebase Audit Regression Fixes', () => {
 
   it('exportFormulationDossier renders valid HTML without undefined metrics or double percent signs', () => {
     let writtenHtml = '';
-    const mockWin = {
-      document: {
-        open: vi.fn(),
-        write: (html) => { writtenHtml = html; },
-        close: vi.fn()
-      }
+    const mockIframe = {
+      style: {},
+      setAttribute: vi.fn(),
+      set srcdoc(val) { writtenHtml = val; },
+      get srcdoc() { return writtenHtml; },
     };
-    const origWindow = globalThis.window;
-    globalThis.window = { open: () => mockWin };
+    const origDocument = globalThis.document;
+    globalThis.document = {
+      createElement: vi.fn(() => mockIframe),
+      body: {
+        appendChild: vi.fn(() => {
+          mockIframe.contentWindow = { print: vi.fn(), focus: vi.fn() };
+          mockIframe.onload?.();
+        }),
+        removeChild: vi.fn(),
+      },
+    };
 
     try {
       exportFormulationDossier(
@@ -99,7 +107,7 @@ describe('Codebase Audit Regression Fixes', () => {
       expect(writtenHtml).toContain('85%');
       expect(writtenHtml).not.toContain('85%%');
     } finally {
-      globalThis.window = origWindow;
+      globalThis.document = origDocument;
     }
   });
 });

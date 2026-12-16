@@ -6,6 +6,7 @@ import { getCategoryConfig, calculateEfficacy } from '../utils/categoryConfig.js
 import { resolvePhotoSrc } from '../utils/photoUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 import { toastService } from './toastService.js';
+import { printHtmlDocument } from '../utils/printHelper.js';
 
 export async function exportAdvancedProjectExcel({ activeProject, trials, activeCategory, toast }) {
   if (!activeProject) {
@@ -333,16 +334,18 @@ ${photosHtml}
 </script>
 </body></html>`;
 
-  const w = window.open('', '_blank');
-  if (!w) {
-    toastService.warning('Popup blocked — please allow popups to print.');
-    return;
-  }
   try {
-    w.document.write(html);
-    w.document.close();
-    toast?.('Regulatory report opened — waiting for all photos to load before printing');
+    const ok = await printHtmlDocument(html, {
+      waitForImages: true,
+      imageWaitMs: 6000,
+      downloadFallbackFilename: `Regulatory-Report-${String(activeProject?.Name || 'Project').replace(/[^a-zA-Z0-9_-]/g, '_')}.html`,
+    });
+    if (ok) {
+      toast?.('Regulatory report print dialog opened');
+    } else {
+      toastService.warning('Unable to open print dialog.');
+    }
   } catch (err) {
-    toast?.('Could not open print window: ' + err.message, 'error');
+    toast?.('Could not open print dialog: ' + err.message, 'error');
   }
 }

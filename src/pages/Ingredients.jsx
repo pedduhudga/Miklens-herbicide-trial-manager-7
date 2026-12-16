@@ -9,6 +9,7 @@ import { hasAccess } from '../utils/categoryConfig.js';
 import { identifyMoA } from '../utils/agrochemicalMoaDatabase.js';
 import { Edit, Trash2, Plus, Search, ChevronDown, ChevronUp, FlaskConical, Share2, ShieldCheck, X, Sparkles, AlertCircle, Leaf } from 'lucide-react';
 import { toastService } from '../services/toastService.js';
+import { loadingService } from '../services/loadingService.js';
 
 export default function Ingredients({ onMenuClick }) {
   const ingredients = useIngredients();
@@ -68,7 +69,7 @@ export default function Ingredients({ onMenuClick }) {
       toastService.show({ msg, type });
 
     // Show loading overlay
-    window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
+    loadingService.show();
 
     try {
       // 1. Fetch all users
@@ -137,7 +138,7 @@ export default function Ingredients({ onMenuClick }) {
       console.error('Error sharing library:', err);
       toast('Failed to share ingredients library.', 'error');
     } finally {
-      window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
+      loadingService.hide();
     }
   };
 

@@ -9,9 +9,6 @@
  *   exportStatsExcel(results, options) — Excel workbook (treatment means + ANOVA sheets)
  */
 
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-
 // ─── Local helpers ─────────────────────────────────────────────────────────────
 
 /** Safe toFixed with fallback dash */
@@ -123,6 +120,13 @@ export async function exportStatsPDF(results, options = {}) {
       }
     }
   }
+
+  const [jsPdfMod, autoTableMod] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
+  const jsPDF = jsPdfMod.default || jsPdfMod;
+  const autoTable = autoTableMod.default || autoTableMod;
 
   const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
   const pw  = doc.internal.pageSize.getWidth();

@@ -640,8 +640,8 @@ function serveReportCard(trialId, spreadsheetId) {
         } catch(e) {}
     }
 
-    if (!trial) return HtmlService.createHtmlOutput(`<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Not Found</title><style>body{font-family:sans-serif;text-align:center;padding:4rem 1rem;background:#f1f5f9;color:#475569}h1{color:#1e293b}.id{font-family:monospace;font-size:12px;color:#94a3b8;word-break:break-all;margin-top:1rem}</style></head><body><h1>Trial Not Found</h1><p>No trial record matched this QR code.</p><p class="id">ID: ${trialId}</p><p style="margin-top:2rem;font-size:13px">The trial may have been deleted, or this QR was generated with a different spreadsheet ID. Regenerate the QR code from the app.</p></body></html>`).setTitle('Not Found');
-    if (String(trial.IsLive).toLowerCase() === 'false') {
+    if (!trial) return HtmlService.createHtmlOutput(`<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Not Found</title><style>body{font-family:sans-serif;text-align:center;padding:4rem 1rem;background:#f1f5f9;color:#475569}h1{color:#1e293b}.id{font-family:monospace;font-size:12px;color:#94a3b8;word-break:break-all;margin-top:1rem}</style></head><body><h1>Trial Not Found</h1><p>No trial record matched this QR code.</p><p class="id">ID: ${escapeEmailHtml_(trialId)}</p><p style="margin-top:2rem;font-size:13px">The trial may have been deleted, or this QR was generated with a different spreadsheet ID. Regenerate the QR code from the app.</p></body></html>`).setTitle('Not Found');
+    if (String(trial.IsLive).toLowerCase() !== 'true') {
         let deactivatedHtml = `<!DOCTYPE html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Trial Concluded</title><style>body{font-family:sans-serif;text-align:center;padding:4rem 1rem;background-color:#f1f5f9;color:#475569}h1{color:#1e293b}</style></head><body><h1>Trial Concluded</h1><p>This trial is no longer active.</p></body></html>`;
         return HtmlService.createHtmlOutput(deactivatedHtml).setTitle('Trial Concluded');
     }
@@ -661,24 +661,24 @@ function serveReportCard(trialId, spreadsheetId) {
     }
     const formulation = (settings.showIngredients) ? getRecordById(ss, sheetsConfig.formulations, trial.FormulationID) : null;
     let detailsHtml = '<table>';
-    if (settings.showInvestigator) detailsHtml += `<tr><td>Investigator:</td><td>${trial.InvestigatorName || 'N/A'}</td></tr>`;
-    if (settings.showDate) detailsHtml += `<tr><td>Date:</td><td>${trial.Date ? new Date(trial.Date).toLocaleDateString() : 'N/A'}</td></tr>`;
-    if (settings.showLocation) detailsHtml += `<tr><td>Location:</td><td>${trial.Location || 'N/A'}</td></tr>`;
-    if (settings.showDosage) detailsHtml += `<tr><td>Dosage:</td><td>${trial.Dosage || 'N/A'}</td></tr>`;
-    if (settings.showWeedSpecies) detailsHtml += `<tr><td>Weed Species:</td><td>${trial.WeedSpecies || 'N/A'}</td></tr>`;
-    if (settings.showResult) detailsHtml += `<tr><td>Result:</td><td>${trial.Result || 'N/A'}</td></tr>`;
+    if (settings.showInvestigator) detailsHtml += `<tr><td>Investigator:</td><td>${escapeEmailHtml_(trial.InvestigatorName || 'N/A')}</td></tr>`;
+    if (settings.showDate) detailsHtml += `<tr><td>Date:</td><td>${escapeEmailHtml_(trial.Date ? new Date(trial.Date).toLocaleDateString() : 'N/A')}</td></tr>`;
+    if (settings.showLocation) detailsHtml += `<tr><td>Location:</td><td>${escapeEmailHtml_(trial.Location || 'N/A')}</td></tr>`;
+    if (settings.showDosage) detailsHtml += `<tr><td>Dosage:</td><td>${escapeEmailHtml_(trial.Dosage || 'N/A')}</td></tr>`;
+    if (settings.showWeedSpecies) detailsHtml += `<tr><td>Weed Species:</td><td>${escapeEmailHtml_(trial.WeedSpecies || 'N/A')}</td></tr>`;
+    if (settings.showResult) detailsHtml += `<tr><td>Result:</td><td>${escapeEmailHtml_(trial.Result || 'N/A')}</td></tr>`;
     detailsHtml += '</table>';
     let weatherHtml = '';
     if (settings.showWeather) {
-        weatherHtml = `<div class="section"><h2>Weather</h2><table><tr><td>Temperature:</td><td>${trial.Temperature ? trial.Temperature + '°C' : 'N/A'}</td></tr><tr><td>Humidity:</td><td>${trial.Humidity ? trial.Humidity + '%' : 'N/A'}</td></tr><tr><td>Wind:</td><td>${trial.Windspeed ? trial.Windspeed + ' km/h' : 'N/A'}</td></tr><tr><td>Rain:</td><td>${trial.Rain ? trial.Rain + ' mm' : 'N/A'}</td></tr></table></div>`;
+        weatherHtml = `<div class="section"><h2>Weather</h2><table><tr><td>Temperature:</td><td>${trial.Temperature ? escapeEmailHtml_(trial.Temperature) + '°C' : 'N/A'}</td></tr><tr><td>Humidity:</td><td>${trial.Humidity ? escapeEmailHtml_(trial.Humidity) + '%' : 'N/A'}</td></tr><tr><td>Wind:</td><td>${trial.Windspeed ? escapeEmailHtml_(trial.Windspeed) + ' km/h' : 'N/A'}</td></tr><tr><td>Rain:</td><td>${trial.Rain ? escapeEmailHtml_(trial.Rain) + ' mm' : 'N/A'}</td></tr></table></div>`;
     }
     let ingredientsHtml = '';
     if (formulation && formulation.IngredientsJSON) {
-        ingredientsHtml = `<div class="section"><h2>Formulation Ingredients</h2><ul>${JSON.parse(formulation.IngredientsJSON).map(ing => `<li>${ing.name} (${ing.quantity} ${ing.unit})</li>`).join('')}</ul></div>`;
+        ingredientsHtml = `<div class="section"><h2>Formulation Ingredients</h2><ul>${JSON.parse(formulation.IngredientsJSON).map(ing => `<li>${escapeEmailHtml_(ing.name)} (${escapeEmailHtml_(ing.quantity)} ${escapeEmailHtml_(ing.unit)})</li>`).join('')}</ul></div>`;
     }
     let conclusionHtml = '';
     if (settings.showConclusion) {
-        conclusionHtml = `<div class="section"><h2>Conclusion & Notes</h2><p>${trial.Conclusion || 'No conclusion provided.'}</p><p><strong>Notes:</strong> ${trial.Notes || 'No notes provided.'}</p></div>`;
+        conclusionHtml = `<div class="section"><h2>Conclusion & Notes</h2><p>${escapeEmailHtml_(trial.Conclusion || 'No conclusion provided.')}</p><p><strong>Notes:</strong> ${escapeEmailHtml_(trial.Notes || 'No notes provided.')}</p></div>`;
     }
     let photosHtml = '';
     if (settings.showPhotos && trial.PhotoURLs) {
@@ -714,8 +714,9 @@ function serveReportCard(trialId, spreadsheetId) {
                     var linkHref = null;
 
                     if (photo.fileData && String(photo.fileData).length > 10) {
+                        var safeDataUrl = /^data:image\//i.test(String(photo.fileData).trim()) ? String(photo.fileData).trim() : '#';
                         // Base64 photo — not synced to Drive yet, show click-only button
-                        photosHtml += '<a href="' + photo.fileData + '" target="_blank" style="display:flex;align-items:center;justify-content:center;background:#e2e8f0;border-radius:8px;padding:20px;text-decoration:none;color:#475569;font-size:13px;font-weight:600;border:1px solid #cbd5e1;text-align:center">📷<br>View Photo</a>';
+                        photosHtml += '<a href="' + escapeEmailHtml_(safeDataUrl) + '" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;background:#e2e8f0;border-radius:8px;padding:20px;text-decoration:none;color:#475569;font-size:13px;font-weight:600;border:1px solid #cbd5e1;text-align:center">📷<br>View Photo</a>';
                         return;
                     }
 
@@ -724,25 +725,29 @@ function serveReportCard(trialId, spreadsheetId) {
                         linkHref = photo.url;
                         if (fileId) {
                             // Use thumbnail URL — works for publicly shared Drive files
-                            imgSrc = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w400';
-                            linkHref = 'https://drive.google.com/uc?export=view&id=' + fileId;
+                            imgSrc = 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w400';
+                            linkHref = 'https://drive.google.com/uc?export=view&id=' + encodeURIComponent(fileId);
+                        } else if (/^https?:\/\//i.test(String(photo.url).trim())) {
+                            imgSrc = String(photo.url).trim();
+                            linkHref = String(photo.url).trim();
                         } else {
-                            imgSrc = photo.url;
+                            imgSrc = null;
+                            linkHref = null;
                         }
                     }
 
                     if (imgSrc && linkHref) {
-                        photosHtml += '<a href="' + linkHref + '" target="_blank" style="display:block;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.12)"><img src="' + imgSrc + '" alt="Photo ' + (idx+1) + '" style="width:100%;height:140px;object-fit:cover;display:block"></a>';
+                        photosHtml += '<a href="' + escapeEmailHtml_(linkHref) + '" target="_blank" rel="noopener noreferrer" style="display:block;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.12)"><img src="' + escapeEmailHtml_(imgSrc) + '" alt="Photo ' + (idx+1) + '" style="width:100%;height:140px;object-fit:cover;display:block"></a>';
                     }
                 });
 
                 photosHtml += '</div></div>';
             }
         } catch (e) {
-            photosHtml = '<div class="section"><h2>Photos</h2><p style="color:#666">Error: ' + e.message + '</p></div>';
+            photosHtml = '<div class="section"><h2>Photos</h2><p style="color:#666">Error: ' + escapeEmailHtml_(e.message) + '</p></div>';
         }
     }
-    let html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Trial Details</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen-sans,Ubuntu,Cantarell,"Helvetica Neue",sans-serif;margin:0;padding:1.5rem;background-color:#f7fafc;color:#2d3748;font-size:16px;line-height:1.5}.container{max-width:600px;margin:auto;background-color:#fff;padding:1.5rem;border-radius:8px;box-shadow:0 4px 6px rgba(0,0,0,.1)}h1,h2{color:#2c5282;border-bottom:2px solid #e2e8f0;padding-bottom:.5rem;margin-top:0}.section{margin-top:1.5rem;padding-top:1.5rem;border-top:1px solid #e2e8f0}table{width:100%;border-collapse:collapse}td{padding:.5rem 0;vertical-align:top;word-break:break-word}td:first-child{width:120px;font-weight:700;color:#718096}.photo-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:1rem}.photo-gallery img{width:100%;height:auto;border-radius:4px;box-shadow:0 2px 4px rgba(0,0,0,.1)}</style></head><body><div class="container"><h1>${trial.FormulationName || 'Trial Report'}</h1>${detailsHtml}${weatherHtml}${ingredientsHtml}${conclusionHtml}${photosHtml}</div></body></html>`;
+    let html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Trial Details</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen-sans,Ubuntu,Cantarell,"Helvetica Neue",sans-serif;margin:0;padding:1.5rem;background-color:#f7fafc;color:#2d3748;font-size:16px;line-height:1.5}.container{max-width:600px;margin:auto;background-color:#fff;padding:1.5rem;border-radius:8px;box-shadow:0 4px 6px rgba(0,0,0,.1)}h1,h2{color:#2c5282;border-bottom:2px solid #e2e8f0;padding-bottom:.5rem;margin-top:0}.section{margin-top:1.5rem;padding-top:1.5rem;border-top:1px solid #e2e8f0}table{width:100%;border-collapse:collapse}td{padding:.5rem 0;vertical-align:top;word-break:break-word}td:first-child{width:120px;font-weight:700;color:#718096}.photo-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:1rem}.photo-gallery img{width:100%;height:auto;border-radius:4px;box-shadow:0 2px 4px rgba(0,0,0,.1)}</style></head><body><div class="container"><h1>${escapeEmailHtml_(trial.FormulationName || 'Trial Report')}</h1>${detailsHtml}${weatherHtml}${ingredientsHtml}${conclusionHtml}${photosHtml}</div></body></html>`;
     return HtmlService.createHtmlOutput(html).setTitle(`Trial: ${trial.FormulationName}`);
 }
 /* --- CORE FUNCTIONS (Unchanged from original) --- */

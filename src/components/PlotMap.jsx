@@ -4,7 +4,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useTrials, useProjects } from '../hooks/useAppState.jsx';
 import { 
   generateTrialPlots, 
   generateRCBDLayout,
@@ -28,7 +28,8 @@ import 'leaflet/dist/leaflet.css';
 
 
 export default function PlotMap({ projectId, onClose }) {
-  const { state } = useAppState();
+  const trials = useTrials();
+  const projects = useProjects();
   const mapRef = useRef(null);
   const leafletMapRef = useRef(null);
   const plotsLayerRef = useRef(null);
@@ -52,8 +53,8 @@ export default function PlotMap({ projectId, onClose }) {
   const [copied, setCopied] = useState(false);
 
   // Get project trials
-  const projectTrials = state.trials?.filter(t => String(t.ProjectID) === String(projectId)) || [];
-  const project = state.projects?.find(p => String(p.ID) === String(projectId));
+  const projectTrials = trials?.filter(t => String(t.ProjectID) === String(projectId)) || [];
+  const project = projects?.find(p => String(p.ID) === String(projectId));
 
   // Initialize map
   useEffect(() => {

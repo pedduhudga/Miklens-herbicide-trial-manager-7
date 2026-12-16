@@ -1,5 +1,6 @@
 import { escapeHtml, sanitizeAiContent } from '../utils/sanitize.js';
 import { toastService } from './toastService.js';
+import { printHtmlDocument } from '../utils/printHelper.js';
 
 export function buildPlainBrief(rawContent = '', userQuestion = '', categoryName = 'Agronomic') {
   const cleaned = String(rawContent || '')
@@ -23,12 +24,7 @@ export function shareBriefToWhatsApp(msgContent, userQuestion = '', categoryName
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-export function exportAiMessagePdf(msgContent, userQuestion = '', categoryName = 'Agronomic') {
-  const printWin = window.open('', '_blank', 'width=900,height=700');
-  if (!printWin) {
-    toastService.warning('Popup blocked — please allow popups to print.');
-    return;
-  }
+export async function exportAiMessagePdf(msgContent, userQuestion = '', categoryName = 'Agronomic') {
   const htmlBody = sanitizeAiContent(msgContent || '', {
     linkClass: 'font-semibold underline',
     linkStyle: 'color: #047857',
@@ -37,7 +33,7 @@ export function exportAiMessagePdf(msgContent, userQuestion = '', categoryName =
   const safeQuestion = userQuestion ? escapeHtml(userQuestion) : '';
   const safeTimestamp = escapeHtml(new Date().toLocaleString());
 
-  printWin.document.write(`<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
@@ -61,8 +57,14 @@ export function exportAiMessagePdf(msgContent, userQuestion = '', categoryName =
   </div>
   ${safeQuestion ? `<div class="q"><strong>Query:</strong> ${safeQuestion}</div>` : ''}
   <div>${htmlBody}</div>
-  <script>window.onload = function() { setTimeout(function() { window.print(); }, 250); };${'</scr' + 'ipt>'}
 </body>
-</html>`);
-  printWin.document.close();
+</html>`;
+
+  const ok = await printHtmlDocument(html, {
+    delayMs: 250,
+    downloadFallbackFilename: `Miklens-${safeCatName}-AI-Brief.html`,
+  });
+  if (!ok) {
+    toastService.warning('Unable to open print dialog.');
+  }
 }

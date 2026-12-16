@@ -4,6 +4,7 @@ import { formatDate, formatDateTime } from '../utils/dateUtils.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { toastService } from './toastService.js';
+import { printHtmlDocument } from '../utils/printHelper.js';
 
 export function sanitizePrintHtml(value) {
   if (value == null) return '';
@@ -314,17 +315,24 @@ export async function printBulkQrCards({
   };
   const config = sizeConfig[qrCardSize] || sizeConfig['id-card'];
 
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) {
-    toastService.warning('Popup blocked — please allow popups to print.');
-    return;
-  }
-
   const appBase = window.location.origin + window.location.pathname;
-  const trialUrls = {};
-  selectedTrials.forEach((t) => {
-    trialUrls[t.ID] = `${appBase}#/live/${t.ID}`;
-  });
+  const qrDataMap = {};
+  await Promise.all(
+    selectedTrials.map(async (t) => {
+      const url = `${appBase}#/live/${t.ID}`;
+      try {
+        qrDataMap[t.ID] = await QRCodeLib.toDataURL(url, {
+          width: config.qrSize,
+          margin: 1,
+          color: { dark: '#0d9488', light: '#ffffff' },
+          errorCorrectionLevel: 'H',
+        });
+      } catch (err) {
+        console.error('QR error for', t.ID, err);
+        qrDataMap[t.ID] = '';
+      }
+    })
+  );
 
   const fmtD = (d) => formatDate(d);
 
@@ -334,6 +342,7 @@ export async function printBulkQrCards({
       const cConf = getCategoryConfig(trialCat);
       const targetLabel = cConf.targetLabel || 'Weed Species';
       const targetValue = trial[cConf.targetField] || trial.WeedSpecies || '';
+      const qrSrc = qrDataMap[trial.ID];
       return `
         <div class="qr-card" style="
           width: ${config.width};
@@ -354,7 +363,10 @@ export async function printBulkQrCards({
           <div style="font-size: ${config.fontSize}; font-weight: 800; color: #0d9488; text-align: center; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 6px;">
             ${escapeHtml(trial.FormulationName || 'Trial')}
           </div>
-          <canvas id="qr-${escapeHtml(trial.ID)}" style="display:block; margin: 4px auto;"></canvas>
+          ${qrSrc
+            ? `<img src="${qrSrc}" alt="QR Code" style="display:block; margin: 4px auto; width:${config.qrSize}px; height:${config.qrSize}px;" />`
+            : `<div style="width:${config.qrSize}px; height:${config.qrSize}px; display:flex; align-items:center; justify-content:center; border:1px dashed #cbd5e1; color:#94a3b8; font-size:10px; margin:4px auto;">QR Unavailable</div>`
+          }
           <div style="font-size: calc(${config.fontSize} - 1px); color: #475569; text-align: center; line-height: 1.5; margin-top: 6px; width: 100%;">
             ${trial.InvestigatorName ? `<div><b>Inv:</b> ${escapeHtml(trial.InvestigatorName)}</div>` : ''}
             ${trial.Location ? `<div><b>Loc:</b> ${escapeHtml(trial.Location)}</div>` : ''}
@@ -368,14 +380,11 @@ export async function printBulkQrCards({
     })
     .join('');
 
-  const urlMapJson = JSON.stringify(trialUrls).replace(/<\/script>/gi, '<\\/script>');
-
-  printWindow.document.write(`<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <title>QR Trial Cards</title>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js">${'</scr' + 'ipt>'}
   <style>
     @media print {
       body { margin: 0; padding: 0; }
@@ -399,30 +408,12 @@ export async function printBulkQrCards({
   <div class="cards-container">
     ${cardsHtml}
   </div>
-  <script>
-    var urlMap = ${urlMapJson};
-    function generateAll() {
-      var ids = Object.keys(urlMap);
-      ids.forEach(function(id) {
-        var canvas = document.getElementById('qr-' + id);
-        if (!canvas) return;
-        QRCode.toCanvas(canvas, urlMap[id], {
-          width: ${config.qrSize},
-          margin: 1,
-          color: { dark: '#0d9488', light: '#ffffff' },
-          errorCorrectionLevel: 'H'
-        }, function(err) { if (err) console.error('QR error for', id, err); });
-      });
-    }
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', generateAll);
-    } else {
-      generateAll();
-    }
-  ${'</scr' + 'ipt>'}
 </body>
-</html>`);
-  printWindow.document.close();
+</html>`;
+  const ok = await printHtmlDocument(html, { downloadFallbackFilename: 'QR-Trial-Cards.html' });
+  if (!ok) {
+    toastService.warning('Unable to open print dialog.');
+  }
 }
 
 export async function printBulkQrCardsLegacy({
@@ -440,12 +431,6 @@ export async function printBulkQrCardsLegacy({
   if (rawSelectedTrials.length === 0) return;
 
   const selectedTrials = sortTrialsForCardPrinting(rawSelectedTrials, qrPrintOrder, projects || []);
-
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) {
-    toastService.warning('Popup blocked — please allow popups to print.');
-    return;
-  }
 
   toastService.show({ msg: 'Generating print layout in sequential lane order...', type: 'info' });
 
@@ -474,7 +459,7 @@ export async function printBulkQrCardsLegacy({
         ? 'By Plot Number'
         : 'By Column / Treatment (Lane Order)';
 
-  printWindow.document.write(`<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -488,11 +473,12 @@ export async function printBulkQrCardsLegacy({
   </div>
   ${cardsMarkup}
 </body>
-</html>`);
-  printWindow.document.close();
-  setTimeout(() => {
-    printWindow.focus();
-    printWindow.print();
-    printWindow.close();
-  }, 500);
+</html>`;
+  const ok = await printHtmlDocument(html, {
+    delayMs: 300,
+    downloadFallbackFilename: `${documentTitle}.html`,
+  });
+  if (!ok) {
+    toastService.warning('Unable to open print dialog.');
+  }
 }

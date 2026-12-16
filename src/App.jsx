@@ -18,6 +18,7 @@ import { useAuth } from './hooks/useAuth.js';
 import { useAppState } from './hooks/useAppState.jsx';
 import { useSync } from './hooks/useSync.js';
 import { getAllData } from './services/dataLayer.js';
+import { loadingService } from './services/loadingService.js';
 import { getCategoryConfig } from './utils/categoryConfig.js';
 import { isFirebaseReady, getFirebaseAuth } from './services/firebase.js';
 import { fbGetUserProfile } from './services/firebaseAuth.js';
@@ -347,7 +348,7 @@ function AppLayout() {
         }
       }
       if (cancelled) return;
-      window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
+      loadingService.show();
 
       // Initialize AI Service asynchronously in background without delaying data loading
       import('./services/ai.js').then(({ initAI }) => {
@@ -428,7 +429,7 @@ function AppLayout() {
         }
       } finally {
         if (myLoadId === loadSeqRef.current) {
-          window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
+          loadingService.hide();
         }
       }
     };
@@ -438,7 +439,7 @@ function AppLayout() {
     return () => {
       cancelled = true;
       if (myLoadId === loadSeqRef.current) {
-        window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
+        loadingService.hide();
       }
     };
   }, [isAuthenticated, isConfigured, hasLoadedData, hasCredentials, firebaseEnabled, mfaVerified, logout, dispatch, updateState, getAppState]);
@@ -454,7 +455,7 @@ function AppLayout() {
 
     let cancelled = false;
     const reloadForCategory = async () => {
-      window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: true } }));
+      loadingService.show();
       try {
         const result = await getAllData({ category: activeCategory }, getAppState);
         if (cancelled) return;
@@ -496,7 +497,7 @@ function AppLayout() {
         }
       } finally {
         if (!cancelled) {
-          window.dispatchEvent(new CustomEvent('app:loading', { detail: { show: false } }));
+          loadingService.hide();
         }
       }
     };
@@ -907,7 +908,7 @@ function WebPlatformAdapter({ children }) {
       isOnline: navigator.onLine,
       platformAdapter: {
         showToast: (msg, type) => toastService.show({ msg, type }),
-        showLoading: (show) => window.dispatchEvent(new CustomEvent('app:loading', { detail: { show } })),
+        showLoading: (show) => loadingService.set(show),
         renderSyncStatus: () => window.dispatchEvent(new CustomEvent('app:sync-status-update'))
       }
     });

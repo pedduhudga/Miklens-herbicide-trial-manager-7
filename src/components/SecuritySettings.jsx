@@ -4,7 +4,7 @@ import {
   KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useAppState } from '../hooks/useAppState.jsx';
+import { useSettings } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import {
@@ -30,12 +30,12 @@ import {
 import { toastService } from '../services/toastService.js';
 
 export default function SecuritySettings() {
-  const { state } = useAppState();
+  const settings = useSettings();
   const { user } = useAuth();
   const { confirm } = useConfirm();
-  const fbEnabled = !!state.settings?.firebaseEnabled;
-  const scriptUrl = state.settings?.scriptUrl || '';
-  const appSecretToken = state.settings?.appSecretToken || '';
+  const fbEnabled = !!settings?.firebaseEnabled;
+  const scriptUrl = settings?.scriptUrl || '';
+  const appSecretToken = settings?.appSecretToken || '';
 
   const [mfa, setMfa] = useState(null);
   const [loading, setLoading] = useState(fbEnabled);

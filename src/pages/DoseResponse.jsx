@@ -10,6 +10,7 @@ import { fitDoseResponse, extractDoseResponseData, compareDoseResponseCurves } f
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { toastService } from '../services/toastService.js';
 import { escapeHtml } from '../utils/sanitize.js';
+import { printHtmlDocument } from '../utils/printHelper.js';
 import {
   TrendingUp, FlaskConical, Leaf, Info, Download,
   Plus, Trash2, RefreshCw, ChevronDown, BarChart3, AlertTriangle
@@ -357,27 +358,25 @@ export default function DoseResponse({ onMenuClick }) {
                   <Download className="w-3.5 h-3.5" /> Export PNG
                 </button>
                 <button
-                  onClick={() => {
-                    // Task 21.9: generateDoseResponsePDF — opens print dialog with canvas chart
+                  onClick={async () => {
+                    // Task 21.9: generateDoseResponsePDF — prints via mobile-safe hidden iframe
                     const canvas = canvasRef.current;
                     if (!canvas) { window.print(); return; }
                     const imgData = canvas.toDataURL('image/png');
-                    const win = window.open('', '_blank');
-                    if (!win) {
-                      toastService.warning('Popup blocked — please allow popups to print.');
-                      return;
-                    }
                     const safeCat = escapeHtml(activeCategory.charAt(0).toUpperCase() + activeCategory.slice(1));
                     const safeFormulation = escapeHtml(selectedFormulation || '—');
-                    win.document.write(`<!DOCTYPE html><html><head><title>Dose-Response Report</title><style>body{font-family:Arial,sans-serif;margin:20px}img{max-width:100%}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 10px;font-size:12px}th{background:#f1f5f9}</style></head><body>`);
-                    win.document.write(`<h2>${safeCat} Dose-Response Analysis</h2>`);
-                    win.document.write(`<p><strong>Formulation:</strong> ${safeFormulation}</p>`);
-                    win.document.write(`<img src="${imgData}" />`);
-                    win.document.write(`<h3>Model Parameters (LL.4)</h3><table><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody>`);
-                    [['ED10 (g ai/ha)', primaryFit.ed10?.toFixed(2) ?? '—'],['ED50 (g ai/ha)', primaryFit.ed50?.toFixed(2) ?? '—'],['ED90 (g ai/ha)', primaryFit.ed90?.toFixed(2) ?? '—'],['Slope (b)', primaryFit.params?.b?.toFixed(3) ?? '—'],['R²', primaryFit.r2?.toFixed(4) ?? '—']].forEach(([k,v]) => { win.document.write(`<tr><td>${k}</td><td>${v}</td></tr>`); });
-                    win.document.write(`</tbody></table></body></html>`);
-                    win.document.close();
-                    win.print();
+                    const rowsHtml = [
+                      ['ED10 (g ai/ha)', primaryFit.ed10?.toFixed(2) ?? '—'],
+                      ['ED50 (g ai/ha)', primaryFit.ed50?.toFixed(2) ?? '—'],
+                      ['ED90 (g ai/ha)', primaryFit.ed90?.toFixed(2) ?? '—'],
+                      ['Slope (b)', primaryFit.params?.b?.toFixed(3) ?? '—'],
+                      ['R²', primaryFit.r2?.toFixed(4) ?? '—']
+                    ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+                    const html = `<!DOCTYPE html><html><head><title>Dose-Response Report</title><style>body{font-family:Arial,sans-serif;margin:20px}img{max-width:100%}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:6px 10px;font-size:12px}th{background:#f1f5f9}</style></head><body><h2>${safeCat} Dose-Response Analysis</h2><p><strong>Formulation:</strong> ${safeFormulation}</p><img src="${imgData}" /><h3>Model Parameters (LL.4)</h3><table><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+                    const ok = await printHtmlDocument(html, { downloadFallbackFilename: 'Dose-Response-Report.html' });
+                    if (!ok) {
+                      toastService.warning('Unable to open print dialog.');
+                    }
                   }}
                   className="flex items-center gap-1 text-xs text-purple-600 hover:text-purple-700 font-medium px-3 py-1.5 rounded-lg hover:bg-purple-50 transition"
                 >
