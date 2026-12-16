@@ -449,6 +449,8 @@ self.addEventListener('message', (event) => {
   } else if (type === 'GET_VERSION') {
     // Return current SW version
     event.ports[0]?.postMessage({ version: CACHE_NAME });
+  } else if (type === 'CHECK_REMINDERS') {
+    event.waitUntil?.(checkAndNotifyRemindersInBackground());
   }
 });
 
@@ -458,8 +460,146 @@ self.addEventListener('periodicsync', (event) => {
     event.waitUntil(syncTrialData());
   } else if (event.tag === 'app-update-check') {
     event.waitUntil(checkAndApplySwUpdateInBackground());
+  } else if (event.tag === 'check-reminders') {
+    event.waitUntil(checkAndNotifyRemindersInBackground());
   }
 });
+
+async function checkAndNotifyRemindersInBackground() {
+  try {
+    if (self.Notification?.permission !== 'granted') return;
+
+    await db.open();
+    const trials = await db.trials.toArray();
+    if (!Array.isArray(trials) || trials.length === 0) return;
+
+    const now = Date.now();
+    const todayKey = new Date(now).toISOString().split('T')[0];
+    const cooldownRec = (await db.settings.get('sw_notif_cooldowns').catch(() => null)) || { ID: 'sw_notif_cooldowns', map: {} };
+    const cooldownMap = { ...(cooldownRec.map || {}) };
+    const COOLDOWN_MS = 12 * 60 * 60 * 1000;
+
+    const canSend = (tag) => {
+      const last = Number(cooldownMap[tag] || 0);
+      return !last || (now - last) >= COOLDOWN_MS;
+    };
+
+    const milestones = [3, 7, 14, 21, 28, 30, 45, 60];
+    const photoReminderTrials = [];
+    const obsDueTrials = [];
+    let pendingPhotoCount = 0;
+
+    for (const t of trials) {
+      if (!t || t._deleted || t.Deleted) continue;
+      const isCompleted = t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.AutoFinalized === true;
+      if (isCompleted) continue;
+
+      const cat = String(t.Category || 'herbicide').toLowerCase();
+      let eff = [];
+      try { eff = JSON.parse(t.EfficacyDataJSON || '[]'); } catch { eff = []; }
+      let photos = [];
+      try { photos = JSON.parse(t.WeedPhotosJSON || t.PhotoURLs || '[]'); } catch { photos = []; }
+
+      // Count pending/interrupted AI photos
+      if (Array.isArray(photos)) {
+        for (const p of photos) {
+          if (p && (p.aiStatus === 'pending' || p.aiStatus === 'interrupted' || p.aiStatus === 'failed')) {
+            pendingPhotoCount++;
+          }
+        }
+      }
+
+      // Check 2-day herbicide photo reminder
+      if (cat === 'herbicide') {
+        const photoDates = (Array.isArray(photos) ? photos : [])
+          .map((p) => (p?.date ? new Date(p.date).getTime() : 0))
+          .filter((ms) => Number.isFinite(ms) && ms > 0);
+        const lastPhotoMs = photoDates.length > 0 ? Math.max(...photoDates) : (t.Date ? new Date(t.Date).getTime() : 0);
+        if (lastPhotoMs > 0) {
+          const daysSincePhoto = Math.floor((now - lastPhotoMs) / 86400000);
+          if (daysSincePhoto >= 2) {
+            photoReminderTrials.push(t);
+          }
+        }
+      }
+
+      // Check DAA observation due milestones
+      if (t.Date) {
+        const startMs = new Date(t.Date).getTime();
+        if (Number.isFinite(startMs) && startMs > 0) {
+          const currentDaa = Math.floor((now - startMs) / 86400000);
+          const maxRecordedDaa = (Array.isArray(eff) ? eff : []).reduce((mx, o) => {
+            const d = Number(o?.daa ?? o?.daysAfterApplication ?? -1);
+            return Number.isFinite(d) && d > mx ? d : mx;
+          }, -1);
+          const dueMilestone = milestones.find((m) => currentDaa >= m && maxRecordedDaa < m - 1);
+          if (dueMilestone !== undefined) {
+            obsDueTrials.push({ trial: t, daa: dueMilestone });
+          }
+        }
+      }
+    }
+
+    let updatedCooldowns = false;
+
+    if (obsDueTrials.length > 0) {
+      const tag = `obs-due-bg-${todayKey}`;
+      if (canSend(tag)) {
+        const body = obsDueTrials.length === 1
+          ? `${obsDueTrials[0].trial.FormulationName || 'Trial'} has a DAA ${obsDueTrials[0].daa} observation due.`
+          : `${obsDueTrials.length} trials have scheduled DAA observations due today.`;
+        await self.registration.showNotification('Observation Reminder Due', {
+          body,
+          icon: './icons/icon-192x192.png',
+          badge: './icons/icon-72x72.png',
+          tag,
+          data: { url: './index.html#/alerts', timestamp: now }
+        });
+        cooldownMap[tag] = now;
+        updatedCooldowns = true;
+      }
+    }
+
+    if (photoReminderTrials.length > 0) {
+      const tag = `photo-reminder-bg-${todayKey}`;
+      if (canSend(tag)) {
+        const body = photoReminderTrials.length === 1
+          ? `Trial "${photoReminderTrials[0].FormulationName || 'Trial'}" needs a photo today to prevent auto-finalization.`
+          : `${photoReminderTrials.length} trials need a photo today to prevent auto-finalization.`;
+        await self.registration.showNotification('Photo Observation Reminder', {
+          body,
+          icon: './icons/icon-192x192.png',
+          badge: './icons/icon-72x72.png',
+          tag,
+          data: { url: './index.html#/alerts', timestamp: now }
+        });
+        cooldownMap[tag] = now;
+        updatedCooldowns = true;
+      }
+    }
+
+    if (pendingPhotoCount > 0) {
+      const tag = `photo-pending-bg-${todayKey}`;
+      if (canSend(tag)) {
+        await self.registration.showNotification('Pending Photo Analysis', {
+          body: `${pendingPhotoCount} photo(s) are waiting for AI observation capture.`,
+          icon: './icons/icon-192x192.png',
+          badge: './icons/icon-72x72.png',
+          tag,
+          data: { url: './index.html#/alerts', timestamp: now }
+        });
+        cooldownMap[tag] = now;
+        updatedCooldowns = true;
+      }
+    }
+
+    if (updatedCooldowns) {
+      await db.settings.put({ ID: 'sw_notif_cooldowns', map: cooldownMap }).catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[SW] Background reminder check failed:', err);
+  }
+}
 
 async function checkAndApplySwUpdateInBackground() {
   try {

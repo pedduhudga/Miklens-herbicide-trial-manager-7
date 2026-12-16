@@ -17,7 +17,8 @@ import {
   isNotificationSupported,
   getNotificationPermission,
   requestNotificationPermission,
-  sendPwaNotification
+  sendPwaNotification,
+  syncAllReminderNotifications
 } from '../services/pwaNotificationService.js';
 
 export default function SmartAlerts({ onViewTrial, compact = false }) {
@@ -76,6 +77,19 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
             ? autoFinalizedAlerts[0].message
             : `${autoFinalizedAlerts.length} trials were automatically finalized due to inactivity.`,
           tag: `auto-finalized-smart-${new Date().toISOString().split('T')[0]}`,
+          url: './index.html#/alerts',
+          cooldownMs: 12 * 60 * 60 * 1000
+        });
+      }
+
+      const obsDueAlerts = allAlerts.filter(a => a.type === ALERT_TYPES.OBSERVATION_DUE);
+      if (obsDueAlerts.length > 0) {
+        sendPwaNotification({
+          title: 'Observation Reminder Due',
+          body: obsDueAlerts.length === 1
+            ? obsDueAlerts[0].message
+            : `${obsDueAlerts.length} trials have scheduled observations due.`,
+          tag: `obs-due-smart-${new Date().toISOString().split('T')[0]}`,
           url: './index.html#/alerts',
           cooldownMs: 12 * 60 * 60 * 1000
         });
@@ -148,6 +162,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     setNotifPermission(perm);
     if (perm === 'granted') {
       toastService.show({ msg: 'PWA notifications enabled for Smart Alerts!', type: 'success' });
+      syncAllReminderNotifications({ trials });
       const photoAlerts = alerts.filter(a => a.type === ALERT_TYPES.PHOTO_ANALYSIS_INTERRUPTED);
       if (photoAlerts.length > 0) {
         const totalPhotos = photoAlerts.reduce((sum, a) => sum + (a.details?.totalUnanalyzed || 1), 0);
@@ -186,7 +201,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
     } else if (perm === 'denied') {
       toastService.show({ msg: 'Notifications are blocked in browser settings.', type: 'error' });
     }
-  }, [alerts]);
+  }, [alerts, trials]);
 
   const handleDirectAnalyze = useCallback(async (alert) => {
     if (isViewer) {

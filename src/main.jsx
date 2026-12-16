@@ -193,6 +193,11 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
 
           checkForNewDeployment(registration);
           syncBackgroundUpdateRegistration(registration);
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            import('./services/pwaNotificationService.js')
+              .then(({ registerBackgroundReminderSync }) => registerBackgroundReminderSync(registration))
+              .catch(() => {});
+          }
         })
         .catch((err) => logger.log('SW registration note:', err));
     });

@@ -393,6 +393,13 @@ function AppLayout() {
           hasLoadedInitialData: true
         });
 
+        // Arm background & native reminder notifications (works online and offline)
+        if (Array.isArray(result?.trials)) {
+          import('./services/pwaNotificationService.js').then(({ syncAllReminderNotifications }) => {
+            syncAllReminderNotifications({ trials: result.trials });
+          }).catch(() => {});
+        }
+
         // Skip online-only background jobs while offline
         if (typeof navigator === 'undefined' || navigator.onLine !== false) {
           // Trigger Daily Trial Lifecycle Auto-Finalize & Photo Reminder Check
@@ -466,6 +473,13 @@ function AppLayout() {
           organisations: Array.isArray(result?.organisations) ? result.organisations : [],
           blocks: Array.isArray(result?.blocks) ? result.blocks : [],
         });
+
+        // Arm background & native reminder notifications for loaded category
+        if (Array.isArray(result?.trials)) {
+          import('./services/pwaNotificationService.js').then(({ syncAllReminderNotifications }) => {
+            syncAllReminderNotifications({ trials: result.trials });
+          }).catch(() => {});
+        }
 
         // Trigger lifecycle check / self-correction for loaded category (online only)
         if (typeof navigator === 'undefined' || navigator.onLine !== false) {
