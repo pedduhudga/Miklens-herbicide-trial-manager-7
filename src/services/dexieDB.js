@@ -92,7 +92,7 @@ async function migrateFromLegacyStore(legacyDbName, storeName, targetTable) {
  * (MiklensTrialManagerDB and HerbicideTrialsDB) to the new Dexie.js database.
  */
 export async function migrateLegacyDataIfNeeded() {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') return;
   
   const migrationDoneKey = 'dexie_migration_done_v1';
   if (safeStorage.getItem(migrationDoneKey) === 'true') {
@@ -152,6 +152,8 @@ export async function migrateLegacyDataIfNeeded() {
 }
 
 // Auto-run migration check on file load
-migrateLegacyDataIfNeeded().catch(err => {
-  console.error('[DexieMigration] Auto migration failed:', err);
-});
+if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+  migrateLegacyDataIfNeeded().catch(err => {
+    console.error('[DexieMigration] Auto migration failed:', err);
+  });
+}

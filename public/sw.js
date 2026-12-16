@@ -32,6 +32,9 @@ db.version(2).stores({
 db.version(3).stores({
   geoCache: 'key, type, lat, lon, date, timestamp'
 });
+db.version(4).stores({
+  trash: 'id, entityType, category, deletedAt'
+});
 
 // Assets injected during build for full offline support and instant loading
 const STATIC_ASSETS = [
@@ -46,7 +49,7 @@ const STATIC_ASSETS = [
 
 // Install event - precache all application bundles with error resilience
 self.addEventListener('install', (event) => {
-  console.log('[SW] Installing advanced service worker v3.0.0');
+  console.log('[SW] Installing advanced service worker v3.1.0');
   event.waitUntil(
     caches.open(STATIC_CACHE).then(async (cache) => {
       console.log(`[SW] Precaching ${STATIC_ASSETS.length} application assets for instant offline speed`);
@@ -73,7 +76,7 @@ self.addEventListener('install', (event) => {
 
 // Activate event - cleanup old caches & enable Navigation Preload
 self.addEventListener('activate', (event) => {
-  console.log('[SW] Activating service worker v3.0.0');
+  console.log('[SW] Activating service worker v3.1.0');
   event.waitUntil(
     (async () => {
       // Enable Navigation Preload if supported for zero-latency page loads

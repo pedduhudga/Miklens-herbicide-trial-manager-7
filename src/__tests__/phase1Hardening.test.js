@@ -14,8 +14,8 @@ describe('Phase 1: Critical Bug Fixes, SW Sync & Free-Tier Security Hardening', 
       const rootCloseIdx = html.indexOf('</div>\n    <script type="module" src="/src/main.jsx"></script>');
       const rootCloseIdxCRLF = html.indexOf('</div>\r\n    <script type="module" src="/src/main.jsx"></script>');
       expect(Math.max(rootCloseIdx, rootCloseIdxCRLF)).toBeGreaterThan(-1);
-      expect(html).toContain('<script src="./self-heal.js"></script>');
-      expect(html).not.toContain('<script src="/self-heal.js"></script>');
+      expect(html).toMatch(/<script\b[^>]*\bsrc="\.\/self-heal\.js"[^>]*><\/script>/);
+      expect(html).not.toContain('src="/self-heal.js"');
     });
 
     it('awaits SW unregister and cache delete via Promise.allSettled before reload', () => {

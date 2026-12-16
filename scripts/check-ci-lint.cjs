@@ -18,6 +18,20 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/services/sync.js',
   'src/services/syncManager.js',
   'src/services/syncTracker.js',
+  'src/components/trials/TrialsByProjectView.jsx',
+  'src/components/trials/TrialInlinePhotoModals.jsx',
+  'src/utils/projectTheme.js',
+  'src/components/projects/ProjectWorkspaceWidgets.jsx',
+  'src/components/projects/ProjectSecondaryTabsView.jsx',
+  'src/utils/largeScaleHelpers.js',
+  'src/components/largeScaleTrials/LargeScaleSubTrialDetailTabs.jsx',
+  'src/services/trialReports.js',
+  'src/services/reports/trialReportHelpers.js',
+  'src/services/reports/trialTextExports.js',
+  'src/services/reports/trialOfficeExports.js',
+  'src/utils/aiChatHelpers.js',
+  'src/components/ai/AiMessageSubViews.jsx',
+  'src/components/ai/AiOutcomeLabView.jsx',
 ]);
 
 async function main() {

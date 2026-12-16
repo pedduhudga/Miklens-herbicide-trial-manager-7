@@ -59,7 +59,7 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
         'firebase-installations-database',
         'firebase-heartbeat-database',
         'HerbicideTrialOfflineDB',
-        'MiklensTrialDexieDB',
+        'MiklensTrialManagerDexieDB',
       ];
       if (typeof indexedDB.databases === 'function') {
         try {

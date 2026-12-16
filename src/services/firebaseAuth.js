@@ -105,7 +105,8 @@ export async function fbLogin(email, password) {
         profile = await createUserProfile(cred.user.uid, { email });
       } catch (profileErr) {
         console.error('[Firebase] Failed to create user profile in Firestore:', profileErr);
-        profile = { uid: cred.user.uid, Username: email, Role: 'User', IsActive: true };
+        await signOut(auth).catch(() => {});
+        throw new Error('Account not provisioned by administrator. Please contact your admin for access.');
       }
     }
     if (profile.IsActive === false) {
