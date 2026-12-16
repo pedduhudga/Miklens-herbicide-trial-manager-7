@@ -40,6 +40,11 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/utils/printHelper.js',
   'src/components/HarvestAiResultModal.jsx',
   'src/components/VirtualizedList.jsx',
+  'src/components/trials/TrialBulkActionToolbar.jsx',
+  'src/components/trials/TrialAutoHealProgressHud.jsx',
+  'src/utils/trialPhotoHealerUtils.js',
+  'src/components/projects/ProjectListView.jsx',
+  'src/components/largeScaleTrials/LargeScalePhotoAndBulkBar.jsx',
 ]);
 
 async function main() {

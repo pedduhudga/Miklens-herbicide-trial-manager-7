@@ -129,6 +129,9 @@ import TrialObservationModal from '../components/trials/TrialObservationModal.js
 import TrialDetailModal from '../components/trials/TrialDetailModal.jsx';
 import { VirtualizedList } from '../components/VirtualizedList.jsx';
 import HarvestAiResultModal from '../components/HarvestAiResultModal.jsx';
+import TrialBulkActionToolbar from '../components/trials/TrialBulkActionToolbar.jsx';
+import TrialAutoHealProgressHud from '../components/trials/TrialAutoHealProgressHud.jsx';
+import { findPhotosNeedingObservation as findPhotosNeedingObservationUtil } from '../utils/trialPhotoHealerUtils.js';
 import QRCodeLib from 'qrcode';
 
 
@@ -5163,90 +5166,15 @@ export default function Trials({ onMenuClick }) {
   });
 
   const findPhotosNeedingObservation = useCallback(({ includeRecentFailed = false, includeAllProcessing = false, trialIdFilter = null } = {}) => {
-    const trials = getAppState().trials || [];
-    const candidates = [];
-    const seen = new Set();
-
-    for (const trial of trials) {
-      if (trialIdFilter && trial.ID !== trialIdFilter) continue;
-      const trialCat = trial.Category || activeCategory;
-      const p1 = safeJsonParse(trial.PhotoURLs, []);
-      const p2 = safeJsonParse(trial.WeedPhotosJSON, []);
-      const allPhotos = [
-        ...(Array.isArray(p1) ? p1 : []),
-        ...(Array.isArray(p2) ? p2 : [])
-      ];
-
-      const efficacyData = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trialCat, true);
-
-      for (const p of allPhotos) {
-        const pObj = typeof p === 'string' ? { url: p } : p;
-        const src = resolvePhotoSrc(pObj);
-        if (!src) continue;
-
-        const uniqueKey = `${trial.ID}_${src}`;
-        if (seen.has(uniqueKey)) continue;
-
-        const pDriveId = pObj.driveId || pObj.fileId || getDriveFileId(pObj.url || pObj.src || src);
-        const pDateKey = pObj.date ? toDateKey(pObj.date) : null;
-        const effectiveTrialDate = trial.Date || trial.StartDate || trial.CreatedAt || (trial.ProjectID ? (getAppState().projects?.find(p => p.ID === trial.ProjectID)?.StartDate || getAppState().projects?.find(p => p.ID === trial.ProjectID)?.Date) : null);
-        const pDaa = (pObj.daa !== undefined && pObj.daa !== null && String(pObj.daa).trim() !== '' && !isNaN(Number(pObj.daa)))
-          ? Number(pObj.daa)
-          : ((pObj.date && effectiveTrialDate) ? calculateDAA(pObj.date, effectiveTrialDate) : null);
-
-        // Check if an observation is already linked to or matching this photo
-        const hasMatchingObs = efficacyData.some(obs => {
-          if (obs.isInvalid) return false;
-          const obsUrls = String(obs.photoUrl || '');
-          if (src && (obsUrls.includes(src) || src.includes(obsUrls))) return true;
-          if (pDriveId && obsUrls.includes(pDriveId)) return true;
-          const obsDateKey = obs.date ? toDateKey(obs.date) : null;
-          if (pDateKey && obsDateKey && pDateKey === obsDateKey) return true;
-          if (pDaa !== null && Number(obs.daa) === Number(pDaa)) return true;
-          return false;
-        });
-
-        const isCompleted = pObj.aiStatus === 'completed';
-        if (isCompleted || pObj.isNonPlot || isPhotoMarkedBroken(pObj)) {
-          // Photo has already been successfully analyzed, is non-plot, or has a broken/unreachable Drive link
-          continue;
-        }
-
-        const isFailed = pObj.aiStatus === 'failed';
-        // Avoid auto-retrying photos that failed recently (within 10 minutes) during background scans
-        if (isFailed && !includeRecentFailed && pObj.aiFailedAt && (Date.now() - pObj.aiFailedAt) < 600000) {
-          continue;
-        }
-
-        const isInterrupted = pObj.aiStatus === 'processing' && (
-          includeAllProcessing ||
-          !pObj.aiProcessingAt ||
-          (Date.now() - pObj.aiProcessingAt) > 120000
-        );
-        const isPending = pObj.aiStatus === 'pending';
-        // Old photos captured before AI status or never processed
-        const isOldUnprocessedPhoto = !pObj.aiStatus && !hasMatchingObs;
-
-        if (isPending || isOldUnprocessedPhoto || isFailed || isInterrupted) {
-          seen.add(uniqueKey);
-          candidates.push({
-            trial,
-            photo: pObj,
-            hasMatchingObs,
-            reason: isInterrupted ? 'interrupted' : (isFailed ? 'failed' : (isPending ? 'pending' : 'unprocessed'))
-          });
-        }
-      }
-    }
-
-    // Sort: most recent photo dates first so latest trials get observations right away
-    candidates.sort((a, b) => {
-      const dateA = new Date(a.photo?.date || a.trial?.Date || 0).getTime();
-      const dateB = new Date(b.photo?.date || b.trial?.Date || 0).getTime();
-      return dateB - dateA;
+    const appState = getAppState();
+    return findPhotosNeedingObservationUtil({
+      trials: appState.trials || [],
+      projects: appState.projects || [],
+      activeCategory,
+      includeRecentFailed,
+      includeAllProcessing,
+      trialIdFilter,
     });
-
-    return candidates;
   }, [activeCategory, getAppState]);
 
   const runAutoPhotoHealer = useCallback(async (manual = false, { includeAllProcessing = false, includeRecentFailed = false, trialIdFilter = null } = {}) => {
@@ -7642,138 +7570,24 @@ onQuickObservation={handleQuickObservation}
       </div>
 
       {/* ── BULK SELECTION DOCK (Elevated above mobile BottomNav) ── */}
-      {selectedForBulk.size > 0 && (
-        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,8px))] md:bottom-6 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-16px)] md:max-w-6xl bg-slate-900/95 backdrop-blur-md text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl shadow-2xl border border-slate-700/90 z-[55] animate-slide-up select-none">
-          {/* Single scrollable row: count badge + all action buttons */}
-          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar scroll-smooth touch-pan-x overscroll-x-contain py-0.5 px-0.5">
-            {(() => {
-              const crossCategoryCount = Array.from(selectedForBulk).filter(id => {
-                const trial = trials.find(t => t.ID === id);
-                return trial && (trial.Category || 'herbicide') !== activeCategory;
-              }).length;
-              return (
-                <span className="font-bold text-xs flex items-center shrink-0 gap-1.5 whitespace-nowrap">
-                  <span className="bg-emerald-700 border border-emerald-500/50 text-white px-2 py-0.5 rounded-full text-xs font-extrabold shrink-0">
-                    {selectedForBulk.size}
-                  </span>
-                  <span className="shrink-0">Selected</span>
-                  {crossCategoryCount > 0 && (
-                    <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 px-1.5 py-0.5 rounded-full text-[10px] shrink-0">
-                      {crossCategoryCount} diff cat
-                    </span>
-                  )}
-                </span>
-              );
-            })()}
-
-            <div className="w-px h-5 bg-slate-700 shrink-0 mx-0.5" />
-
-            {(() => {
-              const crossCategoryCount = Array.from(selectedForBulk).filter(id => {
-                const trial = trials.find(t => t.ID === id);
-                return trial && (trial.Category || 'herbicide') !== activeCategory;
-              }).length;
-              const validCount = selectedForBulk.size - crossCategoryCount;
-
-              return (
-                <button 
-                  type="button"
-                  onClick={navigateToCompare} 
-                  disabled={validCount < 2}
-                  className={`px-2.5 sm:px-3 py-1.5 rounded-xl font-bold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation ${
-                    validCount < 2 
-                      ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed' 
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs'
-                  }`}
-                  title={validCount < 2 ? `Need at least 2 ${activeCategory} trials to compare` : ''}
-                >
-                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Compare {validCount > 0 ? `(${validCount})` : ''}</span>
-                </button>
-              );
-            })()}
-
-            {!isViewer && (
-              <button 
-                type="button"
-                onClick={() => {
-                  const selectedTrialsList = trials.filter(t => selectedForBulk.has(t.ID));
-                  setBatchAppModalData({ trials: selectedTrialsList, project: null });
-                }} 
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 shadow-xs"
-                title="Apply the same fertilizer, spray, or agronomic input to all selected plots/plants"
-              >
-                <Leaf className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-                <span>Batch Input ({selectedForBulk.size})</span>
-              </button>
-            )}
-
-            {!isViewer && (
-              <button 
-                type="button"
-                onClick={() => setIsBulkEditOpen(true)} 
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation"
-              >
-                <Edit className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>Bulk Edit</span>
-              </button>
-            )}
-
-            {!isViewer && (
-              <button 
-                type="button"
-                onClick={handleBulkFinalize} 
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation"
-              >
-                <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Finalize</span>
-              </button>
-            )}
-
-            {!isViewer && (
-              <button 
-                type="button"
-                onClick={() => setIsBulkQrModalOpen(true)} 
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation"
-              >
-                <Printer className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                <span>Print Cards</span>
-              </button>
-            )}
-
-            {canDownload && (
-              <button 
-                type="button"
-                onClick={() => { const sel = trials.filter(t => selectedForBulk.has(t.ID)); loadTrialReports().then(m => m.exportMultipleTrialsToCSV(sel, activeCategory)); }} 
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                <span>Export CSV</span>
-              </button>
-            )}
-
-            {!isViewer && (
-              <button 
-                type="button"
-                onClick={handleBulkDelete} 
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800/80 font-semibold text-[11px] sm:text-xs flex items-center gap-1.5 transition shrink-0 whitespace-nowrap active:scale-95 touch-manipulation"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span>Delete</span>
-              </button>
-            )}
-
-            <button 
-              type="button"
-              onClick={clearBulk} 
-              className="flex text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition shrink-0 ml-1 active:scale-95"
-              title="Clear selection"
-            >
-              <X className="w-4 h-4 shrink-0" />
-            </button>
-          </div>
-        </div>
-      )}
+      <TrialBulkActionToolbar
+        selectedForBulk={selectedForBulk}
+        trials={trials}
+        activeCategory={activeCategory}
+        isViewer={isViewer}
+        canDownload={canDownload}
+        navigateToCompare={navigateToCompare}
+        onOpenBatchInput={() => {
+          const selectedTrialsList = trials.filter(t => selectedForBulk.has(t.ID));
+          setBatchAppModalData({ trials: selectedTrialsList, project: null });
+        }}
+        onOpenBulkEdit={() => setIsBulkEditOpen(true)}
+        onBulkFinalize={handleBulkFinalize}
+        onOpenBulkQr={() => setIsBulkQrModalOpen(true)}
+        onExportCsv={() => { const sel = trials.filter(t => selectedForBulk.has(t.ID)); loadTrialReports().then(m => m.exportMultipleTrialsToCSV(sel, activeCategory)); }}
+        onBulkDelete={handleBulkDelete}
+        onClearBulk={clearBulk}
+      />
 
       <Suspense fallback={null}>
       {/* ── BULK EDIT MODAL ── */}
@@ -8419,46 +8233,18 @@ onQuickObservation={handleQuickObservation}
       </Suspense>
 
       {/* ── AUTOMATIC BACKGROUND PHOTO AI HEALER STATUS ── */}
-      {autoHealProgress && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl border border-violet-500/40 flex items-center gap-3 animate-fade-in text-xs pointer-events-auto">
-          <Sparkles className={`w-5 h-5 text-violet-400 shrink-0 ${isAutoHealingPaused ? '' : 'animate-spin'}`} />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-slate-100">
-                {isAutoHealingPaused ? 'Auto-Analysis Paused' : 'Auto-Analyzing Photos'}
-              </span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-500/20 text-violet-300 border border-violet-500/30">
-                {autoHealProgress.current} / {autoHealProgress.total}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-0.5 truncate max-w-[200px]">
-              {autoHealProgress.trialName ? `Analyzing ${autoHealProgress.trialName}...` : 'Auto-logging observations...'}
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5 ml-2">
-            <button
-              onClick={() => {
-                isPausedRef.current = !isPausedRef.current;
-                setIsAutoHealingPaused(isPausedRef.current);
-              }}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-              title={isAutoHealingPaused ? 'Resume auto-analysis' : 'Pause auto-analysis'}
-            >
-              {isAutoHealingPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
-            </button>
-            <button
-              onClick={() => {
-                isCancelledRef.current = true;
-                setAutoHealProgress(null);
-              }}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-red-400 transition"
-              title="Stop auto-analysis"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
+      <TrialAutoHealProgressHud
+        autoHealProgress={autoHealProgress}
+        isAutoHealingPaused={isAutoHealingPaused}
+        onTogglePause={() => {
+          isPausedRef.current = !isPausedRef.current;
+          setIsAutoHealingPaused(isPausedRef.current);
+        }}
+        onStop={() => {
+          isCancelledRef.current = true;
+          setAutoHealProgress(null);
+        }}
+      />
 
       {cropperOpen && (
         <CropperModal
