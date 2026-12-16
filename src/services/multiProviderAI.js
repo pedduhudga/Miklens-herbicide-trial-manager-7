@@ -7,6 +7,7 @@ import { getBridgedAppState } from './appStateBridge.js';
 import { logger } from '../utils/logger.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import safeStorage from '../utils/safeStorage.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 // Provider order = fallback priority (first = tried first).
 // Free tier limits per Google AI Studio / Groq free plan.
@@ -968,16 +969,6 @@ function encodeImageViaCanvas(src, timeoutMs = 10000) {
     }
     img.src = src;
   });
-}
-
-async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function imageToBase64(dataUrlOrUrl) {
@@ -2016,6 +2007,143 @@ export async function generateTextWithAI(prompt, systemInstruction = '', onProgr
   }
 
   throw new Error('All AI text generation providers exhausted. Please verify your API keys in Settings.');
+}
+
+/**
+ * Vision-enabled text generation routed through multi-provider key rotation,
+ * rate-limit cooldowns, and Groq/Mistral vision fallback (for inlineData).
+ */
+export async function generateVisionTextWithAI({
+  promptText,
+  inlineData = null,
+  fileData = null,
+  validateText = null,
+  timeoutMs = 25000,
+} = {}) {
+  const geminiKeys = getAPIKeys('gemini');
+  const groqKeys = inlineData ? getAPIKeys('groq') : [];
+  const mistralKeys = inlineData ? getAPIKeys('mistral') : [];
+
+  if (!geminiKeys.length && !groqKeys.length && !mistralKeys.length) {
+    throw new Error('No AI vision API keys configured. Please add a key in Settings.');
+  }
+
+  const imagePart = fileData
+    ? { fileData }
+    : inlineData
+      ? { inlineData }
+      : null;
+
+  let lastError = null;
+
+  for (const model of GEMINI_FALLBACK_MODELS) {
+    if (providerBlockedUntil[model] && Date.now() < providerBlockedUntil[model]) {
+      continue;
+    }
+
+    let skipModel = false;
+    for (let ki = 0; ki < geminiKeys.length; ki++) {
+      if (skipModel) break;
+      const apiKey = geminiKeys[ki];
+      if (isKeyBlocked(model, apiKey, ki)) continue;
+
+      try {
+        const parts = imagePart ? [{ text: promptText }, imagePart] : [{ text: promptText }];
+        const resp = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts }] }),
+          },
+          timeoutMs,
+        );
+
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => '');
+          if (resp.status === 429) {
+            blockKey(model, apiKey, ki, 60000);
+          }
+          if (resp.status === 503 || resp.status === 404 || errText.includes('high demand') || errText.includes('overloaded')) {
+            providerBlockedUntil[model] = Date.now() + 60000;
+            skipModel = true;
+            break;
+          }
+          lastError = new Error(`Model ${model} returned HTTP ${resp.status}`);
+          continue;
+        }
+
+        const d = await resp.json();
+        const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (txt && (!validateText || validateText(txt))) {
+          return { text: txt, model, provider: 'gemini' };
+        }
+      } catch (err) {
+        lastError = err;
+        logger.warn(`[generateVisionTextWithAI] Gemini ${model} failed:`, err?.message || err);
+      }
+    }
+  }
+
+  if (inlineData?.data) {
+    const mimeType = inlineData.mimeType || 'image/jpeg';
+    const fallbackSpecs = [
+      ...groqKeys.map(key => ({
+        name: 'Groq Qwen 3.8 Vision',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        model: 'qwen/qwen3.8-27b',
+        key,
+      })),
+      ...mistralKeys.map(key => ({
+        name: 'Mistral Medium 3.5',
+        endpoint: 'https://api.mistral.ai/v1/chat/completions',
+        model: 'mistral-medium-latest',
+        key,
+      })),
+    ];
+
+    for (const spec of fallbackSpecs) {
+      try {
+        const resp = await fetchWithTimeout(
+          spec.endpoint,
+          {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${spec.key}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: spec.model,
+              messages: [{
+                role: 'user',
+                content: [
+                  { type: 'text', text: promptText },
+                  { type: 'image_url', image_url: { url: `data:${mimeType};base64,${inlineData.data}` } },
+                ],
+              }],
+              temperature: 0.1,
+              max_tokens: 2048,
+            }),
+          },
+          timeoutMs,
+        );
+        if (!resp.ok) {
+          lastError = new Error(`${spec.name} HTTP ${resp.status}`);
+          continue;
+        }
+        const data = await resp.json();
+        const txt = data?.choices?.[0]?.message?.content || '';
+        if (txt && (!validateText || validateText(txt))) {
+          return { text: txt, model: spec.model, provider: spec.name };
+        }
+      } catch (err) {
+        lastError = err;
+        logger.warn(`[generateVisionTextWithAI] Fallback ${spec.name} failed:`, err?.message || err);
+      }
+    }
+  }
+
+  throw lastError || new Error('All AI vision providers failed');
 }
 
 export async function parseHarvestTextLog(textInput) {

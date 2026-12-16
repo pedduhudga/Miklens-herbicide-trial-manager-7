@@ -2,6 +2,7 @@
 import { saveSyncQueueOffline } from './offlineStorage.js';
 import { updateBridgedAppState } from './appStateBridge.js';
 import safeStorage from '../utils/safeStorage.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 const OFFLINE_ACTIONS = [
     'addTrial', 'createTrialRecord', 'updateTrialRecord', 'updateTrialStatus',
@@ -161,10 +162,10 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
             folderId: getEffectiveFolderId(),
         };
         const appSecretToken = payload.handshakeTokenOverride || (state.settings && state.settings.appSecretToken) || '';
-        const res = await fetch(String(state.settings.scriptUrl).replace(/\s/g, ''), {
+        const res = await fetchWithTimeout(String(state.settings.scriptUrl).replace(/\s/g, ''), {
             method: 'POST',
             body: JSON.stringify({ action, payload: fullPayload, auth: getAuthPayload(), appSecretToken }),
-        });
+        }, 25000);
 
         if (!res.ok) {
             if (OFFLINE_ACTIONS.includes(action)) {

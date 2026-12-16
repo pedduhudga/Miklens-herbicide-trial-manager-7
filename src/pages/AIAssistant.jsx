@@ -21,16 +21,15 @@ import {
   TrendingUp, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Zap,
   Activity, Stethoscope, CloudSun, ArrowRight, PanelLeftClose,
   PanelLeftOpen, ChevronDown, Layers, Wrench, BarChart2, ShieldCheck,
-  Compass, Info, Award, Eye, Share2, Printer, History,
+  Compass, Award, Share2, Printer, History,
   Square, Pencil, RefreshCw, ArrowDown
 } from 'lucide-react';
-import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
+import { safeDecodeURIComponent } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
 import { _callGeminiApiWithRetries, callGeminiApiStream, resetGeminiState } from '../services/ai.js';
 import { generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
-import { getAiChatSessions, saveAiChatSession, deleteAiChatSession, addFormulation, updateTrial, deleteTrial, addProject, deleteProject, addTrial, validateCategoryDataOperation } from '../services/dataLayer.js';
-import { calculateFormulationCost } from '../utils/costUtils.js';
-import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
+import { getAiChatSessions, saveAiChatSession, deleteAiChatSession } from '../services/dataLayer.js';
+import { getCategoryConfig } from '../utils/categoryConfig.js';
 import safeStorage from '../utils/safeStorage.js';
 import { 
   validateAIAnalysisCategory, 
@@ -40,11 +39,10 @@ import {
 } from '../utils/aiCategoryIsolation.js';
 import { buildAIMemoryContext } from '../utils/aiMemory.js';
 import { compressAIContext } from '../utils/aiContextCompressor.js';
-import { initRAGIndex, retrieveRAGContext, invalidateRAGCache, computeCorpusSignature } from '../services/rag/ragEngine.js';
+import { initRAGIndex, retrieveRAGContext, computeCorpusSignature } from '../services/rag/ragEngine.js';
 import { createNeuralRerankerProvider } from '../services/rag/ragReranker.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
-import { findDuplicateFormulation } from '../utils/formulationDuplicateUtils.js';
 import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
@@ -61,14 +59,12 @@ import {
 } from '../services/ai/chatFastPath.js';
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
-import { createProjectFromApprovedProtocol } from '../services/ai/experimentDesigner.js';
 import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
 import { 
   detectAndExecuteAgronomicTool, 
   toolParseVoiceScout
 } from '../services/aiTools.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
-import { repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';
 import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import TrialQuickPeekModal from '../components/TrialQuickPeekModal.jsx';
 import { logger } from '../utils/logger.js';
@@ -85,7 +81,6 @@ import {
   parseMessageContent,
   CATEGORY_PROMPTS,
 } from '../utils/aiChatHelpers.js';
-export { buildAIResponseCacheKey };
 import { GroundTruthSourcesView, CandidateFormulaCard } from '../components/ai/AiMessageSubViews.jsx';
 const AiOutcomeLabView = lazy(() => import('../components/ai/AiOutcomeLabView.jsx'));
 export default function AIAssistant({ onMenuClick }) {
@@ -202,7 +197,6 @@ export default function AIAssistant({ onMenuClick }) {
 
   const activeCategory = state.activeCategory || 'herbicide';
   const config = getCategoryConfig(activeCategory);
-  const primaryObsField = getPrimaryObservationField(activeCategory);
   const suggestedPrompts = CATEGORY_PROMPTS[activeCategory] || CATEGORY_PROMPTS.herbicide;
   const isViewer = state.auth?.user?.role === 'viewer';
 

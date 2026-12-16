@@ -57,6 +57,12 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/pages/Ingredients.jsx',
   'src/pages/CompareTrials.jsx',
   'src/components/ErrorBoundary.jsx',
+  'src/utils/fetchWithTimeout.js',
+  'src/pages/AIAssistant.jsx',
+  'src/pages/DataManagement.jsx',
+  'src/pages/LargeScaleTrials.jsx',
+  'src/pages/Projects.jsx',
+  'src/pages/Trials.jsx',
 ]);
 
 async function main() {

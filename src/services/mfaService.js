@@ -8,6 +8,7 @@ import { getFirebaseDB, getFirebaseAuth, isFirebaseReady } from './firebase.js';
 import { isValidAppsScriptUrl, sanitizeJsonObject } from '../utils/security.js';
 import safeStorage from '../utils/safeStorage.js';
 import { logger } from '../utils/logger.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 import { sha256Hex, normalizeBackupCode, getOrCreateDeviceIdentity } from '../utils/totp.js';
 import {
   generateClientChallenge,
@@ -273,7 +274,7 @@ async function postAppsScriptSecurity(scriptUrl, appSecretToken, action, payload
   const auth = isFirebaseReady() ? getFirebaseAuth() : null;
   const user = auth?.currentUser || null;
   const idToken = user ? await user.getIdToken() : '';
-  const res = await fetch(scriptUrl.trim(), {
+  const res = await fetchWithTimeout(scriptUrl.trim(), {
     method: 'POST',
     body: JSON.stringify({
       action,
@@ -282,7 +283,7 @@ async function postAppsScriptSecurity(scriptUrl, appSecretToken, action, payload
       authEmail: user?.email || '',
       payload,
     }),
-  });
+  }, 15000);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   if (!data || (data.status === 'error' || data.success === false)) {

@@ -17,7 +17,7 @@ import { analyzeCrossTrialPatterns } from '../services/ai/crossTrialIntelligence
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { loadResearchMemory, updateResearchMemory } from '../services/ai/researchMemory.js';
-import { buildAIResponseCacheKey } from '../pages/AIAssistant.jsx';
+import { buildAIResponseCacheKey } from '../utils/aiChatHelpers.js';
 import { safeDecodeURIComponent } from '../utils/helpers.js';
 import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
 import {

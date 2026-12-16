@@ -13,6 +13,7 @@ import {
   resolveConflict,
   saveToStore
 } from './offlineStorage.js';
+import { logger } from '../utils/logger.js';
 import { subscribeNetworkStatus } from '../utils/nativeCapabilities.js';
 
 // Sync status
@@ -176,7 +177,8 @@ function normalizeJsonArray(val) {
       if (parsed && Array.isArray(parsed.observations)) return parsed.observations;
       if (parsed && Array.isArray(parsed.photos)) return parsed.photos;
       return [];
-    } catch {
+    } catch (err) {
+      logger.warn('[syncManager] Failed to parse observation JSON:', err?.message || err);
       return [];
     }
   }

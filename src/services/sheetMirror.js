@@ -105,7 +105,8 @@ function cleanJsonArrayField(val, fieldName) {
       return itemCopy;
     });
     return JSON.stringify(stripped);
-  } catch {
+  } catch (err) {
+    logger.warn('[sheetMirror] Failed to strip photo payloads:', err?.message || err);
     return val;
   }
 }

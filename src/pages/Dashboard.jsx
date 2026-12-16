@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 /**
  * Minimalist Agronomic Metric Card (Matching Reference Design)
@@ -394,7 +395,7 @@ export default function Dashboard({ onMenuClick }) {
     Promise.all(toCheck.map(async (loc) => {
       try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&hourly=precipitation_probability,wind_speed_10m,temperature_2m&forecast_days=2&timezone=auto`;
-        const res = await fetch(url);
+        const res = await fetchWithTimeout(url, {}, 10000);
         if (!res.ok) return null;
         const data = await res.json();
         if (!data?.hourly) return null;

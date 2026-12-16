@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   useTrials,
@@ -13,6 +13,7 @@ import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 import CameraCapture from '../components/CameraCapture.jsx';
 import CropperModal from '../components/CropperModal.jsx';
 import TrialCard from '../components/TrialCard.jsx';
@@ -34,31 +35,25 @@ import {
   apiCall
 } from '../services/dataLayer.js';
 import { getDriveFileId } from '../utils/photoUtils.js';
-import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
 import { buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js';
 import {
-  Plus, Trash2, MapPin, Calendar, Camera, Info, Sparkles, X,
-  Compass, Map as MapIcon, RefreshCw, Layers, Thermometer, Wind, Droplets, CloudRain,
-  Eye, CheckCircle, ChevronRight, BarChart2, Edit, ArrowLeft, FileText, Download,
-  TrendingUp, Leaf, SlidersHorizontal, BookOpen, Layers3, Activity, FolderPlus, Hash, Clock, Navigation, Lock, Unlock, Copy, Share2, MoreVertical, Image as ImageIcon,
-  Pencil, Loader2
+  Plus, Trash2, MapPin, Calendar, Sparkles,
+  Compass, Map as MapIcon, RefreshCw, Layers,
+  BarChart2, Edit, ArrowLeft, FileText, Download,
+  TrendingUp, Leaf, SlidersHorizontal, BookOpen, Layers3, Activity, Hash
 } from 'lucide-react';
-import SprayWeatherRiskBadge from '../components/SprayWeatherRiskBadge.jsx';
-import { getAPIKeys, analyzePhoto, identifyWeedFromPhoto as identifyWeedFromPhotoService, generateTextWithAI, parseHarvestTextLog } from '../services/multiProviderAI.js';
-import { calculateDAA, toDatetimeLocal, formatDate, formatDateTime, formatPhotoDate } from '../utils/dateUtils.js';
+import { getAPIKeys, analyzePhoto, generateVisionTextWithAI, parseHarvestTextLog } from '../services/multiProviderAI.js';
+import { calculateDAA, toDatetimeLocal, formatPhotoDate } from '../utils/dateUtils.js';
 import { safeJsonParse } from '../utils/helpers.js';
 import { compressImage } from '../utils/imageCompression.js';
 import { validateEfficacyData, AnalysisEngine } from '../utils/analysisUtils.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { isFormulationEligibleForTrial } from '../utils/formulationTrialUtils.js';
-import { performANOVA, performTwoWayANOVA, performTukeyHSD } from '../utils/statsUtils.js';
-import { EPPO_CODES, BBCH_STAGES, lookupEPPO } from '../utils/eppoBBCHData.js';
 import { exportToARM } from '../services/armExporter.js';
-import { fetchWeather as fetchWeatherService, fetchSoilData, fetchObservationWeather } from '../services/weather.js';
+import { fetchWeather as fetchWeatherService, fetchObservationWeather } from '../services/weather.js';
 import { fbGetLargeScaleData } from '../services/largeScaleService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { logger } from '../utils/logger.js';
-import { buildReactivationPatch } from '../utils/trialLifecycle.js';
 import { canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
 import { toastService } from '../services/toastService.js';
 
@@ -68,27 +63,15 @@ function enqueueDirectUploadLS(task) {
   _directUploadLockLS = next;
   return next;
 }
-import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 import {
-  INPUT_CATEGORIES,
-  DOSAGE_UNITS,
-  APPLICATION_METHODS,
-  CATEGORY_INPUT_PRESETS,
-  getInputCategoryBadge,
-  normalizeApplicationItem,
-  parseAgronomicInputLog
+  normalizeApplicationItem
 } from '../utils/agronomicInputs.js';
 import {
-  HARVEST_YIELD_UNITS,
-  CULL_REASONS,
   normalizePickingItem
 } from '../utils/harvestUtils.js';
 
 import { getThemeClasses } from '../utils/projectTheme.js';
-export { getThemeClasses };
 import {
-  computeSummaryStats,
-  getSubTrialTreatmentLabel,
   getFinalObservationValue,
   buildAnalysisTrials,
   summarizeSubTrialsByTreatment,
@@ -153,7 +136,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
   const activeCategory = state.activeCategory || 'herbicide';
   const config = getCategoryConfig(activeCategory);
   const theme = useMemo(() => getThemeClasses(config.color.accent), [config.color.accent]);
-  const INPUT = `w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 ${theme.ring} bg-white`;
   
 
   // Master projects filter
@@ -166,6 +148,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
   const [activeProjectId, setActiveProjectId] = useState('');
   const [selectedSubTrialId, setSelectedSubTrialId] = useState('');
+  const [search, setSearch] = useState('');
 
   // ── Deep Linking from Formulations or direct URL params ──────────────
   useEffect(() => {
@@ -175,21 +158,23 @@ export default function LargeScaleTrials({ onMenuClick }) {
     const stId = params.get('subTrialId') || params.get('focus');
     const formName = params.get('formulation');
 
-    if (pId) {
-      setActiveProjectId(pId);
-    }
-    if (stId) {
-      if (!pId) {
-        const found = (state.trials || []).find(t => String(t.ID) === String(stId));
-        if (found && found.ProjectID) {
-          setActiveProjectId(found.ProjectID);
-        }
+    queueMicrotask(() => {
+      if (pId) {
+        setActiveProjectId(pId);
       }
-      setSelectedSubTrialId(stId);
-    }
-    if (formName) {
-      setSearch(formName);
-    }
+      if (stId) {
+        if (!pId) {
+          const found = (state.trials || []).find(t => String(t.ID) === String(stId));
+          if (found && found.ProjectID) {
+            setActiveProjectId(found.ProjectID);
+          }
+        }
+        setSelectedSubTrialId(stId);
+      }
+      if (formName) {
+        setSearch(formName);
+      }
+    });
   }, [location.search, state.trials]);
 
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
@@ -214,15 +199,17 @@ export default function LargeScaleTrials({ onMenuClick }) {
   useEffect(() => {
     if (location.state?.newTrialWithFormulation) {
       const { formName, target, crop } = location.state.newTrialWithFormulation;
-      setProjectForm({
-        Name: `${formName || 'New'} Field Study`,
-        Crop: crop || '',
-        Location: '',
-        Investigator: state.auth?.user?.name || '',
-        TargetWeed: target || '',
-        GPSBounds: ''
+      queueMicrotask(() => {
+        setProjectForm({
+          Name: `${formName || 'New'} Field Study`,
+          Crop: crop || '',
+          Location: '',
+          Investigator: state.auth?.user?.name || '',
+          TargetWeed: target || '',
+          GPSBounds: ''
+        });
+        setIsProjectModalOpen(true);
       });
-      setIsProjectModalOpen(true);
       navigate(location.pathname, { replace: true, state: {} });
     }
   }, [location.state, navigate, location.pathname, state.auth?.user?.name]);
@@ -351,16 +338,11 @@ export default function LargeScaleTrials({ onMenuClick }) {
   const [cropperOpen, setCropperOpen] = useState(false);
   const [cropSource, setCropSource] = useState(null);
   const [cameraMode, setCameraMode] = useState('general');
-  const [detectingCover, setDetectingCover] = useState(false);
-  const [coverDetectResult, setCoverDetectResult] = useState(null);
-  const [qrCardSize, setQrCardSize] = useState('id-card');
   const [aiGenRunning, setAiGenRunning] = useState(false);
   const [duplicateModal, setDuplicateModal] = useState(null);
   const [duplicateFormulation, setDuplicateFormulation] = useState('');
   const [duplicateDate, setDuplicateDate] = useState('');
   const [duplicateDosage, setDuplicateDosage] = useState('');
-  const [weedIdLoading, setWeedIdLoading] = useState(false);
-  const [weedIdResult, setWeedIdResult] = useState(null);
   const [projectAnalysis, setProjectAnalysis] = useState({
     treatmentSummary: [],
     analysisTrials: [],
@@ -425,7 +407,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
   const [showEppoDropdown, setShowEppoDropdown] = useState(false);
 
   const [viewMode, setViewMode] = useState('gis'); // 'gis' | 'spots'
-  const [search, setSearch] = useState('');
   const [filterResult, setFilterResult] = useState('');
   const [filterRole, setFilterRole] = useState(''); // 'all' | 'control' | 'standard'
   const [sortBy, setSortBy] = useState('date-desc');
@@ -537,7 +518,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
         }];
       }
       const totals = calculateHarvestTotals(pickings);
-      setHarvestForm({
+      queueMicrotask(() => setHarvestForm({
         pickings,
         actualFruitCount: totals.actualFruitCount !== '' ? totals.actualFruitCount : (data.actualFruitCount ?? ''),
         actualMarketableWeight: totals.actualMarketableWeight !== '' ? totals.actualMarketableWeight : (data.actualMarketableWeight ?? ''),
@@ -545,7 +526,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
         harvestDate: totals.harvestDate || (data.harvestDate ?? ''),
         notes: data.notes ?? '',
         photos: data.photos ?? []
-      });
+      }));
     }
   }, [activeSubTrial, calculateHarvestTotals]);
 
@@ -559,23 +540,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
     return { sorted, baseCover };
   }, [activeSubTrial, activeCategory]);
 
-  const daaCoverage = useMemo(() => {
-    if (!activeSubTrial) return { allDAAs: [], obsDAAs: [], photoDAAs: [], hasGaps: false };
-    const obs = validateEfficacyData(safeJsonParse(activeSubTrial.EfficacyDataJSON, []));
-    const photos = safeJsonParse(activeSubTrial.PhotoURLs, []).filter(p => !p.deleted);
-    const obsDAAs = obs.map(o => o.daa);
-    const photoDAAs = photos.map(p => {
-      if (!p.date || !activeSubTrial.Date) return 0;
-      return calculateDAA(p.date, activeSubTrial.Date);
-    });
-    const allDAAs = Array.from(new Set([...obsDAAs, ...photoDAAs])).sort((a, b) => a - b);
-    const hasGaps = allDAAs.some(daa => !obsDAAs.includes(daa));
-    return { allDAAs, obsDAAs, photoDAAs, hasGaps };
-  }, [activeSubTrial]);
-
   const statsData = useMemo(() => {
     if (!activeSubTrial) return { stats: null, hasStats: false, renderWces: [], renderMeanWce: 0 };
-    const stats = activeSubTrial.StatisticsJSON ? (() => { try { return JSON.parse(activeSubTrial.StatisticsJSON); } catch(e) { return null; } })() : null;
+    const stats = activeSubTrial.StatisticsJSON ? (() => { try { return JSON.parse(activeSubTrial.StatisticsJSON); } catch { return null; } })() : null;
     const hasStats = stats && (stats.wce || stats.anovaResults);
     const renderWces = (stats?.wce || []).map(r => r.wce).filter(v => v !== null && isFinite(v));
     const renderMeanWce = renderWces.length ? renderWces.reduce((s, v) => s + v, 0) / renderWces.length : 0;
@@ -613,7 +580,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
   useEffect(() => {
     if (!activeProjectId) {
-      setProjectAnalysis(prev => ({
+      queueMicrotask(() => setProjectAnalysis(prev => ({
         ...prev,
         treatmentSummary: [],
         analysisTrials: [],
@@ -625,7 +592,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
         missingFinalWarning: null,
         insufficientWarning: 'Analysis has not yet been computed.',
         loading: false
-      }));
+      })));
       return;
     }
 
@@ -651,9 +618,10 @@ export default function LargeScaleTrials({ onMenuClick }) {
       insufficientWarning: 'Analysis is being computed.',
       loading: true
     };
-    setProjectAnalysis(baseline);
-
     let isMounted = true;
+    queueMicrotask(() => {
+      if (isMounted) setProjectAnalysis(baseline);
+    });
     const engine = new AnalysisEngine(activeProjectId, getAppState(), getAppState);
     const primaryMetric = analysisTrials.some(t => parseFloat(t.YieldValue || t.Yield) > 0) ? 'yield' : primaryObsField;
 
@@ -689,24 +657,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
     runAnalysis();
     return () => { isMounted = false; };
   }, [activeProjectId, activeCategory, subTrials, activeProject, projectDesign, projectWarnings, projectTreatmentSummary, getAppState]);
-
-  // Color mappings matching TrialCard
-  const RESULT_COLORS = {
-    'Excellent': '${theme.badge} ${theme.border}',
-    'Good': 'bg-blue-100 text-blue-700 border-blue-200',
-    'Fair': 'bg-amber-100 text-amber-700 border-amber-200',
-    'Poor': 'bg-red-100 text-red-700 border-red-200',
-    'Control': 'bg-purple-100 text-purple-700 border-purple-200',
-  };
-
-  const STATUS_CLS = {
-    'Active': 'bg-slate-100 text-slate-700 border-slate-200',
-    'Slight Injury': 'bg-blue-50 text-blue-700 border-blue-100',
-    'Moderate Injury': 'bg-amber-50 text-amber-700 border-amber-100',
-    'Severe Injury': 'bg-orange-50 text-orange-700 border-orange-100',
-    'Dead/Desiccated': 'bg-red-50 text-red-700 border-red-100',
-    'N/A': 'bg-slate-100 text-slate-400 border border-slate-200',
-  };
 
   // Card toggle & detail view callbacks
   const toggleBulk = useCallback((id) => {
@@ -1220,7 +1170,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
       toastService.show({ msg: 'Please select an approved formulation or standard check from the list.', type: 'error' });
       return;
     }
-    const isCompleted = duplicateModal.IsCompleted === true || duplicateModal.IsCompleted === 'true';
     const payload = {
       ...duplicateModal,
       ID: `sub_${Date.now()}`,
@@ -1284,9 +1233,10 @@ export default function LargeScaleTrials({ onMenuClick }) {
       console.warn('Photo compression failed, using original:', compressErr);
     }
 
+    const nowTs = new Date().getTime();
     const photoDate = formatPhotoDate(photoDateStr || new Date().toISOString());
-    const fileName = `photo_sub_${targetTrial.ID}_${Date.now()}.jpg`;
-    const tempId = `local_${Date.now()}`;
+    const fileName = `photo_sub_${targetTrial.ID}_${nowTs}.jpg`;
+    const tempId = `local_${nowTs}`;
 
     const projectName = activeProject?.Name || 'LargeScale Field Trials';
     const dosageSuffix = targetTrial.Dosage ? ` (${targetTrial.Dosage})` : '';
@@ -1341,7 +1291,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
           type: cameraMode === 'weed' ? 'weed_upload' : 'general_upload',
           status: 'pending',
           trialId: targetTrial.ID,
-          timestamp: Date.now(),
+          timestamp: nowTs,
           photo: {
             tempId,
             fileData: dataUrl,
@@ -1500,128 +1450,13 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }
   };
 
-  const analyzeWeedCoverFromPixels = useCallback((imageDataUrl) => {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          const maxDim = 800;
-          let w = img.width, h = img.height;
-          if (w > maxDim) { h = (h / w) * maxDim; w = maxDim; }
-          if (h > maxDim) { w = (w / h) * maxDim; h = maxDim; }
-          canvas.width = w; canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          const data = ctx.getImageData(0, 0, w, h).data;
-          let total = 0, green = 0, brown = 0;
-          for (let i = 0; i < data.length; i += 4) {
-            const r = data[i], g = data[i+1], b = data[i+2];
-            total++;
-            const gli = (2*g - r - b) / (2*g + r + b + 1);
-            if (gli > 0.05) { green++; }
-            else {
-              const max = Math.max(r,g,b), min = Math.min(r,g,b), diff = max - min;
-              const h2 = max === 0 ? 0 : max === r ? 60*((g-b)/diff%6) : max === g ? 60*((b-r)/diff+2) : 60*((r-g)/diff+4);
-              const s = max === 0 ? 0 : (diff/max)*100, v = max/2.55;
-              if (h2 >= 20 && h2 <= 55 && s > 12 && v > 20 && v < 85) brown++;
-            }
-          }
-          const cover = Math.round(((green + brown) / total) * 100);
-          resolve({ cover, greenPct: Math.round((green/total)*100), brownPct: Math.round((brown/total)*100), confidence: Math.min(95, 60 + Math.round(total/2000)), source: 'pixel' });
-        } catch(e) { reject(e); }
-      };
-      img.onerror = () => reject(new Error('Failed to load image'));
-      img.src = imageDataUrl;
-    });
-  }, []);
-
-  const detectWeedCoverAI = useCallback(async (imageUrl) => {
-    if (weedIdResult && weedIdResult.length > 0) {
-      const totalCover = weedIdResult.reduce((sum, w) => sum + (Number(w.cover) || 0), 0);
-      const avgConf = Math.round((weedIdResult.reduce((sum, w) => sum + (Number(w.confidence) || 0), 0) / weedIdResult.length) * 100);
-      const result = {
-        cover: totalCover,
-        confidence: avgConf || 85,
-        source: 'AI (Weed ID Sum)',
-        greenPct: totalCover,
-        brownPct: 0
-      };
-      setCoverDetectResult(result);
-      return result;
-    }
-    setDetectingCover(true);
-    setCoverDetectResult(null);
-    try {
-      const rawApiKey = state.settings?.geminiApiKey || (state.settings?.geminiApiKeys || state.settings?.apiKeys || [])[0];
-      const apiKey = typeof rawApiKey === 'object' ? rawApiKey?.key : rawApiKey;
-      let dataUrl = imageUrl;
-      if (typeof imageUrl === 'string' && !imageUrl.startsWith('data:')) {
-        const blob = await fetch(imageUrl, { mode: 'cors' }).then(r => r.blob());
-        dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onloadend = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
-      }
-      const pixelResult = await analyzeWeedCoverFromPixels(dataUrl);
-      const geminiKeys = getAPIKeys('gemini');
-
-      if (geminiKeys.length) {
-        try {
-          const mimeType = dataUrl.split(';')[0].split(':')[1] || 'image/jpeg';
-          const base64 = dataUrl.split(',')[1];
-          if (base64) {
-            const models = GEMINI_FALLBACK_MODELS;
-            let successResult = null;
-            for (const model of models) {
-              for (const key of geminiKeys) {
-                try {
-                  const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ contents: [{ parts: [
-                      { text: config.aiPhotoPrompt },
-                      { inlineData: { mimeType, data: base64 } }
-                    ]}] })
-                  });
-                  if (!resp.ok) continue;
-                  const d = await resp.json();
-                  const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                  const m2 = txt.match(/\d+/);
-                  if (m2) {
-                    const cover = Math.min(100, Math.max(0, parseInt(m2[0])));
-                    successResult = { cover, confidence: 90, source: `AI (${model})`, greenPct: pixelResult.greenPct, brownPct: pixelResult.brownPct };
-                    break;
-                  }
-                } catch (err) {
-                  console.warn(`Cover detection failed with ${model}:`, err.message);
-                }
-              }
-              if (successResult) break;
-            }
-            if (successResult) {
-              setCoverDetectResult(successResult);
-              return successResult;
-            }
-          }
-        } catch(aiErr) {
-          console.warn('Gemini vision failed, using pixel fallback:', aiErr.message);
-        }
-      }
-      setCoverDetectResult(pixelResult);
-      return pixelResult;
-    } catch(e) {
-      console.error(e);
-      return null;
-    } finally {
-      setDetectingCover(false);
-    }
-  }, [state.settings, analyzeWeedCoverFromPixels, config.aiPhotoPrompt, weedIdResult]);
-
   const getClimateRisks = useCallback((temp, wind, rain) => {
     const risks = [];
     const t = parseFloat(temp), w = parseFloat(wind), r = parseFloat(rain);
     if (isFinite(t)) {
       if (t > 30) risks.push({ type: 'warning', msg: `Heat stress risk (${t}°C > 30°C) — may reduce efficacy.` });
       if (t < 5)  {
-        const cat = activeSubTrial?.Category || state?.activeCategory || 'herbicide';
+        const cat = activeSubTrial?.Category || state.activeCategory || 'herbicide';
         const msg = cat === 'herbicide' ? 'slow herbicide uptake.' :
                     cat === 'fungicide' ? 'slow fungicide absorption & disease latency.' :
                     cat === 'pesticide' ? 'reduced insect activity & pesticide contact.' :
@@ -1637,53 +1472,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }
     if (isFinite(r) && r > 0) risks.push({ type: 'danger', msg: `Rain (${r} mm) — wash-off risk if not rain-fast.` });
     return risks;
-  }, [activeSubTrial?.Category, state?.activeCategory]);
-
-  const fetchObsWeather = useCallback(async (date) => {
-    if (!activeSubTrial?.Lat || !activeSubTrial?.Lon) return;
-    try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${activeSubTrial.Lat}&longitude=${activeSubTrial.Lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`;
-      const r = await fetch(url);
-      const d = await r.json();
-      const c = d.current;
-      if (c) {
-        setVisitForm(prev => ({ ...prev,
-          weatherTemp: c.temperature_2m ?? prev.weatherTemp,
-          weatherHumidity: c.relative_humidity_2m ?? prev.weatherHumidity,
-          weatherWind: c.wind_speed_10m ?? prev.weatherWind,
-          weatherRain: c.precipitation ?? prev.weatherRain,
-        }));
-        toastService.show({ msg: 'Weather synced for observation', type: 'success' });
-      }
-    } catch(e) {
-      toastService.show({ msg: 'Weather fetch failed', type: 'info' });
-    }
-  }, [activeSubTrial]);
-
-  const identifyWeedFromPhoto = useCallback(async (imageDataUrl) => {
-    setWeedIdLoading(true);
-    setWeedIdResult(null);
-    try {
-      const weeds = await identifyWeedFromPhotoService(imageDataUrl, activeCategory);
-      setWeedIdResult(weeds);
-      
-      // Sync with coverDetectResult to avoid contradiction
-      const totalCover = weeds.reduce((sum, w) => sum + (Number(w.cover) || 0), 0);
-      const avgConf = Math.round((weeds.reduce((sum, w) => sum + (Number(w.confidence) || 0), 0) / (weeds.length || 1)) * 100);
-      setCoverDetectResult({
-        cover: totalCover,
-        confidence: avgConf || 85,
-        source: 'AI (Weed ID Sum)',
-        greenPct: totalCover,
-        brownPct: 0
-      });
-    } catch (e) {
-      console.error('Weed ID failed:', e);
-      setWeedIdResult([{ name: 'Unknown', commonName: e.message || 'No response from AI', cover: 0, growthStage: '', confidence: 0.5 }]);
-    } finally {
-      setWeedIdLoading(false);
-    }
-  }, [activeCategory]);
+  }, [activeSubTrial?.Category, state.activeCategory]);
 
   const handleCropExistingPhoto = (idx, currentSrc) => {
     if (isViewer) {
@@ -1696,7 +1485,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
       const updated = { ...activeSubTrial, PhotoURLs: JSON.stringify(photos) };
       updateState({ trials: state.trials.map(t => t.ID === updated.ID ? updated : t) });
       if (selectedSubTrialId === activeSubTrial.ID) setSelectedSubTrialId(updated.ID);
-      try { await updateTrial({ ID: updated.ID, PhotoURLs: updated.PhotoURLs }, getAppState); } catch (e) {}
+      try { await updateTrial({ ID: updated.ID, PhotoURLs: updated.PhotoURLs }, getAppState); } catch (err) { logger.warn('[LargeScaleTrials] Crop photo sync failed:', err?.message || err); }
       toastService.show({ msg: 'Photo cropped & saved', type: 'success' });
     });
   };
@@ -1771,7 +1560,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
         Result: updated.Result,
         AISummariesJSON: '{}'
       }, getAppState);
-    } catch (e) {}
+    } catch (err) {
+      logger.warn('[LargeScaleTrials] Delete photo sync failed:', err?.message || err);
+    }
   };
   
   const buildPrintableTrialUrl = (trial) => {
@@ -2207,52 +1998,13 @@ export default function LargeScaleTrials({ onMenuClick }) {
     );
   };
 
-  // Weather fetch for sub-trial creation
-  const fetchWeather = async () => {
-    const lat = parseFloat(subTrialForm.Lat);
-    const lon = parseFloat(subTrialForm.Lon);
-    if (isNaN(lat) || isNaN(lon)) {
-      toastService.show({ msg: 'Enter GPS coordinates to fetch weather.', type: 'error' });
-      return;
-    }
-    try {
-      const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`);
-      const d = await res.json();
-      const c = d.current;
-      
-      const soil = await fetchSoilData(lat, lon);
-      
-      setSubTrialForm(prev => {
-        const updated = { ...prev };
-        if (c) {
-          updated.Temperature = c.temperature_2m?.toString() || '';
-          updated.Humidity = c.relative_humidity_2m?.toString() || '';
-          updated.Windspeed = c.wind_speed_10m?.toString() || '';
-          updated.Rain = c.precipitation?.toString() || '';
-        }
-        if (soil) {
-          if (soil.soilPH != null && soil.soilPH !== '') updated.SoilPH = soil.soilPH.toString();
-          if (soil.soilClay != null && soil.soilClay !== '') updated.SoilClay = soil.soilClay.toString();
-          if (soil.soilSand != null && soil.soilSand !== '') updated.SoilSand = soil.soilSand.toString();
-          if (soil.soilOC != null && soil.soilOC !== '') updated.SoilOC = soil.soilOC.toString();
-          if (soil.soilTexture != null && soil.soilTexture !== '') updated.SoilTexture = soil.soilTexture;
-        }
-        return updated;
-      });
-      toastService.show({ msg: 'Weather & microclimate synced!', type: 'success' });
-    } catch (err) {
-      console.error(err);
-      toastService.show({ msg: 'Weather & soil sync failed.', type: 'error' });
-    }
-  };
-
   // Weather fetch for visits
   const fetchVisitWeather = async () => {
     const lat = parseFloat(activeSubTrial?.Lat);
     const lon = parseFloat(activeSubTrial?.Lon);
     if (isNaN(lat) || isNaN(lon)) return;
     try {
-      const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`);
+      const res = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`, {}, 10000);
       const d = await res.json();
       const c = d.current;
       if (c) {
@@ -2425,12 +2177,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }
   };
 
-  // Photo Capture
-  const handleCapturePhoto = (dataUrl) => {
-    setVisitForm(prev => ({ ...prev, photoUrl: dataUrl }));
-    toastService.show({ msg: 'Photo captured! Run AI to analyze.', type: 'success' });
-  };
-
   // Image upload fallback
   const handleImageUpload = (e) => {
     const file = e.target.files?.[0];
@@ -2457,43 +2203,14 @@ export default function LargeScaleTrials({ onMenuClick }) {
       
       const mimeType = visitForm.photoUrl.split(';')[0].split(':')[1] || 'image/jpeg';
       const base64 = visitForm.photoUrl.split(',')[1];
-      const targetLabel = config.targetLabel;
       const promptText = `${config.aiPhotoPrompt}\n\nOutput a JSON array only containing observations for each target detected. Each object in the array should have: 1) species (the name of the target/species detected), 2) cover (numeric value for severity/cover/count 0-100), 3) status (response description, e.g. Controlled, Symptomatic, Deficient, Healthy). Output format: [{"species":"Target Name","cover":20,"status":"Symptomatic"}]`;
       
-      const models = GEMINI_FALLBACK_MODELS;
-      let successResultText = null;
-      let matchedModel = '';
-      for (const model of models) {
-        for (const key of keys) {
-          try {
-            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{
-                  parts: [
-                    { text: promptText },
-                    { inlineData: { mimeType, data: base64 } }
-                  ]
-                }]
-              })
-            });
-            if (!resp.ok) continue;
-            const d = await resp.json();
-            const txt = d.candidates?.[0]?.content?.parts?.[0]?.text || '';
-            if (txt.match(/\[.*\]/s)) {
-              successResultText = txt;
-              matchedModel = model;
-              break;
-            }
-          } catch (err) {
-            console.warn(`Vision model ${model} failed for weed list:`, err.message);
-          }
-        }
-        if (successResultText) break;
-      }
-
-      if (!successResultText) throw new Error('All Gemini models failed to analyze image details');
+      const { text: successResultText, model: matchedModel } = await generateVisionTextWithAI({
+        promptText,
+        inlineData: { mimeType, data: base64 },
+        validateText: (txt) => /\[.*\]/s.test(txt),
+        timeoutMs: 25000,
+      });
 
       const match = successResultText.match(/\[.*\]/s);
       if (match) {
@@ -2901,7 +2618,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
     const datasets = subTrials.map(st => {
       const eff = validateEfficacyData(safeJsonParse(st.EfficacyDataJSON, []));
-      const primaryObsField = getPrimaryObservationField(activeCategory);
       const dataPoints = daas.map(daa => {
         const match = eff.find(o => o.daa === daa);
         return match ? getObservationPrimaryValue(activeCategory, match) : null;
@@ -2916,7 +2632,6 @@ export default function LargeScaleTrials({ onMenuClick }) {
   }, [subTrials, activeCategory]);
 
   const projectChartData = useMemo(() => {
-    const primaryObsField = getPrimaryObservationField(activeCategory);
     const treatmentGroups = {};
     const daaSet = new Set();
 

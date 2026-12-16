@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, lazy, Suspense } from 'react';
+import { useState, useMemo, useRef, useEffect, useCallback, useDeferredValue, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 import {
   useTrials,
   useProjects,
@@ -22,43 +23,31 @@ import { useTrialPhotos } from '../hooks/useTrialPhotos.js';
 import { useTrialPhotoBackgroundSync } from '../hooks/useTrialPhotoBackgroundSync.js';
 import { fbGetAllUsers } from '../services/firebaseAuth.js';
 import TopBar from '../components/TopBar.jsx';
-import Modal from '../components/Modal.jsx';
-import ErrorBoundary from '../components/ErrorBoundary.jsx';
 import { addTrial, deleteTrial, updateTrial, uploadPhoto, apiCall, validateCategoryDataOperation, saveMassObservationBatch } from '../services/dataLayer.js';
 import {
-  Plus, Trash2, Edit, Copy, ChevronRight, ChevronLeft, ChevronDown, Activity, MapPin, Calendar,
-  CheckCircle, Camera, Grid, Info, Sparkles, Search, Filter, X,
-  FileText, Printer, BarChart3, Eye, CloudRain, Wind, Thermometer,
-  Droplets, Image as ImageIcon, FolderPlus, FlaskConical, User, Hash, SlidersHorizontal,
-  QrCode, BrainCircuit, TrendingDown, Download, RefreshCw, Leaf,
-  Navigation, FolderOpen, Lock, Unlock,
-  FileDown, Share2, MoreVertical, FileSpreadsheet,
-  FileCode, MonitorPlay, Archive, Pencil, ScanLine, Crop, Clock, Calculator, Loader2, Shield, ShieldCheck,
-  Table, Zap, Layers, Target, Check, Columns3, Ruler, Play, Pause
+  Activity,
+  Grid, Info, Sparkles, X
 } from 'lucide-react';
 import jStat from 'jstat';
 import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
-import { escapeHtml } from '../utils/sanitize.js';
-import { reconcileHerbicideWeedsWithHistory, reconcileNonHerbicideTargetsWithHistory } from '../utils/weedTrackingReconciler.js';
-import { resolvePhotoSrc, getPhotoThumbnailSrc, isPhotoBroken, isPhotoMarkedBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
+import { resolvePhotoSrc, isPhotoBroken, getDriveFileId, compressImage, deduplicatePhotoList } from '../utils/photoUtils.js';
 import { isRecordOwnedByUser, canUserEditRecord, isPermissionError, enqueuePendingTrialPatch } from '../utils/permissions.js';
 import safeStorage from '../utils/safeStorage.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, getRatingFromEfficacy, getEWRSScale, computeTrialResultRating } from '../utils/categoryConfig.js';
-import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, formatDateTime, parseDateFromFilename, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
-import { normalizeObservation, buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
+import { calculateDAA, toDateKey, formatPhotoDate, toDatetimeLocal, formatDate, parsePhotoInfoFromFilename, parseCustomDate } from '../utils/dateUtils.js';
+import { buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
-import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
+import { canonicalizeWeedSpecies } from '../utils/weedUtils.js';
 const CameraCapture = lazy(() => import('../components/CameraCapture.jsx'));
 import CropperModal from '../components/CropperModal.jsx';
-import CategoryValidationAlert, { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
+import { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
 const PhotoAnalyzerView = lazy(() => import('../components/PhotoAnalyzerView.jsx'));
 const GridWeedCoverTool = lazy(() => import('../components/GridWeedCoverTool.jsx'));
-import SprayWeatherRiskBadge from '../components/SprayWeatherRiskBadge.jsx';
-import { analyzePhoto, analyzePhotosBatch, identifyWeedFromPhoto as identifyWeedFromPhotoService, getAPIKeys, generateTextWithAI, parseHarvestTextLog } from '../services/multiProviderAI.js';
+import { analyzePhoto, analyzePhotosBatch, identifyWeedFromPhoto as identifyWeedFromPhotoService, getAPIKeys, generateTextWithAI, generateVisionTextWithAI } from '../services/multiProviderAI.js';
 import TrialCard from '../components/TrialCard.jsx';
 const FormulationQuickPeekModal = lazy(() => import('../components/FormulationQuickPeekModal.jsx'));
 const VoiceFieldScoutModal = lazy(() => import('../components/VoiceFieldScoutModal.jsx'));
-import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial, filterFormulationsForDropdown, getFormulationIngredientsCount } from '../utils/formulationTrialUtils.js';
+import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
@@ -70,7 +59,6 @@ const ProjectDataHealthModal = lazy(() => import('../components/projects/Project
 import { applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 const BatchApplicationModal = lazy(() => import('../components/trials/BatchApplicationModal.jsx'));
-const TrialRepCompareModal = lazy(() => import('../components/trials/TrialRepCompareModal.jsx'));
 const TrialApplicationModal = lazy(() => import('../components/trials/TrialApplicationModal.jsx'));
 const TrialHarvestPickingModal = lazy(() => import('../components/trials/TrialHarvestPickingModal.jsx'));
 const TrialReportColumnsModal = lazy(() => import('../components/trials/TrialReportColumnsModal.jsx'));
@@ -79,12 +67,10 @@ const TrialDuplicateModal = lazy(() => import('../components/trials/TrialDuplica
 const TrialBulkQrPrintModal = lazy(() => import('../components/trials/TrialBulkQrPrintModal.jsx'));
 const TrialsByProjectView = lazy(() => import('../components/trials/TrialsByProjectView.jsx'));
 import TrialInlinePhotoModals from '../components/trials/TrialInlinePhotoModals.jsx';
-import { sortTrialsForCardPrinting } from '../utils/trialCardPrintUtils.js';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
 import { sendPwaNotification } from '../services/pwaNotificationService.js';
 import { moveToTrash } from '../services/trashService.js';
-import { GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
 const loadTrialReports = () => import('../services/trialReports.js').catch((err) => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     toastService.show({ msg: 'Offline: connect to the internet once to cache report export tools.', type: 'warning' });
@@ -92,23 +78,13 @@ const loadTrialReports = () => import('../services/trialReports.js').catch((err)
   throw err;
 });
 import { fetchWeather, fetchSoilData, fetchObservationWeather } from '../services/weather.js';
-import { EPPO_CODES, BBCH_STAGES, lookupEPPO } from '../utils/eppoBBCHData.js';
 import { detectOutliers } from '../utils/statsUtils.js';
 import {
-  INPUT_CATEGORIES,
-  DOSAGE_UNITS,
-  APPLICATION_METHODS,
-  CATEGORY_INPUT_PRESETS,
-  normalizeApplicationItem,
-  parseAgronomicInputLog,
-  getInputCategoryBadge
+  normalizeApplicationItem
 } from '../utils/agronomicInputs.js';
 import {
-  HARVEST_YIELD_UNITS,
-  CULL_REASONS,
   normalizePickingItem,
-  calculateHarvestTotals as calcHarvestTotalsScientific,
-  exportHarvestCSV
+  calculateHarvestTotals as calcHarvestTotalsScientific
 } from '../utils/harvestUtils.js';
 import { logger } from '../utils/logger.js';
 import { toastService } from '../services/toastService.js';
@@ -119,14 +95,11 @@ import {
   RESULT_COLORS,
   getAutomaticPotPrefix,
   createEmptyTrialForm as emptyForm,
-  fuzzyMatch,
 } from '../utils/trialHelpers.js';
-export { SCIENTIFIC_FOCUS_TAGS, FOCUS_PREFIX_REGEX };
 
 import AppSharingModal from '../components/AppSharingModal.jsx';
 import TrialFormModal from '../components/trials/TrialFormModal.jsx';
 import TrialBatchPhotoReviewModal from '../components/trials/TrialBatchPhotoReviewModal.jsx';
-import TrialObservationModal from '../components/trials/TrialObservationModal.jsx';
 import TrialDetailModal from '../components/trials/TrialDetailModal.jsx';
 import { VirtualizedList } from '../components/VirtualizedList.jsx';
 import HarvestAiResultModal from '../components/HarvestAiResultModal.jsx';
@@ -139,6 +112,11 @@ import QRCodeLib from 'qrcode';
 
 // Global lock to serialize direct photo uploads to Google Apps Script and prevent concurrency limits
 let _directUploadLock = Promise.resolve();
+function enqueueDirectUpload(task) {
+  const next = _directUploadLock.catch((err) => logger.warn('[Trials] Previous upload queue error:', err?.message || err)).then(task);
+  _directUploadLock = next;
+  return next;
+}
 
 export default function Trials({ onMenuClick }) {
   const rawTrials = useTrials();
@@ -182,8 +160,14 @@ export default function Trials({ onMenuClick }) {
     rawActiveCategory,
   ]);
   const { confirm, prompt } = useConfirm();
-  const { isViewer, user, isAdmin, isDeveloper } = useAuth();
+  const { isViewer, user, isAdmin } = useAuth();
   const canDownload = !isViewer && user?.tabPermissions?.['Allow Downloads'] !== false;
+  const [activeTrial, setActiveTrial] = useState(null);
+  const [displayLimit, setDisplayLimit] = useState(36);
+  const activeTrialRef = useRef(activeTrial);
+  useEffect(() => {
+    activeTrialRef.current = activeTrial;
+  }, [activeTrial]);
 
   const isOwnData = useCallback((record) => {
     if (isAdmin) return true;
@@ -307,7 +291,7 @@ export default function Trials({ onMenuClick }) {
   const [focusedProjectId, setFocusedProjectId] = useState(null);
   const [accordionSoloMode, setAccordionSoloMode] = useState(true);
   const [projectPlotsViewMode, setProjectPlotsViewMode] = useState({}); // { [pid]: 'cards' | 'table' | 'columns' }
-  const [projectPlotsSortMode, setProjectPlotsSortMode] = useState({}); // { [pid]: 'column' | 'row' }
+  const [projectPlotsSortMode] = useState({}); // { [pid]: 'column' | 'row' }
   const [projectDesignTab, setProjectDesignTab] = useState('all');
   const [batchObsModalProject, setBatchObsModalProject] = useState(null);
   const [dataHealthModalData, setDataHealthModalData] = useState(null);
@@ -338,7 +322,7 @@ export default function Trials({ onMenuClick }) {
     try {
       await updateTrial(updatedTrial, getAppState);
       toastService.show({ msg: 'Sharing permissions updated successfully', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to update sharing permissions', type: 'error' });
       updateState({ trials: state.trials });
     }
@@ -350,9 +334,6 @@ export default function Trials({ onMenuClick }) {
   const [formData, setFormData] = useState(emptyForm(activeCategory));
 
   // --- Detail modal ---
-  const [activeTrial, setActiveTrial] = useState(null);
-  const activeTrialRef = useRef(activeTrial);
-  activeTrialRef.current = activeTrial;
   const detailTrial = activeTrial ? (trials.find(t => t.ID === activeTrial.ID) || activeTrial) : null;
   const [detailTab, setDetailTab] = useState('info');
   const [selectedPhotoForDetails, setSelectedPhotoForDetails] = useState(null);
@@ -362,8 +343,6 @@ export default function Trials({ onMenuClick }) {
   const [editingObsIdx, setEditingObsIdx] = useState(null);
   const [quickEditObs, setQuickEditObs] = useState(null); // { obsIdx, fieldKey, label, value }
   const [obsForm, setObsForm] = useState({ daa: '', date: toDatetimeLocal(new Date()), notes: '', weedDetails: [], weatherTemp: '', weatherHumidity: '', weatherWind: '', weatherRain: '', bbchStage: '', phytotoxicityPct: '', phytotoxicityNotes: '', photos: [] });
-  const [obsDragOver, setObsDragOver] = useState(false);
-  const bulkObsPhotoInputRef = useRef(null);
 
   // --- Voice Field Scout ---
   const [isVoiceScoutOpen, setIsVoiceScoutOpen] = useState(false);
@@ -431,9 +410,6 @@ export default function Trials({ onMenuClick }) {
     }
   }, [activeTrial, trials, activeCategory]);
 
-  // --- Plot & Site Data collapsible ---
-  const [plotDataOpen, setPlotDataOpen] = useState(false);
-
   // --- Baseline warning dialog ---
   const [baselineWarningOpen, setBaselineWarningOpen] = useState(false);
   const [pendingObsSave, setPendingObsSave] = useState(null);
@@ -465,20 +441,6 @@ export default function Trials({ onMenuClick }) {
   });
   const [isFetchingAppWeather, setIsFetchingAppWeather] = useState(false);
 
-  // Global Background Auto-Heal Trigger for Drive photos
-  useEffect(() => {
-    if (!state.trials || state.trials.length === 0) return;
-    const hasBrokenPhotos = state.trials.some(t => {
-      const photos = safeJsonParse(t.PhotoURLs, []);
-      return Array.isArray(photos) && photos.some(p => isPhotoBroken(p) && !p.deleted);
-    });
-    if (hasBrokenPhotos && !syncingAllPhotos) {
-      logger.log('[AutoHeal] Detected broken photo links. Initiating silent background Drive healing...');
-      handleSyncAllPhotosFromDrive(true, true).catch(err => console.error('[AutoHeal] Background heal error:', err));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run only when trials change to avoid re-trigger loop when syncingAllPhotos resets
-  }, [state.trials]);
-
   // --- Bulk Edit modal ---
   const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
   const [bulkEditForm, setBulkEditForm] = useState({ InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
@@ -486,7 +448,7 @@ export default function Trials({ onMenuClick }) {
   // --- Date range filter ---
   const [filterDateStart, setFilterDateStart] = useState('');
   const [filterDateEnd, setFilterDateEnd] = useState('');
-  const [showRepCompareModal, setShowRepCompareModal] = useState(false);
+  const [, setShowRepCompareModal] = useState(false);
 
   // --- GPS fetch ---
   const [gpsFetching, setGpsFetching] = useState(false);
@@ -546,7 +508,7 @@ export default function Trials({ onMenuClick }) {
         if (fIdx >= 36) setDisplayLimit(fIdx + 20);
       } else if (targetId) {
         const cleanFallback = safeDecodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
-        if (cleanFallback) setSearch(cleanFallback);
+        if (cleanFallback) queueMicrotask(() => setSearch(cleanFallback));
       }
 
       // Retry scrolling to handle async rendering
@@ -589,18 +551,20 @@ export default function Trials({ onMenuClick }) {
       const foundTrial = findTrialByFocusParam(state.trials, targetId, activeCategory);
 
       if (foundTrial) {
-        setActiveTab('all');
-        setViewMode('grid');
-        setCollapsedSections({});
-        setSearch('');
-        setFilterFormulation('');
-        setFilterResult('');
-        setFilterProject('');
-        setActiveTrial(foundTrial);
-        setDetailTab('info');
-        updateState({ highlightTrialId: foundTrial.ID || foundTrial.id });
-        const fIdx = (state.trials || []).findIndex(t => t.ID === (foundTrial.ID || foundTrial.id));
-        if (fIdx >= 36) setDisplayLimit(fIdx + 20);
+        queueMicrotask(() => {
+          setActiveTab('all');
+          setViewMode('grid');
+          setCollapsedSections({});
+          setSearch('');
+          setFilterFormulation('');
+          setFilterResult('');
+          setFilterProject('');
+          setActiveTrial(foundTrial);
+          setDetailTab('info');
+          updateState({ highlightTrialId: foundTrial.ID || foundTrial.id });
+          const fIdx = (state.trials || []).findIndex(t => t.ID === (foundTrial.ID || foundTrial.id));
+          if (fIdx >= 36) setDisplayLimit(fIdx + 20);
+        });
 
         let attempts = 0;
         const scrollInterval = setInterval(() => {
@@ -619,7 +583,7 @@ export default function Trials({ onMenuClick }) {
         }, 3000);
       } else {
         const cleanFallback = safeDecodeURIComponent(String(targetId)).replace(/[-_]+/g, ' ').trim();
-        if (cleanFallback) setSearch(cleanFallback);
+        if (cleanFallback) queueMicrotask(() => setSearch(cleanFallback));
       }
     }
   }, [location.search, location.hash, location.state, state.trials, activeCategory, updateState]);
@@ -669,22 +633,26 @@ export default function Trials({ onMenuClick }) {
       const initial = emptyForm(activeCategory);
       const tConf = getCategoryConfig(activeCategory);
       const targetKey = tConf.targetField || 'WeedSpecies';
-      setFormData({
-        ...initial,
-        FormulationID: match ? match.ID : (id || ''),
-        FormulationName: match ? match.Name : (name || ''),
-        TrialName: `${match?.Name || name || 'New'} Trial`,
-        ...(data.target ? { [targetKey]: data.target, ...(activeCategory === 'herbicide' ? { TargetWeed: data.target } : {}) } : {}),
-        ...(data.crop ? { Crop: data.crop } : {}),
-        ...(data.dosage ? { Dosage: data.dosage } : {})
+      queueMicrotask(() => {
+        setFormData({
+          ...initial,
+          FormulationID: match ? match.ID : (id || ''),
+          FormulationName: match ? match.Name : (name || ''),
+          TrialName: `${match?.Name || name || 'New'} Trial`,
+          ...(data.target ? { [targetKey]: data.target, ...(activeCategory === 'herbicide' ? { TargetWeed: data.target } : {}) } : {}),
+          ...(data.crop ? { Crop: data.crop } : {}),
+          ...(data.dosage ? { Dosage: data.dosage } : {})
+        });
+        setEditingTrial(null);
+        setIsModalOpen(true);
+        navigate(location.pathname, { replace: true, state: {} });
       });
-      setEditingTrial(null);
-      setIsModalOpen(true);
-      navigate(location.pathname, { replace: true, state: {} });
     } else if (location.state?.searchFilter) {
-      setFilterFormulation(location.state.searchFilter);
-      setActiveTab('all');
-      navigate(location.pathname, { replace: true, state: {} });
+      queueMicrotask(() => {
+        setFilterFormulation(location.state.searchFilter);
+        setActiveTab('all');
+        navigate(location.pathname, { replace: true, state: {} });
+      });
     }
   }, [location.state, activeCategory, navigate, location.pathname, formulations]);
 
@@ -746,7 +714,6 @@ export default function Trials({ onMenuClick }) {
   // --- AI weed cover detection ---
   const [detectingCover, setDetectingCover] = useState(false);
   const [coverDetectResult, setCoverDetectResult] = useState(null);
-  const obsPhotoRef = useRef(null);
 
   // --- Weed ID from photo ---
   const [weedIdLoading, setWeedIdLoading] = useState(false);
@@ -811,7 +778,6 @@ export default function Trials({ onMenuClick }) {
     trialId: true,
     logo: true,
   });
-  const bulkQrRef = useRef(null);
 
   // --- Harvest & Multi-Picking Yield ---
   const [harvestForm, setHarvestForm] = useState({
@@ -843,65 +809,10 @@ export default function Trials({ onMenuClick }) {
     photos: []
   });
   const [aiHarvestLoading, setAiHarvestLoading] = useState(false);
-  const [harvestDictationText, setHarvestDictationText] = useState('');
-  const [aiNotesParsing, setAiNotesParsing] = useState(false);
   const [pendingHarvestAiResult, setPendingHarvestAiResult] = useState(null);
 
   // --- Sprayer Calculator & Standardized Autocomplete ---
   const [isSprayCalcOpen, setIsSprayCalcOpen] = useState(false);
-  const [eppoSearchQuery, setEppoSearchQuery] = useState('');
-  const [showEppoDropdown, setShowEppoDropdown] = useState(false);
-
-  const renderTargetFieldAutocomplete = (fieldKey, label, ringColor = 'focus:ring-[var(--primary-color)]', eppoType = 'weed') => {
-    return (
-      <div className="relative">
-        <label className="block text-xs font-semibold text-slate-500 uppercase mb-1">{label} (EPPO)</label>
-        <input 
-          type="text" 
-          value={formData[fieldKey] || ''} 
-          onChange={e => {
-            setFormData(prev => ({...prev, [fieldKey]: e.target.value}));
-            setEppoSearchQuery(e.target.value);
-            setShowEppoDropdown(fieldKey);
-          }} 
-          onFocus={() => {
-            setEppoSearchQuery(formData[fieldKey] || '');
-            setShowEppoDropdown(fieldKey);
-          }}
-          className={`w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 ${ringColor}`} 
-          placeholder={`Search EPPO code or type...`} 
-        />
-        {showEppoDropdown === fieldKey && (
-          <div className="absolute z-10 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-            {EPPO_CODES.filter(item => 
-              item.type === eppoType && 
-              (item.commonName.toLowerCase().includes(eppoSearchQuery.toLowerCase()) || 
-               item.scientificName.toLowerCase().includes(eppoSearchQuery.toLowerCase()) ||
-               item.code.toLowerCase().includes(eppoSearchQuery.toLowerCase()))
-            ).map(item => (
-              <div 
-                key={item.code} 
-                onClick={() => {
-                  setFormData(prev => ({...prev, [fieldKey]: `${item.commonName} (${item.scientificName}) [${item.code}]`}));
-                  setShowEppoDropdown(false);
-                }}
-                className="px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer flex justify-between dark:text-slate-300"
-              >
-                <span className="font-semibold">{item.commonName}</span>
-                <span className="text-slate-400 italic text-[10px]">{item.scientificName} ({item.code})</span>
-              </div>
-            ))}
-            <div 
-              onClick={() => setShowEppoDropdown(false)}
-              className="px-3 py-1.5 text-[10px] text-center text-slate-400 bg-slate-50 dark:bg-slate-800 border-t cursor-pointer"
-            >
-              Close Options
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  };
 
   // --- CRASH DRAFT RECOVERY ---
   const [recoveryDraft, setRecoveryDraft] = useState(null);
@@ -909,7 +820,7 @@ export default function Trials({ onMenuClick }) {
   useEffect(() => {
     const parsed = safeStorage.getJson('trial_draft_recovery', null);
     if (parsed && parsed.formData) {
-      setRecoveryDraft(parsed);
+      queueMicrotask(() => setRecoveryDraft(parsed));
     }
   }, []);
 
@@ -959,7 +870,7 @@ export default function Trials({ onMenuClick }) {
     const searchParams = new URLSearchParams(location.search);
     const formFilter = searchParams.get('formulation');
     if (formFilter) {
-      setFilterFormulation(formFilter);
+      queueMicrotask(() => setFilterFormulation(formFilter));
     }
 
     const addNew = searchParams.get('addNew');
@@ -987,9 +898,11 @@ export default function Trials({ onMenuClick }) {
           initialForm.Replication = block.ReplicationNum || '';
         }
       }
-      setFormData(initialForm);
-      setEditingTrial(null);
-      setIsModalOpen(true);
+      queueMicrotask(() => {
+        setFormData(initialForm);
+        setEditingTrial(null);
+        setIsModalOpen(true);
+      });
     }
   }, [location.search, state.trials, state.projects, state.blocks, activeCategory, navigate]);
 
@@ -998,7 +911,7 @@ export default function Trials({ onMenuClick }) {
     if (activeTrial) {
       const latestTrial = state.trials?.find(t => String(t.ID || t.id || '') === String(activeTrial.ID || activeTrial.id || ''));
       if (latestTrial && JSON.stringify(latestTrial) !== JSON.stringify(activeTrial)) {
-        setActiveTrial(latestTrial);
+        queueMicrotask(() => setActiveTrial(latestTrial));
       }
     }
   }, [state.trials, activeTrial]);
@@ -1043,10 +956,8 @@ export default function Trials({ onMenuClick }) {
     performanceFilter
   });
 
-  const [displayLimit, setDisplayLimit] = useState(36);
-
   useEffect(() => {
-    setDisplayLimit(36);
+    queueMicrotask(() => setDisplayLimit(36));
   }, [activeTab, deferredSearch, filterFormulation, filterResult, filterProject, filterDateStart, filterDateEnd, sortBy, filterOwner, activeCategory, performanceFilter]);
 
   const visibleGridTrials = useMemo(() => {
@@ -1151,7 +1062,7 @@ export default function Trials({ onMenuClick }) {
       ];
       filteredTrials.forEach(t => {
         const eff = getTrialCalculatedEfficacy(t, activeCategory) ?? 0;
-        let days = 0;
+        let days;
         if (isNutrition) {
           days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000)) : 0);
         } else {
@@ -1325,13 +1236,15 @@ export default function Trials({ onMenuClick }) {
 
   // Keep focusedProjectId in sync with matched projects
   useEffect(() => {
-    if (matchedProjectIds.length > 0) {
-      if (!focusedProjectId || !matchedProjectIds.includes(focusedProjectId)) {
-        setFocusedProjectId(matchedProjectIds[0]);
+    queueMicrotask(() => {
+      if (matchedProjectIds.length > 0) {
+        if (!focusedProjectId || !matchedProjectIds.includes(focusedProjectId)) {
+          setFocusedProjectId(matchedProjectIds[0]);
+        }
+      } else {
+        setFocusedProjectId(null);
       }
-    } else {
-      setFocusedProjectId(null);
-    }
+    });
   }, [matchedProjectIds, focusedProjectId]);
 
   const currentFocusedIndex = matchedProjectIds.indexOf(focusedProjectId);
@@ -1713,7 +1626,7 @@ export default function Trials({ onMenuClick }) {
           Location: prev.Location || `${lat.toFixed(6)}, ${lon.toFixed(6)}` 
         }));
         try {
-          const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`);
+          const r = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`, {}, 10000);
           const d = await r.json();
           const c = d.current;
           
@@ -1973,7 +1886,7 @@ export default function Trials({ onMenuClick }) {
     try {
       await updateTrial(patch, getAppState);
       toastService.show({ msg: 'Trial finalized', type: 'success' });
-    } catch (e) {
+    } catch {
       toastService.show({ msg: 'Failed to finalize', type: 'error' });
     }
   };
@@ -2032,28 +1945,6 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'Error analyzing harvest photos: ' + e.message, type: 'error' });
     } finally {
       setAiHarvestLoading(false);
-    }
-  };
-
-  const handleParseHarvestNotes = async () => {
-    if (!harvestDictationText.trim()) return;
-    setAiNotesParsing(true);
-    try {
-      toastService.show({ msg: 'Parsing harvest notes...', type: 'info' });
-      const parsed = await parseHarvestTextLog(harvestDictationText, activeCategory);
-      setPendingHarvestAiResult({
-        harvestDate: parsed.harvestDate || '',
-        fruitCount: parsed.actualFruitCount ?? 0,
-        marketableWeight: parsed.actualMarketableWeight ?? 0,
-        unmarketableWeight: parsed.actualUnmarketableWeight ?? 0,
-        defects: parsed.notes ?? '',
-        notesText: parsed.notes || ''
-      });
-    } catch (e) {
-      console.error(e);
-      toastService.show({ msg: 'Failed to parse notes: ' + e.message, type: 'error' });
-    } finally {
-      setAiNotesParsing(false);
     }
   };
 
@@ -2141,9 +2032,6 @@ export default function Trials({ onMenuClick }) {
     setDetectingCover(true);
     setCoverDetectResult(null);
     try {
-      const rawApiKey = state.settings?.geminiApiKey || (state.settings?.geminiApiKeys || state.settings?.apiKeys || [])[0];
-      const apiKey = typeof rawApiKey === 'object' ? rawApiKey?.key : rawApiKey;
-
       // Extract Drive file ID if this is a Google Drive URL
       const driveMatch = typeof imageUrl === 'string' && imageUrl.includes('drive.google.com') && imageUrl.match(/(?:[?&]id=|\/d\/)([a-zA-Z0-9_-]{10,})/);
       const driveFileId = driveMatch ? driveMatch[1] : null;
@@ -2163,35 +2051,16 @@ export default function Trials({ onMenuClick }) {
           return null;
         }
         const fileUri = `https://drive.google.com/uc?export=download&id=${driveFileId}`;
-        const models = GEMINI_FALLBACK_MODELS;
-        let successResult = null;
-        for (const model of models) {
-          for (const key of geminiKeys) {
-            try {
-              const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contents: [{ parts: [
-                  { text: promptText },
-                  { fileData: { mimeType: 'image/jpeg', fileUri } }
-                ]}] })
-              });
-              if (!resp.ok) continue;
-              const d = await resp.json();
-              const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-              const m2 = txt.match(/[\d.]+/);
-              if (m2) {
-                const cover = parseFloat(m2[0]);
-                successResult = { cover, confidence: 85, source: `AI (${model})`, greenPct: null, brownPct: null };
-                break;
-              }
-            } catch (err) {
-              console.warn(`Drive cover detection failed with ${model}:`, err.message);
-            }
-          }
-          if (successResult) break;
-        }
-        if (successResult) {
+        const { text, model } = await generateVisionTextWithAI({
+          promptText,
+          fileData: { mimeType: 'image/jpeg', fileUri },
+          validateText: (txt) => /[\d.]+/.test(txt),
+          timeoutMs: 25000,
+        });
+        const m2 = text.match(/[\d.]+/);
+        if (m2) {
+          const cover = parseFloat(m2[0]);
+          const successResult = { cover, confidence: 85, source: `AI (${model})`, greenPct: null, brownPct: null };
           setCoverDetectResult(successResult);
           return successResult;
         }
@@ -2202,53 +2071,34 @@ export default function Trials({ onMenuClick }) {
       let dataUrl = imageUrl;
       if (typeof imageUrl === 'string' && !imageUrl.startsWith('data:')) {
         // Fetch remote URL to data URL so pixel analysis works
-        const blob = await fetch(imageUrl, { mode: 'cors' }).then(r => r.blob());
+        const blob = await fetchWithTimeout(imageUrl, { mode: 'cors' }, 25000).then(r => r.blob());
         dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onloadend = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
       }
 
       const pixelResult = await analyzeWeedCoverFromPixels(dataUrl);
       const geminiKeys = getAPIKeys('gemini');
 
-      if (geminiKeys.length) {
+      if (geminiKeys.length || getAPIKeys('groq').length || getAPIKeys('mistral').length) {
         try {
           const mimeType = dataUrl.split(';')[0].split(':')[1] || 'image/jpeg';
           const base64 = dataUrl.split(',')[1];
           if (base64) {
-            const models = GEMINI_FALLBACK_MODELS;
-            let successResult = null;
-            for (const model of models) {
-              for (const key of geminiKeys) {
-                try {
-                  const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ contents: [{ parts: [
-                      { text: promptText },
-                      { inlineData: { mimeType, data: base64 } }
-                    ]}] })
-                  });
-                  if (!resp.ok) continue;
-                  const d = await resp.json();
-                  const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                  const m2 = txt.match(/[\d.]+/);
-                  if (m2) {
-                    const cover = parseFloat(m2[0]);
-                    successResult = { cover, confidence: 90, source: `AI (${model})`, greenPct: pixelResult.greenPct, brownPct: pixelResult.brownPct };
-                    break;
-                  }
-                } catch (err) {
-                  console.warn(`Cover detection failed with ${model}:`, err.message);
-                }
-              }
-              if (successResult) break;
-            }
-            if (successResult) {
+            const { text, model } = await generateVisionTextWithAI({
+              promptText,
+              inlineData: { mimeType, data: base64 },
+              validateText: (txt) => /[\d.]+/.test(txt),
+              timeoutMs: 25000,
+            });
+            const m2 = text.match(/[\d.]+/);
+            if (m2) {
+              const cover = parseFloat(m2[0]);
+              const successResult = { cover, confidence: 90, source: `AI (${model})`, greenPct: pixelResult.greenPct, brownPct: pixelResult.brownPct };
               setCoverDetectResult(successResult);
               return successResult;
             }
           }
         } catch(aiErr) {
-          console.warn('Gemini vision failed, using pixel fallback:', aiErr.message);
+          console.warn('AI vision failed, using pixel fallback:', aiErr.message);
         }
       }
       setCoverDetectResult(pixelResult);
@@ -2262,13 +2112,14 @@ export default function Trials({ onMenuClick }) {
   }, [state.settings, analyzeWeedCoverFromPixels, activeCategory, catConfig.name, catConfig.observationFields, weedIdResult]);
 
   // ── Climate risk audit ──────────────────────────────────────────────
+  const activeTrialCat = activeTrial?.Category;
   const getClimateRisks = useCallback((temp, wind, rain) => {
     const risks = [];
     const t = parseFloat(temp), w = parseFloat(wind), r = parseFloat(rain);
     if (isFinite(t)) {
       if (t > 30) risks.push({ type: 'warning', msg: `Heat stress risk (${t}°C > 30°C) — may reduce efficacy.` });
       if (t < 5)  {
-        const cat = activeTrial?.Category || state?.activeCategory || 'herbicide';
+        const cat = activeTrialCat || activeCategory;
         const msg = cat === 'herbicide' ? 'slow herbicide uptake.' :
                     cat === 'fungicide' ? 'slow fungicide absorption & disease latency.' :
                     cat === 'pesticide' ? 'reduced insect activity & pesticide contact.' :
@@ -2284,43 +2135,7 @@ export default function Trials({ onMenuClick }) {
     }
     if (isFinite(r) && r > 0) risks.push({ type: 'danger', msg: `Rain (${r} mm) — wash-off risk if not rain-fast.` });
     return risks;
-  }, [activeTrial?.Category, state?.activeCategory]);
-
-  // ── Fetch weather for observation date ─────────────────────────────
-  const fetchObsWeather = useCallback(async (date) => {
-    if (!activeTrial?.Lat || !activeTrial?.Lon) {
-      toastService.show({ msg: 'Trial GPS coordinates required to auto-fetch weather.', type: 'info' });
-      return;
-    }
-    try {
-      const wx = await fetchObservationWeather(activeTrial.Lat, activeTrial.Lon, date, activeTrial.Date, getAppState, { category: activeTrial.Category || activeCategory });
-      if (wx) {
-        setObsForm(prev => ({ ...prev,
-          weatherTemp: wx.temp !== null ? wx.temp : prev.weatherTemp,
-          weatherHumidity: wx.humidity !== null ? wx.humidity : prev.weatherHumidity,
-          weatherWind: wx.wind !== null ? wx.wind : prev.weatherWind,
-          weatherRain: wx.rain !== null ? wx.rain : prev.weatherRain,
-          cumulativeRainSinceApp: wx.cumulativeRainSinceApp ?? prev.cumulativeRainSinceApp,
-          gddSinceApp: wx.gddSinceApp ?? prev.gddSinceApp,
-          soilTemp: wx.soilTemp ?? prev.soilTemp,
-          soilMoisture: wx.soilMoisture ?? prev.soilMoisture,
-          agronomicWeatherImpact: wx.agronomicImpact ?? prev.agronomicWeatherImpact,
-          rainfastnessRisk: wx.rainfastnessRisk ?? prev.rainfastnessRisk,
-          rainInFirst6hMm: wx.rainInFirst6hMm ?? prev.rainInFirst6hMm,
-          rainInFirst24hMm: wx.rainInFirst24hMm ?? prev.rainInFirst24hMm,
-          washoffWarning: wx.washoffWarning ?? prev.washoffWarning,
-          dailyRainTimeline: wx.dailyRainTimeline ?? prev.dailyRainTimeline,
-          recentRainMm: wx.recentRainMm ?? prev.recentRainMm,
-          regrowthDriver: wx.regrowthDriver ?? prev.regrowthDriver,
-          regrowthPatternNote: wx.regrowthPatternNote ?? prev.regrowthPatternNote,
-        }));
-        const summary = wx.intervalSummary ? ` (${wx.intervalSummary})` : '';
-        toastService.show({ msg: `Weather synced for ${wx.obsDate}${summary}`, type: wx.rainfastnessRisk === 'HIGH' ? 'warning' : 'success' });
-      }
-    } catch(e) {
-      toastService.show({ msg: 'Weather fetch failed: ' + e.message, type: 'warning' });
-    }
-  }, [activeTrial, getAppState, activeCategory]);
+  }, [activeTrialCat, activeCategory]);
 
   // ── Detect statistical outliers ────────────────────────────────────
   const isObservationOutlier = useCallback((obs, daa) => {
@@ -2589,7 +2404,6 @@ export default function Trials({ onMenuClick }) {
     if (targetTrial && targetTrial.ID !== activeTrial?.ID) {
       setActiveTrial(targetTrial);
     }
-    const primaryObsField = getPrimaryObservationField(activeCategory);
     const initialForm = {
       daa: '',
       date: new Date().toISOString().split('T')[0],
@@ -2641,270 +2455,6 @@ export default function Trials({ onMenuClick }) {
     setCoverDetectResult(null);
     setEditingObsIdx(idx);
     setIsObsModalOpen(true);
-  };
-
-  // 2.7 — Bulk Photo Upload handler for observation
-  const handleBulkObsPhotoUpload = async (files) => {
-    if (!files || files.length === 0) return;
-    const fileList = Array.from(files).filter(f => f.type && f.type.startsWith('image/'));
-    if (fileList.length === 0) {
-      toastService.show({ msg: 'Please select valid image files', type: 'error' });
-      return;
-    }
-
-    toastService.show({ msg: `Processing ${fileList.length} observation photo(s)...`, type: 'info' });
-
-    const readPromises = fileList.map(file => {
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          resolve({
-            id: `obs_p_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-            url: e.target.result,
-            fileData: e.target.result,
-            name: file.name,
-            size: file.size,
-            date: new Date().toISOString()
-          });
-        };
-        reader.onerror = () => resolve(null);
-        reader.readAsDataURL(file);
-      });
-    });
-
-    const newPhotos = (await Promise.all(readPromises)).filter(Boolean);
-    setObsForm(prev => {
-      const existing = Array.isArray(prev.photos) ? prev.photos : [];
-      return {
-        ...prev,
-        photos: [...existing, ...newPhotos]
-      };
-    });
-    toastService.show({ msg: `${newPhotos.length} photo(s) added to this observation`, type: 'success' });
-  };
-
-  const handleSaveObs = async (e) => {
-    e.preventDefault();
-    if (!activeTrial) return;
-
-    const efficacyData = validateEfficacyData(safeJsonParse(activeTrial.EfficacyDataJSON, []), activeCategory, true);
-    const primaryObsField = getPrimaryObservationField(activeCategory);
-
-    // Biological plausibility and range validators
-    const validationErrors = [];
-    catConfig.observationFields?.forEach(field => {
-      const val = parseFloat(obsForm[field.key]);
-      if (!isNaN(val)) {
-        if (field.label.includes('%') && (val < 0 || val > 100)) {
-          validationErrors.push(`${field.label} must be between 0% and 100%.`);
-        }
-        if (field.key === 'chlorophyllIndex' && val > 80) {
-          validationErrors.push(`Chlorophyll (SPAD) reading of ${val} is unusually high (typically < 80).`);
-        }
-        if (field.key === 'plantHeight' && val > 250) {
-          validationErrors.push(`Plant Height of ${val} cm is extremely tall. Please double check.`);
-        }
-        if ((field.key.includes('Count') || field.key.includes('count') || field.key === 'noduleCount' || field.key === 'leafCount') && val < 0) {
-          validationErrors.push(`${field.label} cannot be negative.`);
-        }
-      }
-    });
-
-    if (validationErrors.length > 0) {
-      const proceed = await confirm(`Validation Warnings:\n\n${validationErrors.join('\n')}\n\nDo you want to proceed with saving anyway?`, { title: 'Validation Warnings', confirmLabel: 'Save Anyway' });
-      if (!proceed) return;
-    }
-
-    // Check if any fields that were previously recorded in this project are missing
-    const projId = activeTrial.ProjectID;
-    const projectTrials = (getAppState().trials || []).filter(t => String(t.ProjectID) === String(projId));
-    const previouslyRecordedFields = [];
-
-    catConfig.observationFields?.forEach(field => {
-      const hasValue = projectTrials.some(t => {
-        const eff = validateEfficacyData(safeJsonParse(t.EfficacyDataJSON, []), activeCategory);
-        return eff.some(obs => obs[field.key] !== undefined && obs[field.key] !== null && obs[field.key] !== '');
-      });
-      if (hasValue) {
-        previouslyRecordedFields.push(field);
-      }
-    });
-
-    const missingFields = previouslyRecordedFields.filter(field => {
-      const val = obsForm[field.key];
-      return val === undefined || val === null || val === '';
-    });
-
-    if (missingFields.length > 0) {
-      const fieldLabels = missingFields.map(f => f.label).join(', ');
-      const confirmSave = await confirm(`You previously recorded data for the following fields in this trial, but they are currently missing:\n\n${fieldLabels}\n\nAre you sure you want to save without this data?`, { title: 'Missing Previously Recorded Fields', confirmLabel: 'Save Anyway' });
-      if (!confirmSave) return;
-    }
-
-    let newObs = {
-      daa: Number(obsForm.daa),
-      date: obsForm.date,
-      treatment: activeTrial.FormulationName || (activeTrial.IsControl ? 'Untreated Check (Control)' : 'Treated'),
-      plot: activeTrial.PlotNumber || '1',
-      rep: activeTrial.Replication || 1,
-      treatmentNumber: activeTrial.IsControl ? 1 : 2,
-      notes: obsForm.notes,
-      weatherTemp: obsForm.weatherTemp,
-      weatherHumidity: obsForm.weatherHumidity,
-      weatherWind: obsForm.weatherWind,
-      weatherRain: obsForm.weatherRain,
-      bbchStage: obsForm.bbchStage || '',
-      phytotoxicityPct: obsForm.phytotoxicityPct !== '' && obsForm.phytotoxicityPct != null ? Number(obsForm.phytotoxicityPct) : undefined,
-      phytotoxicityNotes: obsForm.phytotoxicityNotes || undefined,
-      sampleCount: obsForm.sampleCount !== '' && obsForm.sampleCount != null ? Number(obsForm.sampleCount) : null,
-      potHeights: obsForm.potHeights && obsForm.potHeights.some(h => h !== '' && h !== null && h !== undefined) ? obsForm.potHeights : undefined,
-      weedMortalityPct: obsForm.weedMortalityPct !== '' && obsForm.weedMortalityPct != null ? Number(obsForm.weedMortalityPct) : undefined,
-      phytotoxicityScore10: obsForm.phytotoxicityScore10 !== '' && obsForm.phytotoxicityScore10 != null ? Number(obsForm.phytotoxicityScore10) : undefined,
-      freshBiomassGrams: obsForm.freshBiomassGrams !== '' && obsForm.freshBiomassGrams != null ? Number(obsForm.freshBiomassGrams) : undefined,
-      dryBiomassGrams: obsForm.dryBiomassGrams !== '' && obsForm.dryBiomassGrams != null ? Number(obsForm.dryBiomassGrams) : undefined,
-      cumulativeRainSinceApp: obsForm.cumulativeRainSinceApp !== '' && obsForm.cumulativeRainSinceApp != null ? Number(obsForm.cumulativeRainSinceApp) : undefined,
-      gddSinceApp: obsForm.gddSinceApp !== '' && obsForm.gddSinceApp != null ? Number(obsForm.gddSinceApp) : undefined,
-      soilTemp: obsForm.soilTemp !== '' && obsForm.soilTemp != null ? Number(obsForm.soilTemp) : undefined,
-      soilMoisture: obsForm.soilMoisture !== '' && obsForm.soilMoisture != null ? Number(obsForm.soilMoisture) : undefined,
-      agronomicWeatherImpact: obsForm.agronomicWeatherImpact || undefined,
-      rainfastnessRisk: obsForm.rainfastnessRisk || undefined,
-      rainInFirst6hMm: obsForm.rainInFirst6hMm !== '' && obsForm.rainInFirst6hMm != null ? Number(obsForm.rainInFirst6hMm) : undefined,
-      rainInFirst24hMm: obsForm.rainInFirst24hMm !== '' && obsForm.rainInFirst24hMm != null ? Number(obsForm.rainInFirst24hMm) : undefined,
-      washoffWarning: obsForm.washoffWarning || undefined,
-      dailyRainTimeline: Array.isArray(obsForm.dailyRainTimeline) ? obsForm.dailyRainTimeline : undefined,
-      recentRainMm: obsForm.recentRainMm !== '' && obsForm.recentRainMm != null ? Number(obsForm.recentRainMm) : undefined,
-      regrowthDriver: obsForm.regrowthDriver || undefined,
-      regrowthPatternNote: obsForm.regrowthPatternNote || undefined
-    };
-    // Remove undefined fields to keep records clean
-    if (newObs.phytotoxicityPct === undefined) delete newObs.phytotoxicityPct;
-    if (!newObs.phytotoxicityNotes) delete newObs.phytotoxicityNotes;
-    if (!newObs.potHeights) delete newObs.potHeights;
-    if (newObs.weedMortalityPct === undefined) delete newObs.weedMortalityPct;
-    if (newObs.phytotoxicityScore10 === undefined) delete newObs.phytotoxicityScore10;
-    if (newObs.freshBiomassGrams === undefined) delete newObs.freshBiomassGrams;
-    if (newObs.dryBiomassGrams === undefined) delete newObs.dryBiomassGrams;
-    if (newObs.cumulativeRainSinceApp === undefined) delete newObs.cumulativeRainSinceApp;
-    if (newObs.gddSinceApp === undefined) delete newObs.gddSinceApp;
-    if (newObs.soilTemp === undefined) delete newObs.soilTemp;
-    if (newObs.soilMoisture === undefined) delete newObs.soilMoisture;
-    if (!newObs.agronomicWeatherImpact) delete newObs.agronomicWeatherImpact;
-    if (!newObs.rainfastnessRisk) delete newObs.rainfastnessRisk;
-    if (newObs.rainInFirst6hMm === undefined) delete newObs.rainInFirst6hMm;
-    if (newObs.rainInFirst24hMm === undefined) delete newObs.rainInFirst24hMm;
-    if (!newObs.washoffWarning) delete newObs.washoffWarning;
-    if (!newObs.dailyRainTimeline) delete newObs.dailyRainTimeline;
-    if (newObs.recentRainMm === undefined) delete newObs.recentRainMm;
-    if (!newObs.regrowthDriver) delete newObs.regrowthDriver;
-    if (!newObs.regrowthPatternNote) delete newObs.regrowthPatternNote;
-
-    catConfig.observationFields?.forEach(f => {
-      const val = obsForm[f.key];
-      newObs[f.key] = (val === '' || val === undefined || val === null) ? null : Number(val);
-    });
-
-    // Persist custom pot observation fields for pot trials
-    const trialProj = activeTrial ? projects.find(p => String(p.ID) === String(activeTrial.ProjectID)) : null;
-    const potFieldsList = trialProj?.PotFields || ['Plant Height', 'Branches', 'Flowers', 'Fruit Count', 'Yield'];
-    potFieldsList.forEach(pf => {
-      const fieldKey = typeof pf === 'object' ? (pf.key || pf.label) : String(pf);
-      if (obsForm[fieldKey] !== undefined && obsForm[fieldKey] !== '') {
-        const num = parseFloat(obsForm[fieldKey]);
-        newObs[fieldKey] = isNaN(num) ? obsForm[fieldKey] : num;
-      }
-    });
-
-    // Normalize observation to category-aware fields
-    newObs = normalizeObservation(newObs, activeCategory);
-
-    // ensure weedDetails present for herbicide
-    if (primaryObsField === 'weedCover' && (!newObs.weedDetails || newObs.weedDetails.length === 0)) {
-      newObs.weedDetails = [{ species: 'Total', cover: newObs.weedCover || 0, status: '', notes: obsForm.notes }];
-    } else {
-      newObs.weedDetails = newObs.weedDetails || obsForm.weedDetails || [];
-    }
-
-    // Attach bulk observation photos
-    if (Array.isArray(obsForm.photos) && obsForm.photos.length > 0) {
-      newObs.photos = obsForm.photos;
-      if (!newObs.photoUrl && obsForm.photos[0]?.url) {
-        newObs.photoUrl = obsForm.photos[0].url;
-      }
-    }
-
-    if (editingObsIdx !== null) {
-      const prevObs = efficacyData[editingObsIdx];
-      catConfig.observationFields?.forEach(f => {
-        if (newObs[f.key] !== prevObs[f.key]) {
-          newObs[`_manual_${f.key}`] = true;
-        } else if (prevObs[`_manual_${f.key}`]) {
-          newObs[`_manual_${f.key}`] = true;
-        }
-      });
-      if (prevObs.source === 'AI') {
-        newObs.source = 'AI';
-        newObs.verified = true;
-        if (prevObs.aiConfidence) newObs.aiConfidence = prevObs.aiConfidence;
-        if (prevObs.photoUrl) newObs.photoUrl = prevObs.photoUrl;
-      }
-      efficacyData[editingObsIdx] = newObs;
-    }
-    else {
-      // Task 57: Baseline check — warn if first post-spray obs added with no baseline
-      const daaNum = Number(obsForm.daa);
-      const hasBaseline = efficacyData.some(o => Number(o.daa) === 0);
-      if (daaNum > 0 && !hasBaseline && editingObsIdx === null) {
-        // Store pending obs and show warning dialog instead of saving immediately
-        setPendingObsSave({ newObs, efficacyData, activeTrial });
-        setBaselineWarningOpen(true);
-        return;
-      }
-      efficacyData.push(newObs);
-    }
-    efficacyData.sort((a, b) => a.daa - b.daa);
-
-    const newResult = calculateResultRating(efficacyData, activeTrial.IsControl || false, activeCategory, activeTrial);
-
-    // Synchronize observation photos into the trial's PhotoURLs collection
-    let photosList = safeJsonParse(activeTrial.PhotoURLs, []);
-    if (Array.isArray(obsForm.photos) && obsForm.photos.length > 0) {
-      obsForm.photos.forEach(p => {
-        const pUrl = typeof p === 'string' ? p : (p.url || p.fileData);
-        if (pUrl && !photosList.some(existing => (typeof existing === 'string' ? existing : (existing.url || existing.fileData)) === pUrl)) {
-          photosList.push({
-            fileData: pUrl,
-            url: pUrl,
-            date: formatPhotoDate(new Date().toISOString()),
-            daa: Number(obsForm.daa) || null,
-            label: `DAA ${obsForm.daa ?? '?'} Observation Photo`,
-            tag: `Observation DAA ${obsForm.daa ?? '?'}`
-          });
-        }
-      });
-    }
-
-    const shouldReactivateFromPhoto = Array.isArray(obsForm.photos) && obsForm.photos.length > 0 && isTrialInactiveOrFinalized(activeTrial);
-    const obsReactivationPatch = shouldReactivateFromPhoto ? buildReactivationPatch({ manual: false }) : {};
-    const updated = {
-      ...activeTrial,
-      ...obsReactivationPatch,
-      EfficacyDataJSON: JSON.stringify(efficacyData),
-      PhotoURLs: JSON.stringify(photosList),
-      Result: newResult
-    };
-
-    updateState({ trials: getAppState().trials.map(t => t.ID === updated.ID ? updated : t) });
-    setActiveTrial(updated);
-    setIsObsModalOpen(false);
-    if (activeTrial) {
-      safeStorage.removeItem(`obs_draft_${activeTrial.ID}`);
-    }
-    try {
-      await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, PhotoURLs: updated.PhotoURLs, Result: updated.Result, ...obsReactivationPatch }, getAppState);
-      toastService.show({ msg: 'Observation saved', type: 'success' });
-    } catch (err) {
-      toastService.show({ msg: 'Failed to save observation', type: 'error' });
-    }
   };
 
   const handleSaveQuickEdit = async (e) => {
@@ -2978,7 +2528,7 @@ export default function Trials({ onMenuClick }) {
     try {
       await updateTrial({ ID: updated.ID, EfficacyDataJSON: updated.EfficacyDataJSON, Result: updated.Result }, getAppState);
       toastService.show({ msg: 'Observation saved', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to save observation', type: 'error' });
     }
   };
@@ -3075,7 +2625,7 @@ export default function Trials({ onMenuClick }) {
     try {
       await updateTrial({ ID: updated.ID, ApplicationLogJSON: updated.ApplicationLogJSON }, getAppState);
       toastService.show({ msg: 'Application saved successfully', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to save application', type: 'error' });
     }
   };
@@ -3098,7 +2648,7 @@ export default function Trials({ onMenuClick }) {
     try {
       await updateTrial({ ID: updated.ID, ApplicationLogJSON: updated.ApplicationLogJSON }, getAppState);
       toastService.show({ msg: 'Application deleted', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to delete application', type: 'error' });
     }
   };
@@ -3218,7 +2768,7 @@ export default function Trials({ onMenuClick }) {
         [targetField]: updated[targetField]
       }, getAppState);
       toastService.show({ msg: 'AI Reconciled: observation timeline & ratings automatically synchronized with field evidence!', type: 'success' });
-    } catch (e) {
+    } catch {
       toastService.show({ msg: 'Failed to save reconciled data.', type: 'error' });
     }
   };
@@ -3262,7 +2812,7 @@ export default function Trials({ onMenuClick }) {
         }];
       }
       const totals = calcHarvestTotalsScientific(pickings);
-      setHarvestForm({
+      queueMicrotask(() => setHarvestForm({
         pickings,
         actualFruitCount: totals.actualFruitCount !== '' ? totals.actualFruitCount : (data.actualFruitCount ?? ''),
         actualMarketableWeight: totals.actualMarketableWeight !== '' ? totals.actualMarketableWeight : (data.actualMarketableWeight ?? ''),
@@ -3272,7 +2822,7 @@ export default function Trials({ onMenuClick }) {
         harvestDate: totals.harvestDate || (data.harvestDate ?? ''),
         notes: data.notes ?? '',
         photos: data.photos ?? []
-      });
+      }));
     }
   }, [detailTrial]);
 
@@ -3399,7 +2949,7 @@ export default function Trials({ onMenuClick }) {
     try {
       await updateTrial({ ID: updatedTrial.ID, HarvestDataJSON: updatedTrial.HarvestDataJSON }, getAppState);
       toastService.show({ msg: 'Harvest picking deleted', type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to delete harvest picking', type: 'error' });
     }
   };
@@ -3426,7 +2976,6 @@ export default function Trials({ onMenuClick }) {
     }
     const sorted = [...efficacy].sort((a, b) => (a.daa ?? 0) - (b.daa ?? 0));
     const baseline = sorted[0];
-    const primaryObsField = getPrimaryObservationField(activeCategory);
     const rawBaseVal = getObservationPrimaryValue(activeCategory, baseline);
     const baseVal = (rawBaseVal !== null && rawBaseVal !== undefined && !isNaN(Number(rawBaseVal))) ? Number(rawBaseVal) : 100;
     const wceRows = sorted.map(obs => {
@@ -3472,7 +3021,7 @@ export default function Trials({ onMenuClick }) {
     const trialDesign = detailTrial.TrialDesign || 'RCBD';
     const isSupportedAnova = trialDesign === 'RCBD' || trialDesign === 'CRD';
 
-    let anovaResults = null;
+    let anovaResults;
     let lsdResults = null;
 
     if (!isSupportedAnova) {
@@ -3606,13 +3155,13 @@ export default function Trials({ onMenuClick }) {
     const updated = { ...detailTrial, StatisticsJSON: JSON.stringify(result) };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     setActiveTrial(updated);
-    try { await updateTrial({ ID: updated.ID, StatisticsJSON: updated.StatisticsJSON }, getAppState); } catch(e) {}
+    try { await updateTrial({ ID: updated.ID, StatisticsJSON: updated.StatisticsJSON }, getAppState); } catch { /* intentional: optimistic update already applied */ }
     toastService.show({ msg: 'Statistics calculated', type: 'success' });
   }, [detailTrial, updateState, getAppState, activeCategory, catConfig, isViewer, state.trials]);
 
   // Stats data parsing
   const statsData = useMemo(() => {
-    const stats = detailTrial?.StatisticsJSON ? (() => { try { return JSON.parse(detailTrial.StatisticsJSON); } catch(e) { return null; } })() : null;
+    const stats = detailTrial?.StatisticsJSON ? (() => { try { return JSON.parse(detailTrial.StatisticsJSON); } catch { return null; } })() : null;
     const hasStats = stats && (stats.wce || stats.anovaResults);
     const renderWces = (stats?.wce || []).map(r => r.wce).filter(v => v !== null && isFinite(v));
     const renderMeanWce = renderWces.length ? renderWces.reduce((s, v) => s + v, 0) / renderWces.length : 0;
@@ -3655,7 +3204,7 @@ export default function Trials({ onMenuClick }) {
 
     const photoDate = formatPhotoDate(photoDateStr || new Date().toISOString());
     const safeTag = String(photoTag || 'Whole Canopy')
-      .replace(/[^a-zA-Z0-9\(\)\s\-_]/g, '')
+      .replace(/[^a-zA-Z0-9()\s\-_]/g, '')
       .replace(/\s+/g, '_');
     let daaVal = 0;
     if (targetTrial.Date && photoDateStr) {
@@ -3668,8 +3217,9 @@ export default function Trials({ onMenuClick }) {
         console.warn('Failed to calculate DAA for filename:', e);
       }
     }
-    const fileName = `photo_${targetTrial.ID}_${safeTag}_DAA-${daaVal}_${Date.now()}.jpg`;
-    const tempId = `local_${Date.now()}`;
+    const nowTs = new Date().getTime();
+    const fileName = `photo_${targetTrial.ID}_${safeTag}_DAA-${daaVal}_${nowTs}.jpg`;
+    const tempId = `local_${nowTs}`;
 
     // Build Drive folder path — same convention as HTML app:
     // Standard trial (no ProjectID): ['Ungrouped Projects', 'FormulationName (date)']
@@ -3738,11 +3288,11 @@ export default function Trials({ onMenuClick }) {
     // --- OFFLINE CHECK & QUEUE ---
     if (!navigator.onLine || getAppState().isOnline === false) {
       const syncItem = {
-        id: `sync_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+        id: `sync_${nowTs}_${crypto?.randomUUID?.()?.slice(0, 8) || nowTs.toString(36)}`,
         type: cameraMode === 'weed' ? 'weed_upload' : 'general_upload',
         status: 'pending',
         trialId: targetTrial.ID,
-        timestamp: Date.now(),
+        timestamp: nowTs,
         photo: {
           tempId: tempId,
           fileData: dataUrl,
@@ -3765,7 +3315,7 @@ export default function Trials({ onMenuClick }) {
       action: `Upload Photo for ${targetTrial.FormulationName || 'Trial'}${dosageSuffix}`,
       status: 'uploading',
       trialId: targetTrial.ID,
-      timestamp: Date.now(),
+      timestamp: nowTs,
       photo: {
         tempId: tempId,
         fileName: fileName,
@@ -3779,7 +3329,7 @@ export default function Trials({ onMenuClick }) {
 
     try {
       // 1. Upload photo to Google Drive via dataLayer (serialized to prevent Apps Script concurrency collisions)
-      const uploadResult = await (_directUploadLock = _directUploadLock.catch((err) => logger.warn('[Trials] Previous upload queue error:', err?.message || err)).then(async () => {
+      const uploadResult = await enqueueDirectUpload(async () => {
         return await uploadPhoto({
           trialId: targetTrial.ID,
           fileData: dataUrl,
@@ -3790,7 +3340,7 @@ export default function Trials({ onMenuClick }) {
           date: photoDate,
           folderPath,
         }, getAppState);
-      }));
+      });
 
       if (uploadResult?._errType) {
         console.warn(`[Trials] Direct photo upload encountered ${uploadResult._errType}: ${uploadResult.message}. Auto-queuing into persistent background sync queue...`);
@@ -3799,7 +3349,7 @@ export default function Trials({ onMenuClick }) {
           type: cameraMode === 'weed' ? 'weed_upload' : 'general_upload',
           status: 'pending',
           trialId: targetTrial.ID,
-          timestamp: Date.now(),
+          timestamp: nowTs,
           photo: {
             tempId: tempId,
             fileData: dataUrl,
@@ -4000,7 +3550,7 @@ export default function Trials({ onMenuClick }) {
           type: cameraMode === 'weed' ? 'weed_upload' : 'general_upload',
           status: 'pending',
           trialId: targetTrial.ID,
-          timestamp: Date.now(),
+          timestamp: nowTs,
           photo: {
             tempId: tempId,
             fileData: dataUrl,
@@ -4876,6 +4426,22 @@ export default function Trials({ onMenuClick }) {
     }
   };
 
+  // Global Background Auto-Heal Trigger for Drive photos
+  useEffect(() => {
+    if (!state.trials || state.trials.length === 0) return;
+    const hasBrokenPhotos = state.trials.some(t => {
+      const photos = safeJsonParse(t.PhotoURLs, []);
+      return Array.isArray(photos) && photos.some(p => isPhotoBroken(p) && !p.deleted);
+    });
+    if (hasBrokenPhotos && !syncingAllPhotos) {
+      logger.log('[AutoHeal] Detected broken photo links. Initiating silent background Drive healing...');
+      queueMicrotask(() => {
+        handleSyncAllPhotosFromDrive(true, true).catch(err => console.error('[AutoHeal] Background heal error:', err));
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run only when trials change to avoid re-trigger loop when syncingAllPhotos resets
+  }, [state.trials]);
+
   const handlePrecacheOfflinePhotos = useCallback(async () => {
     const trialsToCache = filteredTrials.length > 0 ? filteredTrials : (state.trials || []);
     if (trialsToCache.length === 0) {
@@ -4931,7 +4497,7 @@ export default function Trials({ onMenuClick }) {
       const existingDAAs = new Set(existingObs.map(o => o.daa));
       daaCoverageMap.set(trial.ID, existingDAAs);
 
-      photos.forEach((photo, idx) => {
+      photos.forEach((photo) => {
         const src = resolvePhotoSrc(photo);
         if (!src) return;
 
@@ -4999,7 +4565,6 @@ export default function Trials({ onMenuClick }) {
       const prevDAAs = daaCoverageMap.get(trial.ID) || new Set();
       const newDAAs = analyzedDAAs.get(trial.ID) || new Set();
       const addedCount = [...newDAAs].filter(d => !prevDAAs.has(d)).length;
-      const allDAAs = new Set([...prevDAAs, ...newDAAs]);
       if (addedCount > 0) {
         coverageDetails.push(`${trial.FormulationName}: ${addedCount} new DAA observations`);
       }
@@ -5239,7 +4804,7 @@ export default function Trials({ onMenuClick }) {
       const freshDaa = (photo.daa !== undefined && photo.daa !== null && String(photo.daa).trim() !== '' && !isNaN(Number(photo.daa)))
         ? Number(photo.daa)
         : ((photo.date && effectiveFreshDate) ? calculateDAA(photo.date, effectiveFreshDate) : null);
-      const alreadyHasObs = freshEffData.some(obs => {
+      if (freshEffData.some(obs => {
         if (obs.isInvalid) return false;
         const obsUrls = String(obs.photoUrl || '');
         if (pSrc && (obsUrls.includes(pSrc) || pSrc.includes(obsUrls))) return true;
@@ -5248,7 +4813,7 @@ export default function Trials({ onMenuClick }) {
         if (freshDateKey && obsDateKey && freshDateKey === obsDateKey) return true;
         if (freshDaa !== null && Number(obs.daa) === Number(freshDaa)) return true;
         return false;
-      });
+      })) { continue; }
 
       if (freshP && freshP.aiStatus === 'completed') {
         completed++;
@@ -5323,10 +4888,13 @@ export default function Trials({ onMenuClick }) {
     }
 
     return { completed, failed: failedCount, error: lastError };
-  }, [findPhotosNeedingObservation, analyzeTrialPhoto, getAppState, activeCategory]);
+  }, [findPhotosNeedingObservation, analyzeTrialPhoto, getAppState, activeCategory, setIsAutoHealingPaused, setAutoHealProgress]);
 
-  const runAutoPhotoHealerRef = useRef(runAutoPhotoHealer);
-  runAutoPhotoHealerRef.current = runAutoPhotoHealer;
+  const runAutoPhotoHealerRef = useRef(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability -- standard latest-callback ref sync inside effect
+    runAutoPhotoHealerRef.current = runAutoPhotoHealer;
+  }, [runAutoPhotoHealer]);
 
   useEffect(() => {
     // Check if user clicked "Analyze Now" or "Retry All" from Smart Alerts before Trials mounted
@@ -5341,7 +4909,7 @@ export default function Trials({ onMenuClick }) {
       if (pendingHealAll) {
         sessionStorage.removeItem('miklens_auto_heal_all');
       }
-    } catch {}
+    } catch { /* intentional: sessionStorage may be unavailable */ }
 
     if (pendingDirectTrialId) {
       const directTimer = setTimeout(() => {
@@ -5494,7 +5062,7 @@ export default function Trials({ onMenuClick }) {
 
     // Build summary text
     const daysTracked = latest.daa - baseline.daa;
-    let controlRating = 'Poor';
+    let controlRating;
     if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
       controlRating = wce >= 15 ? 'Excellent' : wce >= 8 ? 'Good' : wce >= 3 ? 'Fair' : 'Poor';
     } else {
@@ -5607,17 +5175,6 @@ export default function Trials({ onMenuClick }) {
   // ── TRIAL CARD SORTING FOR PRINTING (extracted to src/utils/trialCardPrintUtils.js) ──
 
   // ── BULK QR CARD PRINT (extracted to src/services/trialQrPrintService.js) ──
-  const generateBulkQrCards = useCallback(async () => {
-    const { printBulkQrCards } = await import('../services/trialQrPrintService.js');
-    await printBulkQrCards({
-      trials,
-      selectedForBulk,
-      qrPrintOrder,
-      qrCardSize,
-      projects: state.projects,
-    });
-  }, [trials, selectedForBulk, qrPrintOrder, qrCardSize, state.projects]);
-
   const buildPrintableTrialUrl = useCallback((trial) => {
     const appBase = window.location.origin + window.location.pathname;
     const settings = state.settings;
@@ -5748,7 +5305,7 @@ export default function Trials({ onMenuClick }) {
       const newTrial = { ...payload, ID: result.ID || result.id || Date.now().toString() };
       updateState({ trials: [newTrial, ...(getAppState().trials || state.trials || [])] });
       toastService.show({ msg: `Duplicated as "${finalFormName}"`, type: 'success' });
-    } catch(e) {
+    } catch {
       toastService.show({ msg: 'Duplicate failed', type: 'error' });
     }
   }, [duplicateModal, duplicateFormulation, duplicateDate, duplicateDosage, formulations, eligibleFormulations, state.trials, activeCategory, getAppState, updateState, confirm, trials]);
@@ -5879,6 +5436,7 @@ export default function Trials({ onMenuClick }) {
 
   const handleQuickPhoto = useCallback((trial) => {
     quickActionTrialRef.current = trial;
+    setQuickPhotoTrial(trial);
     setCameraMode('general');
     setIsCameraOpen(true);
   }, []);
@@ -6000,7 +5558,7 @@ export default function Trials({ onMenuClick }) {
     let regrowth = 0;
     let effSum = 0, effCount = 0;
     let daysSum = 0, daysCount = 0;
-    const now = Date.now();
+    const now = new Date().getTime();
     const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
     const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
     const minThreshold = isPos ? 15 : 70;
@@ -6013,7 +5571,7 @@ export default function Trials({ onMenuClick }) {
         if (eff >= minThreshold) highKill++;
       }
 
-      let days = 0;
+      let days;
       if (isPos) {
         days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((now - new Date(t.Date)) / 86400000)) : 0);
       } else {
@@ -6282,7 +5840,6 @@ export default function Trials({ onMenuClick }) {
         }
       }
       const primaryMetricUnit = cConf.primaryMetric?.unit || '%';
-      const primaryField = getPrimaryObservationField(trialCat);
 
       // Build a rich observation timeline for the AI
       const obsLines = sorted.map(o => {
@@ -6545,11 +6102,13 @@ If none are present, write "None".`;
   // Load saved AI narrative when switching to AI tab or changing trial
   useEffect(() => {
     const saved = safeJsonParse(detailTrial?.AISummariesJSON, {});
-    setAiSummary(saved.narrative || '');
-    setIsEditingAiSummary(false);
-    setEditedAiSummary(saved.narrative || '');
-    setQrGenerated(false);
-    setExportMenuOpen(false);
+    queueMicrotask(() => {
+      setAiSummary(saved.narrative || '');
+      setIsEditingAiSummary(false);
+      setEditedAiSummary(saved.narrative || '');
+      setQrGenerated(false);
+      setExportMenuOpen(false);
+    });
   }, [detailTrial?.ID, detailTrial?.AISummariesJSON]);
 
   // Automatically correct existing stale ratings (e.g. legacy/deleted observations not matching Result field) on trial selection
@@ -6560,8 +6119,10 @@ If none are present, write "None".`;
     const calculated = calculateResultRating(efficacy, detailTrial?.IsControl === true || detailTrial?.IsControl === 'true', detailTrial?.Category || activeCategory, detailTrial);
     if (calculated !== detailTrial.Result) {
       const updated = { ...detailTrial, Result: calculated };
-      updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
-      setActiveTrial(updated);
+      queueMicrotask(() => {
+        updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
+        setActiveTrial(updated);
+      });
       updateTrial({ ID: updated.ID, Result: calculated }, getAppState).catch(console.error);
     }
   }, [detailTrial, detailTrial?.ID, detailTrial?.EfficacyDataJSON, detailTrial?.isManualRating, state.trials, updateState, getAppState, activeCategory, calculateResultRating]);
@@ -6770,7 +6331,7 @@ If none are present, write "None".`;
       const updated = { ...trial, AISummariesJSON: JSON.stringify(summaries) };
       updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
       if (activeTrial?.ID === updated.ID) setActiveTrial(updated);
-      try { await updateTrial({ ID: updated.ID, AISummariesJSON: updated.AISummariesJSON }, getAppState); } catch(e) {}
+      try { await updateTrial({ ID: updated.ID, AISummariesJSON: updated.AISummariesJSON }, getAppState); } catch { /* intentional: optimistic update already applied */ }
       toastService.show({ msg: 'AI report saved!', type: 'success' });
       setDetailTab('ai');
     } catch(err) {
@@ -6795,7 +6356,6 @@ If none are present, write "None".`;
     let efficacyChanged = false;
 
     if (oldDate && newDate && oldDate !== newDate) {
-      const oldDaa = activeTrial.Date ? calculateDAA(oldDate, activeTrial.Date) : null;
       const newDaa = activeTrial.Date ? calculateDAA(newDate, activeTrial.Date) : null;
 
       // 1. Try matching by photoUrl
@@ -6865,7 +6425,11 @@ If none are present, write "None".`;
 
                 (duplicateObs.weedDetails || []).forEach(addSpecies);
                 (obs.weedDetails || []).forEach(addSpecies);
-                duplicateObs.weedDetails = Array.from(speciesMap.values()).map(({ count, ...rest }) => rest);
+                duplicateObs.weedDetails = Array.from(speciesMap.values()).map((item) => {
+                  const copy = { ...item };
+                  delete copy.count;
+                  return copy;
+                });
 
                 if (obs.notes) {
                   duplicateObs.notes = [duplicateObs.notes, obs.notes].filter(Boolean).join(' | ');
@@ -6953,7 +6517,11 @@ If none are present, write "None".`;
 
                 (duplicateObs.weedDetails || []).forEach(addSpecies);
                 (mainObs.weedDetails || []).forEach(addSpecies);
-                duplicateObs.weedDetails = Array.from(speciesMap.values()).map(({ count, ...rest }) => rest);
+                duplicateObs.weedDetails = Array.from(speciesMap.values()).map((item) => {
+                  const copy = { ...item };
+                  delete copy.count;
+                  return copy;
+                });
 
                 if (mainObs.notes) {
                   duplicateObs.notes = [duplicateObs.notes, mainObs.notes].filter(Boolean).join(' | ');
@@ -6991,7 +6559,7 @@ If none are present, write "None".`;
         PhotoURLs: updated.PhotoURLs,
         ...(efficacyChanged ? { EfficacyDataJSON: updated.EfficacyDataJSON } : {})
       }, getAppState);
-    } catch (e) {}
+    } catch { /* intentional: optimistic update already applied */ }
     toastService.show({ msg: 'Photo updated', type: 'success' });
   }, [activeTrial, photoEditModal, state.trials, updateState, getAppState, activeCategory, confirm]);
 
@@ -7874,7 +7442,7 @@ onQuickObservation={handleQuickObservation}
 
       {/* ── CAMERA ── */}
       {isCameraOpen && (() => {
-        const currentTrial = quickActionTrialRef.current || activeTrial;
+        const currentTrial = quickPhotoTrial || activeTrial;
         const liveSettings = currentTrial ? safeJsonParse(currentTrial.LiveQRSettings, {}) : {};
         const initialAspect = liveSettings.cameraAspectRatio || '3:4';
 

@@ -1,6 +1,7 @@
 import { db } from './dexieDB.js';
 import { logger } from '../utils/logger.js';
 import safeStorage from '../utils/safeStorage.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 /**
  * Offline Geocache Helpers
@@ -23,7 +24,9 @@ export async function getCachedGeoData(type, lat, lon, date) {
                 return { ...entry.data, fromCache: true, offline: (typeof navigator !== 'undefined' ? !navigator.onLine : false) };
             }
         }
-    } catch (_) {}
+    } catch (err) {
+        logger.warn('[Weather] Dexie geoCache read failed; falling back to safeStorage:', err?.message || err);
+    }
     const parsed = safeStorage.getJson(`geo_${key}`, null);
     if (parsed && parsed.data) {
         return { ...parsed.data, fromCache: true, offline: (typeof navigator !== 'undefined' ? !navigator.onLine : false) };
@@ -50,7 +53,9 @@ export async function setCachedGeoData(type, lat, lon, date, data) {
         if (db && db.geoCache) {
             await db.geoCache.put(record);
         }
-    } catch (_) {}
+    } catch (err) {
+        logger.warn('[Weather] Dexie geoCache write failed; falling back to safeStorage:', err?.message || err);
+    }
     safeStorage.setJson(`geo_${key}`, record);
 }
 
@@ -85,7 +90,7 @@ export function calculateSoilTexture(clayPct, sandPct) {
 
 async function fetchWithRetry(url, options = {}, retries = 3, backoff = 1000) {
     try {
-        const response = await fetch(url, options);
+        const response = await fetchWithTimeout(url, options, 10000);
         if (!response.ok && retries > 0) {
             throw new Error(`HTTP ${response.status}`);
         }
@@ -322,7 +327,7 @@ export async function fetchSoilData(lat, lon, date = null) {
             : `https://api.open-meteo.com/v1/forecast?latitude=${latNum}&longitude=${lonNum}&hourly=soil_temperature_6cm,soil_moisture_3_9cm&start_date=${targetDateStr}&end_date=${targetDateStr}&timezone=auto`;
 
         try {
-            const response = await fetch(baseUrl);
+            const response = await fetchWithTimeout(baseUrl, {}, 10000);
             if (response.ok) {
                 const data = await response.json();
                 if (data.hourly) {

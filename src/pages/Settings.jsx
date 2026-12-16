@@ -3,6 +3,7 @@ import TopBar from "../components/TopBar.jsx";
 import { useSettings, useAuth as useAuthSlice, useAppActions } from "../hooks/useAppState.jsx";
 import { useConfirm } from "../components/ConfirmDialogProvider.jsx";
 import { useAuth } from "../hooks/useAuth.js";
+import { fetchWithTimeout } from "../utils/fetchWithTimeout.js";
 import { initFirebase, isFirebaseReady, getFirebaseDB } from "../services/firebase.js";
 import {
   getDBStats,
@@ -320,7 +321,7 @@ export default function Settings({ onMenuClick }) {
     setKeyTestResult((prev) => ({ ...prev, [index]: null }));
     try {
       const model = s.selectedModel || DEFAULT_GEMINI_MODEL;
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${rawKey}`,
         {
           method: "POST",
@@ -329,6 +330,7 @@ export default function Settings({ onMenuClick }) {
             contents: [{ parts: [{ text: 'Say "OK" in one word.' }] }],
           }),
         },
+        15000,
       );
       if (res.ok) {
         setKeyTestResult((prev) => ({ ...prev, [index]: "ok" }));
@@ -1036,7 +1038,7 @@ export default function Settings({ onMenuClick }) {
               <a
                 href="https://console.groq.com"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="text-blue-600 hover:underline"
               >
                 console.groq.com
@@ -1070,7 +1072,7 @@ export default function Settings({ onMenuClick }) {
               <a
                 href="https://aistudio.google.com/app/apikey"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="text-blue-600 hover:underline"
               >
                 aistudio.google.com
@@ -1104,7 +1106,7 @@ export default function Settings({ onMenuClick }) {
               <a
                 href="https://console.mistral.ai"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="text-blue-600 hover:underline"
               >
                 console.mistral.ai
@@ -1144,7 +1146,7 @@ export default function Settings({ onMenuClick }) {
             <a
               href="https://openweathermap.org/api"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="text-blue-600 hover:underline"
             >
               openweathermap.org

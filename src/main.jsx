@@ -10,6 +10,7 @@ import './utils/perfUtils.js'
 import { setupGlobalQuotaListeners } from './utils/quotaManager.js'
 import { logger } from './utils/logger.js';
 import safeStorage from './utils/safeStorage.js';
+import { fetchWithTimeout } from './utils/fetchWithTimeout.js';
 
 setupGlobalQuotaListeners();
 
@@ -102,10 +103,10 @@ async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
     if (swReg) {
       await swReg.update().catch((err) => logger.warn('[PWA] Service worker update check failed:', err?.message || err));
     }
-    const res = await fetch(getVersionJsonUrl(), {
+    const res = await fetchWithTimeout(getVersionJsonUrl(), {
       cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache' },
-    });
+    }, 6000);
     if (!res.ok) return { updated: false };
     const data = await res.json();
     if (data?.buildId && data.buildId !== CURRENT_BUILD_ID) {

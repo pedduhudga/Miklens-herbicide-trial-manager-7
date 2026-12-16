@@ -8,6 +8,7 @@ import { Sparkles, Loader2, Activity, ArrowLeft, CheckCircle, X, Download, FileT
 import { exportComparisonCsv, exportComparisonHtml, exportComparisonPdf } from '../services/compareReports.js';
 import { generateTextWithAI } from '../services/multiProviderAI.js';
 import { useAuth } from '../hooks/useAuth.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { updateTrial } from '../services/dataLayer.js';
 
@@ -91,7 +92,7 @@ export default function CompareTrials({ onMenuClick }) {
         try {
           const formattedDate = new Date(t.Date).toISOString().split('T')[0];
           const wUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${t.Lat}&longitude=${t.Lon}&start_date=${formattedDate}&end_date=${formattedDate}&daily=temperature_2m_max,relative_humidity_2m_mean,wind_speed_10m_max,rain_sum&timezone=auto`;
-          const wr = await fetch(wUrl);
+          const wr = await fetchWithTimeout(wUrl, {}, 10000);
           const wd = await wr.json();
           if (wd && wd.daily && wd.daily.time && wd.daily.time.length > 0) {
             const wObj = {

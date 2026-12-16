@@ -4,6 +4,7 @@
 // Colby synergy & cost calculation, trial doctor auditing, and field scouting.
 
 import { performANOVA } from '../utils/statsUtils.js';
+import { logger } from '../utils/logger.js';
 import { analyzeSprayWindow } from './sprayAdvisor.js';
 import { predictFormulaFeasibility } from '../utils/feasibilityEngine.js';
 import { calculateFormulationCost, getFormulationCostDetails } from '../utils/costUtils.js';
@@ -988,7 +989,9 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
             ? `${winner} is numerically higher (+${margin}%) and statistically significant at DAA ${commonPairDaa} (p = ${pStr} < 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}) over ${runnerUp}.`
             : `${winner} is numerically higher (+${margin}%) than ${runnerUp} at DAA ${commonPairDaa}, but the difference is NOT statistically significant (p = ${pStr} >= 0.05, nA=${statA.evaluatedCount}, nB=${statB.evaluatedCount}).`;
         }
-      } catch {}
+      } catch (err) {
+        logger.warn('[aiTools] ANOVA calculation skipped:', err?.message || err);
+      }
     }
 
     if (!isStatisticallyTested) {

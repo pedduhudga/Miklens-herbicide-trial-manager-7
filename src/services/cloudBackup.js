@@ -8,6 +8,7 @@ import { apiCall } from './db.js';
 import { toastService } from './toastService.js';
 import safeStorage from '../utils/safeStorage.js';
 import { logger } from '../utils/logger.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 export const AUTO_BACKUP_INTERVAL_DAYS = 5;
 export const AUTO_BACKUP_INTERVAL_MS = AUTO_BACKUP_INTERVAL_DAYS * 24 * 60 * 60 * 1000;
@@ -189,6 +190,7 @@ export async function signOutGoogle() {
       try {
         window.google.accounts.oauth2.revoke(tokenToRevoke, () => resolve());
       } catch {
+        /* intentional: best-effort OAuth token revocation */
         resolve();
       }
     });
@@ -228,13 +230,13 @@ export async function backupToGoogleDrive(data, filename) {
   form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
   form.append('file', blob);
   
-  const response = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+  const response = await fetchWithTimeout('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${_accessToken}`
     },
     body: form
-  });
+  }, 30000);
   
   if (!response.ok) {
     throw new Error(`Upload failed: ${response.statusText}`);
@@ -256,11 +258,11 @@ export async function listGoogleDriveBackups() {
     orderBy: 'createdTime desc',
     fields: 'files(id, name, createdTime, size, appProperties)',
   });
-  const response = await fetch(`${DRIVE_FILES_API}?${params.toString()}`, {
+  const response = await fetchWithTimeout(`${DRIVE_FILES_API}?${params.toString()}`, {
     headers: {
       'Authorization': `Bearer ${_accessToken}`,
     },
-  });
+  }, 15000);
   if (!response.ok) {
     throw new Error(`List backups failed: ${response.statusText}`);
   }
@@ -276,11 +278,11 @@ export async function downloadFromGoogleDrive(fileId) {
     throw new Error('Not signed in to Google Drive');
   }
 
-  const response = await fetch(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`, {
+  const response = await fetchWithTimeout(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}?alt=media`, {
     headers: {
       'Authorization': `Bearer ${_accessToken}`,
     },
-  });
+  }, 30000);
   if (!response.ok) {
     throw new Error(`Download failed: ${response.statusText}`);
   }
@@ -295,12 +297,12 @@ export async function deleteFromGoogleDrive(fileId) {
     throw new Error('Not signed in to Google Drive');
   }
 
-  const response = await fetch(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}`, {
+  const response = await fetchWithTimeout(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}`, {
     method: 'DELETE',
     headers: {
       'Authorization': `Bearer ${_accessToken}`,
     },
-  });
+  }, 15000);
   if (!response.ok) {
     throw new Error(`Delete failed: ${response.statusText}`);
   }

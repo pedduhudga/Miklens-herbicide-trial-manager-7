@@ -80,7 +80,7 @@ export async function requestWakeLock() {
           if (wakeLockSentinel === null && document.visibilityState === 'visible') {
             try {
               wakeLockSentinel = await navigator.wakeLock.request('screen');
-            } catch (e) {}
+            } catch { /* intentional: wakeLock may be rejected when tab is inactive or battery saver is on */ }
           }
         };
         document.addEventListener('visibilitychange', handleVisibilityChange, { once: true });
@@ -100,7 +100,7 @@ export async function releaseWakeLock() {
   if (wakeLockSentinel !== null) {
     try {
       await wakeLockSentinel.release();
-    } catch (e) {}
+    } catch { /* intentional: wakeLock sentinel may already be released by OS */ }
     wakeLockSentinel = null;
     logger.log('[WakeLock] Screen Wake Lock released');
     return true;
@@ -148,7 +148,7 @@ export async function clearAppBadge() {
     if (typeof navigator !== 'undefined' && 'clearAppBadge' in navigator) {
       await navigator.clearAppBadge();
     }
-  } catch (e) {}
+  } catch { /* intentional: Badging API is optional across browsers/WebViews */ }
 }
 
 export const isStandaloneApp = isStandalonePWA;
@@ -183,7 +183,7 @@ export async function nativeShare({ title, text, url }) {
       triggerHaptic('success');
       return { success: true, shared: true, method: 'clipboard' };
     }
-  } catch (e) {}
+  } catch { /* intentional: clipboard write may be blocked without user gesture */ }
   
   return { success: false, shared: false, method: 'unsupported' };
 }

@@ -22,7 +22,11 @@ async function notifyListeners() {
 export function subscribeTrashCount(cb) {
   if (typeof cb !== 'function') return () => {};
   listeners.add(cb);
-  getTrashCount().then((c) => { try { cb(c); } catch {} }).catch(() => {});
+  getTrashCount()
+    .then((c) => {
+      try { cb(c); } catch (err) { logger.warn('[trashService] Trash count subscriber error:', err?.message || err); }
+    })
+    .catch((err) => logger.warn('[trashService] Failed to read trash count:', err?.message || err));
   return () => listeners.delete(cb);
 }
 

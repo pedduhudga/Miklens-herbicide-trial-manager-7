@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect, useMemo } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import TopBar from '../components/TopBar.jsx';
 import {
   useTrials,
@@ -15,7 +15,7 @@ import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, AlertCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
 import CloudBackup from '../components/CloudBackup.jsx';
 import { exportCSV, exportZIP, importCSV, exportToExcel, exportTrialObservations } from '../utils/exportUtils.js';
-import { updateTrial, updateProject, updateFormulation } from '../services/dataLayer.js'; // Adjust as needed
+import { updateTrial } from '../services/dataLayer.js'; // Adjust as needed
 import { calculateDAA } from '../utils/dateUtils.js';
 import { analyzePhoto, generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
@@ -993,7 +993,7 @@ export default function DataManagement({ onMenuClick }) {
         const val = parseFloat(latest?.[primaryObsField] ?? 0) || 0;
         const efficacy = calculateEfficacy(activeCategory, val, baseVal);
 
-        let newRating = 'Unrated';
+        let newRating;
         if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
           if (efficacy >= 15) newRating = 'Excellent';
           else if (efficacy >= 8) newRating = 'Good';
@@ -1297,7 +1297,6 @@ export default function DataManagement({ onMenuClick }) {
 
       try {
         let efficacyData = safeJsonParse(trial.EfficacyDataJSON, []);
-        let efficacyWasGenerated = false;
 
         // Step 1: Generate efficacy from photos if needed
         if (efficacyData.length === 0) {
@@ -1332,7 +1331,6 @@ export default function DataManagement({ onMenuClick }) {
 
             if (newEfficacyObservations.length > 0) {
               efficacyData = newEfficacyObservations;
-              efficacyWasGenerated = true;
             }
           }
         }

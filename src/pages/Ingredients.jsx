@@ -10,6 +10,7 @@ import { identifyMoA } from '../utils/agrochemicalMoaDatabase.js';
 import { Edit, Trash2, Plus, Search, ChevronDown, ChevronUp, FlaskConical, Share2, ShieldCheck, X, Sparkles, AlertCircle, Leaf } from 'lucide-react';
 import { toastService } from '../services/toastService.js';
 import { loadingService } from '../services/loadingService.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 export default function Ingredients({ onMenuClick }) {
   const ingredients = useIngredients();
@@ -212,7 +213,7 @@ export default function Ingredients({ onMenuClick }) {
     if (!formData.Name) return;
     setIsSearching(true);
     try {
-      const response = await fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(formData.Name)}/property/MolecularFormula,MolecularWeight,IUPACName,CanonicalSMILES/JSON`);
+      const response = await fetchWithTimeout(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(formData.Name)}/property/MolecularFormula,MolecularWeight,IUPACName,CanonicalSMILES/JSON`, {}, 10000);
       if (!response.ok) {
         throw new Error('Active ingredient not found in PubChem.');
       }

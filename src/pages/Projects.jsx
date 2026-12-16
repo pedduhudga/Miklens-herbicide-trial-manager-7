@@ -13,25 +13,24 @@ import { useProjectStats } from '../hooks/useProjectStats.js';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 import { addProject, deleteProject, addBlock, deleteBlock, updateProject, addBatchTrials, deleteTrial, updateTrial, validateCategoryDataOperation, saveMassObservationBatch } from '../services/dataLayer.js';
 import { moveToTrash } from '../services/trashService.js';
 import {
-  Plus, Trash2, Edit, Layers, Beaker, Activity, ChevronRight, ArrowLeft,
+  Plus, Trash2, Layers, Beaker, Activity, ArrowLeft,
   Lock, Unlock, Download, FileText, RefreshCw, BarChart2, Shuffle,
   ClipboardList, Package, Sparkles, Save, Loader2, CheckCircle2,
   AlertTriangle, AlertCircle, ShieldAlert, LayoutGrid, TrendingUp,
-  Sigma, Printer, MapPin, Thermometer, Droplets, CloudRain, Image, Share2,
+  Sigma, Printer, MapPin,
   Leaf, Table, Ruler
 } from 'lucide-react';
 import Chart from 'chart.js/auto';
 import { safeJsonParse } from '../utils/helpers.js';
-import { escapeHtml } from '../utils/sanitize.js';
 import { AnalysisEngine, validateEfficacyData, resolveProjectAnalysisContext, extractLatestValidTrialMetric } from '../utils/analysisUtils.js';
 const PlotMap = lazy(() => import('../components/PlotMap.jsx'));
-import { formatDate, formatDateTime, toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
-import { getCategoryConfig, getPrimaryObservationField, calculateEfficacy } from '../utils/categoryConfig.js';
+import { toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
+import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { isRecordOwnedByUser } from '../utils/permissions.js';
-import { resolvePhotoSrc } from '../utils/photoUtils.js';
 const TrialDesignGuideModal = lazy(() => import('../components/TrialDesignGuideModal.jsx'));
 import { generateTextWithAI } from '../services/multiProviderAI.js';
 const AppSharingModal = lazy(() => import('../components/AppSharingModal.jsx'));
@@ -49,18 +48,14 @@ const ProjectReportColumnsModal = lazy(() => import('../components/projects/Proj
 import ProjectGreenhousePotGrid from '../components/projects/ProjectGreenhousePotGrid.jsx';
 import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
-import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 import {
-  CATEGORY_INPUT_PRESETS,
   normalizeApplicationItem,
-  parseAgronomicInputLog,
-  getInputCategoryBadge
+  parseAgronomicInputLog
 } from '../utils/agronomicInputs.js';
 import {
   normalizePickingItem,
   calculateHarvestTotals as calcHarvestTotalsScientific,
-  aggregateProjectHarvest,
-  exportHarvestCSV
+  aggregateProjectHarvest
 } from '../utils/harvestUtils.js';
 import { logger } from '../utils/logger.js';
 import { toastService } from '../services/toastService.js';
@@ -68,7 +63,6 @@ import { toastService } from '../services/toastService.js';
 // ── helpers ────────────────────────────────────────────────────────────────
 import { getThemeClasses } from '../utils/projectTheme.js';
 import { MiniBar, InlineBarChart, NormalityPlot, BlockCard } from '../components/projects/ProjectWorkspaceWidgets.jsx';
-export { getThemeClasses };
 const toast = (msg, type = 'success') => toastService.show({ msg, type });
 const ProjectSecondaryTabsView = lazy(() => import('../components/projects/ProjectSecondaryTabsView.jsx'));
 
@@ -217,7 +211,7 @@ export default function Projects({ onMenuClick }) {
         }));
         
         try {
-          const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`);
+          const response = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`, {}, 10000);
           const data = await response.json();
           if (data && data.current) {
             const temp = data.current.temperature_2m;
@@ -271,7 +265,7 @@ export default function Projects({ onMenuClick }) {
         }));
         
         try {
-          const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`);
+          const response = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation&wind_speed_unit=kmh`, {}, 10000);
           const data = await response.json();
           if (data && data.current) {
             const temp = data.current.temperature_2m;
@@ -310,7 +304,9 @@ export default function Projects({ onMenuClick }) {
 
   // Reset/sync Metric default when activeCategory changes
   useEffect(() => {
-    setFormData(prev => ({ ...prev, Metric: config.primaryMetric.label }));
+    queueMicrotask(() => {
+      setFormData(prev => ({ ...prev, Metric: config.primaryMetric.label }));
+    });
   }, [activeCategory, config.primaryMetric.label]);
 
   // dashboard state
@@ -326,7 +322,7 @@ export default function Projects({ onMenuClick }) {
       focusId = hashParams.get('focus');
     }
     if (focusId) {
-      setActiveProjectId(focusId);
+      queueMicrotask(() => setActiveProjectId(focusId));
     }
   }, [location.search, location.hash]);
   const [analysisResults, setAnalysisResults] = useState(null);
@@ -384,8 +380,10 @@ export default function Projects({ onMenuClick }) {
   const [selectedLayoutTreatment, setSelectedLayoutTreatment] = useState('all');
 
   useEffect(() => {
-    setSelectedLayoutBlock('all');
-    setSelectedLayoutTreatment('all');
+    queueMicrotask(() => {
+      setSelectedLayoutBlock('all');
+      setSelectedLayoutTreatment('all');
+    });
   }, [activeProjectId]);
 
   const wceChartRef = useRef(null);
@@ -415,7 +413,6 @@ export default function Projects({ onMenuClick }) {
     potBlocks: '3',
     potAllocationMode: 'randomly'
   });
-  const [selectedTreatments, setSelectedTreatments] = useState({});
   const [randomizeTreatments, setRandomizeTreatments] = useState([]);
   const [customColumnOrder, setCustomColumnOrder] = useState([]);
   const [lockedColumns, setLockedColumns] = useState({});
@@ -503,7 +500,7 @@ export default function Projects({ onMenuClick }) {
     const allocations = uniqueTrts.map(tName => {
       let rowsVal = null;
       let colsVal = null;
-      let potsVal = 0;
+      let potsVal;
 
       if (potLayout === 'stripe' || potLayout === 'randomized-row') {
         if (String(potStripeDirection).toLowerCase().includes('horizontal')) {
@@ -597,7 +594,7 @@ export default function Projects({ onMenuClick }) {
       };
     });
 
-    let isBalanced = true;
+    let isBalanced;
     if (potLayout === 'stripe' || potLayout === 'randomized-row') {
       if (String(potStripeDirection).toLowerCase().includes('horizontal')) {
         const rowCounts = allocations.map(a => a.rows);
@@ -635,12 +632,10 @@ export default function Projects({ onMenuClick }) {
 
   const projectBlocks = useMemo(() => activeProject ? (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID)) : [], [activeProject, state.blocks]);
   const projectTrials = useMemo(() => activeProject ? (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID)) : [], [activeProject, state.trials]);
-  const treatments = useMemo(() => [...new Set(projectTrials.map(t => t.FormulationName).filter(Boolean))], [projectTrials]);
   const isLocked = activeProject ? activeProject.Status === 'Locked' : false;
   const isEffectiveLocked = isLocked || isViewer;
   const projectCategory = activeProject?.Category || activeCategory;
   const projectConfig = getCategoryConfig(projectCategory);
-  const projectTheme = getThemeClasses(projectConfig.color?.accent || 'emerald');
 
   const projectHealthReport = useMemo(() => {
     if (!activeProject || !projectTrials.length) return null;
@@ -697,7 +692,7 @@ export default function Projects({ onMenuClick }) {
 
   // Auto-run analysis when project opens
   useEffect(() => {
-    if (activeProjectId) runAnalysis(postHocMethod);
+    if (activeProjectId) queueMicrotask(() => runAnalysis(postHocMethod));
   }, [activeProjectId, postHocMethod, runAnalysis]); // eslint-disable-line
 
   // Initialize and update Chart.js instances for the Scientific Report
@@ -1515,7 +1510,7 @@ export default function Projects({ onMenuClick }) {
       if (randomizeForm.trialDesign === 'CRD') {
         const allPlots = [];
         for (let r = 1; r <= numReps; r++) {
-          trts.forEach((t, i) => {
+          trts.forEach((t) => {
             allPlots.push({ ...t, repNum: r });
           });
         }
@@ -1739,9 +1734,8 @@ export default function Projects({ onMenuClick }) {
           });
         }
 
-        let lastBlockLastTrt = null;
         for (let b = 0; b < blocksCount; b++) {
-          let shuffledBlockTrts = [];
+          let shuffledBlockTrts;
           if (rowBesideTrts) {
             shuffledBlockTrts = rowBesideTrts.slice(b * colsPerBlock, (b + 1) * colsPerBlock);
           } else {
@@ -2247,11 +2241,9 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
   // ── Recalculate DAA for project trials ──────────────────────────────────
   const handleRecalcDAA = async () => {
     if (!activeProject) return;
-    const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
     let updated = 0;
     const newTrials = (state.trials || []).map(t => {
       if (String(t.ProjectID) !== String(activeProject.ID) || !t.Date) return t;
-      const appDate = new Date(t.Date);
       const eff = safeJsonParse(t.EfficacyDataJSON, []);
       const recalculated = eff.map(obs => {
         if (!obs.date) return obs;
@@ -2343,7 +2335,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         initialColOrder = typeof activeProject.PotColumnAssignments === 'string'
           ? JSON.parse(activeProject.PotColumnAssignments)
           : [...activeProject.PotColumnAssignments];
-      } catch (e) {
+      } catch {
         initialColOrder = [];
       }
     }
@@ -2374,7 +2366,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         initialLockedCols = typeof activeProject.PotLockedColumns === 'string'
           ? JSON.parse(activeProject.PotLockedColumns)
           : { ...activeProject.PotLockedColumns };
-      } catch (e) {
+      } catch {
         initialLockedCols = {};
       }
     }
@@ -2413,7 +2405,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const trtIds = randomizeTreatments.map(t => t.id);
     if (!trtIds.length) return;
 
-    setCustomColumnOrder(prev => {
+    queueMicrotask(() => setCustomColumnOrder(prev => {
       const adjusted = Array.from({ length: potColsCount }, (_, i) => prev[i] ?? null);
       const validPrev = prev.filter(Boolean);
       const allSame = validPrev.length > 1 && validPrev.every(id => id === validPrev[0]);
@@ -2427,7 +2419,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         if (trtIds.includes(colId)) return colId;
         return trtIds[i % trtIds.length];
       });
-    });
+    }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [randomizeTreatments, randomizeForm.potCols, isRandomizeModalOpen]);
 
@@ -2448,11 +2440,11 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     }
     const newCols = currentCols - 1;
     setRandomizeForm(p => ({ ...p, potCols: String(newCols) }));
-    setCustomColumnOrder(prev => {
+    queueMicrotask(() => setCustomColumnOrder(prev => {
       const copy = [...prev];
       copy.splice(cIdx, 1);
       return copy;
-    });
+    }));
     setLockedColumns(prev => {
       const copy = {};
       Object.keys(prev).forEach(key => {
@@ -2469,25 +2461,25 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const potColsCount = parseInt(randomizeForm.potCols) || 4;
     const trtIds = randomizeTreatments.map(t => t.id);
     if (!trtIds.length) return;
-    setCustomColumnOrder(prev => {
+    queueMicrotask(() => setCustomColumnOrder(prev => {
       return Array.from({ length: potColsCount }, (_, i) => {
         if (lockedColumns[i] && trtIds.includes(prev[i])) return prev[i];
         return trtIds[i % trtIds.length];
       });
-    });
+    }));
     toast('Columns mapped 1:1 with Treatments Setup', 'success');
   };
 
   const moveColumn = (cIdx, direction) => {
     const targetIdx = direction === 'left' ? cIdx - 1 : cIdx + 1;
     if (targetIdx < 0 || targetIdx >= customColumnOrder.length) return;
-    setCustomColumnOrder(prev => {
+    queueMicrotask(() => setCustomColumnOrder(prev => {
       const copy = [...prev];
       const temp = copy[cIdx];
       copy[cIdx] = copy[targetIdx];
       copy[targetIdx] = temp;
       return copy;
-    });
+    }));
     setLockedColumns(prev => {
       const copy = { ...prev };
       const currentLocked = !!copy[cIdx];
@@ -2511,17 +2503,17 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
   };
 
   const assignColumnTreatment = (cIdx, trtIdOrName) => {
-    setCustomColumnOrder(prev => {
+    queueMicrotask(() => setCustomColumnOrder(prev => {
       const copy = [...prev];
       copy[cIdx] = trtIdOrName;
       return copy;
-    });
+    }));
   };
 
   const randomizeUnlockedColumns = () => {
     const availableTrts = randomizeTreatments.map(t => t.id);
     if (!availableTrts.length) return;
-    setCustomColumnOrder(prev => {
+    queueMicrotask(() => setCustomColumnOrder(prev => {
       const copy = [...prev];
       const unlockedIndices = [];
       for (let i = 0; i < copy.length; i++) {
@@ -2536,7 +2528,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         copy[cIdx] = shuffled[i % shuffled.length];
       });
       return copy;
-    });
+    }));
   };
 
   const unlockAllColumns = () => {
@@ -2600,13 +2592,13 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     // If columns matched treatments 1:1, also remove one column
     if (isVerticalPot && currentCols === randomizeTreatments.length && currentCols > 1) {
       setRandomizeForm(p => ({ ...p, potCols: String(currentCols - 1) }));
-      setCustomColumnOrder(prev => {
+      queueMicrotask(() => setCustomColumnOrder(prev => {
         const foundIdx = prev.indexOf(id);
         const copy = [...prev];
         if (foundIdx !== -1) copy.splice(foundIdx, 1);
         else copy.pop();
         return copy;
-      });
+      }));
       setLockedColumns(prev => {
         const copy = {};
         Object.keys(prev).forEach(k => {
@@ -2617,10 +2609,10 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
       });
     } else {
       // Replace references to deleted treatment with remaining[0].id
-      setCustomColumnOrder(prev => {
+      queueMicrotask(() => setCustomColumnOrder(prev => {
         const fallback = remaining[0]?.id || null;
         return prev.map(colId => (colId === id ? fallback : colId));
-      });
+      }));
     }
 
     setRandomizeTreatments(remaining);
@@ -3054,7 +3046,6 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
           }
 
           let plotIndex = 1;
-          let lastBlockLastTrt = null;
           for (let b = 0; b < blocksCount; b++) {
             const blockObj = blocks[b];
             
@@ -3561,7 +3552,6 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
             let rowColAssignments = {};
 
             if (potLayout === 'stripe') {
-              const numUnits = isHorizontal ? potRows : potCols;
               if (isHorizontal) {
                 const rowAssignments = getPotRowAssignments(potRows, randomizeTreatments);
                 for (let i = 1; i <= potRows; i++) {

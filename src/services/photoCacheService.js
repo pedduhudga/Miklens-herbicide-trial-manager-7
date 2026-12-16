@@ -7,6 +7,7 @@
  */
 
 import { getPhotoThumbnailSrc, resolvePhotoSrc } from '../utils/photoUtils.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 const PHOTO_CACHE_NAME = 'trial-photos-v3.1.0';
 
@@ -32,7 +33,7 @@ export async function cachePhotoUrl(url) {
     if (existing) return true;
 
     // Fetch and cache with no-cors support for CDN imagery
-    const response = await fetch(url, { mode: 'cors' }).catch(() => fetch(url, { mode: 'no-cors' }));
+    const response = await fetchWithTimeout(url, { mode: 'cors' }, 15000).catch(() => fetchWithTimeout(url, { mode: 'no-cors' }, 15000));
     if (response && (response.ok || response.type === 'opaque')) {
       await cache.put(url, response.clone());
       return true;

@@ -9,6 +9,8 @@
  * @param {number} lon
  * @param {number} days - number of forecast days (1–16)
  */
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
+
 const weatherCache = new Map();
 
 // Clear cache (used on manual refresh)
@@ -51,7 +53,7 @@ async function fetchWeatherForecast(lat, lon, days = 3, startDate = null, endDat
     url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=${hourlyVars}&daily=${dailyVars}&forecast_days=${days}&timezone=auto&wind_speed_unit=kmh`;
   }
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url, {}, 10000);
   if (!res.ok) throw new Error(`Weather API error: ${res.status}`);
   const data = await res.json();
 
