@@ -11,7 +11,70 @@ import { buildAgronomicKnowledgeGraph, traverseKnowledgeGraph, solveFactQueryLoc
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../../utils/trialLifecycle.js';
 import { extractCleanDosage } from '../../utils/trialDoctorFixer.js';
+import { isControlPlotTrial } from '../../utils/helpers.js';
 import { logger } from '../../utils/logger.js';
+
+export const FORMULATION_ENTITY_STOPWORDS = new Set([
+  'control', 'untreated', 'check', 'herbicide', 'fungicide', 'pesticide', 'nutrition', 'biostimulant',
+  'trial', 'trials', 'formula', 'formulas', 'formulation', 'formulations', 'weed', 'weeds',
+  'disease', 'pest', 'crop', 'best', 'top', 'good', 'poor', 'fair', 'excellent', 'weather',
+  'rain', 'rainfall', 'temp', 'temperature', 'wind', 'humidity', 'last', 'month', 'this',
+  'recent', 'active', 'finalized', 'target', 'dosage', 'dose', 'rate', 'days', 'day', 'plot',
+  'plots', 'std', 'standard', 'water', 'mix', 'same', 'all', 'summary', 'overview', 'report'
+]);
+
+/**
+ * Filters category trials by natural-language temporal phrases ("last month", "this month", "recent", "last week")
+ * relative to `nowDate`, safely skipping records without parseable dates.
+ */
+export function filterTrialsByTemporalWindow(trials = [], query = '', nowDate = new Date()) {
+  const qLower = String(query || '').toLowerCase();
+  const isLastMonth = /\blast\s+month\b/i.test(qLower);
+  const isThisMonth = /\bthis\s+month\b/i.test(qLower);
+  const isLastWeek = /\b(?:last\s+week|past\s+7\s+days)\b/i.test(qLower);
+  const isThisWeek = /\bthis\s+week\b/i.test(qLower);
+  const isRecent = /\b(?:recent|recently|latest|last\s+30\s+days|past\s+month)\b/i.test(qLower);
+
+  if (!isLastMonth && !isThisMonth && !isLastWeek && !isThisWeek && !isRecent) {
+    return { matched: false, label: '', windowTrials: trials };
+  }
+
+  const ref = nowDate instanceof Date && Number.isFinite(nowDate.getTime()) ? nowDate : new Date();
+  let startMs = null;
+  let endMs = null;
+  let label = '';
+
+  if (isThisMonth) {
+    startMs = new Date(ref.getFullYear(), ref.getMonth(), 1).getTime();
+    endMs = new Date(ref.getFullYear(), ref.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+    label = 'this month';
+  } else if (isLastMonth) {
+    const prevMonthYear = ref.getMonth() === 0 ? ref.getFullYear() - 1 : ref.getFullYear();
+    const prevMonthIdx = ref.getMonth() === 0 ? 11 : ref.getMonth() - 1;
+    startMs = new Date(prevMonthYear, prevMonthIdx, 1).getTime();
+    endMs = new Date(prevMonthYear, prevMonthIdx + 1, 0, 23, 59, 59, 999).getTime();
+    label = 'last month';
+  } else if (isLastWeek || isThisWeek) {
+    const dayMs = 86400000;
+    endMs = ref.getTime() + dayMs;
+    startMs = ref.getTime() - (isLastWeek ? 14 : 7) * dayMs;
+    label = isLastWeek ? 'last week' : 'this week';
+  } else if (isRecent) {
+    endMs = ref.getTime() + 86400000;
+    startMs = ref.getTime() - 30 * 86400000;
+    label = 'last 30 days';
+  }
+
+  const windowTrials = (trials || []).filter(t => {
+    const rawDate = t?.ApplicationDate || t?.Date || t?.StartDate || t?.CreatedAt || t?.createdAt || t?.Timestamp;
+    if (!rawDate) return false;
+    const ms = Date.parse(rawDate);
+    if (!Number.isFinite(ms)) return false;
+    return ms >= startMs && ms <= endMs;
+  });
+
+  return { matched: true, label, windowTrials };
+}
 
 // In-Memory Active Category Cache
 const activeIndexCache = new Map();
@@ -318,23 +381,52 @@ export function getRAGIndexStats(activeCategory = 'herbicide') {
  * never miss historical winners outside top-K semantic chunks.
  */
 /**
- * Resolves a formulation entity from the current query, ingredient-list overlap, or recent conversation turns.
+ * Resolves a formulation entity from explicit `@pin`, current query, ingredient-list overlap,
+ * or referential follow-ups while preventing generic stopwords ("control", "herbicide") and
+ * broad/temporal follow-ups from locking stale/wrong entities.
  */
 export function resolveFormulationFilter({ q = '', conversationHistory = [], catTrials = [], catFormulations = [] }) {
-  const qLower = String(q || '').toLowerCase();
-  const uniqueFormNames = Array.from(new Set([
-    ...catTrials.map(t => t.FormulationName).filter(Boolean),
-    ...catFormulations.map(f => f.Name || f.FormulationName).filter(Boolean)
-  ])).sort((a, b) => b.length - a.length);
+  const rawQuery = String(q || '');
+  const qLower = rawQuery.toLowerCase();
+
+  const candidateSet = new Set();
+  (catTrials || []).forEach(t => {
+    if (!t || isControlPlotTrial(t)) return;
+    const name = String(t.FormulationName || '').trim();
+    if (name && name.length >= 2 && !FORMULATION_ENTITY_STOPWORDS.has(name.toLowerCase())) {
+      candidateSet.add(name);
+    }
+  });
+  (catFormulations || []).forEach(f => {
+    const name = String(f?.Name || f?.FormulationName || '').trim();
+    if (name && name.length >= 2 && !FORMULATION_ENTITY_STOPWORDS.has(name.toLowerCase()) && !isControlPlotTrial({ FormulationName: name })) {
+      candidateSet.add(name);
+    }
+  });
+  const uniqueFormNames = Array.from(candidateSet).sort((a, b) => b.length - a.length);
+
+  // 0. Respect explicit `@<formulation>` pin in current query
+  const atPinMatch = rawQuery.match(/@([a-z0-9][a-z0-9+._ -]{1,40})/i);
+  if (atPinMatch && atPinMatch[1]) {
+    const pinTarget = atPinMatch[1].trim().toLowerCase();
+    const pinnedMatch = uniqueFormNames.find(fn => fn.toLowerCase() === pinTarget)
+      || findFuzzyEntityInQuery(pinTarget, uniqueFormNames);
+    if (pinnedMatch && !FORMULATION_ENTITY_STOPWORDS.has(pinnedMatch.toLowerCase())) {
+      return pinnedMatch;
+    }
+  }
 
   let formulationFilter = findFuzzyEntityInQuery(qLower, uniqueFormNames) || '';
+  if (formulationFilter && FORMULATION_ENTITY_STOPWORDS.has(formulationFilter.toLowerCase())) {
+    formulationFilter = '';
+  }
 
   if (!formulationFilter && catFormulations.length > 0) {
     let bestIngHits = 0;
     let bestIngFormName = '';
     for (const f of catFormulations) {
       const fName = f.Name || f.FormulationName || '';
-      if (!fName) continue;
+      if (!fName || FORMULATION_ENTITY_STOPWORDS.has(fName.toLowerCase()) || isControlPlotTrial({ FormulationName: fName })) continue;
       let ingNames = [];
       try {
         const parsed = Array.isArray(f.Ingredients) ? f.Ingredients : JSON.parse(f.IngredientsJSON || '[]');
@@ -356,13 +448,20 @@ export function resolveFormulationFilter({ q = '', conversationHistory = [], cat
     if (bestIngFormName) formulationFilter = bestIngFormName;
   }
 
-  if (!formulationFilter && Array.isArray(conversationHistory) && conversationHistory.length > 0) {
-    const recentReverse = conversationHistory.slice(-4).reverse();
-    for (const turn of recentReverse) {
+  // Carry over previous formulation ONLY on referential follow-ups and NEVER onto global/weather/date queries
+  const isBroadOrTemporalQuery = /\b(last\s+month|this\s+month|recent|latest|last\s+week|this\s+week|all\s+trials|all\s+formulas?|portfolio|leaderboard|rank|best|compare|weather|rain|rainfall|temperature|wind|humidity|overview|summary)\b/i.test(qLower);
+  const isReferentialFollowUp = /\b(it|its|that|this|those|them|same|above|previous|dose|dosage|ingredients?|recipe|how\s+long|how\s+many\s+days|why)\b/i.test(qLower);
+
+  if (!formulationFilter && !isBroadOrTemporalQuery && isReferentialFollowUp && Array.isArray(conversationHistory) && conversationHistory.length > 0) {
+    const recentUserFirst = [
+      ...conversationHistory.slice(-4).reverse().filter(t => t?.role === 'user'),
+      ...conversationHistory.slice(-4).reverse().filter(t => t?.role !== 'user')
+    ];
+    for (const turn of recentUserFirst) {
       const turnText = String(turn?.content || '').toLowerCase();
       if (!turnText) continue;
       const histMatch = findFuzzyEntityInQuery(turnText, uniqueFormNames);
-      if (histMatch) {
+      if (histMatch && !FORMULATION_ENTITY_STOPWORDS.has(histMatch.toLowerCase())) {
         formulationFilter = histMatch;
         break;
       }
@@ -397,7 +496,8 @@ function buildFullCorpusQueryScan({ query = '', conversationHistory = [], trials
   const dosageNum = doseMatch ? doseMatch[1] : null;
 
   const isDurationPriority = /\b(control days|more days|most days|longest|residual|duration|sustained|longevity|how many days|days of control|finalized)\b/i.test(q);
-  const isRankingOrBroad = /\b(best|top|rank|compare|which formula|all formulas|worked at|at \d+|what worked|show trials|list trials|trials by)\b/i.test(q) || Boolean(dosageFilter);
+  const temporalWindow = filterTrialsByTemporalWindow(catTrials, q);
+  const isRankingOrBroad = /\b(best|top|rank|compare|which formula|all formulas|worked at|at \d+|what worked|show trials|list trials|trials by)\b/i.test(q) || Boolean(dosageFilter) || temporalWindow.matched;
 
   const isGrowthCat = cat === 'nutrition' || cat === 'biostimulant';
   const effThreshold = isGrowthCat ? 15 : 70;
@@ -422,7 +522,12 @@ function buildFullCorpusQueryScan({ query = '', conversationHistory = [], trials
       : []
   );
 
+  const temporalIdSet = temporalWindow.matched
+    ? new Set(temporalWindow.windowTrials.map(t => String(t.ID || t.id)))
+    : null;
+
   let filtered = catTrials.filter(t => {
+    if (temporalIdSet && !temporalIdSet.has(String(t.ID || t.id))) return false;
     if (dosageFilter) {
       const rawDose = `${extractCleanDosage(t)} ${t.Dosage || ''} ${t.FormulationName || ''} ${t.Title || ''}`.toLowerCase().replace(/\s+/g, '');
       const matchDose = rawDose.includes(dosageFilter) || (dosageNum && (rawDose.includes(`${dosageNum}ml`) || rawDose.includes(`${dosageNum}g`) || rawDose.includes(`${dosageNum}l`)));

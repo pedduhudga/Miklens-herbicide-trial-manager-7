@@ -39,7 +39,7 @@ import {
 } from '../utils/aiCategoryIsolation.js';
 import { buildAIMemoryContext } from '../utils/aiMemory.js';
 import { compressAIContext } from '../utils/aiContextCompressor.js';
-import { initRAGIndex, retrieveRAGContext, computeCorpusSignature } from '../services/rag/ragEngine.js';
+import { initRAGIndex, retrieveRAGContext, computeCorpusSignature, filterTrialsByTemporalWindow } from '../services/rag/ragEngine.js';
 import { createNeuralRerankerProvider } from '../services/rag/ragReranker.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
@@ -214,13 +214,16 @@ export default function AIAssistant({ onMenuClick }) {
     };
   }, []);
 
-  const allSessions = state.aiChatSessions || [];
-  const sessions = [...allSessions]
-    .filter(s => (s.category || 'herbicide') === activeCategory)
-    .sort((a, b) => Number(b.timestamp || b.id || 0) - Number(a.timestamp || a.id || 0));
+  const allSessions = useMemo(() => state.aiChatSessions || [], [state.aiChatSessions]);
+  const sessions = useMemo(
+    () => [...allSessions]
+      .filter(s => (s.category || 'herbicide') === activeCategory)
+      .sort((a, b) => Number(b.timestamp || b.id || 0) - Number(a.timestamp || a.id || 0)),
+    [allSessions, activeCategory]
+  );
   const currentSessionId = state.currentAiChatSessionId;
-  const currentSession = sessions.find(s => s.id === currentSessionId) || { id: null, messages: [] };
-  const history = currentSession.messages;
+  const currentSession = sessions.find(s => s.id === currentSessionId) || null;
+  const history = useMemo(() => currentSession?.messages || [], [currentSession]);
 
   const filteredHistory = history.filter(msg => {
     if (!searchQuery.trim()) return true;
@@ -388,25 +391,17 @@ export default function AIAssistant({ onMenuClick }) {
 
   // Dynamic thinking phase & latency timer
   useEffect(() => {
-    let timer = null;
-    if (isLoading) {
-      setElapsedSeconds(0);
-      setThinkingPhase(0);
-      const start = Date.now();
-      timer = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - start) / 1000);
-        setElapsedSeconds(elapsed);
-        if (elapsed < 2) setThinkingPhase(0);
-        else if (elapsed < 5) setThinkingPhase(1);
-        else if (elapsed < 10) setThinkingPhase(2);
-        else setThinkingPhase(3);
-      }, 500);
-    } else {
-      setElapsedSeconds(0);
-    }
-    return () => {
-      if (timer) clearInterval(timer);
-    };
+    if (!isLoading) return undefined;
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - start) / 1000);
+      setElapsedSeconds(elapsed);
+      if (elapsed < 2) setThinkingPhase(0);
+      else if (elapsed < 5) setThinkingPhase(1);
+      else if (elapsed < 10) setThinkingPhase(2);
+      else setThinkingPhase(3);
+    }, 500);
+    return () => clearInterval(timer);
   }, [isLoading]);
 
   // High-performance smooth scroll on new messages, instant stick scroll on stream chunks
@@ -663,7 +658,8 @@ export default function AIAssistant({ onMenuClick }) {
     setGenerationStage('');
   }, [streamingMessage, currentSessionId, allSessions, elapsedSeconds, responseMode, updateState]);
 
-  const sendMessage = useCallback(async (text, { bypassCache = false } = {}) => {
+  const sendMessageRef = useRef(null);
+  const sendMessage = async (text, { bypassCache = false } = {}) => {
     const userMsg = text.trim();
     if (!userMsg || isLoading) return;
     cancelGenerationRef.current = false;
@@ -695,6 +691,8 @@ export default function AIAssistant({ onMenuClick }) {
     setComposerPalette(null);
     const img = attachedImage;
     setAttachedImage(null);
+    setElapsedSeconds(0);
+    setThinkingPhase(0);
     setIsLoading(true);
 
     const displayContent = img ? `📎 [Image: ${img.name}]\n${userMsg}` : userMsg;
@@ -1319,7 +1317,7 @@ ${catAiLabels.sensorDirective}`
       if (cancelGenerationRef.current) return;
       setGenerationStage('Streaming AI response...');
       try {
-        reply = await Promise.race([
+        const streamedReply = await Promise.race([
           callGeminiApiStream({
             contents: sanitizedTurns,
             config: {
@@ -1334,6 +1332,10 @@ ${catAiLabels.sensorDirective}`
           }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('Streaming AI request timed out after 20s')), 20000))
         ]);
+        if (!streamedReply || !String(streamedReply).trim()) {
+          throw new Error('Streaming AI returned empty response');
+        }
+        reply = streamedReply;
       } catch (streamErr) {
         console.warn('[AI Assistant] Streaming call failed:', streamErr.message);
         const isQuotaOrRateLimit = /\b(429|quota|rate.?limit|resource_exhausted|exhausted|api key|no gemini)\b/i.test(streamErr.message || '');
@@ -1359,6 +1361,22 @@ ${catAiLabels.sensorDirective}`
             const fallbackSummary = executedTool.result.data?.summary || executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Fallback).';
             return `### ${title}\n\n${fallbackSummary}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
           }
+          const temporalCheck = filterTrialsByTemporalWindow(liveCatTrials, userMsg);
+          if (temporalCheck.matched) {
+            if (temporalCheck.windowTrials.length === 0) {
+              return `### 📅 ${activeCategory.toUpperCase()} Records (${temporalCheck.label})\n\nNo recorded ${activeCategory} trials have dates matching **${temporalCheck.label}** across ${liveCatTrials.length} category records.`;
+            }
+            const rowsMd = temporalCheck.windowTrials.slice(0, 12).map(t => {
+              const tid = String(t.ID || t.id || '');
+              const fname = t.FormulationName || 'Unknown';
+              const dateStr = String(t.ApplicationDate || t.Date || t.StartDate || t.CreatedAt || '—').slice(0, 10);
+              const eff = getTrialCalculatedEfficacy(t, activeCategory);
+              const effStr = eff !== null && !isNaN(eff) ? `${Math.round(eff)}%` : 'Pending';
+              const wx = [t.Temperature ? `${t.Temperature}°C` : null, t.Rainfall ? `${t.Rainfall}mm rain` : null].filter(Boolean).join(', ') || '—';
+              return `| [🔬 Trial: ${fname} (${tid})](#/trials?focus=${encodeURIComponent(tid)}) | ${dateStr} | ${effStr} | ${wx} |`;
+            }).join('\n');
+            return `### 📅 ${activeCategory.toUpperCase()} Trials (${temporalCheck.label} • ${temporalCheck.windowTrials.length} found)\n\n| Trial | Date | Efficacy | Weather |\n| --- | --- | --- | --- |\n${rowsMd}`;
+          }
           if (ragResult?.localGraphAnswer) {
             return `### ⚡ Local Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${ragResult.localGraphAnswer}`;
           }
@@ -1368,14 +1386,12 @@ ${catAiLabels.sensorDirective}`
             ).join('\n');
             return `### ⚡ Local Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${isQuotaOrRateLimit ? 'API quota limit reached' : 'Live AI response timed out'}; here are the verified matching records directly from your local keyword + concept-cluster database:\n\n${topSources || ragResult.contextText.slice(0, 2500)}`;
           }
-          throw new Error(`AI analysis error: ${errMsg}`, { cause: streamErr });
+          return `⚠️ Live AI response could not complete (${errMsg || 'timeout'}). Please rephrase with a specific formulation, target, or date range.`;
         };
 
         if (isQuotaOrRateLimit) {
-          // Quota/rate-limit hit: skip slow multi-retry cascades and serve verified local output in 0ms
           reply = buildLocalFallbackReply(streamErr.message);
         } else {
-          // Bounded 12s fallback for transient stream hiccups (never hang 30-60s)
           const withTimeout = (promise, ms) => Promise.race([
             promise,
             new Promise((_, reject) => setTimeout(() => reject(new Error('Fallback AI request timed out after 12s')), ms))
@@ -1398,15 +1414,30 @@ ${catAiLabels.sensorDirective}`
               || '';
           };
 
+          let fb1 = '';
+          let fb1Err = '';
           try {
-            reply = await withTimeout(_callGeminiApiWithRetries(geminiFallbackCall, getAppState), 12000);
+            fb1 = await withTimeout(_callGeminiApiWithRetries(geminiFallbackCall, getAppState), 12000);
           } catch (geminiErr) {
+            fb1Err = geminiErr.message;
             console.warn('[AI Assistant] Non-streaming Gemini fallback failed:', geminiErr.message);
+          }
+
+          if (fb1 && String(fb1).trim()) {
+            reply = fb1;
+          } else {
+            let fb2 = '';
+            let fb2Err = '';
             try {
               const fallbackPrompt = `${fullSystemCtx}\n\nUser: ${userMsg}`;
-              reply = await withTimeout(generateTextWithAI(fallbackPrompt, fullSystemCtx), 10000);
+              fb2 = await withTimeout(generateTextWithAI(fallbackPrompt, fullSystemCtx), 10000);
             } catch (fallbackErr) {
-              reply = buildLocalFallbackReply(`${geminiErr.message} / ${fallbackErr.message}`);
+              fb2Err = fallbackErr.message;
+            }
+            if (fb2 && String(fb2).trim()) {
+              reply = fb2;
+            } else {
+              reply = buildLocalFallbackReply([fb1Err, fb2Err].filter(Boolean).join(' / ') || 'Empty AI response');
             }
           }
         }
@@ -1427,7 +1458,18 @@ ${catAiLabels.sensorDirective}`
       validateAnalysisResults(reply, activeCategory, 'AI Assistant Chat');
 
       const duration = ((Date.now() - startTime) / 1000).toFixed(1) + 's';
-      const { cleanContent, suggestions: rawSuggestions } = extractSuggestions(reply);
+      const { cleanContent: extractedContent, suggestions: rawSuggestions } = extractSuggestions(reply);
+      let cleanContent = String(extractedContent || '').trim();
+      if (!cleanContent) {
+        if (ragResult?.localGraphAnswer) {
+          cleanContent = `### ⚡ Local Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${ragResult.localGraphAnswer}`;
+        } else if (ragResult?.sources?.length > 0) {
+          const topSources = ragResult.sources.slice(0, 5).map((s, idx) => `${idx + 1}. **${s.title}** — ${s.preview}`).join('\n');
+          cleanContent = `### ⚡ Verified Database Summary (${activeCategory.toUpperCase()})\n\n${topSources}`;
+        } else {
+          cleanContent = `⚠️ The AI model returned an empty response. Please try again or rephrase with a formulation, target, or date range.`;
+        }
+      }
       const suggestions = getContextualFollowUps(userMsg, cleanContent, activeCategory, rawSuggestions);
 
       // Self-RAG Ground-Truth Faithfulness Audit: include both retrieved RAG chunks AND executedTool verified rows
@@ -1578,26 +1620,34 @@ ${catAiLabels.sensorDirective}`
     } finally {
       setIsLoading(false);
       setStreamingMessage('');
+      setElapsedSeconds(0);
       setThinkingPhase(0);
       setTimeout(() => inputRef.current?.focus(), 100);
     }
-  }, [isLoading, instantLocalMode, attachedImage, history, currentSessionId, allSessions, activeCategory, responseMode, state.trials, state.projects, state.formulations, state.ingredients, state.auth?.user, state.currentProjectId, state.selectedProjectId, state.analysisLogs, state.blocks, state.organisations, state.sprayLogs, state.settings?.enableNeuralReranker, state.settings?.enableSemanticEmbeddings, state.settings?.geminiApiKey, config, updateState, getAppState]);
+  };
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  });
 
   // Handle prefilled prompt passed via route state (e.g. from Formulations tab or Linked Trials modal)
   useEffect(() => {
     if (location.state?.prefilledPrompt && !isLoading) {
       const prompt = location.state.prefilledPrompt;
       const autoSend = location.state.autoSend !== false;
-      setActiveTab('chat');
-      navigate(location.pathname, { replace: true, state: {} });
-      if (autoSend) {
-        sendMessage(prompt);
-      } else {
-        setInput(prompt);
-        setTimeout(() => inputRef.current?.focus(), 80);
-      }
+      const timer = setTimeout(() => {
+        setActiveTab('chat');
+        navigate(location.pathname, { replace: true, state: {} });
+        if (autoSend) {
+          sendMessageRef.current?.(prompt);
+        } else {
+          setInput(prompt);
+          setTimeout(() => inputRef.current?.focus(), 80);
+        }
+      }, 0);
+      return () => clearTimeout(timer);
     }
-  }, [location.state, isLoading, sendMessage, navigate, location.pathname]);
+    return undefined;
+  }, [location.state, isLoading, navigate, location.pathname]);
 
   // Direct 1-click formulation creation from AI candidate suggestion
   const handleSaveAiFormula = async (formula) => {

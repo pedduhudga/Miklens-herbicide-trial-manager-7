@@ -1115,8 +1115,8 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
     return {
       trial: t,
       trialId: t.ID || t.id,
-      treatment: t.FormulationName || 'Treatment',
-      target: t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Mixed',
+      treatment: String(t.FormulationName || t.Product || t.Treatment || t.Title || '').trim() || `Trial ${t.ID || t.id || ''}`,
+      target: String(t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || '').trim() || 'Mixed',
       dosage: extractCleanDosage(t) || t.Dosage || 'Std Rate',
       efficacy,
       duration,

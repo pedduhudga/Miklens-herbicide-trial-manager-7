@@ -1397,32 +1397,41 @@ function InChatDataTableWidget({ data }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {filtered.map((r, i) => (
-              <tr key={i} className="hover:bg-slate-50/80 transition">
-                <td className="p-1.5 font-bold text-slate-800">
-                  {r.trialId ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sessionStorage.setItem('return_to_ai_assistant', 'true');
-                        navigate(`/trials?focus=${encodeURIComponent(r.trialId)}&from=ai-assistant`, {
-                          state: { focusTrial: r.trialId, from: 'ai-assistant' }
-                        });
-                      }}
-                      className="text-emerald-700 hover:underline cursor-pointer text-left"
-                    >
-                      {r.treatment || r.name}
-                    </button>
-                  ) : (
-                    r.treatment || r.name
-                  )}
-                </td>
-                <td className="p-1.5 text-slate-600">{r.target || '—'}</td>
-                <td className="p-1.5 font-mono text-slate-500">{r.dosage || 'Std'}</td>
-                <td className="p-1.5 text-right font-black font-mono text-emerald-600">{r.efficacy}%</td>
-                <td className="p-1.5 text-right font-mono text-slate-600">{r.duration || '—'}d</td>
-              </tr>
-            ))}
+            {filtered.map((r, i) => {
+              const treatmentLabel = String(
+                r.treatment ?? r.name ?? r.formulation ?? r.FormulationName ?? r.title ?? r.Title ?? ''
+              ).trim() || (r.trialId ? `Trial ${r.trialId}` : 'Unnamed Trial');
+              const targetLabel = String(r.target ?? r.weedSpecies ?? r.WeedSpecies ?? '').trim() || '—';
+              const dosageLabel = String(r.dosage ?? r.Dosage ?? '').trim() || 'Std';
+              const effLabel = (r.efficacy !== undefined && r.efficacy !== null && r.efficacy !== '') ? `${r.efficacy}%` : '—';
+              const durLabel = (r.duration !== undefined && r.duration !== null && r.duration !== '' && Number(r.duration) > 0) ? `${r.duration}d` : '—';
+              return (
+                <tr key={i} className="hover:bg-slate-50/80 transition">
+                  <td className="p-1.5 font-bold text-slate-800 whitespace-nowrap">
+                    {r.trialId ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sessionStorage.setItem('return_to_ai_assistant', 'true');
+                          navigate(`/trials?focus=${encodeURIComponent(r.trialId)}&from=ai-assistant`, {
+                            state: { focusTrial: r.trialId, from: 'ai-assistant' }
+                          });
+                        }}
+                        className="text-emerald-700 hover:underline cursor-pointer text-left"
+                      >
+                        {treatmentLabel}
+                      </button>
+                    ) : (
+                      treatmentLabel
+                    )}
+                  </td>
+                  <td className="p-1.5 text-slate-600">{targetLabel}</td>
+                  <td className="p-1.5 font-mono text-slate-500 whitespace-nowrap">{dosageLabel}</td>
+                  <td className="p-1.5 text-right font-black font-mono text-emerald-600 whitespace-nowrap">{effLabel}</td>
+                  <td className="p-1.5 text-right font-mono text-slate-600 whitespace-nowrap">{durLabel}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

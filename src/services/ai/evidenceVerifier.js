@@ -3,6 +3,8 @@
 // Verifies referenced Trial IDs, Formulation links, and observation completeness against live DB records.
 
 import { safeJsonParse } from '../../utils/helpers.js';
+import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
+import { calculateEfficacy, getObservationPrimaryValue } from '../../utils/categoryConfig.js';
 
 function norm(s = '') {
   return String(s || '').trim().toLowerCase();
@@ -82,8 +84,35 @@ export function verifyEvidenceBeforeAnswer({
       const effMatch = windowStr.match(/\b(\d{1,3})%(?!\w)/);
       if (effMatch) {
         const claimedEff = Number(effMatch[1]);
-        const recordedEffs = obs.map(o => Number(o.controlPct ?? o.control ?? o.efficacy ?? o.vigorImprovementPct)).filter(n => !isNaN(n));
-        if (recordedEffs.length > 0 && !recordedEffs.some(r => Math.abs(Math.round(r) - claimedEff) <= 2)) {
+        const sortedObs = [...obs].sort((a, b) => Number(a?.daa ?? a?.daysAfterApplication ?? 0) - Number(b?.daa ?? b?.daysAfterApplication ?? 0));
+        const baseObs = sortedObs.find(o => o?.isBaseline || Number(o?.daa ?? o?.daysAfterApplication ?? 0) === 0) || sortedObs[0] || null;
+        const baseRaw = baseObs ? Number(getObservationPrimaryValue(cat, baseObs)) : NaN;
+        const postObs = sortedObs.filter(o => Number(o?.daa ?? o?.daysAfterApplication ?? 0) > 0 && !o?.isBaseline);
+        const obsToInspect = postObs.length > 0 ? postObs : sortedObs;
+
+        const recordedSet = new Set();
+        const calcEff = getTrialCalculatedEfficacy(actualTrial, cat);
+        if (calcEff !== null && Number.isFinite(calcEff)) {
+          recordedSet.add(Math.round(calcEff));
+        }
+
+        obsToInspect.forEach(o => {
+          const direct = Number(o?.controlPct ?? o?.control ?? o?.Control ?? o?.wce ?? o?.efficacy ?? o?.Efficacy ?? o?.percentControl ?? o?.PercentControl ?? o?.mortality ?? o?.Mortality ?? o?.vigorImprovementPct);
+          if (Number.isFinite(direct)) {
+            recordedSet.add(Math.round(direct));
+          } else if (Number.isFinite(baseRaw) && baseRaw > 0) {
+            const rawVal = Number(getObservationPrimaryValue(cat, o));
+            if (Number.isFinite(rawVal)) {
+              const derived = calculateEfficacy(cat, rawVal, baseRaw);
+              if (derived !== null && Number.isFinite(derived)) {
+                recordedSet.add(Math.round(Math.max(0, Math.min(100, derived))));
+              }
+            }
+          }
+        });
+
+        const recordedEffs = Array.from(recordedSet);
+        if (recordedEffs.length > 0 && !recordedEffs.some(r => Math.abs(r - claimedEff) <= 2)) {
           issues.push({
             type: 'numeric_efficacy_mismatch',
             trialId: citedId,

@@ -174,9 +174,28 @@ export function buildAgronomicKnowledgeGraph({
   };
 }
 
+const GRAPHRAG_ENTITY_STOPWORDS = new Set([
+  'control', 'untreated', 'check', 'herbicide', 'fungicide', 'pesticide', 'nutrition', 'biostimulant',
+  'trial', 'trials', 'formula', 'formulas', 'formulation', 'formulations', 'weed', 'weeds',
+  'disease', 'pest', 'crop', 'best', 'top', 'weather', 'rain', 'temp', 'temperature', 'wind',
+  'humidity', 'last', 'month', 'this', 'recent', 'active', 'finalized', 'target', 'dosage', 'dose'
+]);
+
+const MAX_GRAPH_FORMULATIONS = 5;
+const MAX_GRAPH_TRIALS_PER_FORMULATION = 15;
+const MAX_GRAPH_EDGES = 60;
+
+function hasExactOrBoundaryTerm(haystack, needle) {
+  const n = norm(needle);
+  if (!n || n.length < 2) return false;
+  if (n.length > 4) return haystack.includes(n);
+  const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(haystack);
+}
+
 /**
  * Multi-hop GraphRAG traversal for a query + conversation history.
- * Returns matched node IDs and a compact, token-efficient structural summary.
+ * Enforces strict formulation/edge budgets so broad or temporal queries never explode to hundreds of hops.
  */
 export function traverseKnowledgeGraph(graph, { query = '', conversationHistory = [], resolvedFormulation = '' } = {}) {
   if (!graph) {
@@ -184,22 +203,25 @@ export function traverseKnowledgeGraph(graph, { query = '', conversationHistory 
   }
 
   const qLower = norm(query);
-  const histText = Array.isArray(conversationHistory)
-    ? conversationHistory.slice(-4).map(m => norm(m?.content || '')).join(' ')
+  const isBroadOrTemporal = /\b(last\s+month|this\s+month|recent|latest|last\s+week|this\s+week|weather|rain|rainfall|temperature|wind|humidity|all\s+trials|all\s+formulas?|portfolio|leaderboard|overview|summary)\b/i.test(qLower);
+  const isReferentialFollowUp = /\b(it|its|that|this|those|them|same|above|previous|dose|dosage|ingredients?|recipe|how\s+long|how\s+many\s+days|why)\b/i.test(qLower);
+
+  const histUserText = (Array.isArray(conversationHistory) && isReferentialFollowUp && !isBroadOrTemporal)
+    ? conversationHistory.filter(m => m?.role === 'user').slice(-3).map(m => norm(m?.content || '')).join(' ')
     : '';
-  const combined = `${qLower} ${histText}`;
 
   const matchedFormulationIds = new Set();
   const matchedTrialIds = new Set();
   let edgesTraversed = 0;
 
   // Hop 0: Explicit resolved formulation or Trial ID
-  if (resolvedFormulation) {
+  if (resolvedFormulation && !GRAPHRAG_ENTITY_STOPWORDS.has(norm(resolvedFormulation))) {
     const fKey = norm(resolvedFormulation);
     if (graph.formNameToId.has(fKey)) {
       matchedFormulationIds.add(graph.formNameToId.get(fKey));
     } else {
       for (const [fid, fNode] of graph.formulationNodes.entries()) {
+        if (matchedFormulationIds.size >= MAX_GRAPH_FORMULATIONS) break;
         if (norm(fNode.name).includes(fKey)) matchedFormulationIds.add(fid);
       }
     }
@@ -208,8 +230,9 @@ export function traverseKnowledgeGraph(graph, { query = '', conversationHistory 
   // Hop 1: Ingredient -> Formulation (score overlap in current query)
   const formIngHits = new Map();
   for (const [ingKey, fids] of graph.ingredientToFormIds.entries()) {
-    if (ingKey.length >= 2 && qLower.includes(ingKey)) {
-      edgesTraversed += fids.size;
+    if (edgesTraversed >= MAX_GRAPH_EDGES) break;
+    if (ingKey.length >= 3 && !GRAPHRAG_ENTITY_STOPWORDS.has(ingKey) && qLower.includes(ingKey)) {
+      edgesTraversed += Math.min(fids.size, MAX_GRAPH_TRIALS_PER_FORMULATION);
       for (const fid of fids) {
         formIngHits.set(fid, (formIngHits.get(fid) || 0) + 1);
       }
@@ -219,55 +242,85 @@ export function traverseKnowledgeGraph(graph, { query = '', conversationHistory 
     const sortedHits = Array.from(formIngHits.entries()).sort((a, b) => b[1] - a[1]);
     const topHitCount = sortedHits[0][1];
     sortedHits.filter(([, cnt]) => cnt === topHitCount && cnt >= 1).slice(0, 2).forEach(([fid]) => {
-      matchedFormulationIds.add(fid);
+      if (matchedFormulationIds.size < MAX_GRAPH_FORMULATIONS) {
+        matchedFormulationIds.add(fid);
+      }
     });
   }
 
-  // Hop 1b: Formulation Name in query or history (if none pinned yet)
+  // Hop 1b: Formulation Name in query (or referential user history if none matched yet and not broad/temporal)
   if (matchedFormulationIds.size === 0) {
-    for (const [fnameNorm, fid] of graph.formNameToId.entries()) {
-      if (fnameNorm.length >= 2 && combined.includes(fnameNorm)) {
-        matchedFormulationIds.add(fid);
-        edgesTraversed++;
+    const searchTexts = histUserText ? [qLower, histUserText] : [qLower];
+    for (const haystack of searchTexts) {
+      if (matchedFormulationIds.size > 0) break;
+      for (const [fnameNorm, fid] of graph.formNameToId.entries()) {
+        if (matchedFormulationIds.size >= MAX_GRAPH_FORMULATIONS || edgesTraversed >= MAX_GRAPH_EDGES) break;
+        if (GRAPHRAG_ENTITY_STOPWORDS.has(fnameNorm)) continue;
+        if (hasExactOrBoundaryTerm(haystack, fnameNorm)) {
+          matchedFormulationIds.add(fid);
+          edgesTraversed++;
+        }
       }
     }
   }
 
-  // Hop 2: Formulation -> Linked Trials
+  // Hop 2: Formulation -> Linked Trials (strictly capped)
   for (const fid of matchedFormulationIds) {
+    if (edgesTraversed >= MAX_GRAPH_EDGES) break;
     const fNode = graph.formulationNodes.get(fid);
     if (!fNode) continue;
+    let addedForForm = 0;
     for (const tid of fNode.trialIds) {
+      if (addedForForm >= MAX_GRAPH_TRIALS_PER_FORMULATION || edgesTraversed >= MAX_GRAPH_EDGES) break;
       matchedTrialIds.add(tid);
+      addedForForm++;
       edgesTraversed++;
     }
   }
 
-  // Hop 1c: Target / Investigator / Crop / Rainy conditions -> Trials (multi-hop intersection when combined)
+  // Hop 1c: Target / Investigator / Crop / Rainy conditions -> Trials (multi-hop intersection when combined, capped)
   const matchedTargets = [];
   const targetHits = new Set();
   for (const [tgtKey, tids] of graph.targetToTrialIds.entries()) {
-    if (tgtKey.length >= 3 && qLower.includes(tgtKey)) {
+    if (edgesTraversed >= MAX_GRAPH_EDGES) break;
+    if (tgtKey.length >= 3 && !GRAPHRAG_ENTITY_STOPWORDS.has(tgtKey) && qLower.includes(tgtKey)) {
       matchedTargets.push(tgtKey);
-      edgesTraversed += tids.size;
-      for (const tid of tids) targetHits.add(tid);
+      let added = 0;
+      for (const tid of tids) {
+        if (added >= MAX_GRAPH_TRIALS_PER_FORMULATION || edgesTraversed >= MAX_GRAPH_EDGES) break;
+        targetHits.add(tid);
+        added++;
+        edgesTraversed++;
+      }
     }
   }
   const invHits = new Set();
   if (graph.investigatorToTrialIds) {
     for (const [invKey, tids] of graph.investigatorToTrialIds.entries()) {
-      if (invKey.length >= 3 && qLower.includes(invKey)) {
-        edgesTraversed += tids.size;
-        for (const tid of tids) invHits.add(tid);
+      if (edgesTraversed >= MAX_GRAPH_EDGES) break;
+      if (invKey.length >= 3 && !GRAPHRAG_ENTITY_STOPWORDS.has(invKey) && qLower.includes(invKey)) {
+        let added = 0;
+        for (const tid of tids) {
+          if (added >= MAX_GRAPH_TRIALS_PER_FORMULATION || edgesTraversed >= MAX_GRAPH_EDGES) break;
+          invHits.add(tid);
+          added++;
+          edgesTraversed++;
+        }
       }
     }
   }
   const cropHits = new Set();
   if (graph.cropToTrialIds) {
     for (const [cropKey, tids] of graph.cropToTrialIds.entries()) {
-      if (cropKey.length >= 3 && qLower.includes(cropKey)) {
-        edgesTraversed += tids.size;
-        for (const tid of tids) cropHits.add(tid);
+      if (edgesTraversed >= MAX_GRAPH_EDGES) break;
+      if (cropKey.length >= 3 && !GRAPHRAG_ENTITY_STOPWORDS.has(cropKey) && qLower.includes(cropKey)) {
+        let added = 0;
+        for (const tid of tids) {
+          if (added >= MAX_GRAPH_TRIALS_PER_FORMULATION || edgesTraversed >= MAX_GRAPH_EDGES) break;
+          cropHits.add(tid);
+          added++;
+          edgesTraversed++;
+        }
       }
     }
   }

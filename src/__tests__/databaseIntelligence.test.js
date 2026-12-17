@@ -179,5 +179,35 @@ describe('Database Intelligence Engine, Expanded GraphRAG & Audit Fixes', () => 
     const syncRes = await syncIncrementalRecord({ trials, formulations, projects, activeCategory: 'herbicide' });
     expect(syncRes.category).toBe('herbicide');
     expect(syncRes.chunkCount).toBeGreaterThan(0);
+
+    // Hotfix 4: evidenceVerifier must align with getTrialCalculatedEfficacy on baseline 0% + post-app weedCover/wce trials
+    const coverTrials = [
+      {
+        ID: 'T_WC_83',
+        Category: 'herbicide',
+        FormulationName: 'Formula Alpha',
+        FinalControlDuration: 46,
+        FinalEfficacy: 83,
+        EfficacyDataJSON: JSON.stringify([
+          { daa: 0, weedCover: 100, controlPct: 0 },
+          { daa: 14, weedCover: 17 }
+        ])
+      }
+    ];
+    const okVerify = verifyEvidenceBeforeAnswer({
+      responseText: 'Top plot [🔬 Trial: Formula Alpha @ 25ml/L (T_WC_83)](#/trials?focus=T_WC_83) achieved 83% control over 46 days.',
+      trials: coverTrials,
+      formulations: [{ Name: 'Formula Alpha', Category: 'herbicide' }],
+      activeCategory: 'herbicide'
+    });
+    expect(okVerify.issues.some(i => i.type === 'numeric_efficacy_mismatch')).toBe(false);
+
+    const durMismatch = verifyEvidenceBeforeAnswer({
+      responseText: 'Plot [🔬 Trial: Formula Alpha @ 25ml/L (T_WC_83)](#/trials?focus=T_WC_83) achieved 83% control over 56 days.',
+      trials: coverTrials,
+      formulations: [{ Name: 'Formula Alpha', Category: 'herbicide' }],
+      activeCategory: 'herbicide'
+    });
+    expect(durMismatch.issues.some(i => i.type === 'numeric_duration_mismatch')).toBe(true);
   });
 });

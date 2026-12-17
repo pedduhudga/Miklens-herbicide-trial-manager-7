@@ -488,4 +488,29 @@ describe('ChatArtifactRenderer - Interactive In-Chat Visual Artifacts', () => {
     };
     assertNoNestedArrays(written);
   });
+
+  it('renders Full-Database Query (data_table) with aligned 5 columns and never omits Trial / Treatment', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ChatArtifactRenderer, {
+        artifactType: 'data_table',
+        data: {
+          title: 'Full-Database Query (2/10 HERBICIDE Trials)',
+          rows: [
+            { trialId: 'TID_1', treatment: 'Synth Alpha', target: 'Bermuda Grass', dosage: '25 ml/L', efficacy: 88, duration: 28 },
+            { trialId: 'TID_2', formulation: 'Synth Fallback', target: 'Broadleaf', dosage: '30 ml/L', efficacy: 91, duration: 0 }
+          ]
+        }
+      })
+    );
+    expect(html).toContain('Trial / Treatment');
+    expect(html).toContain('Synth Alpha');
+    expect(html).toContain('Synth Fallback');
+    expect(html).toContain('Bermuda Grass');
+    expect(html).toContain('88%');
+    expect(html).toContain('28d');
+    const thCount = (html.match(/<th\b/g) || []).length;
+    const tdCount = (html.match(/<td\b/g) || []).length;
+    expect(thCount).toBe(5);
+    expect(tdCount).toBe(10);
+  });
 });
