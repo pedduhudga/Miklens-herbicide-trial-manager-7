@@ -31,9 +31,11 @@ export function initFirebase(config) {
   }
 
   // Use modern persistence API (replaces deprecated enableIndexedDbPersistence)
+  // experimentalAutoDetectLongPolling prevents silent WebChannel stalls on mobile 4G/5G NATs
   try {
     _db = initializeFirestore(_app, {
-      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      experimentalAutoDetectLongPolling: true,
     });
   } catch (err) {
     // If Firestore is already initialized (e.g. re-init), fall back to getFirestore

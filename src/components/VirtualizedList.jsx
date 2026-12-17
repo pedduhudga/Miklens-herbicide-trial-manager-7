@@ -110,6 +110,15 @@ export const VirtualizedList = memo(function VirtualizedList({
   const { startIndex, endIndex } = getVisibleRange();
   const totalHeight = getTotalHeight();
 
+  // Reset scroll position when filtered/searched list shrinks below current scrollTop
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container && container.scrollTop > 0 && container.scrollTop >= totalHeight) {
+      container.scrollTop = 0;
+      queueMicrotask(() => setScrollTop(0));
+    }
+  }, [items.length, totalHeight]);
+
   // Calculate offset for first visible item
   const getOffset = useCallback((index) => {
     let offset = 0;

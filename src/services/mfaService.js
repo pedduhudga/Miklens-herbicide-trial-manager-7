@@ -21,7 +21,7 @@ const TRUST_TTL_DAYS = 15;
 const SS_MFA_PASS_KEY = 'miklens_trial_mfa_tab_verified';
 const LS_BIOMETRIC_HINT_KEY = 'miklens_biometric_hint';
 const LS_MFA_TRUST_CACHE_KEY = 'miklens_mfa_trust_cache_v1';
-const FIRESTORE_MFA_TIMEOUT_MS = 6000;
+const FIRESTORE_MFA_TIMEOUT_MS = 4500;
 
 function withTimeout(promise, ms, label = 'Operation') {
   let timer = null;
@@ -145,7 +145,11 @@ export async function fsGetMfaConfig(explicitUid = '') {
 
   try {
     const snap = await withTimeout(getDoc(ref), FIRESTORE_MFA_TIMEOUT_MS, 'MFA config check');
-    if (!snap.exists()) return { ...DEFAULT_MFA_CONFIG };
+    if (!snap.exists()) {
+      const def = { ...DEFAULT_MFA_CONFIG };
+      saveMfaTrustCache(uid, def);
+      return def;
+    }
     const merged = { ...DEFAULT_MFA_CONFIG, ...snap.data() };
     saveMfaTrustCache(uid, merged);
     return merged;
@@ -209,6 +213,10 @@ export async function trustDeviceInMfa(mfaConfig, deviceIdentity, ttlDays = TRUS
     },
     ...filtered,
   ].slice(0, 15);
+  const resolvedUid = resolveUid(explicitUid);
+  if (resolvedUid) {
+    saveMfaTrustCache(resolvedUid, { ...DEFAULT_MFA_CONFIG, ...(mfaConfig || {}), trustedDevices: updated });
+  }
   await fsSaveMfaConfig({ trustedDevices: updated }, explicitUid);
   return updated;
 }
@@ -220,6 +228,10 @@ export async function touchTrustedDevice(mfaConfig, deviceIdentity, explicitUid 
   const updated = existing.map((d, i) =>
     i === idx ? { ...d, lastUsedAt: Date.now(), label: deviceIdentity.label } : d
   );
+  const resolvedUid = resolveUid(explicitUid);
+  if (resolvedUid) {
+    saveMfaTrustCache(resolvedUid, { ...DEFAULT_MFA_CONFIG, ...(mfaConfig || {}), trustedDevices: updated });
+  }
   await fsSaveMfaConfig({ trustedDevices: updated }, explicitUid);
   return updated;
 }
@@ -227,6 +239,10 @@ export async function touchTrustedDevice(mfaConfig, deviceIdentity, explicitUid 
 export async function revokeTrustedDevice(mfaConfig, targetDeviceId, explicitUid = '') {
   const existing = Array.isArray(mfaConfig?.trustedDevices) ? mfaConfig.trustedDevices : [];
   const updated = existing.filter((d) => d.deviceId !== targetDeviceId);
+  const resolvedUid = resolveUid(explicitUid);
+  if (resolvedUid) {
+    saveMfaTrustCache(resolvedUid, { ...DEFAULT_MFA_CONFIG, ...(mfaConfig || {}), trustedDevices: updated });
+  }
   await fsSaveMfaConfig({ trustedDevices: updated }, explicitUid);
   return updated;
 }

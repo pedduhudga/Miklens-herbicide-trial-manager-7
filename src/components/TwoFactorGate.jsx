@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { ShieldAlert, ShieldCheck, Smartphone, Mail, KeyRound, RefreshCw, LogOut, Lock, Fingerprint } from 'lucide-react';
 import { logger } from '../utils/logger.js';
 import {
@@ -15,14 +15,11 @@ import {
   gsSendSecurityAlert,
   hasValidMfaTabSession,
   saveMfaTabSession,
-  clearMfaTabSession,
   getMfaTrustCache,
 } from '../services/mfaService.js';
 import { isWebAuthnSupported, isPlatformAuthenticatorAvailable } from '../utils/webauthn.js';
 import { getOrCreateDeviceIdentity, verifyTotpCode } from '../utils/totp.js';
 import { isFirebaseReady, getFirebaseAuth } from '../services/firebase.js';
-
-export { clearMfaTabSession };
 
 export default function TwoFactorGate({ authUser, settings, onVerified, onSignOut }) {
   const [phase, setPhase] = useState('checking'); // checking | challenge | locked
@@ -53,7 +50,6 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
   const [hasPlatformBiometric, setHasPlatformBiometric] = useState(false);
   const [checkingSlow, setCheckingSlow] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
-  const otpAutoRequestedRef = useRef(false);
   const onVerifiedRef = useRef(onVerified);
   const onSignOutRef = useRef(onSignOut);
   useEffect(() => { onVerifiedRef.current = onVerified; }, [onVerified]);
@@ -118,7 +114,9 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
 
   useEffect(() => {
     let cancelled = false;
-    setCheckingSlow(false);
+    queueMicrotask(() => {
+      if (!cancelled) setCheckingSlow(false);
+    });
     const slowTimer = setTimeout(() => {
       if (!cancelled) setCheckingSlow(true);
     }, 3500);
@@ -149,6 +147,24 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
         return;
       }
 
+      // Fast trusted-device cold-start path (stale-while-revalidate):
+      // Never block returning mobile users on a slow Firestore WebChannel handshake.
+      const localCached = getMfaTrustCache(uid);
+      if (localCached && isDeviceTrusted(localCached, device.deviceId) && !localCached.requireOtpEveryLogin) {
+        saveMfaTabSession(uid, device.deviceId);
+        onVerifiedRef.current?.();
+        fsGetMfaConfig(uid)
+          .then((freshCfg) => {
+            if (isDeviceTrusted(freshCfg, device.deviceId)) {
+              touchTrustedDevice(freshCfg, device, uid).catch((err) =>
+                logger.warn('[2FA] Background trusted device touch skipped:', err?.message || err)
+              );
+            }
+          })
+          .catch((err) => logger.warn('[2FA] Background MFA config refresh skipped:', err?.message || err));
+        return;
+      }
+
       // Fast offline / PWA cold-start path for already-trusted devices
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         const cached = getMfaTrustCache(uid);
@@ -162,19 +178,26 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
       try {
         if (isFirebaseReady()) {
           const fbAuth = getFirebaseAuth();
+          let authReadyResolved = false;
           if (typeof fbAuth.authStateReady === 'function') {
             await Promise.race([
-              fbAuth.authStateReady(),
+              fbAuth.authStateReady().then(() => { authReadyResolved = true; }),
               new Promise((resolve) => setTimeout(resolve, 4500)),
             ]);
+          } else {
+            authReadyResolved = true;
           }
           if (cancelled) return;
           if (!fbAuth.currentUser) {
-            if (typeof onSignOutRef.current === 'function') {
+            if (authReadyResolved && typeof onSignOutRef.current === 'function') {
               onSignOutRef.current();
               return;
             }
-            throw new Error('Firebase session expired. Please sign in again.');
+            if (!authReadyResolved) {
+              logger.warn('[2FA] authStateReady timed out on mobile; continuing with cached/fallback check without signing out.');
+            } else {
+              throw new Error('Firebase session expired. Please sign in again.');
+            }
           }
         }
         const cfg = await fsGetMfaConfig(uid);
@@ -422,7 +445,12 @@ export default function TwoFactorGate({ authUser, settings, onVerified, onSignOu
               <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setRetryTick((t) => t + 1)}
+                  onClick={() => {
+                    setCheckingSlow(false);
+                    setError('');
+                    setPhase('checking');
+                    setRetryTick((t) => t + 1);
+                  }}
                   className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition"
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> Retry

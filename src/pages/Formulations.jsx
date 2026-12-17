@@ -34,6 +34,55 @@ import { findDuplicateFormulation, detectAllDuplicateFormulations } from '../uti
 import { toastService } from '../services/toastService.js';
 import { VirtualizedList } from '../components/VirtualizedList.jsx';
 
+const normalizeSearchText = (val) =>
+  String(val ?? '')
+    .toLowerCase()
+    .replace(/[\s\-_/]+/g, ' ')
+    .trim();
+
+const compactSearchText = (val) => normalizeSearchText(val).replace(/\s+/g, '');
+
+function getFormulationSearchScore(f, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return 1;
+  const normQ = normalizeSearchText(q);
+  const compactQ = compactSearchText(q);
+
+  const name = String(f?.Name || f?.FormulationName || '').trim().toLowerCase();
+  const code = String(f?.Code || '').trim().toLowerCase();
+  const notes = String(f?.Notes || '').trim().toLowerCase();
+  const idStr = String(f?.ID || '').trim().toLowerCase();
+  const ingNames = Array.isArray(f?._parsedIngs)
+    ? f._parsedIngs.map((i) => String(i?.name || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+
+  if (name === q || code === q) return 100;
+  if (name.startsWith(q) || code.startsWith(q)) return 80;
+  if (name.includes(q) || code.includes(q)) return 60;
+
+  const normName = normalizeSearchText(name);
+  const normCode = normalizeSearchText(code);
+  const compactName = compactSearchText(name);
+  const compactCode = compactSearchText(code);
+  if (
+    (normQ && (normName.includes(normQ) || normCode.includes(normQ))) ||
+    (compactQ && (compactName.includes(compactQ) || compactCode.includes(compactQ)))
+  ) {
+    return 40;
+  }
+
+  if (ingNames.some((n) => n.includes(q) || (normQ && normalizeSearchText(n).includes(normQ)))) return 25;
+  if (notes.includes(q) || idStr.includes(q)) return 20;
+
+  const tokens = normQ.split(' ').filter(Boolean);
+  if (tokens.length > 1) {
+    const combined = normalizeSearchText([name, code, notes, idStr, ...ingNames].join(' '));
+    if (tokens.every((tok) => combined.includes(tok))) return 10;
+  }
+
+  return 0;
+}
+
 function FormulationCard({
   form,
   isOwn,
@@ -1320,8 +1369,9 @@ export default function Formulations({ onMenuClick }) {
 
   // Pre-calculate trial performance metrics and duplicate recipes for each formulation
   const formulationsWithStats = useMemo(() => {
+    const activeCatLower = String(activeCategory || 'herbicide').toLowerCase();
     const rawForms = (rawFormulations || []).filter(
-      f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')
+      f => String(f.Category || 'herbicide').toLowerCase() === activeCatLower
     );
 
     const categoryIngredients = (rawIngredients || []).filter(i => (i.Category || 'herbicide') === activeCategory);
@@ -1416,12 +1466,14 @@ export default function Formulations({ onMenuClick }) {
     const q = searchTerm.trim().toLowerCase();
     const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
     const highEffThreshold = isPos ? 15 : 90;
+    const scoreMap = q ? new Map() : null;
     let list = formulationsWithStats.filter(f => {
       if (!q) return true;
-      if ((f.Name || '').toLowerCase().includes(q)) return true;
-      if ((f.Code || '').toLowerCase().includes(q)) return true;
-      if ((f.Notes || '').toLowerCase().includes(q)) return true;
-      if (Array.isArray(f._parsedIngs) && f._parsedIngs.some(i => (i?.name || '').toLowerCase().includes(q))) return true;
+      const score = getFormulationSearchScore(f, q);
+      if (score > 0) {
+        scoreMap.set(f, score);
+        return true;
+      }
       return false;
     });
 
@@ -1441,6 +1493,10 @@ export default function Formulations({ onMenuClick }) {
     }
 
     list.sort((a, b) => {
+      if (scoreMap) {
+        const relDiff = (scoreMap.get(b) || 0) - (scoreMap.get(a) || 0);
+        if (relDiff !== 0) return relDiff;
+      }
       if (sortBy === 'best') {
         const scoreA = a._stats?.agronomicScore ?? -1;
         const scoreB = b._stats?.agronomicScore ?? -1;
