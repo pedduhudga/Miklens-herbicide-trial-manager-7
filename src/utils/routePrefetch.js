@@ -12,6 +12,7 @@ const ROUTE_LOADERS = {
   '/projects': () => import('../pages/Projects.jsx'),
   '/large-scale-trials': () => import('../pages/LargeScaleTrials.jsx'),
   '/formulations': () => import('../pages/Formulations.jsx'),
+  '/optimizer': () => import('../pages/FormulationOptimizer.jsx'),
   '/scanner': () => import('../pages/PlotScanner.jsx'),
   '/plot-scanner': () => import('../pages/PlotScanner.jsx'),
   '/reports': () => import('../pages/Reports.jsx'),

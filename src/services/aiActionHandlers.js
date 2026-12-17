@@ -15,6 +15,10 @@ import { invalidateRAGCache } from './rag/ragEngine.js';
 import { updateResearchMemory } from './ai/researchMemory.js';
 import { createProjectFromApprovedProtocol } from './ai/experimentDesigner.js';
 import { toastService } from './toastService.js';
+import {
+  toolAnalyzeFormulationPortfolio,
+  toolOptimizeFormulationForTarget,
+} from './aiTools.js';
 
 export async function saveVoiceObservationAction({
   obsData,
@@ -314,4 +318,12 @@ export async function approveProtocolAction({
     });
   }
   return result;
+}
+
+export async function analyzeFormulationPortfolioAction(params = {}, context = {}) {
+  return toolAnalyzeFormulationPortfolio(params, context);
+}
+
+export async function optimizeFormulationForTargetAction(params = {}, context = {}) {
+  return toolOptimizeFormulationForTarget(params, context);
 }

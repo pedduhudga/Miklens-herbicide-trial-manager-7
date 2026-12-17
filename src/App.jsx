@@ -89,6 +89,7 @@ const LargeScaleTrials = safeLazy(() => import('./pages/LargeScaleTrials.jsx'));
 const Ingredients = safeLazy(() => import('./pages/Ingredients.jsx'));
 const Organisations = safeLazy(() => import('./pages/Organisations.jsx'));
 const Formulations = safeLazy(() => import('./pages/Formulations.jsx'));
+const FormulationOptimizer = safeLazy(() => import('./pages/FormulationOptimizer.jsx'));
 const Trash = safeLazy(() => import('./pages/Trash.jsx'));
 const CompareTrials = safeLazy(() => import('./pages/CompareTrials.jsx'));
 const CategorySelector = safeLazy(() => import('./pages/CategorySelector.jsx'));
@@ -766,6 +767,15 @@ function AppLayout() {
               <PermissionGuard tabName="Dose-Response (ED50)" onMenuClick={toggleSidebar}>
                 <Suspense fallback={<PageLoader />}>
                   <DoseResponse onMenuClick={toggleSidebar} />
+                </Suspense>
+              </PermissionGuard>
+            </ErrorBoundary>
+          } />
+          <Route path="/optimizer" element={
+            <ErrorBoundary inline>
+              <PermissionGuard tabName="Formulation Lab" onMenuClick={toggleSidebar}>
+                <Suspense fallback={<PageLoader />}>
+                  <FormulationOptimizer onMenuClick={toggleSidebar} />
                 </Suspense>
               </PermissionGuard>
             </ErrorBoundary>

@@ -54,6 +54,7 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/pages/Dashboard.jsx',
   'src/pages/Settings.jsx',
   'src/pages/Formulations.jsx',
+  'src/pages/FormulationOptimizer.jsx',
   'src/pages/Ingredients.jsx',
   'src/pages/CompareTrials.jsx',
   'src/components/ErrorBoundary.jsx',
@@ -61,6 +62,8 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/pages/AIAssistant.jsx',
   'src/pages/DataManagement.jsx',
   'src/pages/LargeScaleTrials.jsx',
+  'src/utils/formulationIntelligence.js',
+  'src/utils/formulationOptimizer.js',
   'src/pages/Projects.jsx',
   'src/pages/Trials.jsx',
 ]);

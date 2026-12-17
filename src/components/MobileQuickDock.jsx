@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Zap, FlaskConical, FolderKanban, QrCode, RefreshCw, Search,
-  Bot, MapPin, FileBarChart, Sprout, X, EyeOff
+  Bot, MapPin, FileBarChart, Sprout, X, EyeOff, Wand2
 } from 'lucide-react';
 import { triggerHaptic } from '../utils/nativeCapabilities.js';
 
@@ -85,6 +85,13 @@ export function MobileQuickDock({ onRefreshData }) {
       icon: FlaskConical,
       color: 'bg-violet-500 text-white',
       path: '/formulations',
+    },
+    {
+      label: 'Formulation Lab',
+      desc: 'Cost-dosage optimizer & what-if workbench',
+      icon: Wand2,
+      color: 'bg-fuchsia-600 text-white',
+      path: '/optimizer',
     },
     {
       label: 'AI Agronomist',

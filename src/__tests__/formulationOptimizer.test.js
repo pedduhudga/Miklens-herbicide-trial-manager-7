@@ -1,0 +1,224 @@
+import { describe, it, expect } from 'vitest';
+import {
+  classifyFunctionalRole,
+  analyzeIngredientEffects,
+  predictFormulationOutcome,
+  generateOptimizationProposals
+} from '../utils/formulationOptimizer.js';
+import {
+  toolAnalyzeFormulationPortfolio,
+  toolOptimizeFormulationForTarget,
+  detectAndExecuteAgronomicTool
+} from '../services/aiTools.js';
+import {
+  analyzeFormulationPortfolioAction,
+  optimizeFormulationForTargetAction
+} from '../services/aiActionHandlers.js';
+
+const sampleIngredients = [
+  { ID: 'ING1', Name: 'Glufosinate Tech', Category: 'herbicide', Type: 'Active', Cost: 500, Unit: 'L' },
+  { ID: 'ING2', Name: 'Silicone Penetrant', Category: 'herbicide', Type: 'Adjuvant', Cost: 800, Unit: 'L' },
+  { ID: 'ING3', Name: 'Expensive Glycol Solvent', Category: 'herbicide', Type: 'Solvent', Cost: 600, Unit: 'L' },
+  { ID: 'ING4', Name: 'De-Ionized Water Carrier', Category: 'herbicide', Type: 'Solvent', Cost: 20, Unit: 'L' }
+];
+
+const sampleFormulations = [
+  {
+    ID: 'F1',
+    Name: 'BaseSolo',
+    Category: 'herbicide',
+    IngredientsJSON: JSON.stringify([
+      { name: 'Glufosinate Tech', quantity: 400, unit: 'ml' },
+      { name: 'Expensive Glycol Solvent', quantity: 600, unit: 'ml' }
+    ])
+  },
+  {
+    ID: 'F2',
+    Name: 'BoostLow',
+    Category: 'herbicide',
+    IngredientsJSON: JSON.stringify([
+      { name: 'Glufosinate Tech', quantity: 400, unit: 'ml' },
+      { name: 'Silicone Penetrant', quantity: 20, unit: 'ml' },
+      { name: 'De-Ionized Water Carrier', quantity: 580, unit: 'ml' }
+    ])
+  },
+  {
+    ID: 'F3',
+    Name: 'BoostHeavy',
+    Category: 'herbicide',
+    IngredientsJSON: JSON.stringify([
+      { name: 'Glufosinate Tech', quantity: 700, unit: 'ml' },
+      { name: 'De-Ionized Water Carrier', quantity: 300, unit: 'ml' }
+    ])
+  }
+];
+
+const cleanW = JSON.stringify({ temp: 26, wind: 5, humidity: 60, rain: false });
+
+const sampleTrials = [
+  { ID: 'CTRL', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'Check', IsControl: true },
+
+  // BaseSolo (without Silicone Penetrant): needs 36 ml/L for ED90, 72% at 25 ml/L
+  { ID: 'T1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BaseSolo', Dosage: '15 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 48 }]), WeatherJSON: cleanW },
+  { ID: 'T2', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BaseSolo', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 72 }]), WeatherJSON: cleanW },
+  { ID: 'T3', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BaseSolo', Dosage: '36 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 90 }]), WeatherJSON: cleanW },
+
+  // BoostLow (with Silicone Penetrant): reaches 92% at 25 ml/L, ED90 ~ 23.5 ml/L
+  { ID: 'T4', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BoostLow', Dosage: '15 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 68 }]), WeatherJSON: cleanW },
+  { ID: 'T5', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BoostLow', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 92 }]), WeatherJSON: cleanW },
+  { ID: 'T6', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BoostLow', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 93 }]), WeatherJSON: cleanW },
+  { ID: 'T7', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BoostLow', Dosage: '35 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 96 }]), WeatherJSON: cleanW },
+
+  // BoostHeavy (700ml vs 400ml Glufosinate Tech -> negligible +1% gain over 400ml at 25 ml/L? Actually lower than BoostLow without penetrant!)
+  { ID: 'T8', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BoostHeavy', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 73 }]), WeatherJSON: cleanW }
+];
+
+describe('Phase 13 Item 2: Cross-Trial Ingredient Attribution & What-If Optimizer', () => {
+  it('classifies detailed functional ingredient roles cleanly across agrochemical terms', () => {
+    expect(classifyFunctionalRole({ Name: 'Silicone Penetrant', Type: 'Adjuvant' }, 'herbicide')).toBe('surfactant/adjuvant');
+    expect(classifyFunctionalRole({ Name: 'De-Ionized Water Carrier' }, 'herbicide')).toBe('solvent');
+    expect(classifyFunctionalRole({ Name: 'Xanthan Gum Buffer Stabilizer' }, 'herbicide')).toBe('stabilizer');
+    expect(classifyFunctionalRole({ Name: 'Seaweed Extract Ascophyllum' }, 'biostimulant')).toBe('nutrient/bio-active');
+    expect(classifyFunctionalRole({ Name: 'Azoxystrobin Tech', Type: 'Active' }, 'fungicide')).toBe('active');
+  });
+
+  it('analyzes ingredient lift, ED90 shift, role summary, and over-dosing diminishing returns', () => {
+    const effects = analyzeIngredientEffects({
+      trials: sampleTrials,
+      formulations: sampleFormulations,
+      ingredients: sampleIngredients,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L'
+    });
+
+    const penetrant = effects.ingredients.find(i => i.name === 'Silicone Penetrant');
+    expect(penetrant).toBeDefined();
+    expect(penetrant.role).toBe('surfactant/adjuvant');
+    expect(penetrant.sampleSize).toBe(4);
+    expect(penetrant.efficacyLiftAtTarget).toBeGreaterThan(15);
+    expect(penetrant.ed90Shift).toBeLessThan(0); // Reduces ED90 compared to formulas without it
+
+    const tech = effects.ingredients.find(i => i.name === 'Glufosinate Tech');
+    expect(tech.diminishingReturns).toBe(true); // 700ml gives 73% vs 400ml BaseSolo 72% (<=2% gain)
+    expect(tech.diminishingReturnsNote).toContain('Over-dosing signal');
+    expect(effects.roleSummary.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('predicts formulation outcome via ingredient similarity, lift deltas, synergy alerts, and confidence', () => {
+    const prediction = predictFormulationOutcome({
+      draftIngredients: [
+        { name: 'Glufosinate Tech', quantity: 400, unit: 'ml' },
+        { name: 'Silicone Penetrant', quantity: 20, unit: 'ml' },
+        { name: 'De-Ionized Water Carrier', quantity: 580, unit: 'ml' }
+      ],
+      formulations: sampleFormulations,
+      trials: sampleTrials,
+      ingredients: sampleIngredients,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L'
+    });
+
+    expect(prediction.predictedEfficacyAtTarget.estimate).toBeGreaterThanOrEqual(85);
+    expect(prediction.predictedEfficacyAtTarget.min).toBeLessThanOrEqual(prediction.predictedEfficacyAtTarget.estimate);
+    expect(prediction.predictedEfficacyAtTarget.max).toBeGreaterThanOrEqual(prediction.predictedEfficacyAtTarget.estimate);
+    expect(prediction.predictedEd90).toBeLessThanOrEqual(26);
+    expect(prediction.costPerLiter).toBeGreaterThan(0);
+    expect(prediction.costAtTargetDose).toBeGreaterThan(0);
+    expect(prediction.confidence).toBe('High');
+    expect(prediction.supportingAnalogTrials.length).toBeGreaterThan(0);
+    expect(prediction.supportingAnalogTrials[0].formulationName).toBe('BoostLow');
+  });
+
+  it('generates dosage-down, cost-down, and 4-arm RCBD validation proposals for dosage-gap / cost-heavy formulas', () => {
+    const res = generateOptimizationProposals({
+      formulation: sampleFormulations[0], // BaseSolo: no penetrant + expensive glycol solvent
+      trials: sampleTrials,
+      formulations: sampleFormulations,
+      ingredients: sampleIngredients,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L'
+    });
+
+    expect(res.formulationName).toBe('BaseSolo');
+    expect(res.proposals.length).toBe(3);
+
+    const dosageDown = res.proposals.find(p => p.type === 'dosage_down');
+    expect(dosageDown).toBeDefined();
+    expect(dosageDown.proposedIngredients.some(i => i.name === 'Silicone Penetrant')).toBe(true);
+
+    const costDown = res.proposals.find(p => p.type === 'cost_down');
+    expect(costDown).toBeDefined();
+    expect(costDown.costDeltaPerL).toBeLessThan(0);
+
+    const protocol = res.proposals.find(p => p.type === 'validation_protocol');
+    expect(protocol).toBeDefined();
+    expect(protocol.design).toBe('RCBD');
+    expect(protocol.arms).toHaveLength(4);
+    expect(protocol.arms.map(a => a.label)).toEqual([
+      'Current @ Target',
+      'Current @ High',
+      'Optimized @ Target',
+      'Standard Check'
+    ]);
+  });
+
+  it('handles empty drafts and zero historical trials gracefully without NaN or crashes', () => {
+    const emptyPred = predictFormulationOutcome({ draftIngredients: [] });
+    expect(emptyPred.predictedEfficacyAtTarget.estimate).toBeNull();
+    expect(emptyPred.predictedEd90).toBeNull();
+    expect(emptyPred.confidence).toBe('Low');
+    expect(emptyPred.n).toBe(0);
+
+    const noHistoryPred = predictFormulationOutcome({
+      draftIngredients: [{ name: 'Novel Molecule X', quantity: 100, unit: 'ml' }],
+      trials: [],
+      formulations: [],
+      ingredients: [],
+      category: 'fungicide'
+    });
+    expect(noHistoryPred.category).toBe('fungicide');
+    expect(noHistoryPred.predictedEfficacyAtTarget.estimate).toBeNull();
+    expect(noHistoryPred.confidence).toBe('Low');
+
+    const emptyProposals = generateOptimizationProposals({
+      formulation: { ID: 'N1', Name: 'EmptyForm', IngredientsJSON: '[]' },
+      category: 'nutrition'
+    });
+    expect(emptyProposals.proposals.some(p => p.type === 'validation_protocol')).toBe(true);
+  });
+
+  it('exposes grounded analyze_formulation_portfolio and optimize_formulation_for_target AI tools and action handlers', async () => {
+    const context = {
+      trials: sampleTrials,
+      formulations: sampleFormulations,
+      ingredients: sampleIngredients,
+      activeCategory: 'herbicide'
+    };
+
+    const portTool = await toolAnalyzeFormulationPortfolio({ targetDosage: 25, targetUnit: 'ml/L' }, context);
+    expect(portTool.success).toBe(true);
+    expect(portTool.data.dosageGapCandidates.some(f => f.formulationName === 'BaseSolo')).toBe(true);
+    expect(portTool.data.starFormulations.some(f => f.formulationName === 'BoostLow')).toBe(true);
+
+    const optTool = await toolOptimizeFormulationForTarget({ formulaName: 'BaseSolo', targetDosage: 25, targetUnit: 'ml/L' }, context);
+    expect(optTool.success).toBe(true);
+    expect(optTool.data.formulationName).toBe('BaseSolo');
+    expect(optTool.data.proposals.length).toBe(3);
+
+    const routedPort = await detectAndExecuteAgronomicTool('Analyze formulation portfolio at 25 ml/L', context);
+    expect(routedPort?.toolName).toBe('analyze_formulation_portfolio');
+    expect(routedPort?.result?.success).toBe(true);
+
+    const routedOpt = await detectAndExecuteAgronomicTool('Optimize BaseSolo for 25 ml/L', context);
+    expect(routedOpt?.toolName).toBe('optimize_formulation_for_target');
+    expect(routedOpt?.result?.data?.formulationName).toBe('BaseSolo');
+
+    const viaAction = await optimizeFormulationForTargetAction({ formulaName: 'BaseSolo', targetDosage: 25 }, context);
+    const portAction = await analyzeFormulationPortfolioAction({ targetDosage: 25 }, context);
+    expect(viaAction.success).toBe(true);
+    expect(portAction.success).toBe(true);
+  });
+});

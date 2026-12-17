@@ -6,6 +6,17 @@ import { safeJsonParse, isControlPlotTrial } from '../../utils/helpers.js';
 import { calculateFormulationCost } from '../../utils/costUtils.js';
 import { analyzeFormulationSynergy } from '../../utils/hracSynergy.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
+import {
+  scoreTrialConfounders,
+  extractCategoryTrialMetrics,
+  analyzeFormulationPortfolio
+} from '../../utils/formulationIntelligence.js';
+
+export {
+  scoreTrialConfounders,
+  extractCategoryTrialMetrics,
+  analyzeFormulationPortfolio
+};
 
 /**
  * Executes the 7-stage formulation research intelligence workflow on live inventory & trials

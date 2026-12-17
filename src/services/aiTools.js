@@ -20,6 +20,8 @@ import { designExperimentProtocol } from './ai/experimentDesigner.js';
 import { analyzeCrossTrialPatterns } from './ai/crossTrialIntelligence.js';
 import { getObservationPrimaryValue, calculateEfficacy } from '../utils/categoryConfig.js';
 import { extractCleanDosage, generateTimelineFix, generateBaselineFix, generateSpikeFix, repairSingleTrial, repairAllFlaggedTrials } from '../utils/trialDoctorFixer.js';
+import { analyzeFormulationPortfolio } from '../utils/formulationIntelligence.js';
+import { analyzeIngredientEffects, predictFormulationOutcome, generateOptimizationProposals } from '../utils/formulationOptimizer.js';
 
 /**
  * 1. RUN ANOVA STATISTICAL ANALYSIS TOOL
@@ -1458,6 +1460,30 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
     };
   }
 
+  // 0.5. Phase 13 Formulation Portfolio & Cost-Dosage Optimization Tools
+  const optDoseMatch = userMessage.match(/(\d+(?:\.\d+)?)\s*(ml\/l|g\/l|l\/ha|kg\/ha|ml\/10l)/i);
+  const optExtractedDose = optDoseMatch ? parseFloat(optDoseMatch[1]) : 25;
+  const optExtractedUnit = optDoseMatch ? optDoseMatch[2] : 'ml/L';
+
+  if (/\b(optimize formulation|optimize formula|reformulate|reduce dosage|lower ed90|reduce ed90|cost-dosage|cost dosage|dosage gap)\b/i.test(q) || /\boptimize\s+[a-z0-9_-]{2,}\b/i.test(q)) {
+    const allForms = (context.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory);
+    const matchedForm = allForms.find(f => f.Name && q.includes(f.Name.toLowerCase()));
+    const result = await toolOptimizeFormulationForTarget({
+      formulaName: matchedForm?.Name || '',
+      targetDosage: optExtractedDose,
+      targetUnit: optExtractedUnit
+    }, context);
+    return { toolName: 'optimize_formulation_for_target', result };
+  }
+
+  if (/\b(formulation portfolio|analyze portfolio|portfolio ranking|quadrant ranking|cost at ed90|dosage-gap candidates)\b/i.test(q)) {
+    const result = await toolAnalyzeFormulationPortfolio({
+      targetDosage: optExtractedDose,
+      targetUnit: optExtractedUnit
+    }, context);
+    return { toolName: 'analyze_formulation_portfolio', result };
+  }
+
   // 1. Head-to-Head Comparison request (e.g. "compare A vs B", "Glycyl vs Goweed")
   if (/\b(compare|versus|\bvs\b|head to head|head-to-head|which is better|which one is best|between them)\b/i.test(q)) {
     // Extract candidate names from active formulations
@@ -2110,6 +2136,164 @@ export async function executeMultiStepLocalPlan(userMessage, context = {}) {
         category: activeCategory,
         steps: executedSteps
       }
+    }
+  };
+}
+
+/**
+ * PHASE 13 TOOL 1: ANALYZE FORMULATION PORTFOLIO
+ * Evaluates quality-weighted efficacy, ED50/ED90, dosage gaps, Cost/L, and Cost@ED90 across all category formulations.
+ */
+export async function toolAnalyzeFormulationPortfolio(
+  { targetDosage = 25, targetUnit = 'ml/L', targetEfficacy = null } = {},
+  context = {}
+) {
+  const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
+  const portfolio = analyzeFormulationPortfolio({
+    trials: context.trials || [],
+    formulations: context.formulations || [],
+    ingredients: context.ingredients || [],
+    category: activeCategory,
+    targetDosage,
+    targetUnit,
+    targetEfficacy
+  });
+
+  const dosageGapCandidates = portfolio.formulations.filter(f => f.quadrant === 'dosage_gap');
+  const starFormulations = portfolio.formulations.filter(f => f.quadrant === 'star');
+  const costHeavyFormulations = portfolio.formulations.filter(f => f.quadrant === 'cost_heavy');
+
+  const topSummary = portfolio.formulations.slice(0, 5).map(f =>
+    `${f.formulationName} [${f.quadrant}, n=${f.n}, Eff=${f.weightedEfficacy ?? 'N/A'}%, ED90=${f.ed90 ?? 'N/A'}, Gap=${f.dosageGapRatio ?? 'N/A'}x, Cost@ED90=${f.costAtEd90 ?? 'N/A'}]`
+  ).join('; ');
+
+  return {
+    success: true,
+    data: {
+      ...portfolio,
+      dosageGapCandidates,
+      starFormulations,
+      costHeavyFormulations,
+      summary: `Analyzed ${portfolio.totalFormulations} ${activeCategory} formulation(s) (${portfolio.totalTrialsEvaluated} trials) at target ${portfolio.targetDosage} ${portfolio.targetUnit}: ${portfolio.quadrantCounts.star} Star(s), ${portfolio.quadrantCounts.dosage_gap} Dosage-Gap, ${portfolio.quadrantCounts.cost_heavy} Cost-Heavy. ${topSummary}`.trim()
+    },
+    artifact: {
+      artifactType: 'formulation_portfolio',
+      ...portfolio
+    }
+  };
+}
+
+/**
+ * PHASE 13 TOOL 2: OPTIMIZE FORMULATION FOR TARGET DOSAGE
+ * Computes cross-trial ingredient lifts, predicts outcomes, and proposes grounded reformulations + 4-arm RCBD protocol.
+ */
+export async function toolOptimizeFormulationForTarget(
+  { formulaName = '', targetDosage = 25, targetUnit = 'ml/L' } = {},
+  context = {}
+) {
+  const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
+  const trials = context.trials || [];
+  const formulations = context.formulations || [];
+  const ingredients = context.ingredients || [];
+
+  const portfolio = analyzeFormulationPortfolio({
+    trials,
+    formulations,
+    ingredients,
+    category: activeCategory,
+    targetDosage,
+    targetUnit
+  });
+
+  if (portfolio.formulations.length === 0) {
+    return {
+      success: false,
+      error: `No formulations found in the ${activeCategory} category to optimize.`
+    };
+  }
+
+  const cleanQueryName = String(formulaName || '').trim().toLowerCase();
+  const targetRow = (cleanQueryName
+    ? portfolio.formulations.find(f =>
+        f.formulationName.toLowerCase() === cleanQueryName ||
+        f.formulationName.toLowerCase().includes(cleanQueryName)
+      )
+    : null)
+    || portfolio.formulations.find(f => f.quadrant === 'dosage_gap')
+    || portfolio.formulations[0];
+
+  const ingredientEffects = analyzeIngredientEffects({
+    portfolio,
+    trials,
+    formulations,
+    ingredients,
+    category: activeCategory,
+    targetDosage,
+    targetUnit
+  });
+
+  const optimization = generateOptimizationProposals({
+    formulation: targetRow.formulationName,
+    portfolio,
+    ingredientEffects,
+    trials,
+    formulations,
+    ingredients,
+    category: activeCategory,
+    targetDosage,
+    targetUnit
+  });
+
+  const baselinePrediction = predictFormulationOutcome({
+    draftIngredients: targetRow.ingredients,
+    formulations,
+    trials,
+    ingredients,
+    category: activeCategory,
+    targetDosage,
+    targetUnit,
+    portfolio,
+    ingredientEffects
+  });
+
+  const primaryProposal = optimization.proposals.find(p => Array.isArray(p.proposedIngredients)) || null;
+  const optimizedPrediction = primaryProposal
+    ? predictFormulationOutcome({
+        draftIngredients: primaryProposal.proposedIngredients,
+        formulations,
+        trials,
+        ingredients,
+        category: activeCategory,
+        targetDosage,
+        targetUnit,
+        portfolio,
+        ingredientEffects
+      })
+    : null;
+
+  return {
+    success: true,
+    data: {
+      formulationName: targetRow.formulationName,
+      category: activeCategory,
+      targetDosage: portfolio.targetDosage,
+      targetUnit: portfolio.targetUnit,
+      baselineRow: targetRow,
+      baselinePrediction,
+      optimizedPrediction,
+      proposals: optimization.proposals,
+      topIngredientLifts: ingredientEffects.ingredients.slice(0, 5),
+      summary: `Optimization plan for ${targetRow.formulationName} (${activeCategory}, n=${targetRow.n}, ${targetRow.confidence} confidence, current ED90=${targetRow.ed90 ?? 'N/A'} ${portfolio.targetUnit}): generated ${optimization.proposals.length} proposal(s) targeting ${portfolio.targetDosage} ${portfolio.targetUnit}.`
+    },
+    artifact: {
+      artifactType: 'formulation_optimization',
+      formulationName: targetRow.formulationName,
+      category: activeCategory,
+      targetDosage: portfolio.targetDosage,
+      targetUnit: portfolio.targetUnit,
+      baselinePrediction,
+      optimizedPrediction,
+      proposals: optimization.proposals
     }
   };
 }
