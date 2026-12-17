@@ -2311,7 +2311,13 @@ function InChatFormulationOptimizationWidget({ data, onPromptClick }) {
           <div className="text-[10px] font-bold uppercase text-slate-500">Supporting Historical Proof Trials</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             {analogs.slice(0, 4).map((a, idx) => {
-              const isPendingAnalog = Boolean(a.pendingEvaluation) || a.weightedEfficacy == null || (a.n ?? a.sampleSize ?? 0) === 0;
+              const isPendingAnalog = Boolean(
+                a.isBaselineOnly ||
+                a.pendingEvaluation ||
+                a.primaryScore === null ||
+                a.weightedEfficacy === null ||
+                a.weightedEfficacy === undefined
+              );
               return (
                 <div key={a.formulationId || idx} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-800 truncate">{a.formulationName} ({a.similarityPct}% match, n={a.n ?? a.sampleSize ?? 0})</span>

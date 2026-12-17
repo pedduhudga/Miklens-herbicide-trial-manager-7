@@ -22,32 +22,108 @@ import { logger } from '../utils/logger.js';
 
 const STRIP_FIRESTORE_VALUE = Symbol('STRIP_FIRESTORE_VALUE');
 
-function isFirestoreSentinelOrDate(value) {
+function isFirestoreSentinelOrDate(value, insideArray = false) {
   if (value instanceof Date) return true;
-  if (typeof value._methodName === 'string' || typeof value.toDate === 'function') return true;
+  if (typeof value.toDate === 'function') return true;
+  // FieldValue sentinels (e.g. serverTimestamp(), deleteField()) are valid at object fields but forbidden inside arrays
+  if (!insideArray && typeof value._methodName === 'string') return true;
   return false;
 }
 
-function isPlainObjectOrSafeValue(value) {
+function isPlainObjectOrSafeValue(value, insideArray = false) {
   if (value === null || typeof value !== 'object') return true;
-  if (isFirestoreSentinelOrDate(value)) return true;
+  if (value.$$typeof !== undefined || typeof value.nodeType === 'number') return false;
+  if (insideArray && typeof value._methodName === 'string') return false;
+  if (isFirestoreSentinelOrDate(value, insideArray)) return true;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
-function isInvalidFirestoreScalarOrClass(value) {
+function isInvalidFirestoreScalarOrClass(value, insideArray = false) {
   if (value === undefined) return true;
   const t = typeof value;
   if (t === 'function' || t === 'symbol' || t === 'bigint') return true;
   if (t === 'number' && !Number.isFinite(value)) return true;
-  if (t === 'object' && value !== null && !Array.isArray(value) && !isPlainObjectOrSafeValue(value)) {
+  if (t === 'object' && value !== null && !Array.isArray(value) && !isPlainObjectOrSafeValue(value, insideArray)) {
     return true;
   }
   return false;
 }
 
+/**
+ * Recursively validates a payload about to be written to Firestore and returns
+ * the exact dot/index path of any invalid Firestore value or nested array.
+ */
+export function validateFirestorePayload(payload, path = '$', insideArray = false, seen = new WeakSet()) {
+  const issues = [];
+  if (payload === undefined) {
+    issues.push(`${path} (undefined)`);
+    return issues;
+  }
+  if (payload === null) return issues;
+  const t = typeof payload;
+  if (t === 'function' || t === 'symbol' || t === 'bigint') {
+    issues.push(`${path} (${t})`);
+    return issues;
+  }
+  if (t === 'number' && !Number.isFinite(payload)) {
+    issues.push(`${path} (non-finite-number)`);
+    return issues;
+  }
+  if (t !== 'object') return issues;
+
+  if (Array.isArray(payload)) {
+    if (insideArray) {
+      issues.push(`${path} (nested-array)`);
+      return issues;
+    }
+    if (seen.has(payload)) {
+      issues.push(`${path} (circular-reference)`);
+      return issues;
+    }
+    seen.add(payload);
+    try {
+      payload.forEach((el, idx) => {
+        issues.push(...validateFirestorePayload(el, `${path}[${idx}]`, true, seen));
+      });
+    } finally {
+      seen.delete(payload);
+    }
+    return issues;
+  }
+
+  if (payload.$$typeof !== undefined || typeof payload.nodeType === 'number') {
+    issues.push(`${path} (react-or-dom-node)`);
+    return issues;
+  }
+  if (insideArray && typeof payload._methodName === 'string') {
+    issues.push(`${path} (sentinel-inside-array)`);
+    return issues;
+  }
+  if (isFirestoreSentinelOrDate(payload, insideArray)) return issues;
+
+  const proto = Object.getPrototypeOf(payload);
+  if (proto !== Object.prototype && proto !== null) {
+    issues.push(`${path} (class-instance)`);
+    return issues;
+  }
+  if (seen.has(payload)) {
+    issues.push(`${path} (circular-reference)`);
+    return issues;
+  }
+  seen.add(payload);
+  try {
+    for (const [k, v] of Object.entries(payload)) {
+      issues.push(...validateFirestorePayload(v, `${path}.${k}`, false, seen));
+    }
+  } finally {
+    seen.delete(payload);
+  }
+  return issues;
+}
+
 function flattenNestedArrayElement(item, depth = 0, sanitizer = cleanForFirestore, seen = new WeakSet()) {
-  if (isInvalidFirestoreScalarOrClass(item)) return STRIP_FIRESTORE_VALUE;
+  if (isInvalidFirestoreScalarOrClass(item, true)) return STRIP_FIRESTORE_VALUE;
   if (item === null) return null;
   if (Array.isArray(item)) {
     if (seen.has(item)) return STRIP_FIRESTORE_VALUE;
@@ -860,17 +936,22 @@ export async function fbGetAiChatSessions(userId) {
 
 export async function fbSaveAiChatSession(data, userId) {
   const db = getFirebaseDB();
-  const id = data.id || Date.now().toString();
+  const id = String(data?.id || data?.ID || Date.now());
   const sanitized = sanitizeAiChatSessionForFirestore({
-    ...data,
+    ...(data && typeof data === 'object' ? data : {}),
     ID: id,
     id: id,
-    CreatedBy: userId,
+    CreatedBy: userId || "",
   });
-  const record = cleanForFirestore({
-    ...sanitized,
+  const baseObj = (sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)) ? sanitized : {};
+  const record = {
+    ...baseObj,
     _updatedAt: serverTimestamp(),
-  });
+  };
+  const invalidPaths = validateFirestorePayload(record);
+  if (invalidPaths.length > 0) {
+    console.warn('[fbSaveAiChatSession] Unexpected invalid Firestore paths before setDoc:', invalidPaths);
+  }
   await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), record, { merge: true });
   return record;
 }

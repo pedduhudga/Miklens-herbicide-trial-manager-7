@@ -583,12 +583,14 @@ export function predictFormulationOutcome({
     sampleSize: a.sampleSize,
     n: a.n,
     weightedEfficacy: a.weightedEfficacy,
+    primaryScore: a.weightedEfficacy,
     efficacyAtTargetDose: a.efficacyAtTargetDose,
     ed90: a.ed90,
     costPerLiter: a.costPerLiter,
     sharedIngredients: a.sharedIngredients,
     proofTrialIds: a.proofTrialIds,
-    pendingEvaluation: Boolean(a.pendingEvaluation)
+    isBaselineOnly: Boolean(a.pendingEvaluation || a.weightedEfficacy === null),
+    pendingEvaluation: Boolean(a.pendingEvaluation || a.weightedEfficacy === null)
   }));
 
   return {

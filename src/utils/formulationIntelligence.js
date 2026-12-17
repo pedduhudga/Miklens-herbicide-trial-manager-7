@@ -58,10 +58,27 @@ export function getDoseToBatchUnitFactor(unit = 'ml/L') {
   return 1 / 1000;
 }
 
+function parseDaaToken(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  const raw = String(val).trim();
+  if (!raw) return null;
+  if (/^(?:baseline|pre[- ]?(?:spray|treat(?:ment)?|app(?:lication)?)|initial)$/i.test(raw)) {
+    return 0;
+  }
+  const m = raw.match(/^(?:day\s*)?(-?\d+(?:\.\d+)?)\s*(?:d|daa|days?)?(?:\b|\s|$)/i);
+  if (m) {
+    const num = parseFloat(m[1]);
+    return Number.isFinite(num) ? num : null;
+  }
+  return null;
+}
+
 function resolveObsDaa(obs, trial) {
   if (!obs || typeof obs !== 'object') return 0;
-  const direct = parseOptionalNumber(obs.daa ?? obs.daysAfterApplication ?? obs.DAA ?? obs.daysAfterTreatment);
+  const direct = parseDaaToken(obs.daa ?? obs.daysAfterApplication ?? obs.DAA ?? obs.daysAfterTreatment ?? obs.stage ?? obs.timepoint);
   if (direct !== null) return direct;
+  if (obs.isBaseline === true) return 0;
   const obsDateRaw = obs.observationDate ?? obs.ObservationDate ?? obs.date;
   const appDateRaw = trial?.ApplicationDate ?? trial?.applicationDate ?? trial?.Date ?? trial?.StartDate;
   if (obsDateRaw && appDateRaw) {
@@ -257,6 +274,7 @@ function extractNutritionTraits(trial, latestObs) {
  */
 export function extractCategoryTrialMetrics(trial, category = 'herbicide', options = {}) {
   const cat = normalizeCategory(category);
+  const isGrowthCat = cat === 'nutrition' || cat === 'biostimulant';
   const { numericDosage, dosageUnit, rawDosage } = parseTrialDosage(trial);
   const obsList = getSortedObservations(trial);
   const baseObs = obsList.find(o => o.isBaseline || resolveObsDaa(o, trial) === 0) || obsList[0] || null;
@@ -265,20 +283,30 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
 
   const fallbackEff = getTrialCalculatedEfficacy(trial, cat);
   const explicitControlDuration = parseOptionalNumber(trial?.FinalControlDuration ?? trial?.controlDuration ?? trial?.EffectiveControlDays);
-  const explicitDaa = parseOptionalNumber(trial?.daysAfterApplication ?? trial?.DAA);
+  const explicitDaa = parseDaaToken(trial?.daysAfterApplication ?? trial?.DAA ?? trial?.daa);
+  const resultTrimmed = String(trial?.Result || '').trim();
+  const hasExplicitResult = Boolean(resultTrimmed && !/^(?:pending|baseline|0%?)$/i.test(resultTrimmed));
   const hasExplicitPositiveOutcome = (
     (parseOptionalNumber(trial?.FinalEfficacy) ?? 0) > 0 ||
     (parseOptionalNumber(trial?.Efficacy) ?? 0) > 0 ||
     (parseOptionalNumber(trial?.ControlPct) ?? 0) > 0 ||
-    Boolean(String(trial?.Result || '').trim() && !/^(?:pending|0%?)$/i.test(String(trial?.Result || '').trim()))
+    hasExplicitResult
+  );
+  const hasExplicitZeroPostOutcome = (
+    (explicitDaa !== null && explicitDaa > 0) ||
+    (explicitControlDuration !== null && explicitControlDuration > 0) ||
+    /^poor$/i.test(resultTrimmed)
   );
   const hasPostObs = obsList.some(o => resolveObsDaa(o, trial) > 0 && !o.isBaseline);
+  const hasGrowthMetric = isGrowthCat && (
+    (parseOptionalNumber(trial?.YieldValue) ?? 0) > 0 ||
+    (parseOptionalNumber(trial?.SPAD) ?? 0) > 0 ||
+    (parseOptionalNumber(trial?.PlantHeight) ?? 0) > 0 ||
+    (parseOptionalNumber(trial?.Biomass) ?? 0) > 0
+  );
   const isBaselineOnly = (
-    (obsList.length > 0 && !hasPostObs && !hasExplicitPositiveOutcome) ||
-    (obsList.length === 0 && !hasExplicitPositiveOutcome && (
-      explicitDaa === 0 ||
-      (explicitControlDuration === 0 && (parseOptionalNumber(trial?.YieldValue) ?? 0) === 0)
-    ))
+    (obsList.length > 0 && !hasPostObs && !hasExplicitPositiveOutcome && !hasGrowthMetric) ||
+    (obsList.length === 0 && !hasExplicitPositiveOutcome && !hasExplicitZeroPostOutcome && !hasGrowthMetric)
   );
 
   const obsEffPoints = obsList
@@ -811,15 +839,18 @@ export function analyzeFormulationPortfolio({
     const peakOrWeighted = row.peakEfficacy ?? evalEff;
     const hasHighPeak = peakOrWeighted !== null && peakOrWeighted >= effPassThreshold;
     const hasStrongMean = evalEff !== null && evalEff >= effPassThreshold;
+    const displayedDose = row.avgTestedDosage ?? row.minTestedDosage;
     const testedAboveTarget = row.ed90 === null &&
-      row.minTestedDosage !== null &&
-      row.minTestedDosage > parsedTargetDose;
+      displayedDose !== null &&
+      displayedDose > parsedTargetDose;
     const hasDosageGap = row.dosageGapRatio !== null
       ? row.dosageGapRatio > 1.15
-      : (hasHighPeak && (
-          (row.efficacyAtTargetDose !== null && row.efficacyAtTargetDose < effPassThreshold) ||
-          testedAboveTarget
-        ));
+      : (testedAboveTarget && hasHighPeak) || (
+          !hasStrongMean &&
+          hasHighPeak &&
+          row.efficacyAtTargetDose !== null &&
+          row.efficacyAtTargetDose < effPassThreshold
+        );
     const isCostHeavy = row.costPerLiter > 0 && row.costPerLiter > costHeavyThreshold;
 
     if (row.pendingEvaluation) {

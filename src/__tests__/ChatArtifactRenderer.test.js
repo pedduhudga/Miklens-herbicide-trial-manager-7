@@ -5,7 +5,28 @@ import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import { parseMessageContent } from '../utils/aiChatHelpers.js';
 import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
-import { sanitizeAiChatSessionForFirestore } from '../services/firebaseDB.js';
+import { sanitizeAiChatSessionForFirestore, validateFirestorePayload, fbSaveAiChatSession } from '../services/firebaseDB.js';
+
+const setDocMock = vi.fn(async () => {});
+vi.mock('firebase/firestore', () => ({
+  collection: vi.fn(),
+  doc: vi.fn((_db, col, id) => ({ path: `${col}/${id}` })),
+  getDoc: vi.fn(),
+  getDocs: vi.fn(),
+  setDoc: (...args) => setDocMock(...args),
+  updateDoc: vi.fn(),
+  deleteDoc: vi.fn(),
+  query: vi.fn(),
+  where: vi.fn(),
+  writeBatch: vi.fn(),
+  serverTimestamp: () => ({ _methodName: 'serverTimestamp' })
+}));
+vi.mock('../services/firebase.js', () => ({
+  getFirebaseDB: () => ({}),
+  getFirebaseAuth: () => ({ currentUser: { uid: 'test-uid' } }),
+  COLLECTIONS: { aiChatSessions: 'aiChatSessions' },
+  getCategoryCollection: vi.fn((cat, col) => `${cat}_${col}`)
+}));
 
 // Mock chart.js so it doesn't fail in node test environment
 vi.mock('chart.js/auto', () => {
@@ -325,5 +346,63 @@ describe('ChatArtifactRenderer - Interactive In-Chat Visual Artifacts', () => {
     expect(html).toContain('-₹15.00/L');
     expect(html).toContain('Net across combined proposals');
     expect(html).toContain('₹35.00/L gross reduction');
+  });
+
+  it('validates the exact payload passed by fbSaveAiChatSession to setDoc has zero nested arrays and distinguishes baseline 0d from true 0% efficacy', async () => {
+    setDocMock.mockClear();
+    const sent = { _methodName: 'serverTimestamp' };
+    const reactEl = React.createElement('div', null, 'badge');
+    const complexSession = {
+      id: 'sess_setdoc_check',
+      category: 'herbicide',
+      messages: [
+        {
+          role: 'assistant',
+          content: 'Result',
+          reactLeak: reactEl,
+          sentInArr: [sent, ['nested1', ['nested2']], () => {}, Number.NaN],
+          artifact: {
+            artifactType: 'multi_tool_bundle',
+            steps: [
+              {
+                rows: [[1, 2], [3, [4, 5]]]
+              }
+            ]
+          }
+        }
+      ]
+    };
+
+    await fbSaveAiChatSession(complexSession, 'user-1');
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    const writtenRecord = setDocMock.mock.calls[0][1];
+    const issues = validateFirestorePayload(writtenRecord);
+    expect(issues).toEqual([]);
+
+    // Confirm legitimate 0% post-application analog is NOT suppressed, while isBaselineOnly / primaryScore:null IS Pending (0d)
+    const html = renderToStaticMarkup(
+      React.createElement(ChatArtifactRenderer, {
+        artifactType: 'formulation_optimization',
+        data: {
+          formulationName: 'FormulaCheck',
+          category: 'herbicide',
+          targetDosage: 25,
+          targetUnit: 'ml/L',
+          baselineRow: { ed90: null, confidence: 'Medium', n: 3, costPerLiter: 100 },
+          optimizedPrediction: {
+            predictedEfficacyAtTarget: { estimate: 80 },
+            supportingAnalogTrials: [
+              { formulationId: 'ZERO_REAL', formulationName: 'PostAppZero', similarityPct: 80, n: 2, weightedEfficacy: 0, primaryScore: 0, isBaselineOnly: false },
+              { formulationId: 'BASE_0D', formulationName: 'BaselineZero', similarityPct: 85, n: 0, weightedEfficacy: null, primaryScore: null, isBaselineOnly: true }
+            ]
+          },
+          proposals: []
+        }
+      })
+    );
+    expect(html).toContain('PostAppZero');
+    expect(html).toContain('>0%<');
+    expect(html).toContain('BaselineZero');
+    expect(html).toContain('Pending (0d)');
   });
 });

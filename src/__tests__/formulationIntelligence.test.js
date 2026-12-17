@@ -399,4 +399,56 @@ describe('Phase 13 Item 1: Multi-Category Portfolio Scoring & Confounder Engine'
     expect(dateBase.weightedEfficacy).toBeNull();
     expect(dateBase.quadrant).toBe('pending');
   });
+
+  it('classifies multi-trial (n=5) single/low-dose formulations tested <= targetDosage with high efficacy as star and handles all 0d/baseline tokens without suppressing true 0% post-app scores', () => {
+    const cleanW = JSON.stringify({ temp: 25, wind: 4, humidity: 60, rain: false });
+    const forms = [
+      { ID: 'MULTI5', Name: 'SynthMultiStar', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'B0', Name: 'SynthBaseZero', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'BSTR', Name: 'SynthBaseDay0', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'BEMPTY', Name: 'SynthEmptyObs', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'REAL0', Name: 'SynthRealPostZero', Category: 'herbicide', IngredientsJSON: '[]' }
+    ];
+    const trials = [
+      { ID: 'CTRL', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'Untreated', IsControl: true },
+      // n=5, 4 trials at 20 ml/L (93-95%) and 1 slightly lower trial at 25 ml/L (82%): ed90=null, avgTestedDosage=21 <= 25, weightedEfficacy > 85 -> star!
+      { ID: 'M1', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthMultiStar', Dosage: '20 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 94 }]), WeatherJSON: cleanW },
+      { ID: 'M2', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthMultiStar', Dosage: '20 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 95 }]), WeatherJSON: cleanW },
+      { ID: 'M3', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthMultiStar', Dosage: '20 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 93 }]), WeatherJSON: cleanW },
+      { ID: 'M4', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthMultiStar', Dosage: '20 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 94 }]), WeatherJSON: cleanW },
+      { ID: 'M5', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthMultiStar', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 82 }]), WeatherJSON: cleanW },
+      // Baseline token variants ("0", "0d", "Day 0", "baseline", empty observations)
+      { ID: 'BZ', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthBaseZero', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: '0d', weedCover: 80 }, { daa: 'baseline', weedCover: 82 }]) },
+      { ID: 'BD', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthBaseDay0', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 'Day 0', weedCover: 75 }, { daysAfterApplication: '0', weedCover: 76 }]) },
+      { ID: 'BE', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthEmptyObs', Dosage: '25 ml/L', FinalEfficacy: 0, observations: [] },
+      // Real post-application 0% control at DAA 14 -> must remain evaluated at 0% (underperforming, NOT pending)
+      { ID: 'RZ', ProjectID: 'P2', Category: 'herbicide', FormulationName: 'SynthRealPostZero', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 0 }]), WeatherJSON: cleanW }
+    ];
+
+    const res = analyzeFormulationPortfolio({
+      trials,
+      formulations: forms,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L',
+      targetEfficacy: 85
+    });
+
+    const multiStar = res.formulations.find(f => f.formulationName === 'SynthMultiStar');
+    expect(multiStar.n).toBe(5);
+    expect(multiStar.ed90).toBeNull();
+    expect(multiStar.avgTestedDosage).toBeLessThanOrEqual(25);
+    expect(multiStar.weightedEfficacy).toBeGreaterThanOrEqual(85);
+    expect(multiStar.quadrant).toBe('star');
+
+    expect(res.formulations.find(f => f.formulationName === 'SynthBaseZero').pendingEvaluation).toBe(true);
+    expect(res.formulations.find(f => f.formulationName === 'SynthBaseDay0').pendingEvaluation).toBe(true);
+    expect(res.formulations.find(f => f.formulationName === 'SynthEmptyObs').pendingEvaluation).toBe(true);
+
+    const realZero = res.formulations.find(f => f.formulationName === 'SynthRealPostZero');
+    expect(realZero.pendingEvaluation).toBe(false);
+    expect(realZero.weightedEfficacy).toBe(0);
+    expect(realZero.n).toBe(1);
+    expect(realZero.quadrant).toBe('underperforming');
+  });
 });
