@@ -730,6 +730,7 @@ export default function Trials({ onMenuClick }) {
   const [aiBatchRunning, setAiBatchRunning] = useState(false);
   const [aiBatchProgress, setAiBatchProgress] = useState({ current: 0, total: 0, message: '' });
   const [aiBatchModalOpen, setAiBatchModalOpen] = useState(false);
+  const aiBatchCancelRef = useRef(false);
 
   // --- Bulk QR Card Print ---
   const [isBulkQrModalOpen, setIsBulkQrModalOpen] = useState(false);
@@ -4484,22 +4485,39 @@ export default function Trials({ onMenuClick }) {
     const targetTrial = (specificTrial && specificTrial.ID) ? specificTrial : activeTrial;
     if (!targetTrial) return;
 
-    // Scan only the photos belonging to this respective trial
+    const hasAiKey =
+      getAPIKeys('gemini').length > 0 ||
+      getAPIKeys('groq').length > 0 ||
+      getAPIKeys('mistral').length > 0;
+    if (!hasAiKey) {
+      toastService.show({
+        msg: 'Please configure a Gemini, Groq, or Mistral API key in Settings before running AI Scan All.',
+        type: 'warning',
+      });
+      return;
+    }
+
+    // Scan only active (non-deleted, non-broken) photos belonging to this respective trial
     const allTrials = [targetTrial];
 
     // Collect all photos with their DAA calculated from photo date vs trial date
     const photosToAnalyze = [];
+    const seenSrcs = new Set();
     const daaCoverageMap = new Map(); // trialId -> Set of DAAs
 
     allTrials.forEach(trial => {
-      const photos = safeJsonParse(trial.PhotoURLs, []);
+      const combinedPhotos = [
+        ...safeJsonParse(trial.PhotoURLs, []),
+        ...safeJsonParse(trial.WeedPhotosJSON, []),
+      ].filter(p => p && !p.deleted && !isPhotoBroken(p));
       const existingObs = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trial.Category || activeCategory, true);
       const existingDAAs = new Set(existingObs.map(o => o.daa));
       daaCoverageMap.set(trial.ID, existingDAAs);
 
-      photos.forEach((photo) => {
+      combinedPhotos.forEach((photo) => {
         const src = resolvePhotoSrc(photo);
-        if (!src) return;
+        if (!src || seenSrcs.has(src)) return;
+        seenSrcs.add(src);
 
         // Calculate DAA from photo date
         const daa = calculateDAA(photo.date, trial.Date);
@@ -4518,68 +4536,100 @@ export default function Trials({ onMenuClick }) {
     });
 
     if (photosToAnalyze.length === 0) {
-      toastService.show({ msg: 'No photos found to analyze', type: 'warning' });
+      toastService.show({ msg: 'No active photos found to analyze', type: 'warning' });
       return;
     }
 
     // Sort photos by date to process chronologically
     photosToAnalyze.sort((a, b) => new Date(a.photoDate || 0) - new Date(b.photoDate || 0));
 
+    aiBatchCancelRef.current = false;
     setAiBatchModalOpen(false);
     setAiBatchRunning(true);
-    setAiBatchProgress({ current: 0, total: photosToAnalyze.length, message: `Analyzing ${photosToAnalyze.length} photos across ${allTrials.length} trials...` });
+    setAiBatchProgress({ current: 0, total: photosToAnalyze.length, message: `Analyzing ${photosToAnalyze.length} photo(s)...` });
 
     const analyzedDAAs = new Map(); // trialId -> Set of DAAs analyzed
+    let successCount = 0;
+    let failCount = 0;
+    let lastError = '';
 
-    await analyzePhotosBatch(
-      photosToAnalyze,
-      ({ current, total, trialId, imageData, message }) => {
-        setAiBatchProgress({ current, total, message });
-        if (trialId && imageData) {
-          updatePhotoAiStatus(trialId, imageData, 'processing');
-        }
-      },
-      async ({ trialId, daa, data, photoDate, imageData, success, error }) => {
-        const trial = getAppState().trials.find(t => t.ID === trialId);
-        if (trial) {
-          if (success && data) {
-            let batchWx = null;
-            if (trial.Lat && trial.Lon) {
-              batchWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, trial.Date, getAppState, { category: trial.Category || activeCategory }).catch(() => null);
-            }
-            await createObservationFromAI(trial, daa, data, photoDate, imageData, batchWx);
-            await updatePhotoAiStatus(trialId, imageData, 'completed', '', data, batchWx);
-          } else {
-            await updatePhotoAiStatus(trialId, imageData, 'failed', error || 'AI analysis skipped');
+    try {
+      await analyzePhotosBatch(
+        photosToAnalyze,
+        ({ current, total, trialId, imageData, message }) => {
+          setAiBatchProgress({ current, total, message });
+          if (trialId && imageData) {
+            updatePhotoAiStatus(trialId, imageData, 'processing');
           }
-          if (!analyzedDAAs.has(trialId)) analyzedDAAs.set(trialId, new Set());
-          analyzedDAAs.get(trialId).add(daa);
+        },
+        async ({ trialId, daa, data, photoDate, imageData, success, error }) => {
+          const trial = getAppState().trials.find(t => t.ID === trialId);
+          if (trial) {
+            if (success && data) {
+              successCount++;
+              let batchWx = null;
+              if (trial.Lat && trial.Lon) {
+                batchWx = await fetchObservationWeather(trial.Lat, trial.Lon, photoDate, trial.Date, getAppState, { category: trial.Category || activeCategory }).catch(() => null);
+              }
+              await createObservationFromAI(trial, daa, data, photoDate, imageData, batchWx);
+              await updatePhotoAiStatus(trialId, imageData, 'completed', '', data, batchWx);
+              if (!analyzedDAAs.has(trialId)) analyzedDAAs.set(trialId, new Set());
+              analyzedDAAs.get(trialId).add(daa);
+            } else {
+              failCount++;
+              lastError = error || 'AI analysis failed';
+              await updatePhotoAiStatus(trialId, imageData, 'failed', lastError);
+            }
+          }
+        },
+        { shouldCancel: () => aiBatchCancelRef.current }
+      );
+
+      if (aiBatchCancelRef.current) {
+        toastService.show({
+          msg: `AI Scan All cancelled (${successCount} analyzed before stop).`,
+          type: 'info',
+        });
+        return;
+      }
+
+      // Build summary of DAA coverage
+      const coverageDetails = [];
+      allTrials.forEach(trial => {
+        const prevDAAs = daaCoverageMap.get(trial.ID) || new Set();
+        const newDAAs = analyzedDAAs.get(trial.ID) || new Set();
+        const addedCount = [...newDAAs].filter(d => !prevDAAs.has(d)).length;
+        if (addedCount > 0) {
+          coverageDetails.push(`${trial.FormulationName}: ${addedCount} new DAA observations`);
         }
+      });
+
+      if (successCount === 0 && failCount > 0) {
+        toastService.show({
+          msg: `AI Scan All failed (${failCount} photo(s)): ${lastError || 'Check API keys or photo access in Settings.'}`,
+          type: 'error',
+        });
+      } else if (failCount > 0) {
+        const partialMsg = `Analyzed ${successCount}/${photosToAnalyze.length} photos (${failCount} failed: ${lastError}).`;
+        toastService.show({
+          msg: coverageDetails.length > 0 ? `${partialMsg} ${coverageDetails.join(', ')}` : partialMsg,
+          type: 'warning',
+        });
+      } else {
+        const summaryMsg = `Complete! ${successCount} photo(s) analyzed.`;
+        toastService.show({
+          msg: coverageDetails.length > 0 ? `${summaryMsg} ${coverageDetails.join(', ')}` : summaryMsg,
+          type: 'success',
+        });
       }
-    );
-
-    // Build summary of DAA coverage
-    let summaryMsg = `Complete! ${photosToAnalyze.length} photos analyzed.`;
-    const coverageDetails = [];
-    allTrials.forEach(trial => {
-      const prevDAAs = daaCoverageMap.get(trial.ID) || new Set();
-      const newDAAs = analyzedDAAs.get(trial.ID) || new Set();
-      const addedCount = [...newDAAs].filter(d => !prevDAAs.has(d)).length;
-      if (addedCount > 0) {
-        coverageDetails.push(`${trial.FormulationName}: ${addedCount} new DAA observations`);
-      }
-    });
-
-    setAiBatchRunning(false);
-    setAiBatchProgress({ current: photosToAnalyze.length, total: photosToAnalyze.length, message: summaryMsg });
-
-    if (coverageDetails.length > 0) {
-      toastService.show({ msg: `${summaryMsg} ${coverageDetails.join(', ')}`, type: 'success' });
-    } else {
-      toastService.show({ msg: summaryMsg, type: 'success' });
+      setAiBatchProgress({ current: photosToAnalyze.length, total: photosToAnalyze.length, message: `Done (${successCount}/${photosToAnalyze.length} analyzed)` });
+    } catch (err) {
+      logger.warn('[Trials] AI Scan All aborted with error:', err?.message || err);
+      toastService.show({ msg: `AI Scan All failed: ${err?.message || 'Unexpected error'}`, type: 'error' });
+    } finally {
+      setAiBatchRunning(false);
+      setTimeout(() => setAiBatchProgress({ current: 0, total: 0, message: '' }), 5000);
     }
-
-    setTimeout(() => setAiBatchProgress({ current: 0, total: 0, message: '' }), 5000);
   };
 
   const updatePhotoAiStatus = useCallback(async (trialId, photoSrc, status, errorMsg = '', aiData = null, photoWeather = null) => {
@@ -7336,12 +7386,22 @@ onQuickObservation={handleQuickObservation}
       ) : null)}
 
       {/* ── AI BATCH PROGRESS WIDGET ── */}
-      {aiBatchRunning && (
-        <div className="fixed top-4 right-4 bg-white shadow-xl rounded-xl p-4 z-50 min-w-[260px] border border-purple-200">
+      {aiBatchRunning && (typeof document !== 'undefined' ? createPortal(
+        <div className="fixed top-4 right-4 bg-white shadow-2xl rounded-xl p-4 z-[10050] min-w-[270px] max-w-[90vw] border border-purple-200">
           <div className="flex items-center gap-2 mb-3">
             <div className="w-3 h-3 bg-purple-500 rounded-full animate-pulse" />
             <span className="font-bold text-slate-800 text-sm">AI Analysis</span>
-            <button onClick={() => setAiBatchRunning(false)} className="ml-auto text-slate-400 hover:text-slate-600 text-lg leading-none">&times;</button>
+            <button
+              type="button"
+              onClick={() => {
+                aiBatchCancelRef.current = true;
+                setAiBatchRunning(false);
+              }}
+              className="ml-auto text-slate-400 hover:text-slate-600 text-lg leading-none"
+              title="Stop AI Scan All"
+            >
+              &times;
+            </button>
           </div>
           <div className="text-xs text-slate-600 mb-2">{aiBatchProgress.message}</div>
           <div className="w-full bg-slate-200 rounded-full h-2 mb-1">
@@ -7351,8 +7411,9 @@ onQuickObservation={handleQuickObservation}
             />
           </div>
           <div className="text-[10px] text-slate-400 text-right">{aiBatchProgress.current} / {aiBatchProgress.total}</div>
-        </div>
-      )}
+        </div>,
+        document.body
+      ) : null)}
 
       {/* ── APPLICATION LOG MODAL ── */}
       <TrialApplicationModal

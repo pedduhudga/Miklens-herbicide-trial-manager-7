@@ -1479,9 +1479,12 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
  * @param {function} onProgress - ({ current, total, trialId, message }) => void
  * @param {function} onResult - ({ trialId, daa, data }) => void
  */
-export async function analyzePhotosBatch(items, onProgress, onResult) {
+export async function analyzePhotosBatch(items, onProgress, onResult, options = {}) {
   const delay = ms => new Promise(res => setTimeout(res, ms));
+  const shouldCancel = typeof options?.shouldCancel === 'function' ? options.shouldCancel : () => false;
+
   for (let i = 0; i < items.length; i++) {
+    if (shouldCancel()) break;
     const item = items[i];
     if (onProgress) onProgress({ current: i + 1, total: items.length, trialId: item.trialId, imageData: item.imageData, message: `Analyzing photo ${i + 1}/${items.length}` });
 
@@ -1494,13 +1497,15 @@ export async function analyzePhotosBatch(items, onProgress, onResult) {
       if (onProgress) onProgress({ current: i + 1, total: items.length, trialId: item.trialId, imageData: item.imageData, message: msg });
     });
 
+    if (shouldCancel()) break;
+
     if (result.success && result.data) {
       if (onResult) await onResult({ trialId: item.trialId, daa: item.daa, data: result.data, photoDate: item.photoDate, imageData: item.imageData, success: true });
     } else {
       if (onResult) await onResult({ trialId: item.trialId, daa: item.daa, data: null, photoDate: item.photoDate, imageData: item.imageData, success: false, error: result.error || 'AI analysis skipped' });
     }
 
-    if (i < items.length - 1) await delay(4000);
+    if (i < items.length - 1 && !shouldCancel()) await delay(4000);
   }
 }
 
