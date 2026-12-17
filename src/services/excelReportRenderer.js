@@ -955,7 +955,7 @@ function buildSheet12Charts(wb, reportData) {
   if (daas.length > 0) {
     const tsLabelRow = ws.addRow(['Time-Series Data — Treatment Means by DAA']);
     tsLabelRow.getCell(1).font = BOLD_FONT;
-    ws.mergeCells(`A${tsLabelRow.number}:${String.fromCharCode(65 + daas.length)}${tsLabelRow.number}`);
+    ws.mergeCells(tsLabelRow.number, 1, tsLabelRow.number, 1 + daas.length);
 
     addHeaderRow(ws, ['Treatment', ...daas.map(d => `${d} DAA`)]);
     const tsNames = Object.keys(timeSeries).filter(k => k !== 'daas');
@@ -1142,7 +1142,7 @@ function buildSheet14Correlation(wb, reportData) {
   ws.addRow([]);
   const noteRow = ws.addRow(['* p < 0.05  ** p < 0.01  N/A = fewer than 4 treatment pairs available']);
   noteRow.getCell(1).font = { italic: true, color: { argb: 'FF888888' } };
-  ws.mergeCells(`A${noteRow.number}:${String.fromCharCode(65 + params.length)}${noteRow.number}`);
+  ws.mergeCells(noteRow.number, 1, noteRow.number, 1 + params.length);
 
   // Auto column widths
   ws.columns.forEach(col => {
@@ -1223,7 +1223,7 @@ function buildSheet15TidyData(wb, reportData) {
 
   if (rowIdx === 0) {
     const noDataRow = ws.addRow(['No tidy data available — rawMatrix is empty. Use Tidy Data Export (CSV) from the Reports page for complete per-observation rows.']);
-    ws.mergeCells(`A${noDataRow.number}:${String.fromCharCode(64 + fixedCols.length + obsFields.length)}${noDataRow.number}`);
+    ws.mergeCells(noDataRow.number, 1, noDataRow.number, fixedCols.length + obsFields.length);
     noDataRow.getCell(1).font = { italic: true, color: { argb: 'FF888888' } };
   }
 

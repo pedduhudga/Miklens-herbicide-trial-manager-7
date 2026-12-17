@@ -150,9 +150,10 @@ export default function ResistanceTracker({ onMenuClick }) {
       if (!moa && formulation) {
         let ings = [];
         try {
-          ings = typeof formulation.Ingredients === 'string'
-            ? JSON.parse(formulation.Ingredients)
-            : (Array.isArray(formulation.Ingredients) ? formulation.Ingredients : []);
+          const rawIngs = formulation.IngredientsJSON || formulation.Ingredients;
+          ings = typeof rawIngs === 'string'
+            ? JSON.parse(rawIngs)
+            : (Array.isArray(rawIngs) ? rawIngs : []);
         } catch { ings = []; }
 
         if (ings.length > 0) {
@@ -234,7 +235,7 @@ export default function ResistanceTracker({ onMenuClick }) {
           <ShieldCheck className="w-16 h-16 mb-4 text-slate-300" />
           <p className="font-semibold text-lg text-slate-700">Not Applicable</p>
           <p className="text-sm mt-2 max-w-sm">Resistance tracking is not applicable for {config.name} trials. Resistance analysis is restricted to Herbicides, Fungicides, and Pesticides.</p>
-          <button onClick={() => navigate('/dashboard')} className="mt-5 flex items-center gap-2 px-5 py-2.5 bg-slate-800 text-white rounded-lg font-semibold hover:bg-slate-700 transition">
+          <button onClick={() => navigate('/')} className="mt-5 flex items-center gap-2 px-5 py-2.5 bg-slate-800 text-white rounded-lg font-semibold hover:bg-slate-700 transition">
             <ArrowLeft className="w-4 h-4" />Go to Dashboard
           </button>
         </div>

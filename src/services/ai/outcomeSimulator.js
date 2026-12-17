@@ -249,7 +249,7 @@ export function buildComprehensiveSimulationContext({
     }));
     const booster = missingWinningIngs[0];
     const upgradedIngs = [...baseIngs, { name: booster.ingredient, quantity: 5, unit: 'ml' }];
-    const estCost = calculateFormulationCost({ Ingredients: upgradedIngs }, catIngs);
+    const estCost = calculateFormulationCost(upgradedIngs, catIngs);
     newFormulaSuggestions.push({
       name: `${formName} + ${booster.ingredient} (Upgraded Mix)`,
       rationale: `Combines ${formName}'s base chemistry with ${booster.ingredient}, which appears in ${booster.successfulFormulations} high-performing ${cat} formulations in your database.`,

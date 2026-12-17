@@ -638,10 +638,10 @@ async function syncTrialData() {
 
     const { settings, auth } = appSettingsRecord;
     const pendingItems = await db.syncQueue.toArray();
-    const filterPending = pendingItems.filter(item => item.status === 'pending' || item.status === 'failed');
+    const filterPending = pendingItems.filter(item => item && item.action && (item.status === 'pending' || item.status === 'failed'));
 
     if (filterPending.length === 0) {
-      console.log('[SW] No pending items in syncQueue.');
+      console.log('[SW] No pending action items in syncQueue.');
       return;
     }
 
@@ -655,20 +655,22 @@ async function syncTrialData() {
       let authObject = undefined;
       if (auth) {
         authObject = auth.user ? { ...auth.user, token: auth.token } : { ...auth };
+        const resolvedUid = authObject.uid || auth.uid || authObject.ID || authObject.id;
+        if (resolvedUid && !authObject.ID) authObject.ID = resolvedUid;
         if (authObject.token && authObject.Token === undefined) authObject.Token = authObject.token;
         if (authObject.Token && authObject.token === undefined) authObject.token = authObject.Token;
       }
 
       const fullPayload = {
-        ...item.payload,
+        ...(item.payload || {}),
         spreadsheetId: settings.sheetId,
         folderId: effectiveFolderId,
-        auth: authObject
       };
 
       const body = JSON.stringify({
         action: item.action,
         payload: fullPayload,
+        auth: authObject,
         appSecretToken: settings.appSecretToken
       });
 

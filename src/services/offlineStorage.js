@@ -24,7 +24,7 @@ export async function initOfflineDB() {
 export async function saveOfflinePhoto(id, base64Data) {
   try {
     await initOfflineDB();
-    await db.trialPhotos.put({ ID: String(id), dataUrl: base64Data });
+    await db.trialPhotos.put({ ID: String(id), dataUrl: base64Data, timestamp: Date.now() });
     return true;
   } catch (err) {
     console.error(`Failed to save offline photo ${id}:`, err);
@@ -357,12 +357,14 @@ export async function deleteFromStore(storeName, id) {
 export async function queueForSync(entityType, entityId, operation, data = null) {
   await initOfflineDB();
 
+  const syncId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const syncItem = {
+    id: syncId,
     entityType,
     entityId: String(entityId),
     operation,
     data,
-    timestamp: new Date().toISOString(),
+    timestamp: Date.now(),
     status: 'pending',
     retryCount: 0
   };

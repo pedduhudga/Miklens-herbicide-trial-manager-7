@@ -33,24 +33,13 @@ export default function VoiceFieldScoutModal({
 
   const supported = isSpeechRecognitionSupported();
 
-  // Reset state on open
-  useEffect(() => {
-    if (isOpen) {
-      setTranscript('');
-      setManualText('');
-      setErrorMsg('');
-      const initial = parseVoiceObservation('', { knownFormulations: effectiveFormulations, knownTargets: effectiveTargets });
-      setParsedData(initial);
-      if (supported) {
-        startListening();
-      }
-    } else {
-      stopListening();
+  const stopListening = () => {
+    if (recognizerRef.current) {
+      try { recognizerRef.current.stop(); } catch (e) {}
+      recognizerRef.current = null;
     }
-    return () => {
-      stopListening();
-    };
-  }, [isOpen]);
+    setIsListening(false);
+  };
 
   const startListening = () => {
     setErrorMsg('');
@@ -91,13 +80,24 @@ export default function VoiceFieldScoutModal({
     }
   };
 
-  const stopListening = () => {
-    if (recognizerRef.current) {
-      try { recognizerRef.current.stop(); } catch (e) {}
-      recognizerRef.current = null;
+  // Reset state on open
+  useEffect(() => {
+    if (isOpen) {
+      setTranscript('');
+      setManualText('');
+      setErrorMsg('');
+      const initial = parseVoiceObservation('', { knownFormulations: effectiveFormulations, knownTargets: effectiveTargets });
+      setParsedData(initial);
+      if (supported) {
+        startListening();
+      }
+    } else {
+      stopListening();
     }
-    setIsListening(false);
-  };
+    return () => {
+      stopListening();
+    };
+  }, [isOpen]);
 
   const toggleListening = () => {
     if (isListening) {

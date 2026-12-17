@@ -32,9 +32,9 @@ export async function cachePhotoUrl(url) {
     const existing = await cache.match(url);
     if (existing) return true;
 
-    // Fetch and cache with no-cors support for CDN imagery
-    const response = await fetchWithTimeout(url, { mode: 'cors' }, 15000).catch(() => fetchWithTimeout(url, { mode: 'no-cors' }, 15000));
-    if (response && (response.ok || response.type === 'opaque')) {
+    // Fetch readable CORS response; do not cache 0-byte opaque responses since getCachedPhotoUrl reads .blob()
+    const response = await fetchWithTimeout(url, { mode: 'cors' }, 15000);
+    if (response && response.ok) {
       await cache.put(url, response.clone());
       return true;
     }

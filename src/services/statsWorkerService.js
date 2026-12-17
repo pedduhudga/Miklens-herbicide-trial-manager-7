@@ -10,6 +10,7 @@ const pendingCallbacks = new Map();
 let isReady = false;
 let readyPromise = null;
 let resolveReady = null;
+let rejectReady = null;
 
 /**
  * Initialize the worker
@@ -17,8 +18,9 @@ let resolveReady = null;
 function initWorker() {
   if (worker) return readyPromise;
   
-  readyPromise = new Promise((resolve) => {
+  readyPromise = new Promise((resolve, reject) => {
     resolveReady = resolve;
+    rejectReady = reject;
   });
   
   try {
@@ -37,34 +39,51 @@ function initWorker() {
           if (resolveReady) resolveReady();
           break;
           
-        case 'PROGRESS':
+        case 'PROGRESS': {
           const progressCallback = pendingCallbacks.get(`progress_${id}`);
           if (progressCallback) {
             progressCallback(progress);
           }
           break;
+        }
           
-        case 'RESULT':
+        case 'RESULT': {
           const successCallback = pendingCallbacks.get(id);
           if (successCallback) {
             successCallback(null, result);
             pendingCallbacks.delete(id);
           }
+          pendingCallbacks.delete(`progress_${id}`);
           break;
+        }
           
-        case 'ERROR':
+        case 'ERROR': {
           const errorCallback = pendingCallbacks.get(id);
           if (errorCallback) {
             errorCallback(error);
             pendingCallbacks.delete(id);
           }
+          pendingCallbacks.delete(`progress_${id}`);
           break;
+        }
       }
     };
     
     worker.onerror = (e) => {
       console.error('[StatsWorker] Error:', e);
       isReady = false;
+      const err = e instanceof Error ? e : new Error(e?.message || 'Stats worker crashed');
+      if (rejectReady) {
+        rejectReady(err);
+        rejectReady = null;
+      }
+      for (const [key, cb] of pendingCallbacks.entries()) {
+        if (!String(key).startsWith('progress_') && typeof cb === 'function') {
+          cb(err);
+        }
+      }
+      pendingCallbacks.clear();
+      worker = null;
     };
     
   } catch (e) {
@@ -100,7 +119,7 @@ export async function runAnovaInWorker(data, metricKey, onProgress = null) {
   return new Promise((resolve, reject) => {
     pendingCallbacks.set(id, (error, result) => {
       if (error) {
-        reject(new Error(error.message));
+        reject(new Error(error?.message || String(error)));
       } else {
         resolve(result);
       }
@@ -129,7 +148,7 @@ export async function runBatchAnovaInWorker(datasets, onProgress = null) {
   return new Promise((resolve, reject) => {
     pendingCallbacks.set(id, (error, result) => {
       if (error) {
-        reject(new Error(error.message));
+        reject(new Error(error?.message || String(error)));
       } else {
         resolve(result);
       }
@@ -158,7 +177,7 @@ export async function runTukeyHSDInWorker(data, metricKey, onProgress = null) {
   return new Promise((resolve, reject) => {
     pendingCallbacks.set(id, (error, result) => {
       if (error) {
-        reject(new Error(error.message));
+        reject(new Error(error?.message || String(error)));
       } else {
         resolve(result);
       }

@@ -56,7 +56,7 @@ export default function ProjectAgronomicInputModal({
               className="w-full px-3 py-2 border rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
             >
               {INPUT_CATEGORIES.map(cat => (
-                <option key={cat.value} value={cat.value}>{cat.label}</option>
+                <option key={cat.id} value={cat.id}>{cat.label}</option>
               ))}
             </select>
           </div>
@@ -126,7 +126,7 @@ export default function ProjectAgronomicInputModal({
               className="w-full px-3 py-2 border rounded-lg text-sm bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
             >
               {DOSAGE_UNITS.map(u => (
-                <option key={u.value} value={u.value}>{u.label}</option>
+                <option key={u} value={u}>{u}</option>
               ))}
             </select>
           </div>

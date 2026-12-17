@@ -15,7 +15,7 @@ import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, AlertCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
 import CloudBackup from '../components/CloudBackup.jsx';
 import { exportCSV, exportZIP, importCSV, exportToExcel, exportTrialObservations } from '../utils/exportUtils.js';
-import { updateTrial } from '../services/dataLayer.js'; // Adjust as needed
+import { updateTrial, addTrial, addProject, updateProject, addFormulation, updateFormulation, addIngredient, updateIngredient, addOrganisation, importAllData } from '../services/dataLayer.js'; // Adjust as needed
 import { calculateDAA } from '../utils/dateUtils.js';
 import { analyzePhoto, generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
@@ -28,7 +28,7 @@ const _moduleRepairState = { isRunning: false, taskName: '', progress: 0, total:
 let _moduleRepairProgress = '';
 let _moduleScanSummary = '';
 let _moduleBulkAiProgress = '';
-let _moduleBulkAnalysisState = { isRunning: false, isPaused: false, lastProcessedIndex: -1, trialsToProcess: [], totalToProcess: 0, successCount: 0, errorCount: 0, currentTrialName: '' };
+const _moduleBulkAnalysisState = { isRunning: false, isPaused: false, lastProcessedIndex: -1, trialsToProcess: [], totalToProcess: 0, successCount: 0, errorCount: 0, currentTrialName: '' };
 
 import { useAuth } from '../hooks/useAuth.js';
 
@@ -128,9 +128,9 @@ export default function DataManagement({ onMenuClick }) {
 
   const setBulkAnalysisState = (updater) => {
     const next = typeof updater === 'function' ? updater(_moduleBulkAnalysisState) : updater;
-    _moduleBulkAnalysisState = { ..._moduleBulkAnalysisState, ...next };
+    Object.assign(_moduleBulkAnalysisState, next);
     if (isMounted.current) {
-      setLocalBulkAnalysisState(_moduleBulkAnalysisState);
+      setLocalBulkAnalysisState({ ..._moduleBulkAnalysisState });
     }
   };
 
@@ -328,7 +328,13 @@ export default function DataManagement({ onMenuClick }) {
         if (Object.keys(updates).length === 0) { toast('No recognizable data in file', 'error'); return; }
         if (!(await confirm(`This will overwrite your current local data with:\n• ${updates.trials?.length ?? 0} trials\n• ${updates.projects?.length ?? 0} projects\n• ${updates.formulations?.length ?? 0} formulations\n\nContinue?`, { title: 'Import JSON Backup', confirmLabel: 'Overwrite & Import', variant: 'danger' }))) return;
         updateState({ ...updates, hasLoadedInitialData: true });
-        toast(`Imported ${Object.values(updates).flat().length} records successfully`);
+        try {
+          await importAllData(updates, getAppState);
+          toast(`Imported and synced ${Object.values(updates).flat().length} records successfully`);
+        } catch (persistErr) {
+          console.warn('[ImportJSON] Backend bulk persist skipped/partial:', persistErr?.message || persistErr);
+          toast(`Imported ${Object.values(updates).flat().length} records locally (sync manually if offline)`, 'info');
+        }
       } catch {
         toast('Invalid JSON file', 'error');
       }
@@ -1257,18 +1263,18 @@ export default function DataManagement({ onMenuClick }) {
   };
 
   const pauseBulkAnalysis = () => {
-    setBulkAnalysisState(prev => ({ ...prev, isPaused: true }));
+    setBulkAnalysisState({ isPaused: true });
     toast('Analysis paused', 'info');
   };
 
   const resumeBulkAnalysis = () => {
-    setBulkAnalysisState(prev => ({ ...prev, isPaused: false }));
-    processNextBatch(bulkAnalysisState.trialsToProcess, bulkAnalysisState.lastProcessedIndex + 1);
+    setBulkAnalysisState({ isPaused: false });
+    processNextBatch(_moduleBulkAnalysisState.trialsToProcess, _moduleBulkAnalysisState.lastProcessedIndex + 1);
     toast('Analysis resumed', 'info');
   };
 
   const cancelBulkAnalysis = () => {
-    setBulkAnalysisState(prev => ({ ...prev, isRunning: false, isPaused: false }));
+    setBulkAnalysisState({ isRunning: false, isPaused: false });
     toast('Analysis cancelled', 'info');
   };
 
@@ -1281,19 +1287,18 @@ export default function DataManagement({ onMenuClick }) {
     }
 
     for (let i = startIndex; i < trials.length; i++) {
-      // Check if paused or cancelled
-      if (!bulkAnalysisState.isRunning) break;
-      if (bulkAnalysisState.isPaused) {
-        setBulkAnalysisState(prev => ({ ...prev, lastProcessedIndex: i - 1 }));
+      // Check live ref/module state so pause & cancel take effect immediately inside the async loop
+      if (!_moduleBulkAnalysisState.isRunning) break;
+      if (_moduleBulkAnalysisState.isPaused) {
+        _moduleBulkAnalysisState.lastProcessedIndex = i - 1;
+        setBulkAnalysisState({ ..._moduleBulkAnalysisState });
         return;
       }
 
       const trial = trials[i];
-      setBulkAnalysisState(prev => ({
-        ...prev,
-        lastProcessedIndex: i,
-        currentTrialName: trial.FormulationName || `Trial ${trial.ID.slice(-6)}`,
-      }));
+      _moduleBulkAnalysisState.lastProcessedIndex = i;
+      _moduleBulkAnalysisState.currentTrialName = trial.FormulationName || `Trial ${trial.ID.slice(-6)}`;
+      setBulkAnalysisState({ ..._moduleBulkAnalysisState });
 
       try {
         let efficacyData = safeJsonParse(trial.EfficacyDataJSON, []);
@@ -1360,9 +1365,10 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
               }),
             };
 
-            // Update state & persist to DB/Sheets
+            // Update state & persist to DB/Sheets using fresh trials snapshot
+            const freshTrials = getAppState()?.trials || state.trials || [];
             updateState({
-              trials: (state.trials || []).map(t => t.ID === trial.ID ? updatedTrial : t),
+              trials: freshTrials.map(t => t.ID === trial.ID ? updatedTrial : t),
             });
             try {
               await updateTrial(updatedTrial, getAppState);
@@ -1370,14 +1376,13 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
               console.warn(`Failed to save bulk analysis for trial ${trial.ID}:`, dbErr);
             }
 
-            setBulkAnalysisState(prev => ({ ...prev, successCount: prev.successCount + 1 }));
+            _moduleBulkAnalysisState.successCount += 1;
+            setBulkAnalysisState({ ..._moduleBulkAnalysisState });
           } catch (apiError) {
             if (apiError.message === 'QUOTA_EXCEEDED') {
-              setBulkAnalysisState(prev => ({
-                ...prev,
-                isPaused: true,
-                errorCount: prev.errorCount + 1,
-              }));
+              _moduleBulkAnalysisState.isPaused = true;
+              _moduleBulkAnalysisState.errorCount += 1;
+              setBulkAnalysisState({ ..._moduleBulkAnalysisState });
               toast('API quota exceeded. Analysis paused.', 'error');
               return;
             }
@@ -1386,7 +1391,8 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
         }
       } catch (error) {
         console.error(`Failed to process trial ${trial.ID}:`, error);
-        setBulkAnalysisState(prev => ({ ...prev, errorCount: prev.errorCount + 1 }));
+        _moduleBulkAnalysisState.errorCount += 1;
+        setBulkAnalysisState({ ..._moduleBulkAnalysisState });
       }
 
       // Small delay to prevent rate limiting
@@ -1394,15 +1400,15 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
     }
 
     // Analysis complete
-    setBulkAnalysisState(prev => ({
-      ...prev,
-      isRunning: false,
-      isPaused: false,
-      currentTrialName: '',
-    }));
+    const finalSuccess = _moduleBulkAnalysisState.successCount;
+    const finalError = _moduleBulkAnalysisState.errorCount;
+    _moduleBulkAnalysisState.isRunning = false;
+    _moduleBulkAnalysisState.isPaused = false;
+    _moduleBulkAnalysisState.currentTrialName = '';
+    setBulkAnalysisState({ ..._moduleBulkAnalysisState });
 
-    toast(`Analysis complete: ${bulkAnalysisState.successCount} succeeded, ${bulkAnalysisState.errorCount} failed`,
-      bulkAnalysisState.errorCount > 0 ? 'warning' : 'success'
+    toast(`Analysis complete: ${finalSuccess} succeeded, ${finalError} failed`,
+      finalError > 0 ? 'warning' : 'success'
     );
   };
 
@@ -1896,7 +1902,7 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
               }
               const file = e.target.files?.[0];
               if (!file || !csvImportEntity) return;
-              importCSV(file, (data) => {
+              importCSV(file, async (data) => {
                 if (data.length === 0) {
                   toast('No valid data found in CSV', 'error');
                   return;
@@ -1905,20 +1911,35 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
                 const currentData = [...(state[key] || [])];
                 let inserted = 0;
                 let updated = 0;
+                const toPersist = [];
 
                 data.forEach(row => {
                   if (!row.ID) row.ID = Date.now().toString() + Math.random().toString(36).substr(2, 5);
                   const existingIndex = currentData.findIndex(item => item.ID === row.ID);
                   if (existingIndex >= 0) {
                     currentData[existingIndex] = { ...currentData[existingIndex], ...row };
+                    toPersist.push({ isNew: false, record: currentData[existingIndex] });
                     updated++;
                   } else {
                     currentData.push(row);
+                    toPersist.push({ isNew: true, record: row });
                     inserted++;
                   }
                 });
 
                 updateState({ [key]: currentData });
+                // Persist CSV records to backend storage
+                for (const { isNew, record } of toPersist) {
+                  try {
+                    if (key === 'trials') await (isNew ? addTrial(record, getAppState) : updateTrial(record, getAppState));
+                    else if (key === 'projects') await (isNew ? addProject(record, getAppState) : updateProject(record, getAppState));
+                    else if (key === 'formulations') await (isNew ? addFormulation(record, getAppState) : updateFormulation(record, getAppState));
+                    else if (key === 'ingredients') await (isNew ? addIngredient(record, getAppState) : updateIngredient(record, getAppState));
+                    else if (key === 'organisations' && isNew) await addOrganisation(record, getAppState);
+                  } catch (csvDbErr) {
+                    console.warn(`[CSV Import] Failed to persist ${key} record ${record.ID}:`, csvDbErr);
+                  }
+                }
                 toast(`Imported ${data.length} records (${inserted} new, ${updated} updated) for ${csvImportEntity}`, 'success');
               });
               e.target.value = '';

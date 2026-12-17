@@ -880,11 +880,16 @@ export async function syncIncrementalRecord({
     let newChunks = [];
     let newVectorEntries = [];
     if (action !== 'delete') {
+      const upsertInto = (arr, item) => {
+        const list = Array.isArray(arr) ? arr : [];
+        const rest = list.filter(x => String(x?.ID || x?.id || '') !== targetId);
+        return item ? [item, ...rest] : rest;
+      };
       newChunks = generateCategoryChunks({
-        trials: entityType === 'trial' ? [record] : [],
-        formulations: entityType === 'formulation' ? [record] : [],
-        projects: entityType === 'project' ? [record] : projects,
-        ingredients: entityType === 'ingredient' ? [record] : [],
+        trials: entityType === 'trial' ? upsertInto(trials, record) : trials,
+        formulations: entityType === 'formulation' ? upsertInto(formulations, record) : formulations,
+        projects: entityType === 'project' ? upsertInto(projects, record) : projects,
+        ingredients: entityType === 'ingredient' ? upsertInto(ingredients, record) : ingredients,
         activeCategory: cat,
       }).filter(c => String(c.entityId) === targetId);
 

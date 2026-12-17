@@ -34,8 +34,48 @@ export default function QRScanner({ isOpen, onClose, onScan, continuous = false 
   useEffect(() => {
     let stream = null;
     let isCancelled = false;
+    let scanDelayTimer = null;
+
+    const tick = () => {
+      if (isCancelled || !videoRef.current || !canvasRef.current) return;
+
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.height = video.videoHeight;
+        canvas.width = video.videoWidth;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imageData.data, imageData.width, imageData.height, {
+          inversionAttempts: "dontInvert",
+        });
+
+        if (code && code.data) {
+          onScanRef.current?.(code.data);
+          if (!isContinuousRef.current) {
+            onCloseRef.current?.();
+            return;
+          } else {
+            scanDelayTimer = setTimeout(() => {
+              if (!isCancelled) {
+                requestRef.current = requestAnimationFrame(tick);
+              }
+            }, 1500);
+            return;
+          }
+        }
+      }
+      requestRef.current = requestAnimationFrame(tick);
+    };
 
     const stopCamera = () => {
+      if (scanDelayTimer) {
+        clearTimeout(scanDelayTimer);
+        scanDelayTimer = null;
+      }
       if (requestRef.current) cancelAnimationFrame(requestRef.current);
       if (stream) {
         stream.getTracks().forEach(track => track.stop());
@@ -96,37 +136,6 @@ export default function QRScanner({ isOpen, onClose, onScan, continuous = false 
       stopCamera();
     };
   }, [isOpen, retrySeq]);
-
-  function tick() {
-    if (!videoRef.current || !canvasRef.current) return;
-
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-
-    if (video.readyState === video.HAVE_ENOUGH_DATA) {
-      canvas.height = video.videoHeight;
-      canvas.width = video.videoWidth;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const code = jsQR(imageData.data, imageData.width, imageData.height, {
-        inversionAttempts: "dontInvert",
-      });
-
-      if (code && code.data) {
-        onScanRef.current?.(code.data);
-        if (!isContinuousRef.current) {
-          onCloseRef.current?.();
-          return;
-        } else {
-          setTimeout(() => { requestRef.current = requestAnimationFrame(tick); }, 1500);
-          return;
-        }
-      }
-    }
-    requestRef.current = requestAnimationFrame(tick);
-  }
 
   if (!isOpen) return null;
 

@@ -1420,7 +1420,7 @@ export function identifyMoA(activeName, category = 'herbicide') {
 
   // Search in priority category database first
   for (const [key, data] of Object.entries(targetDb)) {
-    if (rawClean.includes(key) || normalized.includes(key) || key.includes(normalized)) {
+    if (rawClean.includes(key) || normalized.includes(key) || (normalized.length >= 3 && key.includes(normalized))) {
       return { active: key, ...data };
     }
   }
@@ -1439,7 +1439,7 @@ export function identifyMoA(activeName, category = 'herbicide') {
 
   for (const { db } of otherDbs) {
     for (const [key, data] of Object.entries(db)) {
-      if (rawClean.includes(key) || normalized.includes(key) || key.includes(normalized)) {
+      if (rawClean.includes(key) || normalized.includes(key) || (normalized.length >= 3 && key.includes(normalized))) {
         return { active: key, ...data };
       }
     }
@@ -1447,14 +1447,14 @@ export function identifyMoA(activeName, category = 'herbicide') {
 
   // 3. Check Organic / Bio-Rational Database
   for (const [key, data] of Object.entries(ORGANIC_BIO_DATABASE)) {
-    if (rawClean.includes(key) || normalized.includes(key) || key.includes(normalized)) {
+    if (rawClean.includes(key) || normalized.includes(key) || (normalized.length >= 3 && key.includes(normalized))) {
       return { active: key, ...data };
     }
   }
 
   // 4. Check Adjuvants & Conditioners last
   for (const [key, data] of Object.entries(ADJUVANT_DATABASE)) {
-    if (rawClean.includes(key) || normalized.includes(key) || key.includes(normalized)) {
+    if (rawClean.includes(key) || normalized.includes(key) || (normalized.length >= 3 && key.includes(normalized))) {
       return { active: key, ...data };
     }
   }

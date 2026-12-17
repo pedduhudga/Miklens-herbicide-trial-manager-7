@@ -4,6 +4,7 @@ import {
   useProjects,
   useFormulations,
   useIngredients,
+  useOrganisations,
   useActiveCategory,
   useAppActions,
 } from '../hooks/useAppState.jsx';
@@ -117,6 +118,7 @@ export default function SmartSearch({ onMenuClick }) {
   const rawProjects = useProjects();
   const rawFormulations = useFormulations();
   const rawIngredients = useIngredients();
+  const rawOrganisations = useOrganisations();
   const rawActiveCategory = useActiveCategory();
   const { getAppState } = useAppActions();
   const state = useMemo(() => {
@@ -126,10 +128,10 @@ export default function SmartSearch({ onMenuClick }) {
       projects: rawProjects,
       formulations: rawFormulations,
       ingredients: rawIngredients,
-      organisations: full.organisations || [],
+      organisations: (rawOrganisations && rawOrganisations.length > 0) ? rawOrganisations : (full.organisations || []),
       activeCategory: rawActiveCategory,
     };
-  }, [rawTrials, rawProjects, rawFormulations, rawIngredients, getAppState, rawActiveCategory]);
+  }, [rawTrials, rawProjects, rawFormulations, rawIngredients, rawOrganisations, getAppState, rawActiveCategory]);
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -220,10 +222,12 @@ export default function SmartSearch({ onMenuClick }) {
     const q = deferredQuery.trim().toLowerCase();
     if (!q) return {};
     const words = q.split(/\s+/);
-    const c = { trial: 0, project: 0, formulation: 0, ingredient: 0 };
+    const c = { trial: 0, project: 0, formulation: 0, ingredient: 0, organisation: 0 };
     index.forEach(item => {
       const haystack = item.tags.join(' ').toLowerCase();
-      if (words.some(w => haystack.includes(w))) c[item.type]++;
+      if (words.some(w => haystack.includes(w))) {
+        c[item.type] = (c[item.type] || 0) + 1;
+      }
     });
     return c;
   }, [deferredQuery, index]);

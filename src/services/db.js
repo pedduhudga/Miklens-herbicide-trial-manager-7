@@ -6,8 +6,9 @@ import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 const OFFLINE_ACTIONS = [
     'addTrial', 'createTrialRecord', 'updateTrialRecord', 'updateTrialStatus',
-    'addFormulation', 'addIngredient', 'finalizeTrial', 'addBatchTrials',
-    'updateProject', 'addBlock',
+    'addFormulation', 'updateFormulation', 'addIngredient', 'updateIngredient',
+    'finalizeTrial', 'addBatchTrials',
+    'updateProject', 'addBlock', 'addOrganisation', 'updateOrganisation',
     'deleteTrialRecord', 'deleteFormulation', 'deleteProject', 'deleteBlock',
     'deleteOrganisation', 'deleteIngredient'
 ];
@@ -135,16 +136,17 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
         return new Promise((resolve) => {
             if (showOverlay) platformAdapter?.showLoading?.(true);
             try {
+                const authPayload = getAuthPayload();
                 const fullPayload = {
                     ...payload,
                     spreadsheetId: state.settings.sheetId,
                     folderId: getEffectiveFolderId(),
-                    auth: getAuthPayload()
+                    auth: authPayload
                 };
                 window.google.script.run
                     .withSuccessHandler((response) => resolve(processRawResult(response)))
                     .withFailureHandler((error) => resolve(buildQueueError('server', error?.message || String(error))))
-                    .handleRequest({ action, payload: fullPayload });
+                    .handleRequest({ action, payload: fullPayload, auth: authPayload });
             } catch (err) {
                 resolve(buildQueueError('client', err?.message || String(err)));
             } finally {
@@ -215,7 +217,7 @@ function findObjectValues(value) {
  * due to Google Sheets' 50,000 character cell limit.
  * Fields with suffixes like FieldName__p1, FieldName__p2 are reassembled.
  */
-function reassembleChunkedFields(obj) {
+export function reassembleChunkedFields(obj) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
     
     const result = { ...obj };
@@ -236,6 +238,10 @@ function reassembleChunkedFields(obj) {
     
     // Reassemble each chunked field
     for (const [fieldName, parts] of Object.entries(fieldPartsMap)) {
+        // sheetMirror stores part 1 in result[fieldName] (without __p1) and parts 2+ in __p2, __p3...
+        if (parts[0] === undefined && result[fieldName] !== undefined) {
+            parts[0] = result[fieldName];
+        }
         // Remove all chunk keys from result
         for (let i = 1; i <= parts.length + 1; i++) {
             delete result[`${fieldName}__p${i}`];
@@ -243,7 +249,7 @@ function reassembleChunkedFields(obj) {
         delete result[`${fieldName}__parts`];
         
         // Join all parts and store as original field name
-        const assembled = parts.filter(p => p).join('');
+        const assembled = parts.filter(p => p !== undefined && p !== null && p !== '').join('');
         if (assembled) {
             result[fieldName] = assembled;
         }

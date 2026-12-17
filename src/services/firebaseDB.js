@@ -675,6 +675,9 @@ export async function fbCatGetIngredients(category, userId, sharedWithUid = null
 export async function fbCatAddIngredient(category, data, userId) {
   return fbAdd(getCategoryCollection(category, 'ingredients'), data, userId);
 }
+export async function fbCatUpdateIngredient(category, data) {
+  return fbUpdate(getCategoryCollection(category, 'ingredients'), data);
+}
 export async function fbCatDeleteIngredient(category, id) {
   return fbDelete(getCategoryCollection(category, 'ingredients'), id);
 }

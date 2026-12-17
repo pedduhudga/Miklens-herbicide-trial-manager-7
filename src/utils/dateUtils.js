@@ -36,7 +36,8 @@ export function parseCustomDate(str) {
     let foundMonth = null;
     let foundMonthIndex = -1;
     for (const mName of Object.keys(monthMap)) {
-        if (lowerStr.includes(mName)) {
+        const monthRegex = new RegExp(`\\b${mName}\\b`, 'i');
+        if (monthRegex.test(lowerStr)) {
             foundMonth = mName;
             foundMonthIndex = monthMap[mName];
             break;

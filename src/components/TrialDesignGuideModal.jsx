@@ -174,7 +174,7 @@ export default function TrialDesignGuideModal({ isOpen, onClose }) {
                 <div>
                   <h4 className="font-bold text-emerald-950">Choosing the Right Layout</h4>
                   <p className="text-emerald-800 text-xs mt-1">
-                    This platform is specifically optimized for **in-house, greenhouse, growth chamber, and pot-scale trials**, while maintaining full support for commercial field evaluations. Selecting an appropriate layout ensures statistical validity and maximizes statistical power.
+                    This platform is specifically optimized for <strong>in-house, greenhouse, growth chamber, and pot-scale trials</strong>, while maintaining full support for commercial field evaluations. Selecting an appropriate layout ensures statistical validity and maximizes statistical power.
                   </p>
                 </div>
               </div>
@@ -270,7 +270,7 @@ export default function TrialDesignGuideModal({ isOpen, onClose }) {
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200">
                     <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider mb-3">Example Layout & Mapping</h4>
                     
-                    {d.id === 'rcbd' && d.example && (
+                    {(d.id === 'rcbd' || d.id === 'pot') && d.example && (
                       <div className="space-y-3">
                         <div className="text-xs text-slate-500">
                           <strong>Treatments:</strong> {d.example.treatments.join(', ')} (3 Replications)

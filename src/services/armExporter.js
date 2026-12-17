@@ -30,15 +30,15 @@ export function exportToARM(trialOrTrials, category, project = null) {
 
   trials.forEach(t => {
     const eff = safeJsonParse(t.EfficacyDataJSON, []);
-    const prjName = project ? project.Name : (t.ProjectID || 'Ungrouped');
-    const trtName = t.FormulationName || 'Untreated Check';
-    const rate = t.Dosage || '0';
-    const timing = t.ApplicationTiming || 'N/A';
+    const prjName = String(project ? (project.Name || 'Ungrouped') : (t.ProjectID || 'Ungrouped'));
+    const trtName = String(t.FormulationName || 'Untreated Check');
+    const rate = String(t.Dosage ?? '0');
+    const timing = String(t.ApplicationTiming || 'N/A');
     const plot = t.PlotNumber || '101';
     const rep = t.Replication || '1';
-    const inv = t.InvestigatorName || 'N/A';
-    const loc = t.Location || 'N/A';
-    const dt = t.Date || 'N/A';
+    const inv = String(t.InvestigatorName || 'N/A');
+    const loc = String(t.Location || 'N/A');
+    const dt = t.Date instanceof Date ? t.Date.toISOString() : String(t.Date ?? 'N/A');
 
     eff.forEach(obs => {
       const daa = obs.daa ?? 0;

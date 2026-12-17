@@ -79,8 +79,6 @@ export default function LargeScaleSubTrialDetailTabs(props) {
     getClimateRisks,
   } = props;
 
-  const state = { formulations };
-
   return (
     <div className="space-y-4">
       {/* INFO TAB */}
@@ -182,7 +180,8 @@ export default function LargeScaleSubTrialDetailTabs(props) {
                   const updated = { ...activeSubTrial, ...buildReactivationPatch({ manual: true }) };
                   try {
                     await updateTrial(updated, getAppState);
-                    updateState({ trials: state.trials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
+                    const liveTrials = getAppState()?.trials || [];
+                    updateState({ trials: liveTrials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
                   } catch (err) {
                     toastService.show({ msg: 'Failed to reactivate spot: ' + (err?.message || 'Error'), type: 'error' });
                   }
@@ -968,7 +967,8 @@ export default function LargeScaleSubTrialDetailTabs(props) {
               ...activeSubTrial,
               HarvestDataJSON: JSON.stringify(harvestForm)
             };
-            updateState({ trials: state.trials.map(t => t.ID === updated.ID ? updated : t) });
+            const liveTrials = getAppState()?.trials || [];
+            updateState({ trials: liveTrials.map(t => t.ID === updated.ID ? updated : t) });
             if (selectedSubTrialId === activeSubTrial.ID) setSelectedSubTrialId(updated.ID);
             try {
               await updateTrial({ ID: updated.ID, HarvestDataJSON: updated.HarvestDataJSON }, getAppState);
@@ -1175,7 +1175,8 @@ export default function LargeScaleSubTrialDetailTabs(props) {
                     const updated = { ...activeSubTrial, StatisticsJSON: JSON.stringify(result) };
                     try {
                       await updateTrial(updated, getAppState);
-                      updateState({ trials: state.trials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
+                      const liveTrials = getAppState()?.trials || [];
+                      updateState({ trials: liveTrials.map(t => t.ID === activeSubTrial.ID ? updated : t) });
                       toastService.show({ msg: 'Calculated successfully!', type: 'success' });
                     } catch { /* ignore */ }
                   }}
@@ -1201,7 +1202,7 @@ export default function LargeScaleSubTrialDetailTabs(props) {
               <button key={m}
                 onClick={() => { setQrMode(m); setQrGenerated(false); }}
                 className={`flex-1 py-2 text-sm font-semibold capitalize transition-colors ${
-                  qrMode === m ? '${theme.bgSecondary} text-white' : 'bg-white text-slate-500 hover:bg-slate-50'
+                  qrMode === m ? `${theme.bgSecondary} text-white` : 'bg-white text-slate-500 hover:bg-slate-50'
                 }`}>
                 {m === 'offline' ? '📦 Offline QR' : '🌐 Online / Live QR'}
               </button>
@@ -1252,7 +1253,7 @@ export default function LargeScaleSubTrialDetailTabs(props) {
               { key: 'showDate', label: 'Application Date' },
               { key: 'showDosage', label: 'Dosage' },
               { key: 'showLocation', label: 'Location' },
-              { key: 'showWeedSpecies', label: 'Target ${config.targetLabel}s' },
+              { key: 'showWeedSpecies', label: `Target ${config.targetLabel}s` },
               { key: 'showResult', label: 'Result' },
               { key: 'showWeather', label: 'Weather' },
               { key: 'showIngredients', label: 'Ingredients' },
@@ -1278,7 +1279,7 @@ export default function LargeScaleSubTrialDetailTabs(props) {
               showAISummary: false,
               showReplication: false,
             };
-            const globalOnlineRaw = state.settings?.qrOnlineFields;
+            const globalOnlineRaw = getAppState()?.settings?.qrOnlineFields;
             const globalOnlineDefaults = Array.isArray(globalOnlineRaw)
               ? {
                   ...defaultOn,
@@ -1308,7 +1309,8 @@ export default function LargeScaleSubTrialDetailTabs(props) {
             const handleToggleLiveField = async (fieldKey) => {
               const updated = { ...liveSettings, [fieldKey]: !liveSettings[fieldKey] };
               const updatedTrial = { ...activeSubTrial, LiveQRSettings: JSON.stringify(updated) };
-              updateState({ trials: state.trials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
+              const liveTrials = getAppState()?.trials || [];
+              updateState({ trials: liveTrials.map(t => t.ID === updatedTrial.ID ? updatedTrial : t) });
               if (selectedSubTrialId === activeSubTrial.ID) setSelectedSubTrialId(updatedTrial.ID);
               try {
                 await updateTrial({ ID: updatedTrial.ID, LiveQRSettings: updatedTrial.LiveQRSettings }, getAppState);
@@ -1362,13 +1364,13 @@ export default function LargeScaleSubTrialDetailTabs(props) {
           <span className="text-[10px] font-bold text-slate-400 uppercase block">Export Sub-Trial Data</span>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             <button
-              onClick={() => checkDownloadReport('generateComprehensivePdf', activeSubTrial, { formulations: state.formulations })}
+              onClick={() => checkDownloadReport('generateComprehensivePdf', activeSubTrial, { formulations })}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-2"
             >
               <FileText className={`w-4 h-4 ${theme.text}`} /> PDF Report
             </button>
             <button
-              onClick={() => checkDownloadReport('generateScientificReport', activeSubTrial, { formulations: state.formulations })}
+              onClick={() => checkDownloadReport('generateScientificReport', activeSubTrial, { formulations })}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-2"
             >
               <FileText className="w-4 h-4 text-sky-600" /> Scientific PDF
@@ -1420,7 +1422,7 @@ export default function LargeScaleSubTrialDetailTabs(props) {
               <Leaf className="w-4 h-4 text-teal-600" /> HTML view
             </button>
             <button
-              onClick={() => checkDownloadReport('exportTrialDocx', activeSubTrial, { formulations: state.formulations })}
+              onClick={() => checkDownloadReport('exportTrialDocx', activeSubTrial, { formulations })}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-2"
             >
               <BookOpen className="w-4 h-4 text-indigo-600" /> Word Document

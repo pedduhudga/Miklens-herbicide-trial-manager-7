@@ -77,8 +77,9 @@ function executeActionWithLock(action, callback) {
 // This function is called directly by the frontend using google.script.run
 function handleRequest(wrapper) {
     try {
-        // wrapper contains { action, payload }
-        const { action, payload, auth } = wrapper;
+        // wrapper contains { action, payload, auth }
+        const { action, payload } = wrapper || {};
+        const auth = (wrapper && wrapper.auth) || (payload && payload.auth);
         const result = executeActionWithLock(action, () => executeAction(action, payload, auth));
         return result; // Return direct object (no JSON stringify needed for internal calls)
     } catch (error) {
@@ -396,6 +397,7 @@ function authorizeEmailOtp() {
 }
 /* --- CORE LOGIC ROUTER --- */
 function executeAction(action, payload, auth) {
+    payload = payload || {};
     // Security: Harden to prefer active spreadsheet when possible
     let ss;
     try {
@@ -435,11 +437,16 @@ function executeAction(action, payload, auth) {
     }
 
     // Normalize auth context from authoritative user record.
+    const rawAuthRole = String(authUser.Role || auth.Role || 'Viewer').trim();
+    const normRole = rawAuthRole.toLowerCase() === 'admin' ? 'Admin'
+        : rawAuthRole.toLowerCase() === 'developer' ? 'Developer'
+        : rawAuthRole.toLowerCase() === 'viewer' ? 'Viewer'
+        : rawAuthRole;
     auth = {
         ID: String(authUser.ID || auth.ID),
         Username: authUser.Username || auth.Username || '',
         Name: authUser.Name || auth.Name || '',
-        Role: authUser.Role || auth.Role || 'Viewer',
+        Role: normRole,
         DriveFolderId: authUser.DriveFolderId || auth.DriveFolderId || '',
         ApiKeysJSON: authUser.ApiKeysJSON || auth.ApiKeysJSON || '[]'
     };
@@ -448,6 +455,11 @@ function executeAction(action, payload, auth) {
         // Data Fetching
         'getAllData': () => getAllData(ss, auth),
         'getAllDataAndSettings': () => getAllDataAndSettings(ss, auth),
+        'getTrials': () => getSheetRecordsFiltered_(ss, sheetsConfig.trials, auth),
+        'getProjects': () => getSheetRecordsFiltered_(ss, sheetsConfig.projects, auth),
+        'getFormulations': () => getSheetRecordsFiltered_(ss, sheetsConfig.formulations, auth),
+        'getIngredients': () => getSheetRecordsFiltered_(ss, sheetsConfig.ingredients, auth),
+        'getOrganisations': () => getSheetRecordsFiltered_(ss, sheetsConfig.organisations, auth),
         // Settings
         'saveSettings': (p) => { if (auth.Role !== 'Admin') throw new Error('Admin only.'); return saveSettingsToSheet(ss, p.settings); },
         'saveAllSettings': (p) => { if (auth.Role !== 'Admin') throw new Error('Admin only.'); return saveSettingsToSheet(ss, p.settings); },
@@ -456,12 +468,12 @@ function executeAction(action, payload, auth) {
         // Ingredients
         'addIngredient': (p) => addRecord(ss, sheetsConfig.ingredients, p, auth),
         'updateIngredient': (p) => updateRecord(ss, sheetsConfig.ingredients, p, auth),
-        'deleteIngredient': (p) => deleteRecord(ss, sheetsConfig.ingredients, p.id, auth),
+        'deleteIngredient': (p) => deleteRecord(ss, sheetsConfig.ingredients, p.id || p.ID, auth),
         'addBatchIngredients': (p) => addBatchRecords(ss, sheetsConfig.ingredients, p.items, auth),
         // Formulations
         'addFormulation': (p) => addRecord(ss, sheetsConfig.formulations, p, auth),
         'updateFormulation': (p) => updateRecord(ss, sheetsConfig.formulations, p, auth),
-        'deleteFormulation': (p) => deleteRecord(ss, sheetsConfig.formulations, p.id, auth),
+        'deleteFormulation': (p) => deleteRecord(ss, sheetsConfig.formulations, p.id || p.ID, auth),
         'addBatchFormulations': (p) => addBatchRecords(ss, sheetsConfig.formulations, p.items, auth),
         // Trials
         'addTrial': (p) => {
@@ -510,7 +522,7 @@ function executeAction(action, payload, auth) {
         // Organisations
         'addOrganisation': (p) => addRecord(ss, sheetsConfig.organisations, p, auth),
         'updateOrganisation': (p) => updateRecord(ss, sheetsConfig.organisations, p, auth),
-        'deleteOrganisation': (p) => deleteRecord(ss, sheetsConfig.organisations, p.id, auth),
+        'deleteOrganisation': (p) => deleteRecord(ss, sheetsConfig.organisations, p.id || p.ID, auth),
         'addBatchOrganisations': (p) => addBatchRecords(ss, sheetsConfig.organisations, p.items, auth),
                 // Photos
         'uploadPhoto': (p) => {
@@ -565,8 +577,10 @@ function executeAction(action, payload, auth) {
         'upsertTrialEmbedding': (p) => upsertTrialEmbedding(ss, p),
         'clearTrialEmbeddings': () => clearTrialEmbeddings(ss, auth),
         'getAllEmbeddings': () => getAllEmbeddings(ss, auth),
+        'loadSmartIndex': () => getAllEmbeddings(ss, auth),
         'upsertEmbedding': (p) => upsertEmbedding(ss, p),
         'clearAllEmbeddings': () => clearAllEmbeddings(ss, auth),
+        'clearSmartEmbeddings': () => clearAllEmbeddings(ss, auth),
         // ---- NEW: Log Analysis Run ----
         'logAnalysisRun': (p) => addRecord(ss, sheetsConfig.analysisLog, {
             ProjectID: p.projectId,
@@ -751,11 +765,22 @@ function serveReportCard(trialId, spreadsheetId) {
     return HtmlService.createHtmlOutput(html).setTitle(`Trial: ${trial.FormulationName}`);
 }
 /* --- CORE FUNCTIONS (Unchanged from original) --- */
-function getAllData(ss, auth) {
-    const adminUser = sheetToJSON(getSheet(ss, sheetsConfig.users)).find(u => u.Role === 'Admin');
+function getSheetRecordsFiltered_(ss, sheetName, auth) {
+    const adminUser = sheetToJSON(getSheet(ss, sheetsConfig.users)).find(u => String(u.Role || '').toLowerCase() === 'admin');
     const adminId = adminUser ? String(adminUser.ID) : '';
 
-    const filterFn = auth && auth.Role !== 'Admin' ? (row) => {
+    const filterFn = auth && String(auth.Role || '').toLowerCase() !== 'admin' ? (row) => {
+        const creator = String(row.CreatedBy || '').trim() || adminId;
+        return creator === String(auth.ID);
+    } : null;
+
+    return sheetToJSON(getSheet(ss, sheetName), filterFn);
+}
+function getAllData(ss, auth) {
+    const adminUser = sheetToJSON(getSheet(ss, sheetsConfig.users)).find(u => String(u.Role || '').toLowerCase() === 'admin');
+    const adminId = adminUser ? String(adminUser.ID) : '';
+
+    const filterFn = auth && String(auth.Role || '').toLowerCase() !== 'admin' ? (row) => {
         const creator = String(row.CreatedBy || '').trim() || adminId;
         return creator === String(auth.ID);
     } : null;
@@ -795,7 +820,8 @@ function addRecord(ss, sheetName, payload, auth) {
     }
     
     headers.forEach(header => {
-        row.push(payload[header] || '');
+        const val = payload[header];
+        row.push(val !== undefined && val !== null ? val : '');
     });
     
     // Insert at Row 2 (under headers) instead of appending
@@ -952,7 +978,7 @@ function addBatchRecords(ss, sheetName, items, auth) {
     const rows = items.map(item => {
         if (!item.ID) item.ID = Utilities.getUuid();
         if (auth && auth.ID) item.CreatedBy = auth.ID;
-        return headers.map(h => item[h] || '');
+        return headers.map(h => (item[h] !== undefined && item[h] !== null ? item[h] : ''));
     });
     // Insert multiple rows at once at the top
     sheet.insertRowsAfter(1, rows.length);
@@ -1088,6 +1114,9 @@ function uploadPhotoToDrive(parentFolderId, payload) {
         });
     }
 
+    if (!fileData || typeof fileData !== 'string') {
+        throw new Error('Photo fileData is missing.');
+    }
     const validBase64 = fileData.includes('base64,') ? fileData.split('base64,')[1] : fileData;
     const blob = Utilities.newBlob(Utilities.base64Decode(validBase64), mimeType, fileName);
     const file = targetFolder.createFile(blob);
@@ -2641,7 +2670,7 @@ function getDoseResponseData(ss, payload, auth) {
 
     const formulation = payload.formulationName || '';
     const weedSpecies = payload.weedSpecies || '';
-    const targetDaa = payload.targetDaa ? parseInt(payload.targetDaa) : null;
+    const targetDaa = (payload.targetDaa !== undefined && payload.targetDaa !== null && payload.targetDaa !== '') ? parseInt(payload.targetDaa, 10) : null;
 
     const points = [];
     trials.forEach(trial => {
@@ -2871,6 +2900,9 @@ function uploadPhotoChunk(parentFolderId, payload) {
         tempFolder = rootFolder.createFolder(tempFolderName);
     }
     
+    if (!fileData || typeof fileData !== 'string') {
+        throw new Error('Photo fileData is missing.');
+    }
     const validBase64 = fileData.includes('base64,') ? fileData.split('base64,')[1] : fileData;
     const chunkBlob = Utilities.newBlob(Utilities.base64Decode(validBase64), 'application/octet-stream', 'chunk_' + chunkIndex);
     tempFolder.createFile(chunkBlob);
@@ -2893,9 +2925,13 @@ function uploadPhotoChunk(parentFolderId, payload) {
             chunks.push(chunkFile.getBlob().getBytes());
         }
         
-        var base64String = chunks.map(function(c) {
-            return Utilities.base64Encode(c);
-        }).join('');
+        var combinedBytes = [];
+        for (var cIdx = 0; cIdx < chunks.length; cIdx++) {
+            var chunkArr = chunks[cIdx];
+            for (var bIdx = 0; bIdx < chunkArr.length; bIdx++) {
+                combinedBytes.push(chunkArr[bIdx]);
+            }
+        }
         
         let targetFolder = rootFolder;
         if (folderPath && Array.isArray(folderPath)) {
@@ -2910,14 +2946,16 @@ function uploadPhotoChunk(parentFolderId, payload) {
             });
         }
         
-        const finalBlob = Utilities.newBlob(Utilities.base64Decode(base64String), mimeType, fileName);
+        const finalBlob = Utilities.newBlob(combinedBytes, mimeType, fileName);
         const finalFile = targetFolder.createFile(finalBlob);
         
-        // Clean up temp folder
-        tempFolder.getFiles().forEach(function(f) {
-            try { DriveApp.removeFile(f); } catch (e) { tempFolder.removeFile(f); }
-        });
-        try { DriveApp.removeFolder(tempFolder); } catch (e) { rootFolder.removeFolder(tempFolder); }
+        // Clean up temp folder safely (GAS FileIterator has no .forEach)
+        const cleanupFiles = tempFolder.getFiles();
+        while (cleanupFiles.hasNext()) {
+            const f = cleanupFiles.next();
+            try { f.setTrashed(true); } catch (e) { Logger.log('Temp chunk cleanup warning: ' + e.message); }
+        }
+        try { tempFolder.setTrashed(true); } catch (e) { Logger.log('Temp folder cleanup warning: ' + e.message); }
         
         let publicShared = true;
         try {

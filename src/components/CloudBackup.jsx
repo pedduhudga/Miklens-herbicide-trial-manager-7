@@ -58,12 +58,11 @@ export default function CloudBackup({ onClose }) {
     setAutoStatus(getAutoBackupStatus());
   }, []);
 
-  // Check auth status periodically
+  // Check auth status periodically (only update state if boolean actually changed)
   useEffect(() => {
     const interval = setInterval(() => {
-      setIsSignedIn({
-        google: isSignedInGoogle(),
-      });
+      const signed = isSignedInGoogle();
+      setIsSignedIn(prev => (prev.google === signed ? prev : { google: signed }));
     }, 2000);
     
     return () => clearInterval(interval);
@@ -86,14 +85,14 @@ export default function CloudBackup({ onClose }) {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedProvider, isSignedIn]);
+  }, [selectedProvider, isSignedIn.google]);
 
   // Load backups when switching to restore tab
   useEffect(() => {
     if (activeTab === 'restore') {
       loadBackups();
     }
-  }, [activeTab, selectedProvider, isSignedIn, loadBackups]);
+  }, [activeTab, loadBackups]);
 
   const handleSignIn = async (provider) => {
     setIsLoading(true);

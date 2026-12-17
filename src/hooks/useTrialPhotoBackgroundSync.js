@@ -85,7 +85,7 @@ export function useTrialPhotoBackgroundSync({
       let hadFailure = false;
 
       try {
-        reconcileRef.current?.();
+        await reconcileRef.current?.();
       } catch {
         hadFailure = true;
       }

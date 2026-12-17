@@ -1665,7 +1665,7 @@ export async function generateInstitutionalPDF(reportData) {
       tableWidth: 182,
       head: [['Source of Variation', 'DF', 'Sum of Squares (SS)', 'Mean Squares (MS)', 'F-Calculated', 'p-Value', 'Statistical Significance']],
       body: [
-        ['Treatments', `${anova.dfBetween ?? (reportData.treatments.length - 1)}`, `${(anova.ssBetween ?? 0).toFixed(2)}`, `${(anova.msBetween ?? 0).toFixed(2)}`, `${(anova.F ?? 0).toFixed(2)}`, anova.pValue ? anova.pValue.toExponential(3) : '—', anova.pValue < 0.05 ? 'Significant (p < 0.05) *' : 'Non-significant'],
+        ['Treatments', `${anova.dfBetween ?? (reportData.treatments.length - 1)}`, `${(anova.ssBetween ?? 0).toFixed(2)}`, `${(anova.msBetween ?? 0).toFixed(2)}`, `${(anova.F ?? 0).toFixed(2)}`, anova.pValue != null ? (anova.pValue < 0.0001 ? '< 0.0001' : anova.pValue.toExponential(3)) : '—', anova.pValue != null && anova.pValue < 0.05 ? 'Significant (p < 0.05) *' : 'Non-significant'],
         ['Error (Within)', `${anova.dfWithin ?? (reportData.treatments.length * 2)}`, `${(anova.ssWithin ?? 0).toFixed(2)}`, `${(anova.msWithin ?? 0).toFixed(2)}`, '—', '—', '—'],
         ['Total', `${(anova.dfBetween ?? 0) + (anova.dfWithin ?? 0)}`, `${((anova.ssBetween ?? 0) + (anova.ssWithin ?? 0)).toFixed(2)}`, '—', '—', '—', '—']
       ],
@@ -1695,11 +1695,12 @@ export async function generateInstitutionalPDF(reportData) {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(...MIKLENS_GREEN);
     doc.text(`Precision Statistics:  SE(m) ± : ${stats.sem}    |    Critical Difference (CD at 5% / LSD) : ${stats.cd5}    |    CV (%) : ${stats.cv}%`, pw / 2, curY + 5.2, { align: 'center' });
+    curY += 11;
   }
 
   // Harvest Data Table (if present)
   if (reportData.harvestPickings && reportData.harvestPickings.length > 0) {
-    curY = doc.lastAutoTable.finalY + 4;
+    curY = Math.max(curY, (doc.lastAutoTable?.finalY || 0) + 4);
     doc.setFontSize(8);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(...DARK_TEXT);
@@ -1741,7 +1742,9 @@ export async function generateInstitutionalPDF(reportData) {
   }
 
   // 5.2 Bio-Efficacy Kinetic Progression & Suppression Dynamics Vector Chart
-  curY = doc.lastAutoTable.finalY + 4;
+  curY = (reportData.harvestPickings && reportData.harvestPickings.length > 0)
+    ? Math.max(curY, (doc.lastAutoTable?.finalY || 0) + 4)
+    : curY + 2;
   const chartH = 41;
   drawEfficacyKineticChart(doc, reportData, 14, curY, pw - 28, chartH);
   curY += chartH + 4;

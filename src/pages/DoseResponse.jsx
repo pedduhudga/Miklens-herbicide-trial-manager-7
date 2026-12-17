@@ -109,19 +109,21 @@ export default function DoseResponse({ onMenuClick }) {
     );
   }, [trials, compareFormulation, selectedWeed, targetDaa, activeCategory]);
 
-  // Fit curves
+  // Fit curves (4PL requires at least 4 valid points)
   const primaryFit = useMemo(() => {
-    if (primaryData.length < 3) return null;
-    return fitDoseResponse(primaryData);
+    if (primaryData.length < 4) return null;
+    const fit = fitDoseResponse(primaryData);
+    return fit && !fit.error && Array.isArray(fit.curvePoints) ? fit : null;
   }, [primaryData]);
 
   const compareFit = useMemo(() => {
-    if (compareData.length < 3) return null;
-    return fitDoseResponse(compareData);
+    if (compareData.length < 4) return null;
+    const fit = fitDoseResponse(compareData);
+    return fit && !fit.error && Array.isArray(fit.curvePoints) ? fit : null;
   }, [compareData]);
 
   const comparison = useMemo(() => {
-    if (!primaryFit || !compareFit) return null;
+    if (!primaryFit?.success || !compareFit?.success) return null;
     return compareDoseResponseCurves(primaryFit, compareFit);
   }, [primaryFit, compareFit]);
 
@@ -141,13 +143,13 @@ export default function DoseResponse({ onMenuClick }) {
     const fits = [
       primaryFit ? { fit: primaryFit, data: primaryData, color: config.color.hex || COLORS[0], label: selectedFormulation || 'Primary' } : null,
       compareFit ? { fit: compareFit, data: compareData, color: COLORS[1], label: compareFormulation || 'Compare' } : null,
-    ].filter(Boolean);
+    ].filter(f => f && f.fit && Array.isArray(f.fit.curvePoints));
 
     if (fits.length === 0) {
       ctx.fillStyle = '#94a3b8';
       ctx.font = '14px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('Select a formulation with ≥3 data points to fit a curve', W / 2, H / 2);
+      ctx.fillText('Select a formulation with ≥4 data points to fit a 4PL curve', W / 2, H / 2);
       return;
     }
 

@@ -180,9 +180,9 @@ function scoreTrialSearch(trial, query) {
         tokenScore += 500;
       } else if (formWords.includes(token)) {
         tokenScore += 400;
-      } else if (repStr === token || `rep ${token}`.includes(token)) {
+      } else if (repStr === token || repStr === `rep ${token}` || repStr === `r${token}`) {
         tokenScore += 300;
-      } else if (plotStr === token || `plot ${token}`.includes(token)) {
+      } else if (plotStr === token || plotStr === `plot ${token}` || plotStr === `p${token}`) {
         tokenScore += 300;
       } else if (trialId === token || trialId.endsWith(`_${token}`) || trialId.endsWith(`-${token}`)) {
         tokenScore += 200;

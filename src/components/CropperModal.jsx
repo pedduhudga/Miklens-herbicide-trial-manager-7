@@ -156,11 +156,17 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
       setCrop({ x: Math.max(0, Math.min(cw - w, x + dx)), y: Math.max(0, Math.min(ch - h, y + dy)), w, h });
     } else {
       let nx = x, ny = y, nw = w, nh = h;
-      if (dragging.type.includes('e')) { nw = Math.max(MIN, w + dx); }
-      if (dragging.type.includes('s')) { nh = Math.max(MIN, h + dy); }
-      if (dragging.type.includes('w')) { nx = Math.min(x + w - MIN, x + dx); nw = Math.max(MIN, w - dx); }
-      if (dragging.type.includes('n')) { ny = Math.min(y + h - MIN, y + dy); nh = Math.max(MIN, h - dy); }
-      setCrop({ x: Math.max(0, nx), y: Math.max(0, ny), w: Math.min(cw - nx, nw), h: Math.min(ch - ny, nh) });
+      if (dragging.type.includes('e')) { nw = Math.max(MIN, Math.min(cw - x, w + dx)); }
+      if (dragging.type.includes('s')) { nh = Math.max(MIN, Math.min(ch - y, h + dy)); }
+      if (dragging.type.includes('w')) {
+        nx = Math.max(0, Math.min(x + w - MIN, x + dx));
+        nw = x + w - nx;
+      }
+      if (dragging.type.includes('n')) {
+        ny = Math.max(0, Math.min(y + h - MIN, y + dy));
+        nh = y + h - ny;
+      }
+      setCrop({ x: nx, y: ny, w: Math.min(cw - nx, nw), h: Math.min(ch - ny, nh) });
     }
   };
 

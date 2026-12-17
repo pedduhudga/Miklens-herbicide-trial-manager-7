@@ -271,7 +271,7 @@ export default function MigrationTool({ onMenuClick }) {
     } finally {
       setIsMigrating(false);
     }
-  }, [fetched, getAppState]);
+  }, [fetched, fbPassword, getAppState]);
 
   // ─── helpers ─────────────────────────────────────────────────────────────
 

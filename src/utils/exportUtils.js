@@ -1,4 +1,5 @@
 import { saveAs } from 'file-saver';
+import { safeJsonParse } from './helpers.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from './categoryConfig.js';
 import { formatDate, formatDateTime } from './dateUtils.js';
 import { resolveProjectAnalysisContext } from './analysisUtils.js';
@@ -124,14 +125,14 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
                         contentHtml += `<h2>Efficacy Data Table</h2>
                         <table border="1">
                           <tr><th>DAA</th><th>${metricLabel} (${metricUnit})</th></tr>
-                          ${JSON.parse(trial.EfficacyDataJSON || '[]').map(o => `<tr><td>${o.daa}</td><td>${getObservationPrimaryValue(category, o) ?? 0}${metricUnit} </td></tr>`).join('')}
+                          ${safeJsonParse(trial.EfficacyDataJSON, []).map(o => `<tr><td>${o.daa}</td><td>${getObservationPrimaryValue(category, o) ?? 0}${metricUnit} </td></tr>`).join('')}
                         </table>`;
                         break;
                     }
                     case 'block-env-suitability':
                         contentHtml += "<h2>Environmental Suitability</h2><p>Weather conditions during application were optimal with no critical alerts flagged.</p>"; break;
                     case 'block-chart-wce': {
-                        const efficacyList = JSON.parse(trial.EfficacyDataJSON || '[]');
+                        const efficacyList = safeJsonParse(trial.EfficacyDataJSON, []);
                         const metricUnit = catConfig.primaryMetric.unit;
                         let effRows = efficacyList.map(o => `<tr><td>Day ${o.daa}</td><td>${getObservationPrimaryValue(category, o) ?? 0}${metricUnit}</td><td>${o.notes || ''}</td></tr>`).join('');
                         contentHtml += `
@@ -145,7 +146,7 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
                         break;
                     }
                     case 'block-chart-performance': {
-                        const efficacyList = JSON.parse(trial.EfficacyDataJSON || '[]');
+                        const efficacyList = safeJsonParse(trial.EfficacyDataJSON, []);
                         const maxVal = efficacyList.length > 0 ? Math.max(...efficacyList.map(o => getObservationPrimaryValue(category, o) ?? 0)) : 0;
                         contentHtml += `
                             <h2>Final Performance Summary</h2>
@@ -313,7 +314,7 @@ export async function exportRegulatoryReportAsDOC(project, state, options = {}) 
                 </tr>
                 ${treatments.map(t => {
                     const tTrials = projectTrials.filter(x => x.FormulationName === t);
-                    const obs = tTrials.reduce((a, trial) => a + (JSON.parse(trial.EfficacyDataJSON || '[]')).length, 0);
+                    const obs = tTrials.reduce((a, trial) => a + safeJsonParse(trial.EfficacyDataJSON, []).length, 0);
                     const completed = tTrials.filter(x => x.IsCompleted).length;
                     return `<tr>
                         <td>${t}</td>
@@ -371,15 +372,15 @@ export async function exportRegulatoryReportAsDOC(project, state, options = {}) 
             <table class="meta-table">
                 <tr><td><strong>Total Plots:</strong></td><td>${projectTrials.length}</td></tr>
                 <tr><td><strong>Completed:</strong></td><td>${projectTrials.filter(t => t.IsCompleted).length}</td></tr>
-                <tr><td><strong>With Photos:</strong></td><td>${projectTrials.filter(t => (JSON.parse(t.PhotoURLs || '[]')).length > 0).length}</td></tr>
-                <tr><td><strong>With Efficacy Data:</strong></td><td>${projectTrials.filter(t => (JSON.parse(t.EfficacyDataJSON || '[]')).length > 0).length}</td></tr>
+                <tr><td><strong>With Photos:</strong></td><td>${projectTrials.filter(t => safeJsonParse(t.PhotoURLs, []).length > 0).length}</td></tr>
+                <tr><td><strong>With Efficacy Data:</strong></td><td>${projectTrials.filter(t => safeJsonParse(t.EfficacyDataJSON, []).length > 0).length}</td></tr>
             </table>
 
             ${await (async () => {
                 const allPhotos = [];
                 const seenKeys = new Set();
                 projectTrials.forEach(t => {
-                    const pList = JSON.parse(t.PhotoURLs || '[]');
+                    const pList = safeJsonParse(t.PhotoURLs, []);
                     pList.forEach(p => {
                         if (!p || p.deleted) return;
                         const resolved = photoSrc(p);
@@ -648,7 +649,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
     }
 
     // Slide 4: Efficacy Data
-    const efficacy = JSON.parse(trial.EfficacyDataJSON || '[]');
+    const efficacy = safeJsonParse(trial.EfficacyDataJSON, []);
     if (efficacy.length > 0) {
         const effSlide = pptx.addSlide();
         effSlide.addText(`${catConfig.primaryMetric.label} Observations`, {
@@ -694,7 +695,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
     }
 
     // Slide 6: Photographic Log
-    const photosList = JSON.parse(trial.PhotoURLs || '[]');
+    const photosList = safeJsonParse(trial.PhotoURLs, []);
     if (photosList.length > 0) {
         const photoSlide = pptx.addSlide();
         photoSlide.addText('Field Photo Log', { x: 0.5, y: 0.5, w: '90%', h: 0.5, fontSize: 20, bold: true, color: colors.primary });
@@ -912,9 +913,7 @@ export async function exportTrialObservations(trials, category, filename = 'Tria
     const observations = [];
     
     trials.forEach(trial => {
-        const effData = trial.EfficacyDataJSON 
-            ? (typeof trial.EfficacyDataJSON === 'string' ? JSON.parse(trial.EfficacyDataJSON) : trial.EfficacyDataJSON)
-            : [];
+        const effData = safeJsonParse(trial.EfficacyDataJSON, []);
         
         if (!Array.isArray(effData) || effData.length === 0) {
             // Still add trial row even with no observations

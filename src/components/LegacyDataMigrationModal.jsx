@@ -43,13 +43,6 @@ export default function LegacyDataMigrationModal({
 
   const categoryOptions = getCategoryOptions();
 
-  // Generate migration report when modal opens
-  useEffect(() => {
-    if (isOpen && state) {
-      generateReport();
-    }
-  }, [isOpen, state]);
-
   const generateReport = async () => {
     setLoading(true);
     try {
@@ -67,6 +60,13 @@ export default function LegacyDataMigrationModal({
       setLoading(false);
     }
   };
+
+  // Generate migration report when modal opens
+  useEffect(() => {
+    if (isOpen && state) {
+      generateReport();
+    }
+  }, [isOpen, state]);
 
   const handleToggleSelection = (recordId) => {
     const newSelected = new Set(selectedSuggestions);

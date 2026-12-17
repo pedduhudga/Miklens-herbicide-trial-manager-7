@@ -269,7 +269,7 @@ export default function ProjectSecondaryTabsView({
                               <td className="p-3 text-right">{isFinite(analysisResults.anova.ssTreat) ? analysisResults.anova.ssTreat.toFixed(2) : '—'}</td>
                               <td className="p-3 text-right">{isFinite(analysisResults.anova.msTreat) ? analysisResults.anova.msTreat.toFixed(2) : '—'}</td>
                               <td className="p-3 text-right font-bold">{isFinite(analysisResults.anova.fVal) ? analysisResults.anova.fVal.toFixed(2) : '—'}</td>
-                              <td className={`p-3 text-right ${(analysisResults.anova.pVal ?? 1) < 0.05 ? '${theme.text} font-bold' : ''}`}>
+                              <td className={`p-3 text-right ${(analysisResults.anova.pVal ?? 1) < 0.05 ? `${theme.text} font-bold` : ''}`}>
                                 {isFinite(analysisResults.anova.pVal) ? analysisResults.anova.pVal.toFixed(4) : '—'}
                               </td>
                             </tr>
@@ -562,7 +562,7 @@ export default function ProjectSecondaryTabsView({
                               <div className="text-[10px] text-slate-400 font-mono mt-0.5">{item.code || `INP-${idx + 1}`}</div>
                             </td>
                             <td className="py-3 px-4 whitespace-nowrap">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${badge.color}`}>
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.badge || ''}`}>
                                 {badge.label}
                               </span>
                             </td>

@@ -2672,7 +2672,7 @@ export default function Trials({ onMenuClick }) {
           ...prev,
           temp: weather.temp !== undefined ? String(weather.temp) : prev.temp,
           humidity: weather.humidity !== undefined ? String(weather.humidity) : prev.humidity,
-          windspeed: weather.windspeed !== undefined ? String(weather.windspeed) : prev.windspeed,
+          windspeed: (weather.wind ?? weather.windspeed) !== undefined ? String(weather.wind ?? weather.windspeed) : prev.windspeed,
           rain: weather.rain !== undefined ? String(weather.rain) : prev.rain,
           dewPoint: weather.dewPoint !== undefined ? String(weather.dewPoint) : prev.dewPoint,
           cloudCover: weather.cloudCover !== undefined ? String(weather.cloudCover) : prev.cloudCover,

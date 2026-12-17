@@ -1952,12 +1952,22 @@ async function renderScientificJournal(reportData, options = {}) {
   // Task 12.1: Execute two-column layout via exported render2ColumnLayout()
   // render2ColumnLayout accepts sync callbacks; we handle async ourselves then call it.
   // Build left & right content asynchronously, then use render2ColumnLayout for positioning.
+  const startPage = typeof doc.getCurrentPageInfo === 'function' ? doc.getCurrentPageInfo().pageNumber : 1;
   let yL = 34;
   let yR = 34;
   yL = await leftContentFn(doc, 14, 84, 34);
+  const leftEndPage = typeof doc.getCurrentPageInfo === 'function' ? doc.getCurrentPageInfo().pageNumber : startPage;
+  if (typeof doc.setPage === 'function' && leftEndPage !== startPage) {
+    doc.setPage(startPage);
+  }
   yR = await rightContentFn(doc, 110, 86, 34);
-  // Record final y from both columns (matches what render2ColumnLayout returns)
-  let y = Math.max(yL, yR) + 6;
+  const rightEndPage = typeof doc.getCurrentPageInfo === 'function' ? doc.getCurrentPageInfo().pageNumber : startPage;
+  const maxEndPage = Math.max(leftEndPage, rightEndPage);
+  if (typeof doc.setPage === 'function' && rightEndPage !== maxEndPage) {
+    doc.setPage(maxEndPage);
+  }
+  // Record final y from whichever column(s) ended on the final page
+  let y = (leftEndPage === rightEndPage ? Math.max(yL, yR) : (leftEndPage > rightEndPage ? yL : yR)) + 6;
 
   // ── Full-width separator line ──────────────────────────────────────────────
   y = checkPageBreak(doc, y, ph, 36);
@@ -2855,15 +2865,16 @@ export async function paginate16Photos(doc, photos, y, ph, color, mode) {
   // all remaining photos in this call (Req 9.2).
   const HEAP_LIMIT = 512 * 1024 * 1024; // 512 MB in bytes
   let urlOnlyMode = false;
+  let pageRow = 0;
 
   for (let i = 0; i < photos.length; i++) {
     const col = i % photosPerRow;
-    const rowInPage = Math.floor(i % 16 / photosPerRow);
 
     // New page every 16 photos (except at the very start when y is already set)
     if (i > 0 && i % 16 === 0) {
       doc.addPage();
       y = 20;
+      pageRow = 0;
 
       // ── Memory check at the start of each new batch of 16 (Req 9.2) ──────
       // performance.memory is a Chrome DevTools extension and may be undefined
@@ -2884,14 +2895,17 @@ export async function paginate16Photos(doc, photos, y, ph, color, mode) {
     }
 
     // Check page break before each row (at the start of each row)
-    if (col === 0 && i % 16 !== 0) {
-      y = checkPageBreak(doc, y, ph, rowH);
-    } else if (col === 0 && i === 0) {
-      y = checkPageBreak(doc, y, ph, rowH);
+    if (col === 0) {
+      const targetRowY = y + pageRow * rowH;
+      const checkedY = checkPageBreak(doc, targetRowY, ph, rowH);
+      if (checkedY !== targetRowY) {
+        y = checkedY;
+        pageRow = 0;
+      }
     }
 
     const x = 14 + col * cellW;
-    const rowY = y + rowInPage * rowH;
+    const rowY = y + pageRow * rowH;
 
     const photo = photos[i];
 
@@ -2963,26 +2977,13 @@ export async function paginate16Photos(doc, photos, y, ph, color, mode) {
       doc.setTextColor(0, 0, 0);
     }
 
-    // After finishing the last cell in a row, advance y to next row
+    // After finishing the last cell in a row, advance pageRow
     if (col === photosPerRow - 1 || i === photos.length - 1) {
-      // Only update y after the last row in this page-batch has rendered
-      const lastRowInBatch = Math.floor((Math.min(i, i - col + photosPerRow - 1)) % 16 / photosPerRow);
-      // We'll set y to accommodate all rows rendered on this page after the page-batch finishes
-      void lastRowInBatch; // used in final y computation below
+      pageRow++;
     }
   }
 
-  // Compute final y: rows rendered on the last page
-  const photosOnLastPage = ((photos.length - 1) % 16) + 1;
-  const rowsOnLastPage = Math.ceil(photosOnLastPage / photosPerRow);
-  // y was set to the rowY anchor at start of last page-batch; recalculate
-  const lastPageStart = Math.floor((photos.length - 1) / 16) * 16;
-  if (photos.length > 16 && lastPageStart > 0) {
-    // A new page was added for the last batch; y was reset to 20 at the page break
-    y = 20 + rowsOnLastPage * rowH;
-  } else {
-    y = y + rowsOnLastPage * rowH;
-  }
+  y = y + pageRow * rowH;
 
   return y;
 }
@@ -3493,7 +3494,7 @@ export function renderStatisticalAnalysis(doc, reportData, y) {
     // Summary row
     doc.setFontSize(9);
     const pwItems = [
-      ['Achieved Power', `${fmt(power.achievedPower * 100, 1)}%`],
+      ['Achieved Power', power.achievedPower != null ? `${fmt(power.achievedPower * 100, 1)}%` : '—'],
       ['Required N',     String(power.requiredN ?? '—')],
       ['Interpretation', power.interpretation || '—'],
     ];

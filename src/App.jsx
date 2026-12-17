@@ -145,16 +145,11 @@ function AppLayout() {
   const toggleSidebar = () => setSidebarOpen(!sidebarOpen);
   const { state, dispatch, updateState, getAppState } = useAppState();
   const { isAuthenticated, isViewer, isAdmin, user, logout } = useAuth();
-  const [mfaVerified, setMfaVerified] = useState(false);
-  const handleMfaVerified = React.useCallback(() => setMfaVerified(true), []);
+  const [mfaVerifiedIdentity, setMfaVerifiedIdentity] = useState(null);
+  const currentAuthIdentity = state.auth?.uid || state.auth?.username || state.auth?.user?.ID || null;
+  const mfaVerified = isAuthenticated && !!currentAuthIdentity && mfaVerifiedIdentity === currentAuthIdentity;
+  const handleMfaVerified = React.useCallback(() => setMfaVerifiedIdentity(currentAuthIdentity), [currentAuthIdentity]);
   const loadSeqRef = React.useRef(0);
-
-  // Reset MFA gate whenever authentication drops
-  useEffect(() => {
-    if (!isAuthenticated) {
-      setMfaVerified(false);
-    }
-  }, [isAuthenticated]);
 
   // 15-minute inactivity auto-logout & cache purge
   useEffect(() => {
@@ -282,7 +277,7 @@ function AppLayout() {
   const hasLoadedData = state.hasLoadedInitialData;
   const hasCredentials = firebaseEnabled
     ? !!state.auth?.uid
-    : (!!state.auth?.username && !!state.auth?.password);
+    : !!(state.auth?.username || state.auth?.token || state.auth?.user?.ID);
 
   useEffect(() => {
     if (!isAuthenticated) {

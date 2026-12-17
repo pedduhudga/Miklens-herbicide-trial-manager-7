@@ -48,6 +48,7 @@ export function resetGeminiState() {
   window.geminiQuotaBackoffUntil = 0;
   window._lastAiUiErrorAt = 0;
   window._activeApiModelOverride = null;
+  window._activeApiKeyIndexOverride = null;
   logger.log('[AI] Gemini block state initialized (active blocks persisted).');
 }
 
@@ -82,14 +83,23 @@ function getUnifiedGeminiKeys(getAppState) {
 }
 
 
+function getResolvedApiKeyIndex(settings) {
+  if (typeof window !== 'undefined' && typeof window._activeApiKeyIndexOverride === 'number') {
+    return window._activeApiKeyIndexOverride;
+  }
+  return settings?.currentApiKeyIndex || 0;
+}
+
 function getGeminiQuotaBlockKey(model, getAppState) {
   let settings = {};
   if (getAppState) {
     settings = getAppState().settings || {};
+  } else if (getBridgedAppState()) {
+    settings = getBridgedAppState().settings || {};
   } else {
     settings = safeStorage.getJson('appSettings', {}) || {};
   }
-  const apiKeyIndex = settings.currentApiKeyIndex || 0;
+  const apiKeyIndex = getResolvedApiKeyIndex(settings);
   return `${model}_key${apiKeyIndex}`;
 }
 
@@ -97,12 +107,14 @@ export function getGenAIClient(getAppState) {
   let settings = {};
   if (getAppState) {
     settings = getAppState().settings || {};
+  } else if (getBridgedAppState()) {
+    settings = getBridgedAppState().settings || {};
   } else {
     settings = safeStorage.getJson('appSettings', {}) || {};
   }
   const apiKeys = getUnifiedGeminiKeys(getAppState);
   if (apiKeys.length === 0) return null;
-  const keyIndex = (settings.currentApiKeyIndex || 0) % apiKeys.length;
+  const keyIndex = getResolvedApiKeyIndex(settings) % apiKeys.length;
   const apiKey = apiKeys[keyIndex];
   if (!apiKey) return null;
   return new GoogleGenAI({ apiKey });
@@ -132,7 +144,10 @@ function rotateApiKey(getAppState) {
   const keys = getUnifiedGeminiKeys(getAppState);
   if (keys.length <= 1) return false;
 
-  const nextIndex = ((settings.currentApiKeyIndex || 0) + 1) % keys.length;
+  const nextIndex = (getResolvedApiKeyIndex(settings) + 1) % keys.length;
+  if (typeof window !== 'undefined') {
+    window._activeApiKeyIndexOverride = nextIndex;
+  }
   updateBridgedAppState({ settings: { ...settings, currentApiKeyIndex: nextIndex } });
   logger.log(`[AI] Rotated to API key index: ${nextIndex}`);
   return true;
@@ -247,8 +262,8 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
   const blockedModels = (typeof window !== 'undefined' ? window._geminiBlockedModels : {}) || {};
 
   if (blockedModels[currentBlockKey] && Date.now() < blockedModels[currentBlockKey]) {
-    console.warn(`[AI Stream] Model ${currentModel} is temporarily blocked due to rate limiting. Rotating...`);
-    if (rotateApiModel(getAppState)) {
+    console.warn(`[AI Stream] Model ${currentModel} (key ${currentBlockKey}) is temporarily blocked due to rate limiting. Rotating...`);
+    if (rotateApiKey(getAppState) || rotateApiModel(getAppState)) {
       return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
     }
   }
@@ -424,8 +439,9 @@ Respond ONLY with a single minified JSON object in this format: {"identification
     console.warn('[identifyWeedsFromPhoto] Gemini failed, trying multiProviderAI fallback...', err.message);
     try {
       const result = await identifyWeedFromPhoto(fileData, 'herbicide');
-      if (result && Array.isArray(result.detections)) {
-        return result.detections.map(d => ({
+      const detections = Array.isArray(result) ? result : result?.detections;
+      if (Array.isArray(detections)) {
+        return detections.map(d => ({
           name: d.scientificName || d.name || 'Unknown species',
           commonNames: d.commonNames || [d.name].filter(Boolean),
           confidence: d.confidence || 0.8,

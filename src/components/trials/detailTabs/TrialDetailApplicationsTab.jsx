@@ -117,7 +117,7 @@ export default function TrialDetailApplicationsTab({
                             <div key={idx} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden hover:border-emerald-200 transition">
                               <div className="bg-slate-50 px-4 py-3 border-b flex flex-wrap justify-between items-center gap-2">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className={`font-bold text-xs px-2.5 py-0.5 rounded-md border ${badge.badgeClass}`}>
+                                  <span className={`font-bold text-xs px-2.5 py-0.5 rounded-md border ${badge.badge || ''}`}>
                                     {badge.label}
                                   </span>
                                   <span className="bg-slate-200 text-slate-800 font-bold text-xs px-2 py-0.5 rounded">

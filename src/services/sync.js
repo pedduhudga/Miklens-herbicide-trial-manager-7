@@ -45,9 +45,10 @@ function isDrivePermissionError(msg) {
 }
 
 function dataURLtoBlob(dataurl) {
-    const arr = dataurl.split(',');
-    const mime = arr[0].match(/:(.*?);/)[1];
-    const bstr = atob(arr[1]);
+    const arr = String(dataurl || '').split(',');
+    const mimeMatch = arr[0]?.match(/:(.*?);/);
+    const mime = (mimeMatch && mimeMatch[1]) ? mimeMatch[1] : 'image/jpeg';
+    const bstr = atob(arr[1] || '');
     let n = bstr.length;
     const u8arr = new Uint8Array(n);
     while (n--) {
@@ -506,8 +507,8 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         if (item.cancelRequested) {
                             console.warn(`[HighTechSync] ? Upload finished but item was cancelled: ${itemLabel}`);
                             removeSyncPlaceholderFromTrial(item);
-                            getAppState().syncQueue = getAppState().syncQueue.filter(i => i.id !== item.id);
-                            updateAppState({ syncQueue: getAppState().syncQueue });
+                            const nextQueue = getAppState().syncQueue.filter(i => i.id !== item.id);
+                            updateAppState({ syncQueue: nextQueue });
                             renderSyncStatus();
                             continue;
                         }
@@ -645,7 +646,8 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 logger.log('[Weed Cover] Details:', coverResult.details);
 
                                                 // SAVE WEED COVER IMMEDIATELY (including 0% when weeds are 100% burned/desiccated)
-                                                const curTrial = state.trials.find(x => x.ID === item.trialId);
+                                                const liveTrialsForWc = getAppState()?.trials || state.trials || [];
+                                                const curTrial = liveTrialsForWc.find(x => x.ID === item.trialId);
                                                 if (curTrial && coverResult && typeof coverResult.cover === 'number') {
                                                     let eData = safeJsonParse(curTrial.EfficacyDataJSON);
                                                     const daa = calculateDAA(item.photo.date, curTrial.Date);
@@ -674,8 +676,9 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                         logger.log(`[Weed Cover] Created new obs with ${coverResult.cover}%`);
                                                     }
 
-                                                    curTrial.EfficacyDataJSON = JSON.stringify(eData);
-                                                    await updateTrial({ ID: curTrial.ID, EfficacyDataJSON: curTrial.EfficacyDataJSON }, getAppState);
+                                                    const updatedWcTrial = { ...curTrial, EfficacyDataJSON: JSON.stringify(eData) };
+                                                    updateAppState({ trials: (getAppState()?.trials || []).map(x => x.ID === updatedWcTrial.ID ? updatedWcTrial : x) });
+                                                    await updateTrial({ ID: updatedWcTrial.ID, EfficacyDataJSON: updatedWcTrial.EfficacyDataJSON }, getAppState);
                                                     safeRefreshRelevantUI(item.trialId, 'general_upload');
                                                     logger.log(`? WEED COVER SAVED: ${coverResult.cover}%`);
                                                 }
@@ -685,10 +688,13 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                         }
 
                                         // 3. Full Efficacy Analysis (If enabled)
-                                        logger.log('[AI Background] autoAnalyzePhotos setting:', state.settings.autoAnalyzePhotos);
-                                        if (state.settings.autoAnalyzePhotos) {
+                                        const liveSettings = getAppState()?.settings || state.settings || {};
+                                        logger.log('[AI Background] autoAnalyzePhotos setting:', liveSettings.autoAnalyzePhotos);
+                                        if (liveSettings.autoAnalyzePhotos) {
                                             logger.log('[AI Background] Running full photo analysis for category-aware AI...');
-                                            const t = state.trials.find(x => x.ID === item.trialId);
+                                            const liveTrialsForAi = getAppState()?.trials || state.trials || [];
+                                            const t = liveTrialsForAi.find(x => x.ID === item.trialId);
+                                            if (!t) return;
                                             let eData = safeJsonParse(t.EfficacyDataJSON);
                                             const daa = calculateDAA(item.photo.date, t.Date);
                                             const workingTrial = { ...t, EfficacyDataJSON: JSON.stringify(eData || []) };
@@ -708,7 +714,9 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                 const newObs = buildAiObservationPayload(category, eff, extra);
 
                                                 const existingIdx = eData.findIndex(obs => Number(obs.daa) === Number(daa));
+                                                let targetObsIdx;
                                                 if (existingIdx >= 0) {
+                                                    targetObsIdx = existingIdx;
                                                     const existing = eData[existingIdx];
                                                     if ((existing.weedCoverMode === 'auto' && existing.source !== 'AI') || (publicUrl && existing.photoUrl === publicUrl)) {
                                                         eData[existingIdx] = newObs;
@@ -734,12 +742,15 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                     }
                                                 } else {
                                                     eData.push(newObs);
+                                                    targetObsIdx = eData.length - 1;
                                                 }
 
-                                                t.EfficacyDataJSON = JSON.stringify(eData);
-                                                t.Result = computeTrialResultRating(eData, t.IsControl === true || t.IsControl === 'true', category, t, state.trials || []);
-                                                t.AISummariesJSON = '{}';
-                                                await updateTrial({ ID: t.ID, EfficacyDataJSON: t.EfficacyDataJSON, Result: t.Result, AISummariesJSON: '{}' }, getAppState);
+                                                const latestTrialsSnapshot = getAppState()?.trials || liveTrialsForAi;
+                                                const nextEfficacyJson = JSON.stringify(eData);
+                                                const nextResult = computeTrialResultRating(eData, t.IsControl === true || t.IsControl === 'true', category, t, latestTrialsSnapshot);
+                                                const updatedAiTrial = { ...t, EfficacyDataJSON: nextEfficacyJson, Result: nextResult, AISummariesJSON: '{}' };
+                                                updateAppState({ trials: latestTrialsSnapshot.map(x => x.ID === updatedAiTrial.ID ? updatedAiTrial : x) });
+                                                await updateTrial({ ID: t.ID, EfficacyDataJSON: nextEfficacyJson, Result: nextResult, AISummariesJSON: '{}' }, getAppState);
                                                 safeRefreshRelevantUI(item.trialId, 'general_upload');
                                                 logger.log(`[AI Background] Full photo analysis finished in ${((Date.now() - aiStart) / 1000).toFixed(2)}s`);
 
@@ -751,7 +762,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                                                         if (typeof window !== 'undefined' && typeof window.showGridWeedCoverModal === 'function' && await confirmDialog(`Weed cover detected: ${primaryVal}%\n\nRefine with grid analysis? (Recommended for separating crop from weeds)`, { title: 'Refine Weed Cover', confirmLabel: 'Refine' })) {
                                                             window.showGridWeedCoverModal(publicUrl, primaryVal, (gridData) => {
                                                                 if (typeof window.updateObservationWeedCover === 'function') {
-                                                                    window.updateObservationWeedCover(t.ID, eData.length - 1, gridData);
+                                                                    window.updateObservationWeedCover(t.ID, targetObsIdx, gridData);
                                                                 }
                                                             });
                                                         }

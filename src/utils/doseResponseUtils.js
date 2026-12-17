@@ -185,10 +185,11 @@ function fourPL(x, min, max, ec50, slope) {
  */
 function calculateED(params, percent) {
   const { min, max, ec50, slope } = params;
-  const effect = min + (max - min) * (percent / 100);
+  // At x=0, fourPL(0) = max (0% effect); as x -> Infinity, fourPL(x) -> min (100% effect).
+  const effect = max - (max - min) * (percent / 100);
   
-  if (Math.abs(effect - min) < 0.001) return 0;
-  if (Math.abs(effect - max) < 0.001) return Infinity;
+  if (Math.abs(effect - max) < 0.001) return 0;
+  if (Math.abs(effect - min) < 0.001) return Infinity;
   
   // Inverse 4PL: x = ec50 * ((max - min) / (effect - min) - 1)^(1/slope)
   const ratio = (max - min) / (effect - min) - 1;
@@ -247,32 +248,34 @@ export function fitLinearDoseResponse(data, options = {}) {
   
   if (intercept === 'zero') {
     // Force through origin: y = bx
-    slope = sumXY / sumX2;
+    slope = sumX2 !== 0 ? sumXY / sumX2 : 0;
     const predictions = cleanData.map(d => slope * d.x);
     const yMean = sumY / n;
     const ssTot = cleanData.reduce((s, d) => s + Math.pow(d.y - yMean, 2), 0);
     const ssRes = cleanData.reduce((s, d, i) => s + Math.pow(d.y - predictions[i], 2), 0);
-    rSquared = 1 - ssRes / ssTot;
+    rSquared = ssTot > 0 ? 1 - ssRes / ssTot : 1;
     interceptVal = 0;
   } else {
     // Standard linear regression
-    slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+    const xDenom = n * sumX2 - sumX * sumX;
+    slope = xDenom !== 0 ? (n * sumXY - sumX * sumY) / xDenom : 0;
     interceptVal = (sumY - slope * sumX) / n;
     
     const yMean = sumY / n;
     const ssTot = cleanData.reduce((s, d) => s + Math.pow(d.y - yMean, 2), 0);
     const predictions = cleanData.map(d => slope * d.x + interceptVal);
     const ssRes = cleanData.reduce((s, d, i) => s + Math.pow(d.y - predictions[i], 2), 0);
-    rSquared = 1 - ssRes / ssTot;
+    rSquared = ssTot > 0 ? 1 - ssRes / ssTot : 1;
   }
   
   // Calculate standard errors
   const predictions = cleanData.map(d => slope * d.x + interceptVal);
   const residuals = cleanData.map((d, i) => d.y - predictions[i]);
-  const mse = residuals.reduce((s, r) => s + r * r, 0) / (n - 2);
+  const mse = n > 2 ? residuals.reduce((s, r) => s + r * r, 0) / (n - 2) : 0;
   
-  const seSlope = Math.sqrt(mse / sumX2);
-  const seIntercept = Math.sqrt(mse * (1/n + sumX * sumX / (n * sumX2 - sumX * sumX)));
+  const seSlope = sumX2 > 0 ? Math.sqrt(mse / sumX2) : 0;
+  const xDenom = n * sumX2 - sumX * sumX;
+  const seIntercept = xDenom > 0 ? Math.sqrt(mse * (1 / n + sumX * sumX / xDenom)) : 0;
   
   // Back-transformed EC50 (for log transform)
   let ec50 = null;

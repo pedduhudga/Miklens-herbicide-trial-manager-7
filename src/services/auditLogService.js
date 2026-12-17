@@ -21,11 +21,8 @@
  * Requirements: 16.7
  */
 
-const DB_NAME = 'MiklensTrialManagerDB';
-
-// Bump the version so onupgradeneeded fires and we can add the appMeta store.
-// offlineStorage.js opened version 2; we open version 3 here.
-const DB_VERSION = 3;
+const DB_NAME = 'MiklensAuditLogsDB';
+const DB_VERSION = 1;
 
 const AUDIT_KEY = 'reportAuditLog';
 const META_STORE = 'appMeta';
@@ -48,23 +45,7 @@ function openDB() {
     request.onupgradeneeded = (event) => {
       const db = event.target.result;
 
-      // Preserve existing stores created by offlineStorage.js (version 2)
-      const existingStores = [
-        'trials',
-        'projects',
-        'formulations',
-        'ingredients',
-        'blocks',
-        'syncQueue',
-        'trialPhotos',
-      ];
-      existingStores.forEach((name) => {
-        if (!db.objectStoreNames.contains(name)) {
-          db.createObjectStore(name, { keyPath: 'ID' });
-        }
-      });
-
-      // New generic key-value store for app-level metadata
+      // Dedicated key-value store for app-level audit metadata
       if (!db.objectStoreNames.contains(META_STORE)) {
         db.createObjectStore(META_STORE, { keyPath: 'key' });
       }
@@ -130,8 +111,9 @@ function writeMeta(db, key, value) {
  * @returns {Promise<void>}
  */
 export async function appendAuditEntry(record) {
+  let db = null;
   try {
-    const db = await openDB();
+    db = await openDB();
     const existing = await readMeta(db, AUDIT_KEY);
     const log = Array.isArray(existing) ? existing : [];
     log.push(record);
@@ -139,22 +121,21 @@ export async function appendAuditEntry(record) {
   } catch (err) {
     console.error('[AuditLog] Failed to append audit entry:', err);
     throw err;
+  } finally {
+    try { db?.close(); } catch { /* ignore close errors */ }
   }
 }
 
-/**
- * Retrieve the full audit log array.
- *
- * @returns {Promise<Object[]>} Array of audit trail records, or empty array if
- *   the key has never been written.
- */
 export async function getAuditLog() {
+  let db = null;
   try {
-    const db = await openDB();
+    db = await openDB();
     const log = await readMeta(db, AUDIT_KEY);
     return Array.isArray(log) ? log : [];
   } catch (err) {
     console.error('[AuditLog] Failed to read audit log:', err);
     return [];
+  } finally {
+    try { db?.close(); } catch { /* ignore close errors */ }
   }
 }

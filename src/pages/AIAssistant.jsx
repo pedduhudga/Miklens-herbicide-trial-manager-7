@@ -204,16 +204,7 @@ export default function AIAssistant({ onMenuClick }) {
   const categoryTrials = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
   const uniqueTargets = Array.from(new Set(categoryTrials.map(t => t[config.targetField] || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || t.Crop || '').filter(Boolean))).slice(0, 15);
 
-  // Consume incoming prefilledPrompt from Formulations / LinkedTrialsModal ("AI Optimize")
-  useEffect(() => {
-    if (location.state?.prefilledPrompt) {
-      setInput(location.state.prefilledPrompt);
-      setActiveTab('chat');
-      navigate(location.pathname, { replace: true, state: {} });
-      setTimeout(() => inputRef.current?.focus(), 80);
-    }
-  }, [location.state, location.pathname, navigate]);
-
+  const isFieldWalkModeRef = useRef(false);
   // Stop any active speech synthesis on unmount or tab switch
   useEffect(() => {
     return () => {
@@ -476,13 +467,15 @@ export default function AIAssistant({ onMenuClick }) {
       return;
     }
 
-    if (isFieldWalkMode) {
+    if (isFieldWalkModeRef.current) {
+      isFieldWalkModeRef.current = false;
       setIsFieldWalkMode(false);
       recognitionRef.current?.stop();
       toastService.show({ msg: 'Field Walk Mode paused', type: 'info' });
       return;
     }
 
+    isFieldWalkModeRef.current = true;
     setIsFieldWalkMode(true);
     toastService.show({ msg: '🎙️ Field Walk Mode Active: Speak plot observations hands-free', type: 'success' });
 
@@ -500,7 +493,8 @@ export default function AIAssistant({ onMenuClick }) {
 
       logger.log('[Field Walk] Captured voice scout utterance:', transcript);
 
-      const scoutData = toolParseVoiceScout({ transcript }, { trials: state.trials || [] });
+      const liveState = getAppState();
+      const scoutData = toolParseVoiceScout({ transcript }, { trials: liveState?.trials || [] });
       if (scoutData && scoutData.success) {
         const obs = scoutData.data;
 
@@ -518,7 +512,9 @@ export default function AIAssistant({ onMenuClick }) {
 
         const assistantMsg = `🎙️ **Field Walk Scout Note Captured**\n\nSpoken observation: *"${transcript}"*\n\n\`\`\`artifact\n${JSON.stringify(scoutData.artifact)}\n\`\`\``;
 
-        const currentSession = (state.aiChatSessions || []).find(s => s.id === state.currentAiChatSessionId);
+        const freshSessions = liveState?.aiChatSessions || [];
+        const freshSessionId = liveState?.currentAiChatSessionId;
+        const currentSession = freshSessions.find(s => s.id === freshSessionId);
         const currentTurns = currentSession?.messages || [];
         const updatedTurns = [
           ...currentTurns,
@@ -530,8 +526,8 @@ export default function AIAssistant({ onMenuClick }) {
           }
         ];
 
-        let sId = state.currentAiChatSessionId || Date.now().toString();
-        let updatedSessions = [...(state.aiChatSessions || [])];
+        let sId = freshSessionId || Date.now().toString();
+        let updatedSessions = [...freshSessions];
         const sIdx = updatedSessions.findIndex(s => s.id === sId);
         if (sIdx !== -1) {
           updatedSessions[sIdx] = { ...updatedSessions[sIdx], messages: updatedTurns };
@@ -551,12 +547,13 @@ export default function AIAssistant({ onMenuClick }) {
     recognition.onerror = (e) => {
       console.warn('[Field Walk] Voice recognition error:', e);
       if (e.error !== 'no-speech') {
+        isFieldWalkModeRef.current = false;
         setIsFieldWalkMode(false);
       }
     };
 
     recognition.onend = () => {
-      if (recognitionRef.current && isFieldWalkMode) {
+      if (recognitionRef.current && isFieldWalkModeRef.current) {
         try {
           recognitionRef.current.start();
         } catch { /* ignore recognition restart errors */ }
@@ -1518,8 +1515,15 @@ ${catAiLabels.sensorDirective}`
   useEffect(() => {
     if (location.state?.prefilledPrompt && !isLoading) {
       const prompt = location.state.prefilledPrompt;
+      const autoSend = location.state.autoSend !== false;
+      setActiveTab('chat');
       navigate(location.pathname, { replace: true, state: {} });
-      sendMessage(prompt);
+      if (autoSend) {
+        sendMessage(prompt);
+      } else {
+        setInput(prompt);
+        setTimeout(() => inputRef.current?.focus(), 80);
+      }
     }
   }, [location.state, isLoading, sendMessage, navigate, location.pathname]);
 
@@ -1831,7 +1835,14 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
   }, [updateState]);
 
   const modelName = state.settings?.selectedModel || DEFAULT_GEMINI_MODEL;
-  const hasKey = (state.settings?.apiKeys || []).length > 0;
+  const hasKey = (
+    (state.settings?.apiKeys || []).length > 0 ||
+    !!state.settings?.geminiApiKey ||
+    (state.settings?.geminiApiKeys || []).length > 0 ||
+    getAPIKeys('gemini').length > 0 ||
+    getAPIKeys('groq').length > 0 ||
+    getAPIKeys('mistral').length > 0
+  );
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 

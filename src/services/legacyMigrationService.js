@@ -11,7 +11,7 @@ import {
   updateTrial,
   updateProject,
   updateFormulation,
-  addIngredient,
+  updateIngredient,
   updateBlock,
   getAllData
 } from './dataLayer.js';
@@ -172,36 +172,37 @@ export class LegacyMigrationService {
       }
 
       // Create updated record with category
+      const targetCategory = suggestedCategory || state.activeCategory || 'herbicide';
       const updatedRecord = {
         ...record,
-        Category: suggestedCategory,
+        Category: targetCategory,
         _migrationApplied: true,
         _migrationDate: new Date().toISOString(),
         _migrationReason: suggestion.reasoning
       };
 
+      const scopedGetAppState = () => ({ ...getAppState(), activeCategory: targetCategory });
+
       // Use appropriate data layer function based on collection
       switch (collection) {
         case 'trials':
-          await updateTrial(updatedRecord, getAppState);
+          await updateTrial(updatedRecord, scopedGetAppState);
           break;
         
         case 'projects':
-          await updateProject(updatedRecord, getAppState);
+          await updateProject(updatedRecord, scopedGetAppState);
           break;
         
         case 'formulations':
-          await updateFormulation(updatedRecord, getAppState);
+          await updateFormulation(updatedRecord, scopedGetAppState);
           break;
         
         case 'ingredients':
-          // Ingredients use different pattern - might need to delete/re-add
-          // For now, we'll update in place (this might need adjustment based on actual schema)
-          await addIngredient(updatedRecord, getAppState);
+          await updateIngredient(updatedRecord, scopedGetAppState);
           break;
         
         case 'blocks':
-          await updateBlock(updatedRecord, getAppState);
+          await updateBlock(updatedRecord, scopedGetAppState);
           break;
         
         default:

@@ -119,7 +119,7 @@ export function detectRegrowthPattern(efficacyData, threshold = 8, category = 'h
  * Returns true if control percentage is decreasing
  */
 export function detectEfficacyDecline(efficacyData, declineThreshold = 15) {
-  if (!Array.isArray(efficacyData) || efficacyData.length < 2) return false;
+  if (!Array.isArray(efficacyData) || efficacyData.length < 2) return { detected: false };
   
   // Sort by DAA
   const sorted = [...efficacyData].sort((a, b) => {
@@ -155,7 +155,7 @@ export function detectEfficacyDecline(efficacyData, declineThreshold = 15) {
  */
 export function checkRescueRecommended(trial, projectTrials = []) {
   const efficacyData = safeJsonParse(trial.EfficacyDataJSON, []);
-  if (efficacyData.length === 0) return false;
+  if (efficacyData.length === 0) return { recommended: false };
   
   const regrowth = detectRegrowthPattern(efficacyData);
   const decline = detectEfficacyDecline(efficacyData);
@@ -240,7 +240,7 @@ export function checkObservationDue(trial) {
   if (!lastObs) {
     // No observations yet - check if trial date is set
     if (trial.Date) {
-      const daysSinceApplication = calculateDAA(trial.Date, new Date().toISOString());
+      const daysSinceApplication = calculateDAA(new Date().toISOString(), trial.Date);
       if (daysSinceApplication >= 7) {
         return {
           due: true,
@@ -259,7 +259,7 @@ export function checkObservationDue(trial) {
   
   if (!trialDate) return { due: false };
   
-  const daysSinceApplication = calculateDAA(trialDate, new Date().toISOString());
+  const daysSinceApplication = calculateDAA(new Date().toISOString(), trialDate);
   const currentDAA = Math.max(daysSinceApplication, lastDAA);
   
   // Standard observation schedule: 7, 14, 21, 28 DAA

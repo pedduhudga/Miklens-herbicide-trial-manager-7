@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
+import TopBar from '../components/TopBar.jsx';
 import { useProjects, useTrials, useActiveCategory } from '../hooks/useAppState.jsx';
 import { 
   performANOVA, performTukeyHSD, performDunnettTest, performDuncanMRT, 
@@ -22,7 +23,7 @@ import {
   Activity, GitBranch, Clock, Zap
 } from 'lucide-react';
 
-export default function Statistics() {
+export default function Statistics({ onMenuClick }) {
   const rawProjects = useProjects();
   const rawTrials = useTrials();
   const activeCategory = useActiveCategory() || 'herbicide';
@@ -113,7 +114,7 @@ export default function Statistics() {
 
   // Run analysis
   const runAnalysis = useCallback(() => {
-    if (projectTrials.length === 0) return;
+    if (test !== 'power' && projectTrials.length === 0) return;
     
     setLoading(true);
     
@@ -185,7 +186,13 @@ export default function Statistics() {
           break;
         case 'power':
           // Power analysis doesn't need trial data
-          result = calculatePower({ alpha, kGroups: options.kGroups || 4, nPerGroup: options.nPerGroup || 4 });
+          result = calculatePower({
+            alpha,
+            kGroups: powerK,
+            nPerGroup: powerN,
+            effectSize: powerEffectSize,
+            targetPower: powerTargetPower,
+          });
           break;
         case 'anova':
         default:
@@ -240,7 +247,7 @@ export default function Statistics() {
       setResults(result);
       setLoading(false);
     }, 100);
-  }, [projectTrials, metric, alpha, test, daa, controlTreatment, covariateMetric, selectedMetaProjects, projects, trials, activeProject, excludeOutliers]);
+  }, [projectTrials, metric, alpha, test, daa, controlTreatment, covariateMetric, selectedMetaProjects, projects, trials, activeProject, excludeOutliers, activeCategory, powerK, powerN, powerEffectSize, powerTargetPower]);
 
   // Export results as CSV
   const exportResults = useCallback(() => {
@@ -343,7 +350,12 @@ export default function Statistics() {
     const t = r * Math.sqrt((n - 2) / Math.max(1e-12, 1 - r * r));
     // two-tailed p via normal approximation for large n
     const z = Math.abs(t) / Math.sqrt(1 + t * t / (n - 2));
-    const p = 2 * (1 - (0.5 * (1 + Math.erf ? Math.erf(z / Math.SQRT2) : (1 - Math.exp(-0.717 * z - 0.416 * z * z)))));
+    const erfApprox = (v) => {
+      const t1 = 1 / (1 + 0.3275911 * Math.abs(v));
+      const y = 1 - (((((1.061405429 * t1 - 1.453152027) * t1) + 1.421413741) * t1 - 0.284496736) * t1 + 0.254829592) * t1 * Math.exp(-v * v);
+      return v >= 0 ? y : -y;
+    };
+    const p = 2 * (1 - 0.5 * (1 + erfApprox(z / Math.SQRT2)));
     return { r: Math.max(-1, Math.min(1, r)), p: Math.max(0, Math.min(1, p)) };
   }
 
@@ -355,7 +367,10 @@ export default function Statistics() {
   };
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50">
+      <TopBar title="Statistical Analysis" onMenuClick={onMenuClick} />
+      <div className="flex-1 overflow-y-auto">
+      <div className="p-4 md:p-6 max-w-7xl mx-auto">
       {/* Header */}
       <div className="mb-6">
         <h1 className="text-2xl md:text-3xl font-bold text-slate-800 flex items-center gap-3">
@@ -572,7 +587,7 @@ export default function Statistics() {
         <div className="mt-4 flex gap-3">
           <button
             onClick={runAnalysis}
-            disabled={((!selectedProject && test !== 'meta') || (test === 'meta' && selectedMetaProjects.length < 2)) || projectTrials.length === 0 || loading}
+            disabled={(test !== 'power' && (((!selectedProject && test !== 'meta') || (test === 'meta' && selectedMetaProjects.length < 2)) || projectTrials.length === 0)) || loading}
             className="bg-emerald-600 text-white px-6 py-2.5 rounded-lg font-semibold hover:bg-emerald-700 transition flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Calculator className="w-4 h-4" />
@@ -1008,8 +1023,8 @@ export default function Statistics() {
                 const efficacy = safeJsonParse(trial.EfficacyDataJSON, []);
                 const filtered = daa ? efficacy.filter(e => (e.daa || e.daysAfterApplication) === parseInt(daa)) : efficacy;
                 filtered.forEach(obs => {
-                  const v = obs[m] ?? obs.controlPct;
-                  if (v != null && !isNaN(v)) vals.push(Number(v));
+                  const v = obs[m];
+                  if (v != null && v !== '' && !isNaN(v)) vals.push(Number(v));
                 });
               });
               return vals;
@@ -1125,9 +1140,9 @@ export default function Statistics() {
 
           {/* Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className={`p-4 rounded-xl border-2 ${results.significant ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
+            <div className={`p-4 rounded-xl border-2 ${(test === 'power' ? (results.achievedPower ?? 0) >= 0.8 : results.significant) ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'}`}>
               <div className="flex items-center gap-2 mb-2">
-                {results.significant ? (
+                {(test === 'power' ? (results.achievedPower ?? 0) >= 0.8 : results.significant) ? (
                   <CheckCircle className="w-5 h-5 text-emerald-600" />
                 ) : (
                   <Info className="w-5 h-5 text-slate-500" />
@@ -1135,10 +1150,18 @@ export default function Statistics() {
                 <span className="font-semibold text-slate-700">Result</span>
               </div>
               <p className="text-2xl font-bold text-slate-800">
-                {results.significant ? 'Significant' : 'Not Significant'}
+                {test === 'power'
+                  ? `Power: ${((results.achievedPower ?? 0) * 100).toFixed(1)}%`
+                  : test === 'doseresp'
+                    ? (results.treatments?.length ? `${results.treatments.length} Curves Fitted` : 'Dose-Response')
+                    : (results.significant ? 'Significant' : 'Not Significant')}
               </p>
               <p className="text-sm text-slate-500 mt-1">
-                {test === 'kruskal' ? `H = ${results.statistic?.toFixed(3)}` : `F = ${results.fStatistic?.toFixed(3)}`}, p = {results.pValue?.toFixed(4)}
+                {test === 'power'
+                  ? `Required n/group: ${results.requiredNPerGroup ?? results.requiredN ?? '—'}`
+                  : test === 'doseresp'
+                    ? (results.summary || `Relative Potency: ${results.relativePotency ?? '—'}`)
+                    : `${test === 'kruskal' ? `H = ${results.statistic?.toFixed(3)}` : `F = ${results.fStatistic?.toFixed(3)}`}, p = ${results.pValue?.toFixed(4)}`}
               </p>
             </div>
 
@@ -1474,6 +1497,8 @@ export default function Statistics() {
           </p>
         </div>
       )}
+    </div>
+      </div>
     </div>
   );
 }

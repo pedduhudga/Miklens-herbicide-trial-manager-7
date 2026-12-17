@@ -204,6 +204,7 @@ export function parseVoiceObservation(text, options = {}) {
 
   // 11. Clean up Notes: remove matched phrases to leave natural observations
   let notes = raw;
+  const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const phrasesToRemove = [
     plotMatch ? plotMatch[0] : null,
     daaMatch ? daaMatch[0] : null,
@@ -213,8 +214,8 @@ export function parseVoiceObservation(text, options = {}) {
     humMatch ? humMatch[0] : null,
     windMatch ? windMatch[0] : null,
     bbchMatch ? bbchMatch[0] : null,
-    formulation ? new RegExp(formulation, 'i') : null,
-    target ? new RegExp(target, 'i') : null,
+    formulation ? new RegExp(escapeRegex(formulation), 'i') : null,
+    target ? new RegExp(escapeRegex(target), 'i') : null,
     /\b(?:kill|control|efficacy|percent|pct|degrees|celsius|plot|daa)\b/gi,
   ].filter(Boolean);
 

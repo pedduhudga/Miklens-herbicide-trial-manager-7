@@ -65,7 +65,7 @@ export default function Reports({ onMenuClick }) {
   ]);
 
   useEffect(() => {
-    setAvailableBlocks([
+    const allBlocks = [
       { id: 'block-exec-summary', label: 'Executive Summary (AI Narrative)', type: 'text' },
       { id: 'block-trial-design', label: 'Trial Design & Methodology', type: 'text' },
       { id: 'block-chart-wce', label: `${config.primaryMetric.label} (${config.primaryMetric.key}) Timeline Chart`, type: 'chart' },
@@ -74,8 +74,10 @@ export default function Reports({ onMenuClick }) {
       { id: 'block-env-suitability', label: 'Environmental Suitability Index', type: 'mixed' },
       { id: 'block-chart-dose', label: 'Dose-Response Scatter Plot', type: 'chart' },
       { id: 'block-photos', label: 'Trial Photo Grid', type: 'image' },
-    ]);
-  }, [activeCategory, config.primaryMetric.label, config.primaryMetric.key]);
+    ];
+    const usedIds = new Set(templateBlocks.map(b => b.id));
+    setAvailableBlocks(allBlocks.filter(b => !usedIds.has(b.id)));
+  }, [activeCategory, config.primaryMetric.label, config.primaryMetric.key, templateBlocks]);
 
   const [draggedBlock, setDraggedBlock] = useState(null);
   const [dragSource, setDragSource] = useState(null);
@@ -1036,9 +1038,8 @@ export default function Reports({ onMenuClick }) {
                       className="flex-1 p-4 overflow-y-auto bg-slate-50 relative"
                       onDragOver={handleDragOver}
                       onDrop={(e) => {
-                        if (e.target === e.currentTarget) {
-                          handleDrop(e, 'template');
-                        }
+                        e.preventDefault();
+                        handleDrop(e, 'template');
                       }}
                     >
                       <div className="space-y-3 min-h-full pb-10">

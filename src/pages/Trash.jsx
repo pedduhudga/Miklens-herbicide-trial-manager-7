@@ -92,7 +92,7 @@ export default function Trash({ onMenuClick }) {
     try {
       await restoreFromTrash(item, { getAppState, updateState });
       setItems(prev => prev.filter(i => i.id !== item.id));
-      const catLabel = CATEGORIES.find(c => c.id === item.category)?.name || item.category;
+      const catLabel = (CATEGORIES[item.category] || Object.values(CATEGORIES).find(c => c.id === item.category))?.name || item.category;
       toastService.show({
         msg: `Restored "${item.title}" to ${catLabel}${item.category !== activeCategory ? ' (switch category to view)' : ''}`,
         type: 'success',
@@ -218,7 +218,7 @@ export default function Trash({ onMenuClick }) {
               className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="all">All Categories</option>
-              {CATEGORIES.map(c => (
+              {Object.values(CATEGORIES).map(c => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
@@ -274,7 +274,7 @@ export default function Trash({ onMenuClick }) {
             {filteredItems.map(item => {
               const meta = TYPE_META[item.entityType] || TYPE_META.trial;
               const TypeIcon = meta.icon;
-              const catName = CATEGORIES.find(c => c.id === item.category)?.name || item.category;
+              const catName = (CATEGORIES[item.category] || Object.values(CATEGORIES).find(c => c.id === item.category))?.name || item.category;
               const isBusy = busyId === item.id;
 
               return (

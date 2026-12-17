@@ -1,8 +1,10 @@
-import { useFormulations } from '../../hooks/useAppState.jsx';
+import { useState } from 'react';
+import { useFormulations, useAppActions } from '../../hooks/useAppState.jsx';
 import Modal from '../Modal.jsx';
 import { EPPO_CODES, BBCH_STAGES } from '../../utils/eppoBBCHData.js';
 import { isFormulationEligibleForTrial } from '../../utils/formulationTrialUtils.js';
 import { fetchWeather } from '../../services/weather.js';
+import { toastService } from '../../services/toastService.js';
 
 export default function LargeScaleSubTrialModal({
   isOpen,
@@ -23,6 +25,36 @@ export default function LargeScaleSubTrialModal({
   theme,
 }) {
   const formulations = useFormulations();
+  const { getAppState } = useAppActions();
+  const [weatherLoading, setWeatherLoading] = useState(false);
+
+  const handleSyncWeather = async () => {
+    const lat = parseFloat(subTrialForm.Lat);
+    const lon = parseFloat(subTrialForm.Lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      toastService.show({ msg: 'Capture or enter GPS coordinates first to fetch weather.', type: 'warning' });
+      return;
+    }
+    setWeatherLoading(true);
+    try {
+      const w = await fetchWeather(lat, lon, subTrialForm.Date || null, getAppState);
+      if (w) {
+        setSubTrialForm(p => ({
+          ...p,
+          Temperature: w.temp !== undefined ? String(w.temp) : p.Temperature,
+          Humidity: w.humidity !== undefined ? String(w.humidity) : p.Humidity,
+          Windspeed: (w.wind ?? w.windspeed) !== undefined ? String(w.wind ?? w.windspeed) : p.Windspeed,
+          Rain: w.rain !== undefined ? String(w.rain) : p.Rain,
+        }));
+        toastService.show({ msg: 'Weather synced successfully!', type: 'success' });
+      }
+    } catch (err) {
+      toastService.show({ msg: 'Failed to sync weather: ' + (err?.message || 'Error'), type: 'error' });
+    } finally {
+      setWeatherLoading(false);
+    }
+  };
+
   if (!isOpen) return null;
   const isSubTrialModalOpen = isOpen;
   const setIsSubTrialModalOpen = (v) => { if (!v) onClose(); };
@@ -162,10 +194,11 @@ export default function LargeScaleSubTrialModal({
               <span className="font-bold text-slate-700 text-[10px] uppercase">Meteorological Parameters</span>
               <button
                 type="button"
-                onClick={fetchWeather}
-                className={`text-[10px] ${theme.textDark} font-bold bg-white px-2 py-0.5 rounded border`}
+                onClick={handleSyncWeather}
+                disabled={weatherLoading}
+                className={`text-[10px] ${theme.textDark} font-bold bg-white px-2 py-0.5 rounded border disabled:opacity-50`}
               >
-                Sync Weather API
+                {weatherLoading ? 'Syncing...' : 'Sync Weather API'}
               </button>
             </div>
             <div className="grid grid-cols-4 gap-2">

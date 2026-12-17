@@ -1935,8 +1935,8 @@ export function performTypeIIIANOVA(trials, options = {}) {
   const msBlocks = ssBlocks / dfBlocks;
   const msError = ssError / dfError;
 
-  const fStatistic = msTreatments / msError;
-  const fBlock = msBlocks / msError;
+  const fStatistic = msError > 0 ? msTreatments / msError : (msTreatments > 0 ? Infinity : 0);
+  const fBlock = msError > 0 ? msBlocks / msError : (msBlocks > 0 ? Infinity : 0);
 
   const pValue = approximatePValue(fStatistic, dfTreatments, dfError);
   const pBlock = approximatePValue(fBlock, dfBlocks, dfError);
@@ -2735,23 +2735,27 @@ export function performRepeatedMeasuresANOVA(trials, options = {}) {
   
   // SS Treatments (between subjects)
   let ssTreatment = 0;
+  const trtMeans = {};
   treatments.forEach(trt => {
     const trtVals = [];
     times.forEach(t => {
       if (treatmentTimeData[trt][t]) trtVals.push(...treatmentTimeData[trt][t]);
     });
     const trtMean = trtVals.reduce((a, b) => a + b, 0) / trtVals.length;
+    trtMeans[trt] = trtMean;
     ssTreatment += trtVals.length * Math.pow(trtMean - grandMean, 2);
   });
   
   // SS Time (within subjects)
   let ssTime = 0;
+  const timeMeans = {};
   times.forEach(t => {
     const timeVals = [];
     treatments.forEach(trt => {
       if (treatmentTimeData[trt][t]) timeVals.push(...treatmentTimeData[trt][t]);
     });
     const timeMean = timeVals.reduce((a, b) => a + b, 0) / timeVals.length;
+    timeMeans[t] = timeMean;
     ssTime += timeVals.length * Math.pow(timeMean - grandMean, 2);
   });
   
@@ -2760,19 +2764,16 @@ export function performRepeatedMeasuresANOVA(trials, options = {}) {
   treatments.forEach(trt => {
     times.forEach(t => {
       if (treatmentTimeData[trt][t]) {
-        const trtMean = treatmentTimeData[trt][t].reduce((a, b) => a + b, 0) / treatmentTimeData[trt][t].length;
-        const overallTrtMean = [...(treatmentTimeData[trt][times[0]] || []), ...(treatmentTimeData[trt][times[times.length-1]] || [])].reduce((a,b)=>a+b,0) / 2;
-        const overallTimeMean = times.reduce((sum, tp) => {
-          const arr = treatmentTimeData[trt][tp];
-          return sum + (arr ? arr.reduce((a,b)=>a+b,0)/arr.length : 0);
-        }, 0) / times.length;
-        ssInteraction += treatmentTimeData[trt][t].length * Math.pow(trtMean - overallTrtMean - overallTimeMean + grandMean, 2);
+        const cellMean = treatmentTimeData[trt][t].reduce((a, b) => a + b, 0) / treatmentTimeData[trt][t].length;
+        const overallTrtMean = trtMeans[trt] ?? grandMean;
+        const overallTimeMean = timeMeans[t] ?? grandMean;
+        ssInteraction += treatmentTimeData[trt][t].length * Math.pow(cellMean - overallTrtMean - overallTimeMean + grandMean, 2);
       }
     });
   });
   
   // SS Error (Subject × Time interaction)
-  const ssError = ssTotal - ssTreatment - ssTime - ssInteraction;
+  const ssError = Math.max(0, ssTotal - ssTreatment - ssTime - ssInteraction);
   
   // Degrees of freedom
   const a = treatments.length;
@@ -2783,6 +2784,10 @@ export function performRepeatedMeasuresANOVA(trials, options = {}) {
   const dfInteraction = (a - 1) * (b - 1);
   const dfError = a * (b - 1) * (n - 1);
   const dfTotal = allValues.length - 1;
+
+  if (dfTreatment <= 0 || dfTime <= 0 || dfError <= 0) {
+    return { error: 'Insufficient replication for repeated measures ANOVA' };
+  }
   
   // Mean squares
   const msTreatment = ssTreatment / dfTreatment;
@@ -2917,25 +2922,27 @@ export function performMixedModel(trials, options = {}) {
   
   // Within-group variance (error/residual)
   let ssError = 0;
-  allValues.forEach(v => {
-    const fixedMean = fixedLevels.reduce((sum, trt) => {
-      if (fixedGroups[trt].includes(v)) {
-        return fixedGroups[trt].reduce((a, b) => a + b, 0) / fixedGroups[trt].length;
-      }
-      return sum;
-    }, grandMean);
-    ssError += Math.pow(v - fixedMean, 2);
+  fixedLevels.forEach(trt => {
+    const vals = fixedGroups[trt];
+    const fixedMean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    vals.forEach(v => {
+      ssError += Math.pow(v - fixedMean, 2);
+    });
   });
   
   // Estimate variance components
   const dfTreatment = fixedLevels.length - 1;
   const dfError = N - fixedLevels.length;
+
+  if (dfError <= 0) {
+    return { error: 'Need replicated observations within fixed effect levels', fStatistic: null, pValue: null };
+  }
   
   const msTreatment = ssTreatment / dfTreatment;
   const msError = ssError / dfError;
   
   // F-test for fixed effects
-  const fStatistic = msError > 0 ? msTreatment / msError : 0;
+  const fStatistic = msError > 0 ? msTreatment / msError : (msTreatment > 0 ? Infinity : 0);
   const pValue = approximatePValue(fStatistic, dfTreatment, dfError);
   
   // Variance components
@@ -2947,7 +2954,8 @@ export function performMixedModel(trials, options = {}) {
   
   // Fixed effect means with shrinkage (partial pooling)
   const fixedMeans = {};
-  const shrinkageFactor = sigma2Within / (sigma2Within + sigma2Between / (N / fixedLevels.length));
+  const shrinkageDenom = sigma2Within + sigma2Between / (N / fixedLevels.length);
+  const shrinkageFactor = shrinkageDenom > 0 ? sigma2Within / shrinkageDenom : 1;
   
   fixedLevels.forEach(trt => {
     const rawMean = fixedGroups[trt].reduce((a, b) => a + b, 0) / fixedGroups[trt].length;
@@ -2956,11 +2964,12 @@ export function performMixedModel(trials, options = {}) {
   });
   
   // Model fit statistics
-  const rSquared = ssTreatment / ssTotal;
-  const adjustedR2 = 1 - (1 - rSquared) * (N - 1) / (N - fixedLevels.length - 1);
+  const rSquared = ssTotal > 0 ? ssTreatment / ssTotal : 0;
+  const adjDenom = N - fixedLevels.length - 1;
+  const adjustedR2 = adjDenom > 0 ? 1 - (1 - rSquared) * (N - 1) / adjDenom : rSquared;
   
   // AIC and BIC (approximate)
-  const logLikelihood = -N / 2 * Math.log(2 * Math.PI * sigma2Within) - N / 2;
+  const logLikelihood = -N / 2 * Math.log(2 * Math.PI * Math.max(1e-9, sigma2Within)) - N / 2;
   const aic = -2 * logLikelihood + 2 * (fixedLevels.length + 1);
   const bic = -2 * logLikelihood + Math.log(N) * (fixedLevels.length + 1);
   
@@ -3376,8 +3385,8 @@ export function performBonferroniTest(trials, options = {}) {
   // Bonferroni-adjusted significance threshold
   const adjustedAlpha = alpha / (m || 1);
 
-  // Critical t value at the adjusted alpha (two-tailed)
-  const tCritical = getStudentTCritical(adjustedAlpha / 2, dfError);
+  // Critical t value at the adjusted two-tailed alpha (getStudentTCritical already halves alpha)
+  const tCritical = getStudentTCritical(adjustedAlpha, dfError);
 
   // Advisory for overly conservative Bonferroni with many treatments
   let advisory = null;

@@ -16,7 +16,11 @@ export default function Alerts({ onMenuClick }) {
         <SmartAlerts
           compact={false}
           onViewTrial={(trialId) => {
-            window.location.hash = '#/trials';
+            if (trialId) {
+              navigate(`/trials?focus=${encodeURIComponent(trialId)}`);
+            } else {
+              navigate('/trials');
+            }
           }}
         />
       </div>

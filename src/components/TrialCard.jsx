@@ -4,7 +4,7 @@ import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLe
 import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
-import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, getEWRSScale, getRatingFromEfficacy } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, getEWRSScale, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../utils/weedUtils.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { getUserIdentifiers, isRecordOwnedByUser, hasSharedEditAccess } from '../utils/permissions.js';
@@ -48,10 +48,10 @@ function ResultBadge({ result, ewrs, autoRating, onApplySuggested, isEditable, i
       >
         {label}
       </span>
-      {ewrs && (
+      {ewrs && ewrs.score != null && (
         <span 
           className={`text-[9px] font-bold px-1.5 py-0.5 rounded shadow-xs ${ewrs.badgeColor}`}
-          title={`EWRS Rating Scale (1-9): ${ewrs.label}`}
+          title={ewrs.description || `EWRS Rating Scale (1-9): ${ewrs.grade}`}
         >
           {ewrs.shortLabel}
         </span>
@@ -106,6 +106,7 @@ const TrialCard = memo(function TrialCard({
   onComparePhotos,
   isPendingSync,
 }) {
+  const [showPhotoComparison, setShowPhotoComparison] = useState(false);
   const handleOpenComparison = useCallback((e) => {
     if (e && e.stopPropagation) e.stopPropagation();
     if (onComparePhotos) {
@@ -289,7 +290,6 @@ const TrialCard = memo(function TrialCard({
     }
   }, [allCardPhotos.length, handleNextPhoto, handlePrevPhoto]);
 
-  const [showPhotoComparison, setShowPhotoComparison] = useState(false);
   const [photoFitMode, setPhotoFitMode] = useState('contain'); // 'contain' (Full Photo uncropped) | 'cover' (Fill)
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [lightboxHighResSrc, setLightboxHighResSrc] = useState(null);
@@ -401,7 +401,7 @@ const TrialCard = memo(function TrialCard({
     } else if (colClean) {
       if (project) {
         const potRows = parseInt(project.PotRows) || 9;
-        const blocksCount = parseInt(project.PotBlocks || project.BlocksCount || (project.ReplicationsJSON ? JSON.parse(project.ReplicationsJSON).length : 3)) || 3;
+        const blocksCount = parseInt(project.PotBlocks || project.BlocksCount || safeJsonParse(project.ReplicationsJSON, []).length || 3) || 3;
         const rowsPerBlock = Math.floor(potRows / blocksCount) || 1;
         const repNum = parseInt(trial.Replication) || 1;
         const startRow = (repNum - 1) * rowsPerBlock + 1;
@@ -456,14 +456,36 @@ const TrialCard = memo(function TrialCard({
   const efficacyMetrics = useMemo(() => {
     if (!latestObs) return { primaryVal: null, ewrs: null, autoRating: null };
     const primaryVal = getObservationPrimaryValue(categoryId, latestObs);
-    const ewrs = (isHerbicide && primaryVal !== undefined && primaryVal !== null && !isNaN(primaryVal))
-      ? getEWRSScale(primaryVal)
-      : null;
-    const autoRating = (primaryVal !== undefined && primaryVal !== null && !isNaN(primaryVal))
-      ? getRatingFromEfficacy(categoryId, primaryVal)
-      : null;
+    let ewrs = null;
+    if (isHerbicide) {
+      let efficacyPct = latestObs.controlPct !== undefined && latestObs.controlPct !== null && latestObs.controlPct !== ''
+        ? parseFloat(latestObs.controlPct)
+        : null;
+      if ((efficacyPct === null || isNaN(efficacyPct)) && primaryVal !== null && primaryVal !== undefined && !isNaN(primaryVal)) {
+        const baselineObs = efficacyData.find(o => !o.isInvalid && !o.isPrecluded && (parseFloat(o.daa) || 0) <= 0);
+        const baselineVal = baselineObs ? parseFloat(getObservationPrimaryValue(categoryId, baselineObs)) : 100;
+        const effectiveBase = (!isNaN(baselineVal) && baselineVal > 0) ? baselineVal : 100;
+        efficacyPct = calculateEfficacy(categoryId, Number(primaryVal), effectiveBase);
+      }
+      if (efficacyPct !== null && !isNaN(efficacyPct)) {
+        const rawEwrs = getEWRSScale(efficacyPct);
+        if (rawEwrs && rawEwrs.score != null) {
+          ewrs = {
+            ...rawEwrs,
+            shortLabel: `EWRS ${rawEwrs.score}`,
+            badgeColor: rawEwrs.score <= 3
+              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              : rawEwrs.score <= 5
+                ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                : 'bg-red-100 text-red-800 border border-red-200',
+          };
+        }
+      }
+    }
+    const autoRatingRaw = computeTrialResultRating(efficacyData, trial.IsControl === true || trial.IsControl === 'true', categoryId, trial, []);
+    const autoRating = autoRatingRaw && autoRatingRaw !== 'Unrated' && autoRatingRaw !== 'Control' ? autoRatingRaw : null;
     return { primaryVal, ewrs, autoRating };
-  }, [latestObs, categoryId, isHerbicide]);
+  }, [latestObs, categoryId, isHerbicide, efficacyData, trial]);
 
   // Category-specific rating scale tooltips
   const ratingScaleHints = useMemo(() => {

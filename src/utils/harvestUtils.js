@@ -160,7 +160,12 @@ export function calculateHarvestTotals(pickingsList = [], defaultPlotAreaM2 = nu
 
   const cumTotal = cumMarketable + cumUnmarketable;
   const marketablePct = cumTotal > 0 ? ((cumMarketable / cumTotal) * 100).toFixed(1) : (cumMarketable > 0 ? '100.0' : '—');
-  const avgUnitWeight = cumFruits > 0 ? ((cumTotal / cumFruits) * (unit.includes('kg') ? 1000 : 1)).toFixed(1) : '—';
+  const unitToGrams =
+    (unit === 't_ha' || unit === 't/ha') ? 1000000 :
+    (unit === 'q_ha' || unit === 'q/ha') ? 100000 :
+    (unit.startsWith('lb')) ? 453.592 :
+    (unit === 'kg' || unit.startsWith('kg/') || unit.startsWith('kg_')) ? 1000 : 1;
+  const avgUnitWeight = cumFruits > 0 ? ((cumTotal / cumFruits) * unitToGrams).toFixed(1) : '—';
 
   // Area extrapolation
   let extrapolatedKgHa = '';
@@ -296,7 +301,13 @@ export function aggregateProjectHarvest(subTrials = []) {
     treatmentMap[tName].pickings.push(...normList);
 
     const totals = calculateHarvestTotals(normList, trialPlotAreaM2 > 0 ? trialPlotAreaM2 : null);
-    treatmentMap[tName].reps[rep] = {
+    let repKey = rep;
+    if (treatmentMap[tName].reps[repKey]) {
+      let suffix = 2;
+      while (treatmentMap[tName].reps[`${rep}#${suffix}`]) suffix += 1;
+      repKey = `${rep}#${suffix}`;
+    }
+    treatmentMap[tName].reps[repKey] = {
       trialId: trial.ID,
       plotNumber: trial.PlotNumber || '',
       marketable: totals.actualMarketableWeight || 0,

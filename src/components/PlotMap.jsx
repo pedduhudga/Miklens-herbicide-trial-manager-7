@@ -56,36 +56,7 @@ export default function PlotMap({ projectId, onClose }) {
   const projectTrials = trials?.filter(t => String(t.ProjectID) === String(projectId)) || [];
   const project = projects?.find(p => String(p.ID) === String(projectId));
 
-  // Initialize map
-  useEffect(() => {
-    if (!L || !mapRef.current) return;
-    
-    // Default center (can be updated)
-    const defaultCenter = [20.5937, 78.9629]; // India center
-    
-    leafletMapRef.current = L.map(mapRef.current).setView(defaultCenter, 5);
-    
-    // Add tile layer
-    updateTileLayer(tileProvider);
-    
-    // Add scale control
-    L.control.scale({ metric: true, imperial: false }).addTo(leafletMapRef.current);
-    
-    return () => {
-      if (leafletMapRef.current) {
-        leafletMapRef.current.remove();
-        leafletMapRef.current = null;
-      }
-    };
-  }, []);
-
-  // Update tile layer when provider changes
-  useEffect(() => {
-    if (!leafletMapRef.current) return;
-    updateTileLayer(tileProvider);
-  }, [tileProvider]);
-
-  function updateTileLayer(provider) {
+  const updateTileLayer = useCallback((provider) => {
     if (!leafletMapRef.current) return;
     
     const providerConfig = TILE_PROVIDERS[provider];
@@ -103,7 +74,40 @@ export default function PlotMap({ projectId, onClose }) {
       maxZoom: 22,
       maxNativeZoom: 19
     }).addTo(leafletMapRef.current);
-  }
+  }, []);
+
+  // Initialize map
+  useEffect(() => {
+    if (!L || !mapRef.current) return;
+    
+    // Default center (can be updated)
+    const defaultCenter = [20.5937, 78.9629]; // India center
+    
+    leafletMapRef.current = L.map(mapRef.current).setView(defaultCenter, 5);
+    
+    // Add tile layer
+    updateTileLayer(tileProvider);
+    
+    // Add scale control
+    L.control.scale({ metric: true, imperial: false }).addTo(leafletMapRef.current);
+    
+    return () => {
+      if (watchIdRef.current !== null) {
+        clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      if (leafletMapRef.current) {
+        leafletMapRef.current.remove();
+        leafletMapRef.current = null;
+      }
+    };
+  }, []);
+
+  // Update tile layer when provider changes
+  useEffect(() => {
+    if (!leafletMapRef.current) return;
+    updateTileLayer(tileProvider);
+  }, [tileProvider, updateTileLayer]);
 
   // Get GPS position
   const handleGetGPS = useCallback(async () => {
@@ -152,6 +156,63 @@ export default function PlotMap({ projectId, onClose }) {
       });
     }
   }, [isTracking]);
+
+  // Draw plots on map
+  const drawPlotsOnMap = useCallback((plotsToDraw) => {
+    if (!leafletMapRef.current) return;
+    
+    // Clear existing plots layer
+    if (plotsLayerRef.current) {
+      leafletMapRef.current.removeLayer(plotsLayerRef.current);
+    }
+    
+    plotsLayerRef.current = L.layerGroup().addTo(leafletMapRef.current);
+    
+    plotsToDraw.forEach(plot => {
+      // Create polygon
+      const polygon = L.polygon(
+        plot.corners.map(c => [c.lat, c.lon]),
+        {
+          color: plot.isControl ? '#ef4444' : '#10b981',
+          weight: 2,
+          fillOpacity: 0.2,
+          fillColor: plot.isControl ? '#ef4444' : '#10b981'
+        }
+      );
+      
+      // Add popup
+      polygon.bindPopup(`
+        <div style="font-family: system-ui; min-width: 150px;">
+          <strong style="font-size: 14px;">${plot.trialName}</strong><br/>
+          <span style="font-size: 12px; color: #666;">
+            Plot ${plot.plotNumber}${plot.blockNumber ? ` • Block ${plot.blockNumber}` : ''}<br/>
+            Area: ${plot.area} m²<br/>
+            ${plot.isControl ? '<span style="color: #ef4444;">Control Plot</span>' : ''}
+          </span>
+        </div>
+      `);
+      
+      // Add label
+      const centerLabel = L.marker([plot.center.lat, plot.center.lon], {
+        icon: L.divIcon({
+          className: 'plot-label',
+          html: `<div style="
+            background: rgba(255,255,255,0.9);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: bold;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+          ">${plot.plotNumber}</div>`,
+          iconSize: [30, 20],
+          iconAnchor: [15, 10]
+        })
+      });
+      
+      polygon.addTo(plotsLayerRef.current);
+      centerLabel.addTo(plotsLayerRef.current);
+    });
+  }, []);
 
   // Generate plots on map
   const generatePlots = useCallback(() => {
@@ -214,64 +275,7 @@ export default function PlotMap({ projectId, onClose }) {
     
     setLoading(false);
     setShowSetup(false);
-  }, [config, projectTrials]);
-
-  // Draw plots on map
-  function drawPlotsOnMap(plotsToDraw) {
-    if (!leafletMapRef.current) return;
-    
-    // Clear existing plots layer
-    if (plotsLayerRef.current) {
-      leafletMapRef.current.removeLayer(plotsLayerRef.current);
-    }
-    
-    plotsLayerRef.current = L.layerGroup().addTo(leafletMapRef.current);
-    
-    plotsToDraw.forEach(plot => {
-      // Create polygon
-      const polygon = L.polygon(
-        plot.corners.map(c => [c.lat, c.lon]),
-        {
-          color: plot.isControl ? '#ef4444' : '#10b981',
-          weight: 2,
-          fillOpacity: 0.2,
-          fillColor: plot.isControl ? '#ef4444' : '#10b981'
-        }
-      );
-      
-      // Add popup
-      polygon.bindPopup(`
-        <div style="font-family: system-ui; min-width: 150px;">
-          <strong style="font-size: 14px;">${plot.trialName}</strong><br/>
-          <span style="font-size: 12px; color: #666;">
-            Plot ${plot.plotNumber}${plot.blockNumber ? ` • Block ${plot.blockNumber}` : ''}<br/>
-            Area: ${plot.area} m²<br/>
-            ${plot.isControl ? '<span style="color: #ef4444;">Control Plot</span>' : ''}
-          </span>
-        </div>
-      `);
-      
-      // Add label
-      const centerLabel = L.marker([plot.center.lat, plot.center.lon], {
-        icon: L.divIcon({
-          className: 'plot-label',
-          html: `<div style="
-            background: rgba(255,255,255,0.9);
-            padding: 2px 6px;
-            border-radius: 4px;
-            font-size: 11px;
-            font-weight: bold;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
-          ">${plot.plotNumber}</div>`,
-          iconSize: [30, 20],
-          iconAnchor: [15, 10]
-        })
-      });
-      
-      polygon.addTo(plotsLayerRef.current);
-      centerLabel.addTo(plotsLayerRef.current);
-    });
-  }
+  }, [config, projectTrials, drawPlotsOnMap]);
 
   // Export plots
   const handleExport = (format) => {

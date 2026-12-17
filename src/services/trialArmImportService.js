@@ -45,15 +45,32 @@ export async function processArmCsvFile({
 
   const baseTrials = getAppState?.()?.trials || existingTrials || [];
   const updatedTrials = [...baseTrials];
+  let addedCount = 0;
+  let failedCount = 0;
   for (const catPayload of mappedTrials) {
-    updatedTrials.push(catPayload);
     try {
-      await addTrialFn(catPayload, getAppState);
+      const res = await addTrialFn(catPayload, getAppState);
+      if (res && res._errType) {
+        failedCount++;
+        console.error('Failed to add trial in DB:', res.message || res._errType);
+        continue;
+      }
+      updatedTrials.push(res && typeof res === 'object' && res.ID ? res : catPayload);
+      addedCount++;
     } catch (dbErr) {
+      failedCount++;
       console.error('Failed to add trial in DB:', dbErr);
     }
   }
-  updateState?.({ trials: updatedTrials });
-  toastService?.show({ msg: `Successfully imported ${mappedTrials.length} trials!`, type: 'success' });
-  return mappedTrials.length;
+  if (addedCount > 0) {
+    updateState?.({ trials: updatedTrials });
+  }
+  if (failedCount === 0) {
+    toastService?.show({ msg: `Successfully imported ${addedCount} trials!`, type: 'success' });
+  } else if (addedCount > 0) {
+    toastService?.show({ msg: `Imported ${addedCount} trials (${failedCount} failed to save).`, type: 'warning' });
+  } else {
+    toastService?.show({ msg: 'Failed to import trials to database.', type: 'error' });
+  }
+  return addedCount;
 }

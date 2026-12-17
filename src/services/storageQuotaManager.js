@@ -1,5 +1,6 @@
 import { logger } from '../utils/logger.js';
 import safeStorage from '../utils/safeStorage.js';
+import { db } from './dexieDB.js';
 /**
  * Storage quota management utilities
  * Monitors localStorage and IndexedDB usage, manages cleanup
@@ -150,34 +151,19 @@ export async function getIndexedDBUsagePercent() {
  */
 export async function cleanupOldPhotos(olderThanDays = 90) {
   try {
-    const db = await getDB();
-    const transaction = db.transaction('trialPhotos', 'readwrite');
-    const store = transaction.objectStore('trialPhotos');
-    const request = store.getAll();
-    
-    return new Promise((resolve) => {
-      request.onsuccess = async () => {
-        const photos = request.result || [];
-        const cutoffTime = Date.now() - (olderThanDays * 24 * 60 * 60 * 1000);
-        
-        let removedCount = 0;
-        
-        for (const photo of photos) {
-          const photoTime = photo.timestamp || 0;
-          if (photoTime < cutoffTime) {
-            await new Promise((res) => {
-              const delRequest = store.delete(photo.ID);
-              delRequest.onsuccess = () => res();
-              delRequest.onerror = () => res();
-            });
-            removedCount++;
-          }
-        }
-        
-        logger.log(`[StorageQuota] Cleaned up ${removedCount} old photos`);
-        resolve(removedCount);
-      };
-    });
+    if (!db.isOpen()) await db.open();
+    const photos = await db.trialPhotos.toArray();
+    const cutoffTime = Date.now() - (olderThanDays * 24 * 60 * 60 * 1000);
+    const expiredIds = photos
+      .filter(photo => typeof photo.timestamp === 'number' && photo.timestamp > 0 && photo.timestamp < cutoffTime)
+      .map(photo => photo.ID);
+
+    if (expiredIds.length > 0) {
+      await db.trialPhotos.bulkDelete(expiredIds);
+    }
+
+    logger.log(`[StorageQuota] Cleaned up ${expiredIds.length} old photos`);
+    return expiredIds.length;
   } catch (e) {
     console.error('[StorageQuota] Photo cleanup failed:', e);
     return 0;
@@ -191,33 +177,20 @@ export async function cleanupOldPhotos(olderThanDays = 90) {
  */
 export async function cleanupCompletedSyncItems(olderThanDays = 30) {
   try {
-    const db = await getDB();
-    const transaction = db.transaction('syncQueue', 'readwrite');
-    const store = transaction.objectStore('syncQueue');
-    const request = store.getAll();
-    
-    return new Promise((resolve) => {
-      request.onsuccess = async () => {
-        const items = request.result || [];
-        const cutoffTime = Date.now() - (olderThanDays * 24 * 60 * 60 * 1000);
-        
-        let removedCount = 0;
-        
-        for (const item of items) {
-          if (item.status === 'completed' && item.completedAt && item.completedAt < cutoffTime) {
-            await new Promise((res) => {
-              const delRequest = store.delete(item.ID);
-              delRequest.onsuccess = () => res();
-              delRequest.onerror = () => res();
-            });
-            removedCount++;
-          }
-        }
-        
-        logger.log(`[StorageQuota] Cleaned up ${removedCount} old sync items`);
-        resolve(removedCount);
-      };
-    });
+    if (!db.isOpen()) await db.open();
+    const items = await db.syncQueue.toArray();
+    const cutoffTime = Date.now() - (olderThanDays * 24 * 60 * 60 * 1000);
+    const expiredIds = items
+      .filter(item => item.status === 'completed' && item.completedAt && item.completedAt < cutoffTime)
+      .map(item => item.id ?? item.ID)
+      .filter(id => id !== undefined);
+
+    if (expiredIds.length > 0) {
+      await db.syncQueue.bulkDelete(expiredIds);
+    }
+
+    logger.log(`[StorageQuota] Cleaned up ${expiredIds.length} old sync items`);
+    return expiredIds.length;
   } catch (e) {
     console.error('[StorageQuota] Sync cleanup failed:', e);
     return 0;
@@ -252,22 +225,14 @@ export async function getStorageStats() {
 /**
  * Emit warning event when quota is high
  */
-export function emitQuotaWarning() {
+export async function emitQuotaWarning() {
   if (typeof window !== 'undefined') {
-    const event = new CustomEvent('storageQuotaWarning', {
-      detail: getStorageStats()
-    });
+    const detail = await getStorageStats().catch(() => ({
+      localStorage: { used: estimateLocalStorageUsed(), quota: getLocalStorageQuota(), percent: getStorageUsagePercent(), atRisk: checkQuotaRisk() },
+    }));
+    const event = new CustomEvent('storageQuotaWarning', { detail });
     window.dispatchEvent(event);
   }
-}
-
-// Helper to get IndexedDB
-function getDB() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('MiklensTrialManagerDB');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
 }
 
 // Check quota on module load and warn if needed

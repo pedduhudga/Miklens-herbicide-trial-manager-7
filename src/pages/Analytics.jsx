@@ -314,8 +314,10 @@ export default function Analytics({ onMenuClick }) {
     const datasets = top3.map(([name, fTrials], i) => {
       const scored = fTrials.map(t => t.Result === 'Excellent' ? 95 : t.Result === 'Good' ? 80 : t.Result === 'Fair' ? 60 : t.Result === 'Poor' ? 30 : 0);
       const avgE = scored.length ? scored.reduce((a, b) => a + b, 0) / scored.length : 0;
-      const avgW = fTrials.filter(t => t.Temperature).reduce((a, t) => a + (parseFloat(t.Windspeed || 0) < 20 ? 90 : 60), 0) / (fTrials.length || 1);
-      const avgR = fTrials.filter(t => t.Rain).reduce((a, t) => a + (parseFloat(t.Rain || 0) < 10 ? 90 : 60), 0) / (fTrials.length || 1);
+      const windTrials = fTrials.filter(t => t.Windspeed !== undefined && t.Windspeed !== null && t.Windspeed !== '');
+      const rainTrials = fTrials.filter(t => t.Rain !== undefined && t.Rain !== null && t.Rain !== '');
+      const avgW = windTrials.length ? windTrials.reduce((a, t) => a + (parseFloat(t.Windspeed) < 20 ? 90 : 60), 0) / windTrials.length : 0;
+      const avgR = rainTrials.length ? rainTrials.reduce((a, t) => a + (parseFloat(t.Rain) < 10 ? 90 : 60), 0) / rainTrials.length : 0;
       const countScore = Math.min(100, fTrials.length * 20);
       return {
         label: name.length > 18 ? name.slice(0, 18) + '…' : name,

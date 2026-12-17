@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { useTrials, useFormulations, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
+import { useFormulations, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { safeJsonParse } from '../utils/helpers.js';
 import { sanitizeHtml } from '../utils/sanitize.js';
@@ -24,12 +24,10 @@ const RESULT_BADGE = {
 const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f97316'];
 
 export default function CompareTrials({ onMenuClick }) {
-  const rawTrials = useTrials() || [];
   const formulations = useFormulations() || [];
   const ingredientsList = useIngredients() || [];
   const activeCategory = useActiveCategory() || 'herbicide';
   const { updateState, getAppState } = useAppActions();
-  const state = useMemo(() => ({ trials: rawTrials }), [rawTrials]);
   const { isViewer, user } = useAuth();
   const navigate = useNavigate();
   const [aiSummary, setAiSummary] = useState(null);
@@ -82,13 +80,16 @@ export default function CompareTrials({ onMenuClick }) {
     return selectedTrials.filter(t => (t.Category || 'herbicide') === activeCategory);
   }, [selectedTrials, activeCategory]);
 
-  // Automatically fetch missing weather parameters dynamically when mounting
+  // Automatically fetch missing weather parameters dynamically when mounting (guarded per trial ID)
+  const fetchedWeatherIdsRef = useRef(new Set());
   useEffect(() => {
     if (isViewer) return;
     categoryFilteredTrials.forEach(async (t) => {
+      if (fetchedWeatherIdsRef.current.has(t.ID)) return;
       const weatherData = safeJsonParse(t.WeatherJSON, null);
       const hasAvgWeather = t.Temperature || t.Humidity || t.Windspeed || t.Rain || (weatherData && Object.keys(weatherData).length > 0);
       if (!hasAvgWeather && t.Lat && t.Lon && t.Date) {
+        fetchedWeatherIdsRef.current.add(t.ID);
         try {
           const formattedDate = new Date(t.Date).toISOString().split('T')[0];
           const wUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${t.Lat}&longitude=${t.Lon}&start_date=${formattedDate}&end_date=${formattedDate}&daily=temperature_2m_max,relative_humidity_2m_mean,wind_speed_10m_max,rain_sum&timezone=auto`;
@@ -110,8 +111,12 @@ export default function CompareTrials({ onMenuClick }) {
               Rain: wObj.rain,
               WeatherJSON: JSON.stringify(wObj) 
             };
-            // Sync to global app state to re-trigger calculations
-            updateState({ trials: (state.trials || []).map(trial => trial.ID === t.ID ? updated : trial) });
+            // Sync to global app state (both trials and selectedTrials)
+            const curState = getAppState();
+            updateState({
+              trials: (curState?.trials || []).map(trial => trial.ID === t.ID ? updated : trial),
+              selectedTrials: (curState?.selectedTrials || []).map(trial => trial.ID === t.ID ? updated : trial),
+            });
             // Save to server
             await updateTrial({ 
               ID: updated.ID, 
@@ -127,7 +132,7 @@ export default function CompareTrials({ onMenuClick }) {
         }
       }
     });
-  }, [categoryFilteredTrials, state.trials, updateState, getAppState]);
+  }, [categoryFilteredTrials, isViewer, updateState, getAppState]);
 
   const removeFromComparison = (id) => {
     updateState({ selectedTrials: selectedTrials.filter(t => t.ID !== id) });
@@ -195,7 +200,7 @@ export default function CompareTrials({ onMenuClick }) {
     const weatherData = safeJsonParse(t.WeatherJSON, null);
     const avgTemp = weatherData?.temp ?? t.Temperature ?? '—';
     const avgHumid = weatherData?.humidity ?? t.Humidity ?? '—';
-    const avgWind = weatherData?.windspeed ?? t.Windspeed ?? '—';
+    const avgWind = weatherData?.wind ?? weatherData?.windspeed ?? t.Windspeed ?? '—';
     const avgRain = weatherData?.rain ?? t.Rain ?? '—';
 
     // Soil Data

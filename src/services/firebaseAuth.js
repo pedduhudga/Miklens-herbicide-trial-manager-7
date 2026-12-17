@@ -80,7 +80,7 @@ async function createUserProfile(uid, profileData) {
 
   // Trigger background data recovery/re-linking for this user
   try {
-    fbReclaimOrphanedUserData(profileData.email, uid, previousUids);
+    await fbReclaimOrphanedUserData(profileData.email, uid, previousUids);
   } catch (reclaimErr) {
     console.warn('[Firebase] Data auto-reclaim warning:', reclaimErr);
   }
@@ -114,9 +114,9 @@ export async function fbLogin(email, password) {
       throw new Error('Account is disabled. Contact administrator.');
     }
 
-    // Auto-reclaim any orphaned data for this user asynchronously upon login
+    // Auto-reclaim any orphaned data for this user upon login
     try {
-      fbReclaimOrphanedUserData(email, cred.user.uid, profile.previousUids || []);
+      await fbReclaimOrphanedUserData(email, cred.user.uid, profile.previousUids || []);
     } catch (recErr) {
       console.warn('[Firebase] Login auto-reclaim warning:', recErr);
     }
@@ -143,18 +143,18 @@ export async function fbRegisterUser(email, password, profileData = {}) {
     const config = apps[0].options;
     const tempAppName = `tempApp_${Date.now()}`;
     const tempApp = initializeApp(config, tempAppName);
-    const tempAuth = getFirebaseAuthInstance(tempApp);
-
-    const cred = await createUserWithEmailAndPassword(tempAuth, email, password);
-    const profile = await createUserProfile(cred.user.uid, { email, ...profileData });
-    
     try {
-      await tempApp.delete();
-    } catch (e) {
-      console.warn('[Firebase] Temp App cleanup failed:', e);
+      const tempAuth = getFirebaseAuthInstance(tempApp);
+      const cred = await createUserWithEmailAndPassword(tempAuth, email, password);
+      const profile = await createUserProfile(cred.user.uid, { email, ...profileData });
+      return { success: true, uid: cred.user.uid, user: profile };
+    } finally {
+      try {
+        await tempApp.delete();
+      } catch (e) {
+        console.warn('[Firebase] Temp App cleanup failed:', e);
+      }
     }
-
-    return { success: true, uid: cred.user.uid, user: profile };
   } catch (err) {
     const map = {
       'auth/email-already-in-use': 'An account with this email already exists.',

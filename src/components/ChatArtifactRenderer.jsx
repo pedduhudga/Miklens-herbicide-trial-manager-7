@@ -752,7 +752,7 @@ function InChatTrialDoctorWidget({ data, onPromptClick, onApplyDataFix }) {
             }`}
           >
             {allFixed ? <Check className="w-4 h-4 text-emerald-400" /> : <Zap className="w-4 h-4 text-white" />}
-            <span>{allFixed ? '✓ All 135 Issues Repaired' : isFixingAll ? 'Repairing Database...' : '⚡ 1-Click Auto-Fix All 135 Warnings'}</span>
+            <span>{allFixed ? `✓ All ${data.warningCount || issues.length} Issues Repaired` : isFixingAll ? 'Repairing Database...' : `⚡ 1-Click Auto-Fix All ${data.warningCount || issues.length} Warnings`}</span>
           </button>
         </div>
       )}

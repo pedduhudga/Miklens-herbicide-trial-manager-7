@@ -574,10 +574,7 @@ export default function PlotScanner({ onMenuClick }) {
 
       if (actionId === "details") {
         if (trial) {
-          navigate("/trials");
-          window.dispatchEvent(
-            new CustomEvent("app:openTrial", { detail: { id: trial.ID } }),
-          );
+          navigate(`/trials?focus=${encodeURIComponent(trial.ID)}`);
         }
         return;
       }
@@ -802,7 +799,6 @@ export default function PlotScanner({ onMenuClick }) {
 
         driveUrl = driveResult?.url || driveResult?.fileUrl || null;
         let driveFileId = driveResult?.id || (driveUrl ? getDriveFileId(driveUrl) : null);
-        const tempId = `scan_${trialId}_${Date.now()}`;
 
         if (driveResult?._errType) {
           console.warn(`[PlotScanner] Direct photo upload encountered ${driveResult._errType}: ${driveResult.message}. Auto-queuing into persistent background sync queue...`);
@@ -836,9 +832,9 @@ export default function PlotScanner({ onMenuClick }) {
           ? { url: driveUrl, driveId: driveFileId, date: photoDate, label: photoLabel, tag: photoTagValue, identifications: [], aiStatus: 'pending' }
           : { tempId, fileData: finalDataUrl, mimeType: finalMimeType, date: photoDate, label: photoLabel, tag: photoTagValue, identifications: [], aiStatus: 'pending' };
         
-        // Fetch fresh trial from state to avoid overwriting photos added concurrently
+        // Fetch fresh trial from state to avoid overwriting photos added concurrently, and strip optimistic placeholder
         const latestTrial = (getAppState().trials || []).find((t) => t.ID === trialId) || trial;
-        const currentList = safeJsonParse(latestTrial[photoKey], []);
+        const currentList = safeJsonParse(latestTrial[photoKey], []).filter(p => p.tempId !== tempId);
         const isDup = currentList.some(p => 
           (driveUrl && p.url === driveUrl) ||
           (driveFileId && (p.driveId === driveFileId || p.fileId === driveFileId))

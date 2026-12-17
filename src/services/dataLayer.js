@@ -800,6 +800,24 @@ export async function addIngredient(payload, getAppState) {
   return sheetDB.addIngredient(ingredientData, getAppState);
 }
 
+export async function updateIngredient(payload, getAppState) {
+  const category = enforceActiveCategory(payload, getAppState, 'updateIngredient');
+  const { useFirebase } = getConfig(getAppState);
+  if (useFirebase) {
+    if (!checkOwnership('ingredients', payload.id || payload.ID, getAppState)) {
+      throw new Error("Permission Denied: You cannot modify another user's ingredient.");
+    }
+    const ingredientCategory = getRecordCategory('ingredients', payload, getAppState);
+    if (ingredientCategory && ingredientCategory !== category) {
+      throw new Error(`Category mismatch: Cannot update ${ingredientCategory} ingredient when active category is ${category}`);
+    }
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateIngredient(category, payload));
+    mirror('updateIngredient', payload, getAppState);
+    return result;
+  }
+  return sheetDB.apiCall('updateIngredient', payload, true, getAppState);
+}
+
 export async function deleteIngredient(payload, getAppState) {
   const category = enforceActiveCategory(payload, getAppState, 'deleteIngredient');
   const { useFirebase } = getConfig(getAppState);
@@ -957,7 +975,7 @@ export async function deleteBlock(payload, getAppState, showOverlay = true) {
   validateCategory(category);
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    if (!checkOwnership('blocks', payload.id || payload.ID, getAppState)) {
+    if (!checkOwnership('blocks', payload.id || payload.ID, getAppState, 'delete')) {
       throw new Error("Permission Denied: You cannot delete another user's block.");
     }
     const blockCategory = getRecordCategory('blocks', payload, getAppState);
@@ -997,7 +1015,7 @@ export async function addOrganisation(payload, getAppState) {
 export async function deleteOrganisation(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    if (!checkOwnership('organisations', payload.id || payload.ID, getAppState)) {
+    if (!checkOwnership('organisations', payload.id || payload.ID, getAppState, 'delete')) {
       throw new Error("Permission Denied: You cannot delete another user's organisation.");
     }
     const result = await runTrackedFirebaseWrite(() => fbDB.fbDeleteOrganisation(payload.id || payload.ID));
@@ -1212,7 +1230,7 @@ export async function deleteAiChatSession(payload, getAppState) {
     }
     
     logger.log(`[DataLayer] Deleting AI chat session for category: ${category} (category-validated deletion)`);
-    return fbDB.fbDeleteAiChatSession(payload.id);
+    return fbDB.fbDeleteAiChatSession(payload.id || payload.ID);
   }
   return { success: true };
 }

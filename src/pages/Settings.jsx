@@ -717,9 +717,9 @@ export default function Settings({ onMenuClick }) {
               </label>
               <input
                 type="password"
-                value={s.tomorrowIoKey || ""}
+                value={s.tomorrowKey || s.tomorrowIoKey || ""}
                 onChange={(e) =>
-                  updateSettings({ tomorrowIoKey: e.target.value })
+                  updateSettings({ tomorrowKey: e.target.value, tomorrowIoKey: e.target.value })
                 }
                 placeholder="Enter Tomorrow.io key"
                 className="w-full border border-blue-300 rounded-md shadow-sm p-2 bg-white text-sm"
@@ -738,9 +738,9 @@ export default function Settings({ onMenuClick }) {
               </label>
               <input
                 type="password"
-                value={s.openWeatherMapKey || ""}
+                value={s.visualCrossingKey || ""}
                 onChange={(e) =>
-                  updateSettings({ openWeatherMapKey: e.target.value })
+                  updateSettings({ visualCrossingKey: e.target.value })
                 }
                 placeholder="Enter Visual Crossing key"
                 className="w-full border border-slate-300 rounded-md shadow-sm p-2 bg-white text-sm"
@@ -1134,9 +1134,9 @@ export default function Settings({ onMenuClick }) {
           </label>
           <input
             type="password"
-            value={s.openWeatherApiKey || ""}
+            value={s.openWeatherMapKey || s.openWeatherApiKey || ""}
             onChange={(e) =>
-              updateSettings({ openWeatherApiKey: e.target.value })
+              updateSettings({ openWeatherMapKey: e.target.value, openWeatherApiKey: e.target.value })
             }
             placeholder="Enter your OpenWeather API Key"
             className="w-full border rounded-md shadow-sm p-2 text-sm form-input"
@@ -1920,7 +1920,7 @@ export default function Settings({ onMenuClick }) {
             isOpen={migrationModalOpen}
             onClose={() => setMigrationModalOpen(false)}
             onApplyMigration={handleMigrationApplied}
-            state={state}
+            state={getAppState() || state}
             updateState={updateState}
           />
         </React.Suspense>

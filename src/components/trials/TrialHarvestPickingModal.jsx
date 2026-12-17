@@ -131,7 +131,7 @@ export default function TrialHarvestPickingModal({
             >
               <option value="">None / Not applicable</option>
               {CULL_REASONS.map(r => (
-                <option key={r.value} value={r.value}>{r.label}</option>
+                <option key={r} value={r}>{r}</option>
               ))}
             </select>
           </div>

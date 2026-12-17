@@ -383,7 +383,7 @@ function FormulationCard({
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onDelete && onDelete(form);
+                      onDelete && onDelete(form.ID);
                     }}
                     className="px-1.5 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 text-[10px] font-bold transition"
                     title="Delete unused duplicate recipe"

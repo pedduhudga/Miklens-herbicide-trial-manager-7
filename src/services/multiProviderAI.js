@@ -1637,6 +1637,8 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
           const errText = await resp.text();
           if (resp.status === 429) {
             blockKey(model, apiKey, ki, 60000);
+          } else if (resp.status === 401 || resp.status === 403) {
+            blockKey(model, apiKey, ki, 300000);
           }
           if (resp.status === 503 || resp.status === 404 || errText.includes('high demand') || errText.includes('overloaded')) {
             console.warn(`[identifyWeedFromPhoto] Model ${model} returned ${resp.status} (high demand/overload). Cooling down for 60s and skipping to next model.`);
@@ -1841,7 +1843,6 @@ export async function streamOpenAICompatibleChat({
       if (fullText) return fullText;
     } catch (err) {
       console.warn(`[AI Stream Fallback] ${cand.name} failed:`, err.message);
-      if (fullText.length > 50) return fullText;
     } finally {
       clearTimeout(timeoutId);
     }
@@ -2068,6 +2069,8 @@ export async function generateVisionTextWithAI({
           const errText = await resp.text().catch(() => '');
           if (resp.status === 429) {
             blockKey(model, apiKey, ki, 60000);
+          } else if (resp.status === 401 || resp.status === 403) {
+            blockKey(model, apiKey, ki, 300000);
           }
           if (resp.status === 503 || resp.status === 404 || errText.includes('high demand') || errText.includes('overloaded')) {
             providerBlockedUntil[model] = Date.now() + 60000;

@@ -313,6 +313,8 @@ export default function Projects({ onMenuClick }) {
   const location = useLocation();
   const [activeProjectId, setActiveProjectId] = useState(null);
 
+  const [narrative, setNarrative] = useState('');
+
   useEffect(() => {
     // Check URL query string or hash for focus parameter (e.g. ?focus=PID or #/projects?focus=PID)
     const searchParams = new URLSearchParams(location.search);
@@ -322,13 +324,16 @@ export default function Projects({ onMenuClick }) {
       focusId = hashParams.get('focus');
     }
     if (focusId) {
-      queueMicrotask(() => setActiveProjectId(focusId));
+      queueMicrotask(() => {
+        setActiveProjectId(focusId);
+        const focusedProj = (getAppState()?.projects || []).find(x => String(x.ID) === String(focusId));
+        if (focusedProj) setNarrative(focusedProj.Narrative || '');
+      });
     }
-  }, [location.search, location.hash]);
+  }, [location.search, location.hash, getAppState]);
   const [analysisResults, setAnalysisResults] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [postHocMethod, setPostHocMethod] = useState('lsd');
-  const [narrative, setNarrative] = useState('');
   const [isSavingNarrative, setIsSavingNarrative] = useState(false);
   const [isGeneratingNarrative, setIsGeneratingNarrative] = useState(false);
   const [isAddingBlock, setIsAddingBlock] = useState(false);
@@ -4182,7 +4187,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
       );
     }
 
-    if (viewMode === 'report' || viewMode === 'inputs' || viewMode === 'harvest') {
+    if (viewMode === 'report' || viewMode === 'agronomic-inputs' || viewMode === 'harvest-yield') {
       return (
         <Suspense fallback={null}>
           <ProjectSecondaryTabsView
@@ -4601,27 +4606,9 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                         <div className="shrink-0">
                           <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Post-hoc test</label>
                           <select value={postHocMethod} onChange={e => handlePostHocChange(e.target.value)} className={`text-xs border rounded-lg px-2 py-1.5 bg-white focus:outline-none focus:ring-2 ${theme.ring}`}>
-                            <optgroup label="Primary Measurements (Default)">
-                              <option value="Yield">Yield</option>
-                              <option value="Fruit Count">Fruit Count</option>
-                              <option value="Flower Count">Flower Count</option>
-                              <option value="Plant Height">Plant Height</option>
-                              <option value="Branches">Branches</option>
-                              <option value="Biomass">Biomass</option>
-                              <option value="Root Weight">Root Weight</option>
-                            </optgroup>
-                            <optgroup label="Secondary Estimates (AI-Derived)">
-                              <option value="Canopy Coverage">Canopy Coverage (AI-Derived)</option>
-                              <option value="Greenness">Greenness (AI-Derived)</option>
-                              <option value="Vigor">Vigor (AI-Derived)</option>
-                              <option value="Chlorosis">Chlorosis (AI-Derived)</option>
-                              <option value="Phytotoxicity">Phytotoxicity (AI-Derived)</option>
-                            </optgroup>
-                            <optgroup label="Post-Hoc Options">
-                              <option value="lsd">Fisher's LSD</option>
-                              <option value="tukey">Tukey HSD</option>
-                              <option value="duncan">Duncan's MRT</option>
-                            </optgroup>
+                            <option value="lsd">Fisher&apos;s LSD</option>
+                            <option value="tukey">Tukey HSD</option>
+                            <option value="duncan">Duncan&apos;s MRT</option>
                           </select>
                         </div>
                       </div>
@@ -4949,7 +4936,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                                     <td className="p-2 font-medium text-slate-700 max-w-[120px] truncate" title={s.name}>{s.name}</td>
                                     {s.values.map((v, j) => (
                                       <td key={j} className={`p-2 text-center font-semibold ${
-                                        v === null ? 'text-slate-300' : v >= 80 ? '${theme.text}' : v >= 60 ? 'text-amber-600' : 'text-red-500'
+                                        v === null ? 'text-slate-300' : v >= 80 ? theme.text : v >= 60 ? 'text-amber-600' : 'text-red-500'
                                       }`}>{v !== null ? `${v}` : '—'}</td>
                                     ))}
                                   </tr>

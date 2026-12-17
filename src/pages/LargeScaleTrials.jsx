@@ -1826,7 +1826,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
     try {
       mapRef.current = L.map(mapContainerRef.current, { maxZoom: 22 }).setView([20.5937, 78.9629], 5);
-      L.tileLayer('http://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+      L.tileLayer('https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
         maxZoom: 22,
         subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
         attribution: '&copy; Google Maps'
@@ -2284,9 +2284,11 @@ export default function LargeScaleTrials({ onMenuClick }) {
       try {
         const fileName = `subtrial_${activeSubTrial.ID}_daa${visitForm.daa}_${Date.now()}.jpg`;
         const res = await uploadPhoto({
-          base64: compressedPhotoUrl,
-          filename: fileName,
-          folderName: activeProject?.Name || 'LargeScale Field Trials'
+          trialId: activeSubTrial.ID,
+          fileData: compressedPhotoUrl,
+          mimeType: 'image/jpeg',
+          fileName,
+          folderPath: [activeCategory || 'herbicide', activeProject?.Name || 'LargeScale Field Trials', activeSubTrial.FormulationName || activeSubTrial.ID],
         }, getAppState);
         if (res && res.url) {
           drivePhotoUrl = res.url;
@@ -2789,7 +2791,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
                 </div>
                 
                 <div className="flex gap-2">
-                  <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${activeSubTrial.IsCompleted ? '${theme.badge}' : 'bg-blue-100 text-blue-800'}`}>
+                  <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${activeSubTrial.IsCompleted ? theme.badge : 'bg-blue-100 text-blue-800'}`}>
                     {activeSubTrial.IsCompleted ? 'Finalized' : 'Active'}
                   </span>
                   {activeSubTrial.IsControl === true || activeSubTrial.IsControl === 'true' ?
@@ -2901,13 +2903,13 @@ export default function LargeScaleTrials({ onMenuClick }) {
               <div className="flex bg-slate-200/50 p-1 rounded-xl w-fit">
                 <button
                   onClick={() => setViewMode('gis')}
-                  className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${viewMode === 'gis' ? 'bg-white ${theme.textDark} shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                  className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${viewMode === 'gis' ? `bg-white ${theme.textDark} shadow-sm` : 'text-slate-500 hover:text-slate-800'}`}
                 >
                   <MapIcon className="w-3.5 h-3.5" /> GIS Workspace & Analytics
                 </button>
                 <button
                   onClick={() => setViewMode('spots')}
-                  className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${viewMode === 'spots' ? 'bg-white ${theme.textDark} shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                  className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${viewMode === 'spots' ? `bg-white ${theme.textDark} shadow-sm` : 'text-slate-500 hover:text-slate-800'}`}
                 >
                   <Layers3 className="w-3.5 h-3.5" /> Spot Directory ({subTrials.length})
                 </button>
@@ -3648,8 +3650,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
         isOpen={!!quickPeekForm}
         onClose={() => setQuickPeekForm(null)}
         formulation={quickPeekForm}
+        ingredientsList={state.ingredients || []}
         allTrials={state.trials || []}
-        allProjects={state.projects || []}
+        activeCategory={activeCategory}
       />
 
       {/* Modal: Create/Edit Project Workspace */}

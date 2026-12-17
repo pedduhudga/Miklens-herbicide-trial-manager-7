@@ -537,6 +537,8 @@ export function AppStateProvider({ children }) {
     formulations: state.formulations,
     ingredients: state.ingredients,
     blocks: state.blocks,
+    organisations: state.organisations,
+    users: state.users,
     settings: state.settings,
     syncQueue: state.syncQueue,
     filterState: state.filterState,
@@ -547,7 +549,7 @@ export function AppStateProvider({ children }) {
     currentAiChatSessionId: state.currentAiChatSessionId
   }), [wrappedDispatch, wrappedUpdateState, wrappedUpdateSettings, wrappedGetAppState, 
       state.auth, state.trials, state.projects, state.formulations, state.ingredients, 
-      state.blocks, state.settings, state.syncQueue, state.filterState, 
+      state.blocks, state.organisations, state.users, state.settings, state.syncQueue, state.filterState, 
       state.activeCategory, state.currentPage, state.hasLoadedInitialData,
       state.aiChatSessions, state.currentAiChatSessionId]);
 

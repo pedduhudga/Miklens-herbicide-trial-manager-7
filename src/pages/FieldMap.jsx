@@ -243,10 +243,7 @@ export default function FieldMap({ onMenuClick }) {
               <div className="p-4 border-t border-slate-100 bg-slate-50">
                 <button
                   onClick={() => {
-                    navigate('/trials');
-                    window.dispatchEvent(
-                      new CustomEvent('app:openTrial', { detail: { id: selectedTrial.ID } }),
-                    );
+                    navigate(`/trials?focus=${encodeURIComponent(selectedTrial.ID)}`);
                   }}
                   className="w-full flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white py-2 rounded-xl text-sm font-bold shadow-md transition-all"
                 >

@@ -127,7 +127,7 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
         filtered = filtered.filter(a => a.type === ALERT_TYPES.RESCUE_RECOMMENDED);
         break;
       case 'observation':
-        filtered = filtered.filter(a => a.type === ALERT_TYPES.OBSERVATION_DUE);
+        filtered = filtered.filter(a => a.type === ALERT_TYPES.OBSERVATION_DUE || a.type === ALERT_TYPES.PHOTO_REMINDER);
         break;
       case 'regrowth':
         filtered = filtered.filter(a => a.type === ALERT_TYPES.REGROWTH_DETECTED);

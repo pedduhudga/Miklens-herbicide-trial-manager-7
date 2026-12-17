@@ -1418,7 +1418,8 @@ export function exportMasterCSV(project, subTrials) {
               if (f.key === 'weedCover') {
                 row.push(getObservationPrimaryValue(trialConfig.cat, obs) ?? '');
               } else {
-                row.push('');
+                const val = obs[f.key];
+                row.push((val !== undefined && val !== null) ? val : '');
               }
             });
             row.push(wd.species || 'Total', wd.cover ?? '', status, temp, hum, wind, rain, notes);

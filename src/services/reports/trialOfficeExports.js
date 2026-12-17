@@ -1323,8 +1323,12 @@ export async function exportMasterDocx(project, subTrials, options = {}) {
           ${masterPickingsWord.map(p => {
             const m = p.actualMarketableWeight ?? p.marketableWeight ?? '—';
             const u = p.actualUnmarketableWeight ?? p.unmarketableWeight ?? '—';
-            const tot = (parseFloat(m || 0) + parseFloat(u || 0)) || '—';
-            const mRatio = tot > 0 && typeof m === 'number' ? `${((m / tot) * 100).toFixed(1)}%` : (p.marketableRatio || '—');
+            const mNum = parseFloat(m);
+            const uNum = parseFloat(u);
+            const hasWeight = !isNaN(mNum) || !isNaN(uNum);
+            const totVal = (isNaN(mNum) ? 0 : mNum) + (isNaN(uNum) ? 0 : uNum);
+            const tot = hasWeight && totVal > 0 ? totVal : '—';
+            const mRatio = totVal > 0 && !isNaN(mNum) ? `${((mNum / totVal) * 100).toFixed(1)}%` : (p.marketableRatio || '—');
             return `
               <tr>
                 <td><b>P#${p.pickingNumber ?? 1}</b></td>
