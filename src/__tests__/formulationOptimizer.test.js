@@ -257,4 +257,72 @@ describe('Phase 13 Item 2: Cross-Trial Ingredient Attribution & What-If Optimize
     expect(missing?.result?.data?.closestMatches?.length).toBeGreaterThan(0);
     expect(missing?.result?.data?.formulationName).toBeUndefined();
   });
+
+  it('normalizes mixed ingredient units (L vs ml) so cost-down plateaus never print 0.05ml and excludes 0-day analogs', () => {
+    const ings = [
+      { Name: 'Pelargonic acid', Category: 'herbicide', Cost: 600, Unit: 'L' },
+      { Name: 'Water', Category: 'herbicide', Cost: 2, Unit: 'L' }
+    ];
+    const forms = [
+      {
+        ID: 'P_LOW',
+        Name: 'Pelargonic Low',
+        Category: 'herbicide',
+        IngredientsJSON: JSON.stringify([
+          { name: 'Pelargonic acid', quantity: 0.05, unit: 'L' },
+          { name: 'Water', quantity: 950, unit: 'ml' }
+        ])
+      },
+      {
+        ID: 'P_HIGH',
+        Name: 'Pelargonic High',
+        Category: 'herbicide',
+        IngredientsJSON: JSON.stringify([
+          { name: 'Pelargonic acid', quantity: 200, unit: 'ml' },
+          { name: 'Water', quantity: 800, unit: 'ml' }
+        ])
+      },
+      {
+        ID: 'F10_0D',
+        Name: 'F10 Pending',
+        Category: 'herbicide',
+        IngredientsJSON: JSON.stringify([
+          { name: 'Pelargonic acid', quantity: 180, unit: 'ml' },
+          { name: 'Water', quantity: 820, unit: 'ml' }
+        ])
+      }
+    ];
+    const trls = [
+      { ID: 'C', ProjectID: 'P', Category: 'herbicide', FormulationName: 'Check', IsControl: true },
+      { ID: 'TL1', ProjectID: 'P', Category: 'herbicide', FormulationName: 'Pelargonic Low', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 86 }]) },
+      { ID: 'TH1', ProjectID: 'P', Category: 'herbicide', FormulationName: 'Pelargonic High', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 87 }]) },
+      { ID: 'T0D', ProjectID: 'P', Category: 'herbicide', FormulationName: 'F10 Pending', Dosage: '25 ml/L', FinalEfficacy: 0, EfficacyDataJSON: JSON.stringify([{ daa: 0, weedCover: 90 }]) }
+    ];
+
+    const opt = generateOptimizationProposals({
+      formulation: forms[1],
+      trials: trls,
+      formulations: forms,
+      ingredients: ings,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L'
+    });
+
+    const costProposal = opt.proposals.find(p => p.id === 'cost_down');
+    expect(costProposal).toBeDefined();
+    expect(costProposal.rationale).toContain('200ml to 150ml');
+    expect(costProposal.rationale).not.toContain('0.05ml');
+
+    const pred = predictFormulationOutcome({
+      draftIngredients: JSON.parse(forms[2].IngredientsJSON),
+      formulations: forms,
+      trials: trls,
+      ingredients: ings,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L'
+    });
+    expect(pred.supportingAnalogTrials.some(a => a.formulationName === 'F10 Pending')).toBe(false);
+  });
 });

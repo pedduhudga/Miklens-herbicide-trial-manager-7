@@ -50,6 +50,7 @@ const QUADRANT_BADGES = {
   star: { label: 'Star', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
   dosage_gap: { label: 'Dosage Gap', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
   cost_heavy: { label: 'Cost-Heavy', cls: 'bg-rose-100 text-rose-800 border-rose-200' },
+  pending: { label: 'Pending evaluation', cls: 'bg-sky-100 text-sky-800 border-sky-200' },
   underperforming: { label: 'Underperforming', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
 };
 
@@ -581,10 +582,16 @@ export default function FormulationOptimizer({ onMenuClick }) {
                             </span>
                           </td>
                           <td className="py-3 px-3 font-bold text-slate-800">
-                            {row.weightedEfficacy !== null ? `${row.weightedEfficacy}%` : '—'}
+                            {row.pendingEvaluation ? (
+                              <span className="text-xs font-semibold text-sky-700">Pending (0d)</span>
+                            ) : (
+                              row.weightedEfficacy !== null ? `${row.weightedEfficacy}%` : '—'
+                            )}
                           </td>
                           <td className="py-3 px-3 font-semibold text-slate-700">
-                            {row.ed90 !== null ? `${row.ed90} ${activeTarget.targetUnit}` : '—'}
+                            {row.ed90 !== null
+                              ? `${row.ed90} ${activeTarget.targetUnit}`
+                              : (row.avgTestedDosage != null ? `tested @ ${row.avgTestedDosage} ${activeTarget.targetUnit}` : '—')}
                           </td>
                           <td className="py-3 px-3">
                             {row.dosageGapRatio !== null ? (

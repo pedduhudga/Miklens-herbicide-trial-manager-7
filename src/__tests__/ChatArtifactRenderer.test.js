@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import { parseMessageContent } from '../utils/aiChatHelpers.js';
 import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
+import { sanitizeAiContent } from '../utils/sanitize.js';
+import { sanitizeAiChatSessionForFirestore } from '../services/firebaseDB.js';
 
 // Mock chart.js so it doesn't fail in node test environment
 vi.mock('chart.js/auto', () => {
@@ -153,5 +155,69 @@ describe('ChatArtifactRenderer - Interactive In-Chat Visual Artifacts', () => {
     });
     const validIssues = (ev.issues || []).filter(iss => iss && typeof iss.message === 'string' && iss.message.trim().length > 0);
     expect(validIssues).toHaveLength(0);
+  });
+
+  it('sanitizes Firestore chat sessions with zero nested arrays and renders tested dose / pending badges cleanly', () => {
+    const payload = {
+      id: 'sess_1',
+      messages: [
+        {
+          role: 'assistant',
+          content: 'Summary',
+          artifact: {
+            artifactType: 'comparison_table',
+            rows: [
+              ['BPD', 87.4, 'Star'],
+              ['GMEA 4', 97.9, 'Dosage Gap']
+            ],
+            formulations: [
+              { formulationName: 'BPD', trialDetails: [{ trialId: 'T1' }, ['nested']] }
+            ]
+          }
+        }
+      ]
+    };
+
+    const sanitized = sanitizeAiChatSessionForFirestore(payload);
+    // Recursively assert zero array elements are themselves arrays
+    const assertNoNestedArrays = (val) => {
+      if (Array.isArray(val)) {
+        val.forEach(item => {
+          expect(Array.isArray(item)).toBe(false);
+          assertNoNestedArrays(item);
+        });
+      } else if (val && typeof val === 'object') {
+        Object.values(val).forEach(assertNoNestedArrays);
+      }
+    };
+    assertNoNestedArrays(sanitized);
+    expect(sanitized.messages[0].artifact.formulations[0].trialDetails).toBeUndefined();
+
+    const portfolioHtml = renderToStaticMarkup(
+      React.createElement(ChatArtifactRenderer, {
+        artifactType: 'formulation_portfolio',
+        data: {
+          category: 'herbicide',
+          targetDosage: 25,
+          targetUnit: 'ml/L',
+          quadrantCounts: { star: 0, dosage_gap: 1, cost_heavy: 0, underperforming: 0 },
+          formulations: [
+            { formulationId: 'G4', formulationName: 'GMEA 4', quadrant: 'dosage_gap', weightedEfficacy: 97.9, ed90: null, avgTestedDosage: 40, n: 1, confidence: 'Low' },
+            { formulationId: 'F10', formulationName: 'F10', quadrant: 'pending', weightedEfficacy: null, pendingEvaluation: true, n: 0, confidence: 'Low' }
+          ]
+        }
+      })
+    );
+    expect(portfolioHtml).toContain('tested @ 40 ml/L');
+    expect(portfolioHtml).toContain('Pending (0d)');
+    expect(portfolioHtml).toContain('Pending evaluation');
+  });
+
+  it('URL-encodes internal focus links with spaces before Markdown parsing', () => {
+    const md = 'Check [🧪 Formula: GMEA 4](#/formulations?focus=GMEA 4) and [🔬 Trial: Demo (new 8)](#/trials?focus=new 8).';
+    const html = sanitizeAiContent(md);
+    expect(html).toContain('href="#/formulations?focus=GMEA%204"');
+    expect(html).toContain('href="#/trials?focus=new%208"');
+    expect(html).toContain('<a ');
   });
 });

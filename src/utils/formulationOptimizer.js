@@ -4,7 +4,29 @@
 
 import { safeJsonParse } from './helpers.js';
 import { analyzeFormulationSynergy, identifyMoA } from './hracSynergy.js';
-import { getFormulationCostDetails, findIngredientInLibrary, parseIngredientCost } from './costUtils.js';
+import {
+  getFormulationCostDetails,
+  findIngredientInLibrary,
+  parseIngredientCost,
+  convertQuantityToBase
+} from './costUtils.js';
+
+function getCanonicalIngredientUnit(unitStr) {
+  const u = String(unitStr || '').trim().toLowerCase();
+  if (['ml', 'cc', 'l', 'lt', 'ltr', 'liter', 'liters', 'litre', 'litres'].includes(u)) return 'ml';
+  if (['g', 'gm', 'gms', 'gram', 'grams', 'kg', 'kgs', 'kilogram', 'kilograms', 'mg', 'mgs', 'milligram', 'milligrams'].includes(u)) return 'g';
+  return String(unitStr || 'ml').trim() || 'ml';
+}
+
+function normalizeIngredientQtyToUnit(qty, fromUnit, toUnit) {
+  const num = Number(qty) || 0;
+  const fromNorm = String(fromUnit || '').trim().toLowerCase();
+  const toNorm = String(toUnit || '').trim().toLowerCase();
+  if (!fromNorm || !toNorm || fromNorm === toNorm) return num;
+  const toBaseArg = toNorm === 'g' ? 'gm' : toNorm;
+  const fromBaseArg = fromNorm === 'g' ? 'gm' : fromNorm;
+  return convertQuantityToBase(num, fromBaseArg, toBaseArg);
+}
 import {
   analyzeFormulationPortfolio,
   getDoseToBatchUnitFactor
@@ -119,12 +141,16 @@ export function analyzeIngredientEffects({
     ings.forEach(ing => {
       const { key, displayName, libItem } = getIngredientKey(ing.name, catIngs);
       if (!key) return;
+      const canonicalUnit = getCanonicalIngredientUnit(ing.unit || libItem?.Unit || 'ml');
+      const canonicalQuantity = normalizeIngredientQtyToUnit(ing.quantity, ing.unit, canonicalUnit);
       ingMap.set(key, {
         key,
         displayName,
         libItem,
-        quantity: ing.quantity,
-        unit: ing.unit,
+        quantity: canonicalQuantity,
+        rawQuantity: ing.quantity,
+        unit: canonicalUnit,
+        rawUnit: ing.unit,
         role: classifyFunctionalRole(ing, cat, libItem)
       });
     });
@@ -200,22 +226,27 @@ export function analyzeIngredientEffects({
       ? Number((quantities.reduce((a, b) => a + b, 0) / quantities.length).toFixed(1))
       : 0;
 
-    // Cost contribution estimate across formulations containing this ingredient
+    // Cost contribution estimate across formulations containing this ingredient (using canonical unit ml/g)
     const libCost = meta.libItem ? parseIngredientCost(meta.libItem) : 0;
-    const unit = withEntries[0]?.ingMap.get(ingKey)?.unit || meta.libItem?.Unit || 'ml';
+    const canonicalUnit = withEntries[0]?.ingMap.get(ingKey)?.unit || getCanonicalIngredientUnit(meta.libItem?.Unit || 'ml');
+    const unit = canonicalUnit;
     const costDetails = avgQuantity > 0
       ? getFormulationCostDetails([{ name: meta.displayName, quantity: avgQuantity, unit }], catIngs)
       : { totalCost: 0 };
     const costContributionPerL = costDetails.totalCost || 0;
 
-    // Diminishing returns detection across recipes varying in this ingredient's concentration
+    // Diminishing returns detection across recipes varying in this ingredient's concentration (normalized to canonicalUnit)
     const concPerfPairs = withEntries
       .filter(e => (e.ingMap.get(ingKey)?.quantity || 0) > 0 && e.row.weightedEfficacy !== null && e.row.n > 0)
-      .map(e => ({
-        qty: e.ingMap.get(ingKey).quantity,
-        eff: e.row.efficacyAtTargetDose ?? e.row.weightedEfficacy,
-        formulationName: e.row.formulationName
-      }))
+      .map(e => {
+        const entry = e.ingMap.get(ingKey);
+        const normQty = normalizeIngredientQtyToUnit(entry.quantity, entry.unit, canonicalUnit);
+        return {
+          qty: Number(normQty.toFixed(2)),
+          eff: e.row.efficacyAtTargetDose ?? e.row.weightedEfficacy,
+          formulationName: e.row.formulationName
+        };
+      })
       .sort((a, b) => a.qty - b.qty);
 
     let diminishingReturns = false;
@@ -254,6 +285,7 @@ export function analyzeIngredientEffects({
       ed90Shift,
       avgQuantity,
       unit,
+      canonicalUnit,
       unitCost: libCost,
       costContributionPerL,
       costEfficiencyScore,
@@ -720,13 +752,25 @@ export function generateOptimizationProposals({
     const overDosedIdx = baseIngs.findIndex(ing => {
       const k = getIngredientKey(ing.name, catIngs).key;
       const attr = attrByKey.get(k);
-      return attr?.diminishingReturns && attr.optimalDoseCeiling > 0 && ing.quantity >= attr.optimalDoseCeiling * 1.25;
+      if (!attr?.diminishingReturns || !(attr.optimalDoseCeiling > 0)) return false;
+      const attrUnit = attr.canonicalUnit || attr.unit || ing.unit;
+      const ingQtyNormalized = normalizeIngredientQtyToUnit(ing.quantity, ing.unit, attrUnit);
+      return ingQtyNormalized >= attr.optimalDoseCeiling * 1.25;
     });
 
     if (overDosedIdx >= 0) {
       const targetIng = baseIngs[overDosedIdx];
       const attr = attrByKey.get(getIngredientKey(targetIng.name, catIngs).key);
-      const trimmedQty = Math.max(attr.optimalDoseCeiling, Math.round(targetIng.quantity * 0.75 * 10) / 10);
+      const attrUnit = attr.canonicalUnit || attr.unit || targetIng.unit;
+      const ceilingInTargetUnit = Number(
+        normalizeIngredientQtyToUnit(attr.optimalDoseCeiling, attrUnit, targetIng.unit).toFixed(1)
+      );
+      const hasSensiblePlateau = Number.isFinite(ceilingInTargetUnit) &&
+        ceilingInTargetUnit >= targetIng.quantity * 0.5 &&
+        ceilingInTargetUnit < targetIng.quantity;
+      const trimmedQty = hasSensiblePlateau
+        ? Math.max(ceilingInTargetUnit, Math.round(targetIng.quantity * 0.75 * 10) / 10)
+        : Math.round(targetIng.quantity * 0.75 * 10) / 10;
       const savedQty = Math.max(0, targetIng.quantity - trimmedQty);
       const carrierIdx = baseIngs.findIndex((item, idx) =>
         idx !== overDosedIdx && classifyFunctionalRole(item, cat, findIngredientInLibrary(item.name, catIngs)) === 'solvent'
@@ -736,7 +780,9 @@ export function generateOptimizationProposals({
         if (idx === carrierIdx && savedQty > 0) return { ...item, quantity: Number((item.quantity + savedQty).toFixed(1)) };
         return { ...item };
       });
-      costRationale = `Trim over-dosed ${targetIng.name} from ${targetIng.quantity}${targetIng.unit} to ${trimmedQty}${targetIng.unit} toward empirical plateau (${attr.optimalDoseCeiling}${targetIng.unit}) showing <=2% marginal gain.`;
+      costRationale = hasSensiblePlateau
+        ? `Trim over-dosed ${targetIng.name} from ${targetIng.quantity}${targetIng.unit} to ${trimmedQty}${targetIng.unit} toward empirical plateau (${ceilingInTargetUnit}${targetIng.unit}) showing <=2% marginal gain.`
+        : `Trim over-dosed ${targetIng.name} from ${targetIng.quantity}${targetIng.unit} to ${trimmedQty}${targetIng.unit} to eliminate diminishing-returns loading (<=2% marginal gain across higher doses).`;
     }
 
     // 2b. Compare against cheaper same-role library replacement (or pick swap if it saves more / if no trim candidate)

@@ -468,7 +468,7 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       : `Found **${rainDropTrials.length} ${activeCategory} trial(s)** with recorded rainfall and an efficacy drop:\n\n| Field Plot Trial Link | Target | Rainfall | Efficacy | Control |\n| --- | --- | --- | --- | --- |\n${rainDropTrials.slice(0, 12).map(t => {
         const eff = getTrialCalculatedEfficacy(t, activeCategory);
         const days = getTrialDays(t);
-        return `| [🔬 Trial: ${t.FormulationName || 'Unknown'} @ ${extractCleanDosage(t)} (${t.ID})](#/trials?focus=${t.ID}) | ${getTrialTarget(t)} | ${t.Rainfall || 'Logged'} mm | ${eff !== null ? `${Math.round(eff)}%` : 'N/A'} | ${days}d |`;
+        return `| [🔬 Trial: ${t.FormulationName || 'Unknown'} @ ${extractCleanDosage(t)} (${t.ID})](#/trials?focus=${encodeURIComponent(t.ID)}) | ${getTrialTarget(t)} | ${t.Rainfall || 'Logged'} mm | ${eff !== null ? `${Math.round(eff)}%` : 'N/A'} | ${days}d |`;
       }).join('\n')}`;
     return {
       matched: true,
@@ -495,7 +495,7 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
         : '';
       const md = hist.trialCount === 0
         ? `[🧪 Formula: ${matchedForm}](#/formulations?focus=${encodeURIComponent(matchedForm)}) has **0 recorded trials** in ${activeCategory}.`
-        : `Trial history for [🧪 Formula: ${matchedForm}](#/formulations?focus=${encodeURIComponent(matchedForm)}) (**${hist.trialCount} total trial(s)**):\n\n| Field Plot Trial Link | Target | Date | Efficacy | Control | Status |\n| --- | --- | --- | --- | --- | --- |\n${pageRows.map(t => `| [🔬 Trial: ${t.formulation} @ ${t.dosage} (${t.id})](#/trials?focus=${t.id}) | ${t.target} | ${t.date} | ${t.efficacy !== null ? `${Math.round(t.efficacy)}%` : 'Pending'} | ${t.controlDays}d | ${t.finalized ? 'Finalized' : 'Active'} |`).join('\n')}${rangeNote}`;
+        : `Trial history for [🧪 Formula: ${matchedForm}](#/formulations?focus=${encodeURIComponent(matchedForm)}) (**${hist.trialCount} total trial(s)**):\n\n| Field Plot Trial Link | Target | Date | Efficacy | Control | Status |\n| --- | --- | --- | --- | --- | --- |\n${pageRows.map(t => `| [🔬 Trial: ${t.formulation} @ ${t.dosage} (${t.id})](#/trials?focus=${encodeURIComponent(t.id)}) | ${t.target} | ${t.date} | ${t.efficacy !== null ? `${Math.round(t.efficacy)}%` : 'Pending'} | ${t.controlDays}d | ${t.finalized ? 'Finalized' : 'Active'} |`).join('\n')}${rangeNote}`;
       return {
         matched: true,
         intent: 'FORMULATION_HISTORY',

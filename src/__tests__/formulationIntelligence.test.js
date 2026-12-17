@@ -265,4 +265,68 @@ describe('Phase 13 Item 1: Multi-Category Portfolio Scoring & Confounder Engine'
     expect(res.formulations[0].confidence).toBe('Medium');
     expect(res.formulations[0].quadrant).toBe('star');
   });
+
+  it('classifies single-dose 40 ml/L trials as dosage_gap at 25 ml/L target, ranks validated n>=3 stars first, and excludes 0-day baseline trials from 0% scoring', () => {
+    const cleanW = JSON.stringify({ temp: 26, wind: 4, humidity: 62, rain: false });
+    const forms = [
+      { ID: 'GMEA4', Name: 'GMEA 4', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'BPD_ID', Name: 'BPD', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'F10_ID', Name: 'F10', Category: 'herbicide', IngredientsJSON: '[]' }
+    ];
+    const trials = [
+      { ID: 'CTRL', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'Untreated', IsControl: true },
+      // GMEA 4: 97.9% efficacy but ONLY tested at 40 ml/L (above 25 ml/L target, n=1, ed90=null)
+      {
+        ID: 'T_GMEA4',
+        ProjectID: 'P1',
+        Category: 'herbicide',
+        FormulationName: 'GMEA 4',
+        Dosage: '40 ml/L',
+        EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 97.9 }]),
+        WeatherJSON: cleanW
+      },
+      // BPD: validated across 4 trials (n>=3) around 20-25 ml/L with ED90 <= 25 ml/L and 87.4% efficacy
+      { ID: 'T_BPD1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BPD', Dosage: '15 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 78 }]), WeatherJSON: cleanW },
+      { ID: 'T_BPD2', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BPD', Dosage: '21.7 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 90 }]), WeatherJSON: cleanW },
+      { ID: 'T_BPD3', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BPD', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 91 }]), WeatherJSON: cleanW },
+      { ID: 'T_BPD4', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'BPD', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 90.6 }]), WeatherJSON: cleanW },
+      // F10: 0-day baseline-only observation (must NOT be scored as 0% or counted in underperforming)
+      {
+        ID: 'T_F10_0D',
+        ProjectID: 'P1',
+        Category: 'herbicide',
+        FormulationName: 'F10',
+        Dosage: '25 ml/L',
+        FinalEfficacy: 0,
+        EfficacyDataJSON: JSON.stringify([{ daa: 0, weedCover: 85 }]),
+        WeatherJSON: cleanW
+      }
+    ];
+
+    const res = analyzeFormulationPortfolio({
+      trials,
+      formulations: forms,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L',
+      targetEfficacy: 85
+    });
+
+    const gmea4 = res.formulations.find(f => f.formulationName === 'GMEA 4');
+    const bpd = res.formulations.find(f => f.formulationName === 'BPD');
+    const f10 = res.formulations.find(f => f.formulationName === 'F10');
+
+    expect(gmea4.quadrant).toBe('dosage_gap');
+    expect(gmea4.minTestedDosage).toBe(40);
+    expect(bpd.quadrant).toBe('star');
+    expect(res.formulations[0].formulationName).toBe('BPD');
+
+    expect(f10.pendingEvaluation).toBe(true);
+    expect(f10.baselineOnlyTrialsCount).toBe(1);
+    expect(f10.weightedEfficacy).toBeNull();
+    expect(f10.n).toBe(0);
+    expect(f10.quadrant).toBe('pending');
+    expect(res.quadrantCounts.underperforming).toBe(0);
+    expect(res.pendingEvaluationCount).toBe(1);
+  });
 });

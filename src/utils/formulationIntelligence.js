@@ -234,6 +234,15 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
   const baseRawVal = baseObs ? parseOptionalNumber(getObservationPrimaryValue(cat, baseObs)) : null;
 
   const fallbackEff = getTrialCalculatedEfficacy(trial, cat);
+  const hasExplicitPositiveOutcome = (
+    (parseOptionalNumber(trial?.FinalEfficacy) ?? 0) > 0 ||
+    (parseOptionalNumber(trial?.Efficacy) ?? 0) > 0 ||
+    (parseOptionalNumber(trial?.ControlPct) ?? 0) > 0 ||
+    Boolean(String(trial?.Result || '').trim() && !/^(?:pending|0%?)$/i.test(String(trial?.Result || '').trim()))
+  );
+  const hasPostObs = obsList.some(o => Number(o.daa ?? o.daysAfterApplication ?? 0) > 0);
+  const isBaselineOnly = obsList.length > 0 && !hasPostObs && !hasExplicitPositiveOutcome;
+
   const obsEffPoints = obsList
     .filter(o => o !== baseObs || Number(o.daa ?? o.daysAfterApplication ?? 0) > 0)
     .map(o => ({
@@ -245,6 +254,21 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
   const validEffPoints = obsEffPoints.filter(p => p.eff !== null);
 
   if (cat === 'herbicide') {
+    if (isBaselineOnly) {
+      return {
+        category: cat,
+        numericDosage,
+        dosageUnit,
+        rawDosage,
+        primaryScore: null,
+        efficacy: null,
+        peakEfficacy: null,
+        finalEfficacy: null,
+        burndownSpeed: null,
+        regrowthSuppression: null,
+        isBaselineOnly: true
+      };
+    }
     const peakEfficacy = validEffPoints.length > 0
       ? Math.max(...validEffPoints.map(p => p.eff))
       : fallbackEff;
@@ -270,11 +294,26 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
       peakEfficacy,
       finalEfficacy,
       burndownSpeed,
-      regrowthSuppression
+      regrowthSuppression,
+      isBaselineOnly: false
     };
   }
 
   if (cat === 'fungicide') {
+    if (isBaselineOnly) {
+      return {
+        category: cat,
+        numericDosage,
+        dosageUnit,
+        rawDosage,
+        primaryScore: null,
+        efficacy: null,
+        diseaseSeverityReduction: null,
+        audpc: null,
+        protectivePersistenceDays: null,
+        isBaselineOnly: true
+      };
+    }
     const diseaseSeverityReduction = validEffPoints.length > 0
       ? validEffPoints[validEffPoints.length - 1].eff
       : fallbackEff;
@@ -314,6 +353,20 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
   }
 
   if (cat === 'pesticide') {
+    if (isBaselineOnly) {
+      return {
+        category: cat,
+        numericDosage,
+        dosageUnit,
+        rawDosage,
+        primaryScore: null,
+        efficacy: null,
+        knockdownPct: null,
+        peakMortalityPct: null,
+        residualControlDays: null,
+        isBaselineOnly: true
+      };
+    }
     const earlyPts = validEffPoints.filter(p => p.daa > 0 && p.daa <= 3);
     const earlyWeekPts = validEffPoints.filter(p => p.daa > 0 && p.daa <= 7);
     const knockdownPct = earlyPts.length > 0
@@ -547,7 +600,9 @@ export function analyzeFormulationPortfolio({
     let totalWeight = 0;
     let unweightedSum = 0;
     let validEffCount = 0;
+    let baselineOnlyTrialsCount = 0;
     let peakEfficacy = null;
+    const testedDosages = [];
 
     linked.forEach(t => {
       const pid = String(t.ProjectID || '__default__');
@@ -555,6 +610,20 @@ export function analyzeFormulationPortfolio({
       const controlTrial = projectControlMap.get(pid) || null;
       const conf = scoreTrialConfounders(t, cat, { projectTrials });
       const metrics = extractCategoryTrialMetrics(t, cat, { controlTrial });
+
+      if (metrics.isBaselineOnly) {
+        baselineOnlyTrialsCount++;
+        trialDetails.push({
+          trialId: t.ID || t.id,
+          dosage: metrics.rawDosage,
+          numericDosage: metrics.numericDosage,
+          primaryScore: null,
+          isBaselineOnly: true,
+          qualityWeight: conf.qualityWeight,
+          confounderFlags: conf.confounderFlags
+        });
+        return;
+      }
 
       conf.confounderFlags.forEach(flag => {
         confounderCounts.set(flag, (confounderCounts.get(flag) || 0) + 1);
@@ -570,12 +639,15 @@ export function analyzeFormulationPortfolio({
         }
 
         if (metrics.numericDosage !== null && metrics.numericDosage > 0) {
+          testedDosages.push(metrics.numericDosage);
           dosePoints.push({
             dose: metrics.numericDosage,
             response: metrics.primaryScore,
             qualityWeight: conf.qualityWeight
           });
         }
+      } else if (metrics.numericDosage !== null && metrics.numericDosage > 0) {
+        testedDosages.push(metrics.numericDosage);
       }
 
       trialDetails.push({
@@ -583,10 +655,17 @@ export function analyzeFormulationPortfolio({
         dosage: metrics.rawDosage,
         numericDosage: metrics.numericDosage,
         primaryScore: metrics.primaryScore,
+        isBaselineOnly: false,
         qualityWeight: conf.qualityWeight,
         confounderFlags: conf.confounderFlags
       });
     });
+
+    const minTestedDosage = testedDosages.length > 0 ? Number(Math.min(...testedDosages).toFixed(2)) : null;
+    const maxTestedDosage = testedDosages.length > 0 ? Number(Math.max(...testedDosages).toFixed(2)) : null;
+    const avgTestedDosage = testedDosages.length > 0
+      ? Number((testedDosages.reduce((a, b) => a + b, 0) / testedDosages.length).toFixed(2))
+      : null;
 
     const weightedEfficacy = totalWeight > 0 ? Number((weightedSum / totalWeight).toFixed(1)) : null;
     const avgEfficacy = validEffCount > 0 ? Number((unweightedSum / validEffCount).toFixed(1)) : null;
@@ -633,7 +712,9 @@ export function analyzeFormulationPortfolio({
       : null;
 
     const distinctDoses = new Set(dosePoints.map(p => Number(p.dose.toFixed(4)))).size;
-    const n = linked.length;
+    const n = validEffCount;
+    const totalLinkedTrials = linked.length;
+    const pendingEvaluation = validEffCount === 0 && baselineOnlyTrialsCount > 0;
     const confidence = (n >= 5 && (distinctDoses >= 3 || n >= 6))
       ? 'High'
       : n >= 3
@@ -653,12 +734,18 @@ export function analyzeFormulationPortfolio({
       ingredients: Array.isArray(parsedIngs) ? parsedIngs : [],
       sampleSize: n,
       n,
+      totalLinkedTrials,
+      baselineOnlyTrialsCount,
+      pendingEvaluation,
       distinctDoses,
       confidence,
       weightedEfficacy,
       avgEfficacy,
       peakEfficacy,
       efficacyAtTargetDose,
+      minTestedDosage,
+      maxTestedDosage,
+      avgTestedDosage,
       avgQualityWeight,
       confounderFlags: Array.from(confounderCounts.keys()),
       ed50,
@@ -685,12 +772,20 @@ export function analyzeFormulationPortfolio({
     const peakOrWeighted = row.peakEfficacy ?? evalEff;
     const hasHighPeak = peakOrWeighted !== null && peakOrWeighted >= effPassThreshold;
     const hasStrongMean = evalEff !== null && evalEff >= effPassThreshold;
+    const testedAboveTarget = row.ed90 === null &&
+      row.minTestedDosage !== null &&
+      row.minTestedDosage > parsedTargetDose * 1.1;
     const hasDosageGap = row.dosageGapRatio !== null
       ? row.dosageGapRatio > 1.15
-      : (hasHighPeak && row.efficacyAtTargetDose !== null && row.efficacyAtTargetDose < effPassThreshold);
+      : (hasHighPeak && (
+          (row.efficacyAtTargetDose !== null && row.efficacyAtTargetDose < effPassThreshold) ||
+          testedAboveTarget
+        ));
     const isCostHeavy = row.costPerLiter > 0 && row.costPerLiter > costHeavyThreshold;
 
-    if (row.n === 0 || evalEff === null) {
+    if (row.pendingEvaluation) {
+      quadrant = 'pending';
+    } else if (row.n === 0 || evalEff === null) {
       quadrant = 'underperforming';
     } else if (hasDosageGap && hasHighPeak) {
       quadrant = 'dosage_gap';
@@ -704,8 +799,11 @@ export function analyzeFormulationPortfolio({
 
     return { ...row, quadrant };
   }).sort((a, b) => {
-    const qOrder = { star: 0, dosage_gap: 1, cost_heavy: 2, underperforming: 3 };
+    const qOrder = { star: 0, dosage_gap: 1, cost_heavy: 2, underperforming: 3, pending: 4 };
     if (qOrder[a.quadrant] !== qOrder[b.quadrant]) return qOrder[a.quadrant] - qOrder[b.quadrant];
+    const aValidated = a.n >= 3 ? 1 : 0;
+    const bValidated = b.n >= 3 ? 1 : 0;
+    if (aValidated !== bValidated) return bValidated - aValidated;
     return (b.weightedEfficacy ?? -1) - (a.weightedEfficacy ?? -1) || b.n - a.n;
   });
 
@@ -715,6 +813,7 @@ export function analyzeFormulationPortfolio({
     cost_heavy: formulationsRanked.filter(f => f.quadrant === 'cost_heavy').length,
     underperforming: formulationsRanked.filter(f => f.quadrant === 'underperforming').length
   };
+  const pendingEvaluationCount = formulationsRanked.filter(f => f.quadrant === 'pending').length;
 
   const targetDoseCosts = formulationsRanked.map(f => f.costAtTargetDose).filter(c => c > 0);
   const avgCostAtTargetDose = targetDoseCosts.length > 0
@@ -731,6 +830,7 @@ export function analyzeFormulationPortfolio({
     totalFormulations: formulationsRanked.length,
     totalTrialsEvaluated: nonControlTrials.length,
     quadrantCounts,
+    pendingEvaluationCount,
     formulations: formulationsRanked
   };
 }

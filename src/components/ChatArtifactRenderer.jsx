@@ -2028,12 +2028,14 @@ function InChatFormulationPortfolioWidget({ data, onPromptClick }) {
     q === 'star' ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
       : q === 'dosage_gap' ? 'bg-amber-100 text-amber-800 border-amber-200'
       : q === 'cost_heavy' ? 'bg-rose-100 text-rose-800 border-rose-200'
+      : q === 'pending' ? 'bg-sky-100 text-sky-800 border-sky-200'
       : 'bg-slate-100 text-slate-600 border-slate-200'
   );
   const qLabel = (q) => (
     q === 'star' ? 'Star'
       : q === 'dosage_gap' ? 'Dosage Gap'
       : q === 'cost_heavy' ? 'Cost-Heavy'
+      : q === 'pending' ? 'Pending evaluation'
       : 'Underperforming'
   );
 
@@ -2114,8 +2116,18 @@ function InChatFormulationPortfolioWidget({ data, onPromptClick }) {
                       {qLabel(r.quadrant)}
                     </span>
                   </td>
-                  <td className="py-2 px-2 font-bold text-slate-800">{r.weightedEfficacy != null ? `${r.weightedEfficacy}%` : '—'}</td>
-                  <td className="py-2 px-2 text-slate-700 whitespace-nowrap">{r.ed90 != null ? `${r.ed90} ${targetUnit}` : '—'}</td>
+                  <td className="py-2 px-2 font-bold text-slate-800">
+                    {r.pendingEvaluation ? (
+                      <span className="text-[11px] font-semibold text-sky-700">Pending (0d)</span>
+                    ) : (
+                      r.weightedEfficacy != null ? `${r.weightedEfficacy}%` : '—'
+                    )}
+                  </td>
+                  <td className="py-2 px-2 text-slate-700 whitespace-nowrap">
+                    {r.ed90 != null
+                      ? `${r.ed90} ${targetUnit}`
+                      : (r.avgTestedDosage != null ? `tested @ ${r.avgTestedDosage} ${targetUnit}` : '—')}
+                  </td>
                   <td className="py-2 px-2 font-bold">
                     {r.dosageGapRatio != null ? (
                       <span className={r.dosageGapRatio > 1.15 ? 'text-amber-700' : 'text-emerald-700'}>

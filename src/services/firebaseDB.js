@@ -20,14 +20,56 @@ import { logger } from '../utils/logger.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
+function flattenNestedArrayElement(item, depth = 0, sanitizer = cleanForFirestore) {
+  if (item === undefined) return null;
+  if (!Array.isArray(item)) return sanitizer(item);
+  // Firestore forbids nested arrays (array inside array): convert inner array into a plain indexed object
+  const obj = {};
+  item.forEach((cell, idx) => {
+    obj[`col_${idx}`] = flattenNestedArrayElement(cell, depth + 1, sanitizer);
+  });
+  return obj;
+}
+
+/**
+ * Sanitizes an AI chat session payload before persisting to Firestore:
+ * - Converts any nested arrays (array-inside-array) into indexed objects so Firestore never throws
+ *   "Property array contains an invalid nested entity".
+ * - Strips bulky `trialDetails` arrays and caps `formulations` artifacts at 25 rows.
+ * - Replaces `undefined` and non-finite numbers safely.
+ */
+export function sanitizeAiChatSessionForFirestore(value, keyName = '') {
+  if (value === null || value === undefined) return value;
+  if (value instanceof Date) return value;
+  if (typeof value === 'number' && !Number.isFinite(value)) return null;
+  if (Array.isArray(value)) {
+    const trimmed = (keyName === 'formulations' && value.length > 25) ? value.slice(0, 25) : value;
+    return trimmed.map(item => flattenNestedArrayElement(item, 0, sanitizeAiChatSessionForFirestore));
+  }
+  if (typeof value !== 'object') return value;
+  if (typeof value._methodName === 'string' || typeof value.toDate === 'function') return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    if (k === 'trialDetails') continue;
+    if (k !== 'logoBase64' && typeof v === 'string' && v.startsWith('data:image')) {
+      out[k] = '[base64-removed]';
+      continue;
+    }
+    out[k] = sanitizeAiChatSessionForFirestore(v, k);
+  }
+  return out;
+}
+
 function cleanForFirestore(obj) {
   if (obj === null || obj === undefined) return obj;
   if (obj instanceof Date) return obj;
   if (Array.isArray(obj)) {
-    // Replace undefined array elements with null — Firestore rejects undefined inside arrays
-    return obj.map(item => (item === undefined ? null : cleanForFirestore(item)));
+    // Replace undefined and nested arrays — Firestore rejects undefined and arrays-inside-arrays
+    return obj.map(item => flattenNestedArrayElement(item, 0, cleanForFirestore));
   }
   if (typeof obj !== "object") return obj;
+  if (typeof obj._methodName === 'string' || typeof obj.toDate === 'function') return obj;
   const out = {};
   for (const [k, v] of Object.entries(obj)) {
     if (v === undefined) continue;
@@ -751,11 +793,14 @@ export async function fbGetAiChatSessions(userId) {
 export async function fbSaveAiChatSession(data, userId) {
   const db = getFirebaseDB();
   const id = data.id || Date.now().toString();
-  const record = cleanForFirestore({
+  const sanitized = sanitizeAiChatSessionForFirestore({
     ...data,
     ID: id,
     id: id,
     CreatedBy: userId,
+  });
+  const record = cleanForFirestore({
+    ...sanitized,
     _updatedAt: serverTimestamp(),
   });
   await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), record, { merge: true });

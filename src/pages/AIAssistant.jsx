@@ -852,7 +852,19 @@ export default function AIAssistant({ onMenuClick }) {
       // === KEYWORD + CONCEPT-CLUSTER RETRIEVAL ===
       // Classify whether this query actually needs database RAG retrieval or is a general agronomy question
       const hasToolGroundTruth = Boolean(executedTool && executedTool.result?.success);
-      const isRecipeDesignIntent = routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE || /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg);
+      const isFastDeterministicTool = Boolean(
+        executedTool?.result?.success && (
+          executedTool.toolName === 'analyze_formulation_portfolio' ||
+          executedTool.toolName === 'optimize_formulation_for_target' ||
+          (executedTool.toolName === 'multi_tool_bundle' && executedTool.result?.data?.steps?.some(
+            s => s.toolName === 'analyze_formulation_portfolio' || s.toolName === 'optimize_formulation_for_target'
+          ))
+        )
+      );
+      const isRecipeDesignIntent = !isFastDeterministicTool && (
+        routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE ||
+        /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg)
+      );
       const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
       const isDatabaseQuery = isDatabaseResearchQuery({
         userMsg,
@@ -1186,15 +1198,6 @@ ${catAiLabels.sensorDirective}`
       let responseProvenance = executedTool?.result?.success
         ? 'Scientific Tool'
         : (ragResult?.chunkCount ? 'Gemini + Database' : 'Gemini AI');
-      const isFastDeterministicTool = Boolean(
-        executedTool?.result?.success && (
-          executedTool.toolName === 'analyze_formulation_portfolio' ||
-          executedTool.toolName === 'optimize_formulation_for_target' ||
-          (executedTool.toolName === 'multi_tool_bundle' && executedTool.result?.data?.steps?.some(
-            s => s.toolName === 'analyze_formulation_portfolio' || s.toolName === 'optimize_formulation_for_target'
-          ))
-        )
-      );
       if ((dbIntelResult?.matched || instantLocalMode || isOffline || isFastDeterministicTool || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
         if (dbIntelResult?.matched) {
           reply = `### 🗄️ Database Intelligence (${activeCategory.toUpperCase()} • 0 API Tokens)\n\n${dbIntelResult.summary}`;
@@ -1223,16 +1226,16 @@ ${catAiLabels.sensorDirective}`
             md += `| Formulation | Plots | Avg / Peak | Effective Control | Best Plot |\n| --- | --- | --- | --- | --- |\n`;
             rankings.slice(0, 8).forEach(r => {
               const effDays = r.effectiveControlDays ?? r.maxControlDays ?? 0;
-              md += `| [🧪 Formula: ${r.formulation}](#/formulations?focus=${encodeURIComponent(r.formulation)}) | ${r.plots} | ${r.avgEfficacy}% / ${r.maxEfficacy}% | ${effDays > 0 ? `${effDays}d` : '0d (single-day)'} | [🔬 Trial: ${r.formulation} @ ${r.bestDosage || 'Std'} (${r.bestTrialId})](#/trials?focus=${r.bestTrialId}) |\n`;
+              md += `| [🧪 Formula: ${r.formulation}](#/formulations?focus=${encodeURIComponent(r.formulation)}) | ${r.plots} | ${r.avgEfficacy}% / ${r.maxEfficacy}% | ${effDays > 0 ? `${effDays}d` : '0d (single-day)'} | [🔬 Trial: ${r.formulation} @ ${r.bestDosage || 'Std'} (${r.bestTrialId})](#/trials?focus=${encodeURIComponent(r.bestTrialId)}) |\n`;
             });
           } else if (topRows.length > 0) {
             md += `| Trial | Target | Dosage | Efficacy | Duration |\n| --- | --- | --- | --- | --- |\n`;
             topRows.slice(0, 10).forEach(r => {
-              md += `| [🔬 Trial: ${r.treatment} @ ${r.dosage} (${r.trialId})](#/trials?focus=${r.trialId}) | ${r.target} | ${r.dosage} | ${r.efficacy}% | ${r.duration > 0 ? `${r.duration}d` : '0d'} |\n`;
+              md += `| [🔬 Trial: ${r.treatment} @ ${r.dosage} (${r.trialId})](#/trials?focus=${encodeURIComponent(r.trialId)}) | ${r.target} | ${r.dosage} | ${r.efficacy}% | ${r.duration > 0 ? `${r.duration}d` : '0d'} |\n`;
             });
           } else if (executedTool.result.artifact) {
             const artType = String(executedTool.result.artifact.artifactType || 'analysis').replace(/_/g, ' ');
-            md += `Completed **${artType}** locally using verified ${activeCategory} database records. Inspect the interactive card above for full details.`;
+            md += `Completed **${artType}** locally using verified ${activeCategory} database records. Inspect the interactive Scientific Intelligence card for full breakdown, proposals, and supporting proof trials.`;
           } else {
             md += `No matching records found in ${activeCategory.toUpperCase()}.`;
           }
@@ -1258,7 +1261,7 @@ ${catAiLabels.sensorDirective}`
               const dose = m.dosage || 'Std';
               const effStr = m.efficacy != null ? `${Math.round(Number(m.efficacy))}%` : 'Pending';
               const daysStr = m.controlDays === 0 ? '0d (single-day / baseline)' : `${m.controlDays}d`;
-              md += `| [🔬 Trial: ${fname} @ ${dose} (${tid})](#/trials?focus=${tid}) | ${fname} | ${m.target || 'Mixed'} | ${effStr} | ${daysStr} |\n`;
+              md += `| [🔬 Trial: ${fname} @ ${dose} (${tid})](#/trials?focus=${encodeURIComponent(tid)}) | ${fname} | ${m.target || 'Mixed'} | ${effStr} | ${daysStr} |\n`;
             });
           } else if (formChunks.length === 0) {
             const topSources = (ragResult.sources || []).slice(0, 6).map((s, idx) =>

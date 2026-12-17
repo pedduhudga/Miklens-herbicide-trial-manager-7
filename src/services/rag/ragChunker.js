@@ -82,7 +82,7 @@ export function generateCategoryChunks({
       : `${controlDays} Days`;
 
     // Deep link format
-    const trialLink = `[🔬 Trial: ${formName} @ ${dosage} (${trialId})](#/trials?focus=${trialId})`;
+    const trialLink = `[🔬 Trial: ${formName} @ ${dosage} (${trialId})](#/trials?focus=${encodeURIComponent(trialId)})`;
     const formLink = `[🧪 Formula: ${formName}](#/formulations?focus=${encodeURIComponent(formName)})`;
 
     // Weather & Application details
@@ -262,7 +262,7 @@ ${obsLines}`;
         return {
           days: tDays,
           eff: tEff ?? -1,
-          line: `• [🔬 Trial: ${tForm} @ ${tDose} (${tid})](#/trials?focus=${tid}) | Target: ${tTarget} | Efficacy: ${tEffStr} | Control Duration: ${tDaysStr} | Status: ${tStatus}`
+          line: `• [🔬 Trial: ${tForm} @ ${tDose} (${tid})](#/trials?focus=${encodeURIComponent(tid)}) | Target: ${tTarget} | Efficacy: ${tEffStr} | Control Duration: ${tDaysStr} | Status: ${tStatus}`
         };
       })
       .sort((a, b) => (b.days - a.days) || (b.eff - a.eff));
@@ -454,7 +454,7 @@ Technical Properties / Role: ${ing.Description || ing.Notes || 'Certified techni
     const topTrials = trialsWithEfficacy.slice(0, 8).map(({ trial, eff, days }, idx) => {
       const tId = String(trial.ID || trial.id);
       const dayLabel = days > 0 ? `${days}d` : '0d (single-day/baseline only)';
-      return `${idx + 1}. [🔬 Trial: ${trial.FormulationName} @ ${extractCleanDosage(trial)} (${tId})](#/trials?focus=${tId}): ${Math.round(eff)}% Control, Target: ${trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.Target || 'All'}, Control Duration: ${dayLabel}`;
+      return `${idx + 1}. [🔬 Trial: ${trial.FormulationName} @ ${extractCleanDosage(trial)} (${tId})](#/trials?focus=${encodeURIComponent(tId)}): ${Math.round(eff)}% Control, Target: ${trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.NutrientType || trial.BiostimulantType || trial.Target || 'All'}, Control Duration: ${dayLabel}`;
     }).join('\n');
 
     const benchmarkText = `HISTORICAL PERFORMANCE BENCHMARKS & LEADERBOARD (${cat.toUpperCase()}):

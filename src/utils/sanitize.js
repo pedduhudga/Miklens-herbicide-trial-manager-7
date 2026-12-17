@@ -69,6 +69,26 @@ function purifySafe(rawHtml) {
 }
 
 /**
+ * Encodes spaces and unescaped characters inside internal `#/...?focus=...` Markdown links
+ * before CommonMark parsing so names/IDs containing spaces (e.g. `GMEA 4`, `new 8`) render as valid `<a>` tags.
+ */
+function encodeInternalFocusLinks(markdownText) {
+  return String(markdownText).replace(
+    /\]\((#\/[a-zA-Z0-9_-]+(?:\?[^)\r\n]*)?)\)/g,
+    (_full, rawHashUrl) => {
+      const safeUrl = rawHashUrl.replace(/focus=([^&#)\r\n]+)/gi, (_m, val) => {
+        try {
+          return `focus=${encodeURIComponent(decodeURIComponent(val))}`;
+        } catch {
+          return `focus=${encodeURIComponent(val)}`;
+        }
+      });
+      return `](${safeUrl.replace(/ /g, '%20')})`;
+    }
+  );
+}
+
+/**
  * Sanitize and format AI chat content — converts markdown tables, headers, lists,
  * code blocks, and trial links into beautifully styled, executive-grade HTML.
  * @param {string} content - AI-generated markdown content
@@ -82,7 +102,8 @@ export function sanitizeAiContent(content, options = {}) {
 
   let html;
   try {
-    html = marked.parse(String(content));
+    const normalizedContent = encodeInternalFocusLinks(content);
+    html = marked.parse(normalizedContent);
   } catch (err) {
     console.warn('[sanitizeAiContent] marked parse failed, falling back to basic escape:', err);
     return escapeHtml(String(content)).replace(/\n/g, '<br/>');

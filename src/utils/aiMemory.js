@@ -365,7 +365,7 @@ function buildExcellentTrialsList(parsedTrials, catFormulations = []) {
     const formLink = `[🧪 Formula: ${t.formulation}](#/formulations?focus=${encodeURIComponent(formId)})`;
 
     const doseStr = (t.dosage && t.dosage !== '—' && t.dosage !== 'N/A') ? t.dosage : 'Standard Dose';
-    return `* [🔬 Trial: ${t.formulation} @ ${doseStr} (${t.id})](#/trials?focus=${t.id}) | Formulation: ${formLink} | Target: ${t.target} | Kill Rate: ${effVal} (${t.result}) | Control Longevity: ${ctrlVal} | Status: ${t.status} | Location: ${t.location} | Date: ${t.dateISO || t.date} | Inv: ${t.investigator}`;
+    return `* [🔬 Trial: ${t.formulation} @ ${doseStr} (${t.id})](#/trials?focus=${encodeURIComponent(t.id)}) | Formulation: ${formLink} | Target: ${t.target} | Kill Rate: ${effVal} (${t.result}) | Control Longevity: ${ctrlVal} | Status: ${t.status} | Location: ${t.location} | Date: ${t.dateISO || t.date} | Inv: ${t.investigator}`;
   }).join('\n');
 }
 
@@ -393,7 +393,7 @@ function buildTrialIndex(parsedTrials, projectMap) {
     const notes = t.notes ? ' | notes:' + t.notes.slice(0, 80) : '';
     const obs = t.obsTimeline ? ' | obs:[' + t.obsTimeline + ']' : '';
     const doseStr = (t.dosage && t.dosage !== '—' && t.dosage !== 'N/A') ? t.dosage : 'Standard Dose';
-    return '* [🔬 Trial: ' + t.formulation + ' @ ' + doseStr + ' (' + t.id + ')](#/trials?focus=' + t.id + ') | target:' + t.target + ' | ' + (t.dateISO || t.date) + ' | ' + t.location + ' | inv:' + t.investigator + ' | ' + eff + ' | ' + ctrlStr + ' | ' + t.status + ' | result:' + t.result + proj + ' | wx:' + wx + obs + notes;
+    return '* [🔬 Trial: ' + t.formulation + ' @ ' + doseStr + ' (' + t.id + ')](#/trials?focus=' + encodeURIComponent(t.id) + ') | target:' + t.target + ' | ' + (t.dateISO || t.date) + ' | ' + t.location + ' | inv:' + t.investigator + ' | ' + eff + ' | ' + ctrlStr + ' | ' + t.status + ' | result:' + t.result + proj + ' | wx:' + wx + obs + notes;
   }).join('\n');
 }
 
