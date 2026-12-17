@@ -158,16 +158,20 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
     if (showOverlay) platformAdapter?.showLoading?.(true);
 
     try {
+        const { _timeoutMs, ...sanitizedPayload } = payload || {};
+        const requestTimeoutMs = Number(_timeoutMs) > 0
+            ? Number(_timeoutMs)
+            : (action === 'uploadPhoto' ? 120000 : 25000);
         const fullPayload = {
-            ...payload,
+            ...sanitizedPayload,
             spreadsheetId: state.settings.sheetId,
             folderId: getEffectiveFolderId(),
         };
-        const appSecretToken = payload.handshakeTokenOverride || (state.settings && state.settings.appSecretToken) || '';
+        const appSecretToken = sanitizedPayload.handshakeTokenOverride || (state.settings && state.settings.appSecretToken) || '';
         const res = await fetchWithTimeout(String(state.settings.scriptUrl).replace(/\s/g, ''), {
             method: 'POST',
             body: JSON.stringify({ action, payload: fullPayload, auth: getAuthPayload(), appSecretToken }),
-        }, 25000);
+        }, requestTimeoutMs);
 
         if (!res.ok) {
             if (OFFLINE_ACTIONS.includes(action)) {

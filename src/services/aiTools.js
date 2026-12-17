@@ -1465,18 +1465,79 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   const optExtractedDose = optDoseMatch ? parseFloat(optDoseMatch[1]) : 25;
   const optExtractedUnit = optDoseMatch ? optDoseMatch[2] : 'ml/L';
 
-  if (/\b(optimize formulation|optimize formula|reformulate|reduce dosage|lower ed90|reduce ed90|cost-dosage|cost dosage|dosage gap)\b/i.test(q) || /\boptimize\s+[a-z0-9_-]{2,}\b/i.test(q)) {
-    const allForms = (context.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory);
-    const matchedForm = allForms.find(f => f.Name && q.includes(f.Name.toLowerCase()));
+  const wantsPortfolioTool = /\b(formulation portfolio|analyze portfolio|portfolio ranking|quadrant ranking|cost at ed90|dosage-gap candidates|closest to working|work(?:ing)? at \d|meet(?:s|ing)? target)\b/i.test(q);
+  const wantsOptimizeTool = /\b(optimize formulation|optimize formula|reformulate|reduce dosage|lower ed90|reduce ed90|cost-dosage|cost dosage|dosage gap)\b/i.test(q) || /\boptimize\s+[a-z0-9_-]{2,}\b/i.test(q);
+
+  if (wantsPortfolioTool && wantsOptimizeTool) {
+    const requestedName = extractRequestedFormulaName(userMessage);
+    const portfolioRes = await toolAnalyzeFormulationPortfolio({
+      targetDosage: optExtractedDose,
+      targetUnit: optExtractedUnit
+    }, context);
+    const optRes = await toolOptimizeFormulationForTarget({
+      formulaName: requestedName,
+      rawQuery: userMessage,
+      targetDosage: optExtractedDose,
+      targetUnit: optExtractedUnit
+    }, context);
+
+    const steps = [];
+    if (portfolioRes?.success) {
+      steps.push({
+        stepNumber: 1,
+        toolName: 'analyze_formulation_portfolio',
+        label: 'Formulation Portfolio & Target Dose Fit',
+        summary: portfolioRes.data?.summary || 'Portfolio analysis complete',
+        artifact: portfolioRes.artifact,
+        data: portfolioRes.data
+      });
+    }
+    if (optRes?.success) {
+      steps.push({
+        stepNumber: steps.length + 1,
+        toolName: 'optimize_formulation_for_target',
+        label: optRes.data?.needsClarification
+          ? `Clarify Formulation "${optRes.data.requestedName}"`
+          : `Optimize ${optRes.data?.formulationName || requestedName}`,
+        summary: optRes.data?.summary || 'Optimization complete',
+        artifact: optRes.artifact,
+        data: optRes.data
+      });
+    }
+
+    if (steps.length > 0) {
+      return {
+        toolName: 'multi_tool_bundle',
+        result: {
+          success: true,
+          data: {
+            stepCount: steps.length,
+            steps: steps.map(s => ({ stepNumber: s.stepNumber, toolName: s.toolName, label: s.label, summary: s.summary })),
+            summary: steps.map(s => s.summary).join('\n\n')
+          },
+          artifact: {
+            artifactType: 'multi_tool_bundle',
+            title: `Formulation Portfolio & Optimization Plan (${optExtractedDose} ${optExtractedUnit})`,
+            category: activeCategory,
+            steps
+          }
+        }
+      };
+    }
+  }
+
+  if (wantsOptimizeTool) {
+    const requestedName = extractRequestedFormulaName(userMessage);
     const result = await toolOptimizeFormulationForTarget({
-      formulaName: matchedForm?.Name || '',
+      formulaName: requestedName,
+      rawQuery: userMessage,
       targetDosage: optExtractedDose,
       targetUnit: optExtractedUnit
     }, context);
     return { toolName: 'optimize_formulation_for_target', result };
   }
 
-  if (/\b(formulation portfolio|analyze portfolio|portfolio ranking|quadrant ranking|cost at ed90|dosage-gap candidates)\b/i.test(q)) {
+  if (wantsPortfolioTool) {
     const result = await toolAnalyzeFormulationPortfolio({
       targetDosage: optExtractedDose,
       targetUnit: optExtractedUnit
@@ -2183,12 +2244,172 @@ export async function toolAnalyzeFormulationPortfolio(
   };
 }
 
+const FORMULA_REQUEST_STOPWORDS = /^(?:my|the|a|an|all|best|top|herbicide|fungicide|pesticide|nutrition|biostimulant|dosage\s*gap|cost[- ]heavy|underperforming|formula(?:tion)?s?|candidates?|products?|blends?)$/i;
+
+function normFormulaAlpha(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function escapeFormulaRegExp(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getFormulaAliasSet(str) {
+  const alpha = normFormulaAlpha(str);
+  const aliases = new Set();
+  if (!alpha) return aliases;
+  aliases.add(alpha);
+  const fNumMatch = alpha.match(/^f(\d+)$/i);
+  if (fNumMatch) {
+    aliases.add(`formula${fNumMatch[1]}`);
+    aliases.add(`formulation${fNumMatch[1]}`);
+  }
+  const longMatch = alpha.match(/^(?:formula|formulation)(\d+)$/i);
+  if (longMatch) {
+    aliases.add(`f${longMatch[1]}`);
+  }
+  return aliases;
+}
+
+function hasWordBoundaryMatch(haystack, needle) {
+  const cleanNeedle = String(needle || '').trim();
+  if (cleanNeedle.length < 2) return false;
+  const re = new RegExp(`(?:^|[^a-z0-9])${escapeFormulaRegExp(cleanNeedle)}(?:$|[^a-z0-9])`, 'i');
+  return re.test(String(haystack || ''));
+}
+
+export function extractRequestedFormulaName(userMessage = '') {
+  const msg = String(userMessage || '');
+  const patterns = [
+    /\b(?:optimize|reformulate|improve|reduce dosage (?:of|for)|lower ed90 (?:of|for)|dosage gap (?:of|for))\s+["']([^"']{2,50})["']/i,
+    /\b(?:optimize|reformulate|improve|reduce dosage (?:of|for)|lower ed90 (?:of|for)|dosage gap (?:of|for))\s+(?:the\s+|my\s+)?([a-z0-9][a-z0-9+._ -]{1,40}?)(?=\s+(?:formula(?:tion)?|product|blend|for|at|to|with|in|@|\d+(?:\.\d+)?\s*(?:ml|g|l|kg)|$)|[?"']|$)/i
+  ];
+
+  for (const re of patterns) {
+    const m = msg.match(re);
+    if (m && m[1]) {
+      const candidate = m[1]
+        .replace(/\b(?:formula(?:tion)?|product|blend)\b/gi, '')
+        .trim();
+      if (candidate.length >= 2 && !FORMULA_REQUEST_STOPWORDS.test(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return '';
+}
+
+function scoreClosestFormulationCandidates(requestedName, rows = []) {
+  const req = String(requestedName || '').trim().toLowerCase();
+  const reqAlpha = normFormulaAlpha(req);
+  const reqDigits = (req.match(/\d+/g) || []).join('');
+  const reqBigrams = new Set();
+  for (let i = 0; i < reqAlpha.length - 1; i++) {
+    reqBigrams.add(reqAlpha.slice(i, i + 2));
+  }
+
+  return rows
+    .map(r => {
+      const labels = [r.formulationName, r.code].filter(Boolean);
+      let simScore = 0;
+      labels.forEach(lbl => {
+        const lAlpha = normFormulaAlpha(lbl);
+        if (!lAlpha) return;
+        let overlap = 0;
+        reqBigrams.forEach(bg => {
+          if (lAlpha.includes(bg)) overlap += 2;
+        });
+        const lDigits = (String(lbl).match(/\d+/g) || []).join('');
+        if (reqDigits && lDigits && reqDigits === lDigits) overlap += 5;
+        if (reqAlpha[0] && lAlpha[0] === reqAlpha[0]) overlap += 1;
+        simScore = Math.max(simScore, overlap);
+      });
+      return { row: r, simScore };
+    })
+    .sort((a, b) => b.simScore - a.simScore || b.row.n - a.row.n)
+    .slice(0, 3)
+    .map(({ row }) => ({
+      formulationId: row.formulationId,
+      formulationName: row.formulationName,
+      code: row.code || '',
+      n: row.n,
+      quadrant: row.quadrant
+    }));
+}
+
+function resolveTargetFormulationRow({ formulaName = '', rawQuery = '', portfolioFormulations = [] }) {
+  const requested = String(formulaName || '').trim();
+  const query = String(rawQuery || '').trim();
+
+  if (!portfolioFormulations.length) {
+    return { targetRow: null, requestedName: requested, needsClarification: false, closestMatches: [] };
+  }
+
+  const reqLower = requested.toLowerCase();
+  const reqAliases = getFormulaAliasSet(requested);
+
+  let bestRow = null;
+  let bestScore = -1;
+
+  portfolioFormulations.forEach(row => {
+    const labels = [row.formulationName, row.code].filter(Boolean);
+    let rowScore = 0;
+
+    labels.forEach(lbl => {
+      const lblLower = String(lbl).trim().toLowerCase();
+      const lblAliases = getFormulaAliasSet(lbl);
+
+      if (requested) {
+        if (lblLower === reqLower) {
+          rowScore = Math.max(rowScore, 1000 + lblLower.length);
+        } else {
+          const aliasHit = [...reqAliases].some(a => lblAliases.has(a));
+          if (aliasHit) {
+            rowScore = Math.max(rowScore, 900 + lblLower.length);
+          } else if (hasWordBoundaryMatch(lbl, requested)) {
+            rowScore = Math.max(rowScore, 800 + requested.length);
+          } else if (hasWordBoundaryMatch(requested, lbl)) {
+            rowScore = Math.max(rowScore, 760 + lblLower.length);
+          }
+        }
+      } else if (query) {
+        if (hasWordBoundaryMatch(query, lbl)) {
+          rowScore = Math.max(rowScore, 750 + lblLower.length);
+        }
+      }
+    });
+
+    if (rowScore > bestScore || (rowScore === bestScore && rowScore > 0 && row.n > (bestRow?.n || 0))) {
+      bestScore = rowScore;
+      bestRow = row;
+    }
+  });
+
+  if (bestScore > 0 && bestRow) {
+    return { targetRow: bestRow, requestedName: requested, needsClarification: false, closestMatches: [] };
+  }
+
+  // Never silently default to an unrelated formulation when an explicit name was requested!
+  if (requested) {
+    return {
+      targetRow: null,
+      requestedName: requested,
+      needsClarification: true,
+      closestMatches: scoreClosestFormulationCandidates(requested, portfolioFormulations)
+    };
+  }
+
+  // Only auto-pick top dosage_gap candidate when no specific formula was named
+  const defaultRow = portfolioFormulations.find(f => f.quadrant === 'dosage_gap') || portfolioFormulations[0];
+  return { targetRow: defaultRow, requestedName: '', needsClarification: false, closestMatches: [] };
+}
+
 /**
  * PHASE 13 TOOL 2: OPTIMIZE FORMULATION FOR TARGET DOSAGE
  * Computes cross-trial ingredient lifts, predicts outcomes, and proposes grounded reformulations + 4-arm RCBD protocol.
  */
 export async function toolOptimizeFormulationForTarget(
-  { formulaName = '', targetDosage = 25, targetUnit = 'ml/L' } = {},
+  { formulaName = '', rawQuery = '', targetDosage = 25, targetUnit = 'ml/L' } = {},
   context = {}
 ) {
   const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
@@ -2212,15 +2433,39 @@ export async function toolOptimizeFormulationForTarget(
     };
   }
 
-  const cleanQueryName = String(formulaName || '').trim().toLowerCase();
-  const targetRow = (cleanQueryName
-    ? portfolio.formulations.find(f =>
-        f.formulationName.toLowerCase() === cleanQueryName ||
-        f.formulationName.toLowerCase().includes(cleanQueryName)
-      )
-    : null)
-    || portfolio.formulations.find(f => f.quadrant === 'dosage_gap')
-    || portfolio.formulations[0];
+  const effectiveQueryName = formulaName || extractRequestedFormulaName(rawQuery);
+  const resolved = resolveTargetFormulationRow({
+    formulaName: effectiveQueryName,
+    rawQuery,
+    portfolioFormulations: portfolio.formulations
+  });
+
+  if (resolved.needsClarification || !resolved.targetRow) {
+    const matchListText = resolved.closestMatches.map(m => `${m.formulationName}${m.code ? ` (${m.code})` : ''}`).join(', ');
+    return {
+      success: true,
+      data: {
+        needsClarification: true,
+        requestedName: resolved.requestedName,
+        category: activeCategory,
+        targetDosage: portfolio.targetDosage,
+        targetUnit: portfolio.targetUnit,
+        closestMatches: resolved.closestMatches,
+        summary: `Could not find "${resolved.requestedName}" in your ${activeCategory} formulations. Did you mean: ${matchListText || 'none found'}?`
+      },
+      artifact: {
+        artifactType: 'formulation_optimization',
+        needsClarification: true,
+        requestedName: resolved.requestedName,
+        category: activeCategory,
+        targetDosage: portfolio.targetDosage,
+        targetUnit: portfolio.targetUnit,
+        closestMatches: resolved.closestMatches
+      }
+    };
+  }
+
+  const targetRow = resolved.targetRow;
 
   const ingredientEffects = analyzeIngredientEffects({
     portfolio,
@@ -2291,6 +2536,7 @@ export async function toolOptimizeFormulationForTarget(
       category: activeCategory,
       targetDosage: portfolio.targetDosage,
       targetUnit: portfolio.targetUnit,
+      baselineRow: targetRow,
       baselinePrediction,
       optimizedPrediction,
       proposals: optimization.proposals

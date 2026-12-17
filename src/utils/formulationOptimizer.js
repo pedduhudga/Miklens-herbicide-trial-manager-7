@@ -483,10 +483,10 @@ export function predictFormulationOutcome({
     let ed90Delta = 0;
     bestAnalog.missingFromAnalogKeys.forEach(k => {
       const attr = effMap.get(k);
-      if (attr?.efficacyLiftAtTarget !== null && Number.isFinite(attr.efficacyLiftAtTarget)) {
+      if (attr && attr.efficacyLiftAtTarget !== null && Number.isFinite(attr.efficacyLiftAtTarget)) {
         liftDelta += Math.max(-8, Math.min(12, attr.efficacyLiftAtTarget * 0.45));
       }
-      if (attr?.ed90Shift !== null && Number.isFinite(attr.ed90Shift)) {
+      if (attr && attr.ed90Shift !== null && Number.isFinite(attr.ed90Shift)) {
         ed90Delta += Math.max(-12, Math.min(8, attr.ed90Shift * 0.55));
       }
     });

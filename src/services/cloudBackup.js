@@ -236,7 +236,7 @@ export async function backupToGoogleDrive(data, filename) {
       'Authorization': `Bearer ${_accessToken}`
     },
     body: form
-  }, 30000);
+  }, 120000);
   
   if (!response.ok) {
     throw new Error(`Upload failed: ${response.statusText}`);
@@ -594,7 +594,8 @@ export async function backupToConfiguredDrive(data, filename, getAppState) {
       fileData: base64Data,
       fileName: filename,
       mimeType: 'application/json',
-      folderPath: [AUTO_BACKUP_FOLDER_NAME]
+      folderPath: [AUTO_BACKUP_FOLDER_NAME],
+      _timeoutMs: 120000
     },
     false,
     getAppState

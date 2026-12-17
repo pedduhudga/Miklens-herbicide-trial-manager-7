@@ -2018,6 +2018,307 @@ function InChatMultiToolBundleWidget({ data, onPromptClick, onSaveObservation, o
   );
 }
 
+function InChatFormulationPortfolioWidget({ data, onPromptClick }) {
+  const rows = Array.isArray(data?.formulations) ? data.formulations : [];
+  const qCounts = data?.quadrantCounts || {};
+  const targetDosage = data?.targetDosage ?? 25;
+  const targetUnit = data?.targetUnit || 'ml/L';
+
+  const qBadgeCls = (q) => (
+    q === 'star' ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+      : q === 'dosage_gap' ? 'bg-amber-100 text-amber-800 border-amber-200'
+      : q === 'cost_heavy' ? 'bg-rose-100 text-rose-800 border-rose-200'
+      : 'bg-slate-100 text-slate-600 border-slate-200'
+  );
+  const qLabel = (q) => (
+    q === 'star' ? 'Star'
+      : q === 'dosage_gap' ? 'Dosage Gap'
+      : q === 'cost_heavy' ? 'Cost-Heavy'
+      : 'Underperforming'
+  );
+
+  return (
+    <div className="my-3 bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3 not-prose">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+            <Layers className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-xs sm:text-sm font-extrabold text-slate-900">
+              Formulation Portfolio &amp; Cost-Dosage Rankings
+            </div>
+            <div className="text-[11px] text-slate-500 capitalize">
+              {data?.category || 'herbicide'} • Target {targetDosage} {targetUnit}
+            </div>
+          </div>
+        </div>
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+          {data?.totalTrialsEvaluated ?? 0} trials evaluated
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+        <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Total</div>
+          <div className="text-base font-extrabold text-slate-900">{data?.totalFormulations ?? rows.length}</div>
+        </div>
+        <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200">
+          <div className="text-[10px] font-bold uppercase text-emerald-700">Stars</div>
+          <div className="text-base font-extrabold text-emerald-800">{qCounts.star ?? 0}</div>
+        </div>
+        <div className="p-2 rounded-xl bg-amber-50 border border-amber-200">
+          <div className="text-[10px] font-bold uppercase text-amber-700">Dosage Gap</div>
+          <div className="text-base font-extrabold text-amber-800">{qCounts.dosage_gap ?? 0}</div>
+        </div>
+        <div className="p-2 rounded-xl bg-rose-50 border border-rose-200">
+          <div className="text-[10px] font-bold uppercase text-rose-700">Cost-Heavy</div>
+          <div className="text-base font-extrabold text-rose-800">{qCounts.cost_heavy ?? 0}</div>
+        </div>
+        <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Underperf.</div>
+          <div className="text-base font-extrabold text-slate-700">{qCounts.underperforming ?? 0}</div>
+        </div>
+        <div className="p-2 rounded-xl bg-indigo-50 border border-indigo-200">
+          <div className="text-[10px] font-bold uppercase text-indigo-700">Avg @ Target</div>
+          <div className="text-base font-extrabold text-indigo-900">
+            ₹{Number(data?.avgCostAtTargetDose || 0).toFixed(2)}
+          </div>
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="text-xs text-slate-500 py-4 text-center">No formulations evaluated in this category.</div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 text-[10px] font-bold uppercase text-slate-500 border-b border-slate-200">
+                <th className="py-2 px-2.5">Formulation</th>
+                <th className="py-2 px-2">Quadrant</th>
+                <th className="py-2 px-2">Efficacy</th>
+                <th className="py-2 px-2">ED90</th>
+                <th className="py-2 px-2">Gap</th>
+                <th className="py-2 px-2">Cost/L</th>
+                <th className="py-2 px-2">Cost@ED90</th>
+                <th className="py-2 px-2">n / Conf.</th>
+                {onPromptClick && <th className="py-2 px-2.5 text-right">Optimize</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.slice(0, 15).map((r, idx) => (
+                <tr key={r.formulationId || r.formulationName || idx} className="hover:bg-slate-50/70">
+                  <td className="py-2 px-2.5 font-bold text-slate-900 whitespace-nowrap">{r.formulationName}</td>
+                  <td className="py-2 px-2 whitespace-nowrap">
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${qBadgeCls(r.quadrant)}`}>
+                      {qLabel(r.quadrant)}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 font-bold text-slate-800">{r.weightedEfficacy != null ? `${r.weightedEfficacy}%` : '—'}</td>
+                  <td className="py-2 px-2 text-slate-700 whitespace-nowrap">{r.ed90 != null ? `${r.ed90} ${targetUnit}` : '—'}</td>
+                  <td className="py-2 px-2 font-bold">
+                    {r.dosageGapRatio != null ? (
+                      <span className={r.dosageGapRatio > 1.15 ? 'text-amber-700' : 'text-emerald-700'}>
+                        {Number(r.dosageGapRatio).toFixed(2)}×
+                      </span>
+                    ) : '—'}
+                  </td>
+                  <td className="py-2 px-2 text-slate-700">{r.costPerLiter > 0 ? `₹${Number(r.costPerLiter).toFixed(2)}` : '—'}</td>
+                  <td className="py-2 px-2 text-slate-700">{r.costAtEd90 != null ? `₹${Number(r.costAtEd90).toFixed(2)}` : '—'}</td>
+                  <td className="py-2 px-2 whitespace-nowrap">
+                    <span className="font-semibold text-slate-800">n={r.n ?? r.sampleSize ?? 0}</span>{' '}
+                    <span className="text-[10px] text-slate-500">({r.confidence || 'Low'})</span>
+                  </td>
+                  {onPromptClick && (
+                    <td className="py-2 px-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onPromptClick(`Optimize ${r.formulationName} formula for ${targetDosage} ${targetUnit}`)}
+                        className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold transition cursor-pointer"
+                      >
+                        Optimize
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InChatFormulationOptimizationWidget({ data, onPromptClick }) {
+  const targetDosage = data?.targetDosage ?? 25;
+  const targetUnit = data?.targetUnit || 'ml/L';
+
+  if (data?.needsClarification) {
+    const closest = Array.isArray(data?.closestMatches) ? data.closestMatches : [];
+    return (
+      <div className="my-3 bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-3 not-prose">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <div className="text-xs sm:text-sm font-extrabold text-amber-950">
+              Formulation &ldquo;{data.requestedName}&rdquo; Not Found in {data?.category || 'active'} Category
+            </div>
+            <p className="text-xs text-amber-900 mt-1">
+              No exact or normalized code/name match exists. Select one of the closest historical formulations below or verify the exact code:
+            </p>
+          </div>
+        </div>
+        {closest.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {closest.map((c, idx) => (
+              <button
+                key={c.formulationId || c.formulationName || idx}
+                type="button"
+                onClick={() => onPromptClick?.(`Optimize ${c.formulationName} formula for ${targetDosage} ${targetUnit}`)}
+                className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-xs font-bold text-slate-800 flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <span>{c.formulationName}{c.code ? ` (${c.code})` : ''}</span>
+                <span className="text-[10px] text-slate-500">n={c.n ?? 0}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const basePred = data?.baselinePrediction || {};
+  const optPred = data?.optimizedPrediction || {};
+  const baseRow = data?.baselineRow || {};
+  const proposals = Array.isArray(data?.proposals) ? data.proposals : [];
+  const alerts = (optPred.synergyAndAntagonismAlerts?.length ? optPred.synergyAndAntagonismAlerts : basePred.synergyAndAntagonismAlerts) || [];
+  const analogs = (optPred.supportingAnalogTrials?.length ? optPred.supportingAnalogTrials : basePred.supportingAnalogTrials) || [];
+
+  const baseCostL = Number(baseRow.costPerLiter ?? basePred.costPerLiter ?? 0);
+  const optCostL = optPred.costPerLiter != null ? Number(optPred.costPerLiter) : null;
+  const costDelta = optCostL !== null ? Number((optCostL - baseCostL).toFixed(2)) : null;
+
+  return (
+    <div className="my-3 bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3.5 not-prose">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center">
+            <Sliders className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-xs sm:text-sm font-extrabold text-slate-900">
+              Cost-Dosage Optimization Plan: {data?.formulationName}
+            </div>
+            <div className="text-[11px] text-slate-500 capitalize">
+              {data?.category || 'herbicide'} • Target {targetDosage} {targetUnit}
+            </div>
+          </div>
+        </div>
+        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+          {baseRow.confidence || optPred.confidence || 'Low'} Confidence (n={baseRow.n ?? optPred.n ?? 0})
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Current ED90</div>
+          <div className="text-sm sm:text-base font-extrabold text-slate-900">
+            {baseRow.ed90 != null ? `${baseRow.ed90} ${targetUnit}` : '—'}
+          </div>
+          <div className="text-[10px] text-slate-500">Target: {targetDosage} {targetUnit}</div>
+        </div>
+        <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+          <div className="text-[10px] font-bold uppercase text-emerald-700">Predicted @ Target</div>
+          <div className="text-sm sm:text-base font-extrabold text-emerald-900">
+            {optPred.predictedEfficacyAtTarget?.estimate != null
+              ? `${optPred.predictedEfficacyAtTarget.estimate}%`
+              : (basePred.predictedEfficacyAtTarget?.estimate != null ? `${basePred.predictedEfficacyAtTarget.estimate}%` : '—')}
+          </div>
+          <div className="text-[10px] text-emerald-700">
+            {optPred.predictedEd90 != null ? `Opt ED90: ${optPred.predictedEd90} ${targetUnit}` : 'Predicted outcome'}
+          </div>
+        </div>
+        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Current Cost/L</div>
+          <div className="text-sm sm:text-base font-extrabold text-slate-900">₹{baseCostL.toFixed(2)}</div>
+        </div>
+        <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+          <div className="text-[10px] font-bold uppercase text-indigo-700">Optimized Cost Delta</div>
+          <div className={`text-sm sm:text-base font-extrabold ${costDelta !== null && costDelta <= 0 ? 'text-emerald-700' : 'text-indigo-900'}`}>
+            {costDelta !== null ? `${costDelta > 0 ? `+₹${costDelta}` : `-₹${Math.abs(costDelta)}`}/L` : '—'}
+          </div>
+        </div>
+      </div>
+
+      {proposals.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Grounded Optimization Proposals</div>
+          {proposals.map((prop, idx) => (
+            <div key={prop.id || idx} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+              <div className="font-bold text-slate-900">{prop.title}</div>
+              <p className="text-[11px] text-slate-600">{prop.rationale}</p>
+              {Array.isArray(prop.arms) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                  {prop.arms.map(a => (
+                    <div key={a.arm} className="bg-white px-2 py-1 rounded border border-slate-200 text-[11px] flex justify-between gap-2">
+                      <span className="font-semibold text-slate-800">{a.arm}. {a.label}</span>
+                      <span className="text-slate-500">{a.dosage}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {alerts.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Synergy &amp; Antagonism Screen</div>
+          {alerts.map((al, i) => (
+            <div key={i} className={`p-2 rounded-lg border text-[11px] ${al.type === 'antagonism' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+              <span className="font-bold">{al.title}</span>{al.detail ? ` — ${al.detail}` : ''}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {analogs.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Supporting Historical Proof Trials</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {analogs.slice(0, 4).map((a, idx) => (
+              <div key={a.formulationId || idx} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-800 truncate">{a.formulationName} ({a.similarityPct}% match, n={a.n})</span>
+                <span className="font-bold text-emerald-700 shrink-0">{a.weightedEfficacy}%</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InChatGenericArtifactFallback({ artifactType, data }) {
+  const title = data?.title || String(artifactType || 'analysis').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  const summary = data?.summary || data?.querySummary || data?.message || data?.rationale || '';
+  return (
+    <div className="my-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-1.5 not-prose">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-bold text-slate-900">{title}</span>
+        {data?.category && (
+          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+            {data.category}
+          </span>
+        )}
+      </div>
+      {summary && <p className="text-slate-600 leading-relaxed">{summary}</p>}
+    </div>
+  );
+}
+
 export default function ChatArtifactRenderer({ artifactType, data, onPromptClick, onSaveObservation, onApplyDataFix, onApproveProtocol, availableTrials = [] }) {
   if (!artifactType || !data) return null;
 
@@ -2064,6 +2365,10 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
       return <InChatEfficacyDecayCurveWidget data={data} />;
     case 'photo_visual_diff':
       return <InChatPhotoVisualDiffWidget data={data} />;
+    case 'formulation_portfolio':
+      return <InChatFormulationPortfolioWidget data={data} onPromptClick={onPromptClick} />;
+    case 'formulation_optimization':
+      return <InChatFormulationOptimizationWidget data={data} onPromptClick={onPromptClick} />;
     case 'multi_tool_bundle':
       return (
         <InChatMultiToolBundleWidget
@@ -2075,7 +2380,9 @@ export default function ChatArtifactRenderer({ artifactType, data, onPromptClick
           availableTrials={availableTrials}
         />
       );
-    default:
-      return null;
+    default: {
+      const hasDisplayContent = typeof data === 'object' && data !== null && Object.keys(data).length > 0 && Boolean(data.summary || data.querySummary || data.message || data.rationale || data.title || artifactType !== 'unknown');
+      return hasDisplayContent ? <InChatGenericArtifactFallback artifactType={artifactType} data={data} /> : null;
+    }
   }
 }

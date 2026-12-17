@@ -100,12 +100,16 @@ export function parseMessageContent(content) {
     const isComparisonArtifact = parsed.artifactType === 'comparison' || parsed.artifactType === 'head_to_head' || (parsed.formulaA && parsed.formulaB);
     const isDataTableArtifact = parsed.artifactType === 'data_table' || parsed.artifactType === 'database_query' || (Array.isArray(parsed.rows) && (parsed.title || parsed.totalCount !== undefined));
 
-    if (isChartArtifact || isDoseResponseArtifact || isLaunchTrialArtifact || isFeasibilityArtifact || isAnovaArtifact || isSprayWindowArtifact || isTrialDoctorArtifact || isTimelineFixArtifact || isReconciliationArtifact || isVoiceScoutArtifact || isComparisonArtifact || isDataTableArtifact) {
+    if (isChartArtifact || isDoseResponseArtifact || isLaunchTrialArtifact || isFeasibilityArtifact || isAnovaArtifact || isSprayWindowArtifact || isTrialDoctorArtifact || isTimelineFixArtifact || isReconciliationArtifact || isVoiceScoutArtifact || isComparisonArtifact || isDataTableArtifact || (typeof parsed.artifactType === 'string' && parsed.artifactType.trim())) {
       const textBefore = cleanText.substring(lastIndex, match.index);
       if (textBefore.trim()) {
         parts.push({ type: 'text', text: textBefore });
       }
-      const artifactType = isChartArtifact ? 'chart' :
+      const explicitType = typeof parsed.artifactType === 'string' && parsed.artifactType.trim()
+        ? parsed.artifactType.trim()
+        : null;
+      const artifactType = explicitType || (
+        isChartArtifact ? 'chart' :
         isDoseResponseArtifact ? 'doseresponse' :
         isFeasibilityArtifact ? 'feasibility' :
         isAnovaArtifact ? 'anova' :
@@ -116,7 +120,8 @@ export function parseMessageContent(content) {
         isVoiceScoutArtifact ? 'voice_scout' :
         isComparisonArtifact ? 'comparison' :
         isDataTableArtifact ? 'data_table' :
-        'launch_trial';
+        'launch_trial'
+      );
       parts.push({
         type: 'artifact',
         artifactType,

@@ -221,4 +221,40 @@ describe('Phase 13 Item 2: Cross-Trial Ingredient Attribution & What-If Optimize
     expect(viaAction.success).toBe(true);
     expect(portAction.success).toBe(true);
   });
+
+  it('matches F10 accurately over GMEA 4, handles combined portfolio+optimize prompts, and never defaults to unrelated formulas', async () => {
+    const f10Formulations = [
+      { ID: 'G4', Name: 'GMEA 4', Code: 'GMEA-4', Category: 'herbicide', IngredientsJSON: JSON.stringify([{ name: 'Glufosinate Tech', quantity: 300, unit: 'ml' }]) },
+      { ID: 'F10_ID', Name: 'F10', Code: 'F-10', Category: 'herbicide', IngredientsJSON: JSON.stringify([{ name: 'Glufosinate Tech', quantity: 450, unit: 'ml' }]) }
+    ];
+    const f10Trials = [
+      { ID: 'CTRL', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'Check', IsControl: true },
+      { ID: 'GT1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'GMEA 4', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 60 }]) },
+      { ID: 'FT1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'F10', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 75 }]) },
+      { ID: 'FT2', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'F10', Dosage: '35 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 91 }]) }
+    ];
+    const ctx = { trials: f10Trials, formulations: f10Formulations, ingredients: sampleIngredients, activeCategory: 'herbicide' };
+
+    const single = await detectAndExecuteAgronomicTool('Optimize F10 formula for 25 ml/L', ctx);
+    expect(single?.toolName).toBe('optimize_formulation_for_target');
+    expect(single?.result?.data?.formulationName).toBe('F10');
+    expect(single?.result?.data?.formulationName).not.toBe('GMEA 4');
+
+    const combined = await detectAndExecuteAgronomicTool(
+      'Which of my herbicide formulations are closest to working at 25 ml/L? and Optimize F10 formula for 25 ml/L',
+      ctx
+    );
+    expect(combined?.toolName).toBe('multi_tool_bundle');
+    expect(combined?.result?.data?.steps?.map(s => s.toolName)).toEqual([
+      'analyze_formulation_portfolio',
+      'optimize_formulation_for_target'
+    ]);
+    expect(combined?.result?.artifact?.steps?.[1]?.data?.formulationName).toBe('F10');
+
+    const missing = await detectAndExecuteAgronomicTool('Optimize MissingFormula99 for 25 ml/L', ctx);
+    expect(missing?.toolName).toBe('optimize_formulation_for_target');
+    expect(missing?.result?.data?.needsClarification).toBe(true);
+    expect(missing?.result?.data?.closestMatches?.length).toBeGreaterThan(0);
+    expect(missing?.result?.data?.formulationName).toBeUndefined();
+  });
 });

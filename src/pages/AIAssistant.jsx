@@ -1182,23 +1182,34 @@ ${catAiLabels.sensorDirective}`
       let reply = '';
       setStreamingMessage('');
 
-      // === ZERO-API DETERMINISTIC FAST-PATH (Database Intelligence, Instant Local Mode, or Strict-DB Exact Graph Match) ===
+      // === ZERO-API DETERMINISTIC FAST-PATH (Database Intelligence, Instant Local Mode, Strict-DB Graph Match, or Deterministic Phase 13 Tools) ===
       let responseProvenance = executedTool?.result?.success
         ? 'Scientific Tool'
         : (ragResult?.chunkCount ? 'Gemini + Database' : 'Gemini AI');
-      if ((dbIntelResult?.matched || instantLocalMode || isOffline || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
+      const isFastDeterministicTool = Boolean(
+        executedTool?.result?.success && (
+          executedTool.toolName === 'analyze_formulation_portfolio' ||
+          executedTool.toolName === 'optimize_formulation_for_target' ||
+          (executedTool.toolName === 'multi_tool_bundle' && executedTool.result?.data?.steps?.some(
+            s => s.toolName === 'analyze_formulation_portfolio' || s.toolName === 'optimize_formulation_for_target'
+          ))
+        )
+      );
+      if ((dbIntelResult?.matched || instantLocalMode || isOffline || isFastDeterministicTool || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
         if (dbIntelResult?.matched) {
           reply = `### 🗄️ Database Intelligence (${activeCategory.toUpperCase()} • 0 API Tokens)\n\n${dbIntelResult.summary}`;
           responseProvenance = 'Database Intelligence';
-        } else if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode) {
+        } else if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode && !isFastDeterministicTool) {
           reply = `### 🛡️ Strict DB Verified Answer (0 API Tokens • GraphRAG)\n\n${ragResult.localGraphAnswer}`;
           responseProvenance = 'Database Intelligence';
         } else if (executedTool && executedTool.result?.success) {
           const data = executedTool.result.data || {};
           const rankings = data.formulationRankings || [];
           const topRows = data.topRows || [];
-          let md = `### ⚡ Instant Local Analysis (${activeCategory.toUpperCase()} • 0 API Quota)\n\n`;
+          const headline = isFastDeterministicTool ? 'Scientific Intelligence & Optimizer' : `Instant Local Analysis (${activeCategory.toUpperCase()} • 0 API Quota)`;
+          let md = `### ⚡ ${headline}\n\n`;
           if (data.querySummary) md += `${data.querySummary}\n\n`;
+          else if (data.summary) md += `${data.summary}\n\n`;
           if (Array.isArray(data.steps) && data.steps.length > 0) {
             md += data.steps.map(s => `- **Step ${s.stepNumber} — ${s.label}:** ${s.summary}`).join('\n');
           } else if (Array.isArray(data.series) && data.series.length > 0) {
@@ -1294,9 +1305,15 @@ ${catAiLabels.sensorDirective}`
               : art.artifactType === 'dose_response' ? '📈 4-Parameter Dose-Response Simulation'
               : art.artifactType === 'efficacy_decay_curve' ? catAiLabels.curveAdvisorTitle
               : art.artifactType === 'photo_visual_diff' ? '📸 Side-by-Side Visual Plot Comparison'
+              : art.artifactType === 'formulation_portfolio' ? '📊 Formulation Portfolio & Cost-Dosage Intelligence'
+              : art.artifactType === 'formulation_optimization' ? '🧪 Formulation Cost-Dosage Optimizer'
+              : art.artifactType === 'experiment_protocol' ? '🧬 Experiment Protocol Designer'
+              : art.artifactType === 'root_cause_diagnosis' ? '🔬 Root-Cause Variance Diagnosis'
+              : art.artifactType === 'cross_trial_intelligence' ? '🧠 Cross-Trial Agronomic Intelligence'
               : art.artifactType === 'multi_tool_bundle' ? '⚡ Multi-Step Local Research Plan'
               : '🧪 Agronomic Tool Analysis';
-            return `### ${title}\n\n${executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Fallback).'}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
+            const fallbackSummary = executedTool.result.data?.summary || executedTool.result.data?.querySummary || 'Analysis executed directly against verified database records (Local Zero-Quota Fallback).';
+            return `### ${title}\n\n${fallbackSummary}\n\n\`\`\`artifact\n${JSON.stringify(art)}\n\`\`\``;
           }
           if (ragResult?.localGraphAnswer) {
             return `### ⚡ Local Ground-Truth Summary (${activeCategory.toUpperCase()})\n\n${ragResult.localGraphAnswer}`;
@@ -1320,9 +1337,13 @@ ${catAiLabels.sensorDirective}`
             new Promise((_, reject) => setTimeout(() => reject(new Error('Fallback AI request timed out after 12s')), ms))
           ]);
 
+          const fallbackModelName = /3\.6|3\.8|pro/i.test(activeModelName)
+            ? 'gemini-3.5-flash-lite'
+            : activeModelName;
+
           const geminiFallbackCall = async (genAI) => {
             const response = await genAI.models.generateContent({
-              model: activeModelName,
+              model: fallbackModelName,
               contents: sanitizedTurns,
               config: {
                 systemInstruction: fullSystemCtx
@@ -1405,12 +1426,19 @@ ${catAiLabels.sensorDirective}`
         metadata: {}
       }] : [];
       const allVerificationChunks = [...(ragResult?.retrievedChunks || []), ...toolVerificationChunks, ...telemetryVerificationChunk];
-      const faithfulness = (isDatabaseQuery && allVerificationChunks.length > 0)
-        ? auditResponseFaithfulness(cleanContent, allVerificationChunks)
+      const narrativeOnlyForAudit = cleanContent
+        .replace(/```(?:formula|json|artifact(?::\w+)?|chart|doseresponse|launch_trial|anova|spray_window|trial_doctor|trial_timeline_fix|timeline_fix|database_reconciliation|batch_repair|voice_scout)?\s*[\s\S]*?```/gi, '')
+        .trim();
+      const isDeterministicToolOutput =
+        responseProvenance === 'Scientific Tool' ||
+        responseProvenance === 'Database Intelligence' ||
+        Boolean(executedTool?.result?.success);
+      const faithfulness = (!isDeterministicToolOutput && isDatabaseQuery && allVerificationChunks.length > 0 && narrativeOnlyForAudit)
+        ? auditResponseFaithfulness(narrativeOnlyForAudit, allVerificationChunks)
         : null;
-      const evidenceVerification = isDatabaseQuery
+      const evidenceVerification = (isDatabaseQuery && narrativeOnlyForAudit)
         ? verifyEvidenceBeforeAnswer({
-            responseText: cleanContent,
+            responseText: narrativeOnlyForAudit,
             trials: state.trials || [],
             formulations: state.formulations || [],
             activeCategory
@@ -2796,14 +2824,21 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                               )}
 
                               {/* Evidence Verifier Alert when cited records/formulations fail DB verification */}
-                              {msg.meta?.evidenceVerification && !msg.meta.evidenceVerification.verified && (
-                                <div className="mt-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1 not-prose">
-                                  <div className="font-bold">⚠️ Evidence Verification Alert:</div>
-                                  {msg.meta.evidenceVerification.issues.slice(0, 3).map((iss, idx) => (
-                                    <div key={idx} className="text-[11px]">• {iss.message}</div>
-                                  ))}
-                                </div>
-                              )}
+                              {(() => {
+                                const ev = msg.meta?.evidenceVerification;
+                                const validIssues = (ev?.issues || []).filter(
+                                  iss => iss && typeof iss.message === 'string' && iss.message.trim().length > 0
+                                );
+                                if (!ev || ev.verified || validIssues.length === 0) return null;
+                                return (
+                                  <div className="mt-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1 not-prose">
+                                    <div className="font-bold">⚠️ Evidence Verification Alert:</div>
+                                    {validIssues.slice(0, 3).map((iss, idx) => (
+                                      <div key={idx} className="text-[11px]">• {iss.message}</div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
 
                               {/* Numeric Claim Check Alert when unverified claims are detected */}
                               {msg.meta?.rag?.faithfulness && (msg.meta.rag.faithfulness.unsupportedClaimsCount > 0 || (msg.meta.rag.faithfulness.faithfulnessScore != null && msg.meta.rag.faithfulness.faithfulnessScore < 70)) && (

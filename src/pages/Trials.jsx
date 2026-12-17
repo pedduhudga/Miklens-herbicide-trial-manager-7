@@ -3940,9 +3940,15 @@ export default function Trials({ onMenuClick }) {
   };
 
   const handleSyncPhotosFromDrive = async (targetTrial = null, healOnly = syncHealOnly) => {
+    const curState = getAppState();
+    const s = curState?.settings || state?.settings;
+    if (!(s && (s.scriptUrl || s.appsScriptUrl) && (s.sheetId || s.spreadsheetId))) {
+      toastService.show({ msg: 'Google Drive / Apps Script settings are not hydrated yet.', type: 'warning' });
+      return;
+    }
     const baseTrial = targetTrial || activeTrial;
     if (!baseTrial) return;
-    const trial = getAppState().trials.find(t => t.ID === baseTrial.ID) || baseTrial;
+    const trial = curState.trials.find(t => t.ID === baseTrial.ID) || baseTrial;
 
     try {
       setSyncingPhotos(true);
@@ -4179,6 +4185,18 @@ export default function Trials({ onMenuClick }) {
   };
 
   const handleSyncAllPhotosFromDrive = async (healOnly = syncHealOnly, isSilent = false) => {
+    const curSettings = getAppState()?.settings || state?.settings;
+    const hasHydratedDriveConfig = Boolean(
+      (curSettings?.scriptUrl || curSettings?.appsScriptUrl) &&
+      (curSettings?.sheetId || curSettings?.spreadsheetId)
+    );
+    if (!hasHydratedDriveConfig) {
+      if (!isSilent) {
+        toastService.show({ msg: 'Google Drive / Apps Script settings are not hydrated yet.', type: 'warning' });
+      }
+      return;
+    }
+
     const trialsToScan = healOnly
       ? (state.trials || []).filter(t => {
           const photos = safeJsonParse(t.PhotoURLs, []);
@@ -4427,9 +4445,13 @@ export default function Trials({ onMenuClick }) {
     }
   };
 
-  // Global Background Auto-Heal Trigger for Drive photos
+  // Global Background Auto-Heal Trigger for Drive photos (wait until Drive settings are hydrated)
   useEffect(() => {
-    if (!state.trials || state.trials.length === 0) return;
+    const hasHydratedDriveConfig = Boolean(
+      (state.settings?.scriptUrl || state.settings?.appsScriptUrl) &&
+      (state.settings?.sheetId || state.settings?.spreadsheetId)
+    );
+    if (!hasHydratedDriveConfig || !state.trials || state.trials.length === 0) return;
     const hasBrokenPhotos = state.trials.some(t => {
       const photos = safeJsonParse(t.PhotoURLs, []);
       return Array.isArray(photos) && photos.some(p => isPhotoBroken(p) && !p.deleted);
@@ -4440,8 +4462,8 @@ export default function Trials({ onMenuClick }) {
         handleSyncAllPhotosFromDrive(true, true).catch(err => console.error('[AutoHeal] Background heal error:', err));
       });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run only when trials change to avoid re-trigger loop when syncingAllPhotos resets
-  }, [state.trials]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run only when trials or Drive settings change to avoid re-trigger loop when syncingAllPhotos resets
+  }, [state.trials, state.settings?.scriptUrl, state.settings?.appsScriptUrl, state.settings?.sheetId, state.settings?.spreadsheetId]);
 
   const handlePrecacheOfflinePhotos = useCallback(async () => {
     const trialsToCache = filteredTrials.length > 0 ? filteredTrials : (state.trials || []);
