@@ -405,4 +405,87 @@ describe('ChatArtifactRenderer - Interactive In-Chat Visual Artifacts', () => {
     expect(html).toContain('BaselineZero');
     expect(html).toContain('Pending (0d)');
   });
+
+  it('persists a multi_tool_bundle session with formulation_portfolio and formulation_optimization artifacts through JSON round-trip with zero invalid Firestore entities', async () => {
+    setDocMock.mockClear();
+    const { detectAndExecuteAgronomicTool } = await import('../services/aiTools.js');
+    const context = {
+      activeCategory: 'herbicide',
+      ingredients: [
+        { Name: 'Active Synth', Category: 'herbicide', Cost: 500, Unit: 'L' },
+        { Name: 'Adjuvant Synth', Category: 'herbicide', Cost: 750, Unit: 'L' },
+        { Name: 'Carrier Water', Category: 'herbicide', Cost: 5, Unit: 'L' }
+      ],
+      formulations: [
+        {
+          ID: 'F_SYNTH_1',
+          Name: 'SynthBundleOne',
+          Code: 'SB-1',
+          Category: 'herbicide',
+          IngredientsJSON: JSON.stringify([
+            { name: 'Active Synth', quantity: 300, unit: 'ml' },
+            { name: 'Carrier Water', quantity: 700, unit: 'ml' }
+          ])
+        },
+        {
+          ID: 'F_SYNTH_2',
+          Name: 'SynthBundleTwo',
+          Code: 'SB-2',
+          Category: 'herbicide',
+          IngredientsJSON: JSON.stringify([
+            { name: 'Active Synth', quantity: 280, unit: 'ml' },
+            { name: 'Adjuvant Synth', quantity: 40, unit: 'ml' },
+            { name: 'Carrier Water', quantity: 680, unit: 'ml' }
+          ])
+        }
+      ],
+      trials: [
+        { ID: 'C1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'Untreated', IsControl: true },
+        { ID: 'T1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'SynthBundleOne', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 72 }]) },
+        { ID: 'T2', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'SynthBundleOne', Dosage: '35 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 91 }]) },
+        { ID: 'T3', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'SynthBundleTwo', Dosage: '25 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 92 }]) }
+      ]
+    };
+
+    const executed = await detectAndExecuteAgronomicTool(
+      'Which of my herbicide formulations are closest to working at 25 ml/L? and Optimize SynthBundleOne formula for 25 ml/L',
+      context
+    );
+    expect(executed?.toolName).toBe('multi_tool_bundle');
+
+    const bundleSession = {
+      id: 'sess_bundle_persist',
+      category: 'herbicide',
+      updatedAt: Date.now(),
+      messages: [
+        { role: 'user', content: 'Analyze and optimize' },
+        {
+          role: 'assistant',
+          content: 'Summary',
+          artifact: executed.result.artifact,
+          meta: {
+            provenance: 'Scientific Tool',
+            duration: '0.1s'
+          }
+        }
+      ]
+    };
+
+    await fbSaveAiChatSession(bundleSession, 'test-uid');
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    const written = setDocMock.mock.calls[0][1];
+    expect(validateFirestorePayload(written)).toEqual([]);
+
+    const assertNoNestedArrays = (node) => {
+      if (Array.isArray(node)) {
+        node.forEach(item => {
+          expect(Array.isArray(item)).toBe(false);
+          assertNoNestedArrays(item);
+        });
+      } else if (node && typeof node === 'object') {
+        Object.values(node).forEach(assertNoNestedArrays);
+      }
+    };
+    assertNoNestedArrays(written);
+  });
 });

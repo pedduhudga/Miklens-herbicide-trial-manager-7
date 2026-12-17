@@ -934,6 +934,40 @@ export async function fbGetAiChatSessions(userId) {
   return fbGetAll(COLLECTIONS.aiChatSessions, userId);
 }
 
+function stripNestedArraysStrictly(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const out = [];
+    for (const el of value) {
+      if (el === undefined || typeof el === 'function' || typeof el === 'symbol') continue;
+      if (typeof el === 'number' && !Number.isFinite(el)) continue;
+      if (Array.isArray(el)) {
+        const obj = {};
+        el.forEach((cell, idx) => {
+          obj[`col_${idx}`] = stripNestedArraysStrictly(cell === undefined ? null : cell);
+        });
+        out.push(obj);
+      } else if (el !== null && typeof el === 'object') {
+        const proto = Object.getPrototypeOf(el);
+        if (proto !== Object.prototype && proto !== null && !(el instanceof Date)) continue;
+        out.push(stripNestedArraysStrictly(el));
+      } else {
+        out.push(el);
+      }
+    }
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null && !(value instanceof Date)) return {};
+  const objOut = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+    if (typeof v === 'number' && !Number.isFinite(v)) continue;
+    objOut[k] = stripNestedArraysStrictly(v);
+  }
+  return objOut;
+}
+
 export async function fbSaveAiChatSession(data, userId) {
   const db = getFirebaseDB();
   const id = String(data?.id || data?.ID || Date.now());
@@ -944,13 +978,24 @@ export async function fbSaveAiChatSession(data, userId) {
     CreatedBy: userId || "",
   });
   const baseObj = (sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)) ? sanitized : {};
+
+  // Strict JSON round-trip check before attaching root-level serverTimestamp(),
+  // followed by explicit array validation guaranteeing zero nested arrays / non-plain entities.
+  let roundTripped = baseObj;
+  try {
+    roundTripped = JSON.parse(JSON.stringify(baseObj));
+  } catch (rtErr) {
+    logger.warn('[FirestoreSave] JSON round-trip fallback triggered:', rtErr?.message || rtErr);
+  }
+  const strictPlainObj = stripNestedArraysStrictly(roundTripped);
+
   const record = {
-    ...baseObj,
+    ...(strictPlainObj && typeof strictPlainObj === 'object' && !Array.isArray(strictPlainObj) ? strictPlainObj : {}),
     _updatedAt: serverTimestamp(),
   };
-  const invalidPaths = validateFirestorePayload(record);
-  if (invalidPaths.length > 0) {
-    console.warn('[fbSaveAiChatSession] Unexpected invalid Firestore paths before setDoc:', invalidPaths);
+  const issues = validateFirestorePayload(record);
+  if (issues.length > 0) {
+    logger.warn('[FirestoreSave] Invalid payload path:', issues);
   }
   await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), record, { merge: true });
   return record;

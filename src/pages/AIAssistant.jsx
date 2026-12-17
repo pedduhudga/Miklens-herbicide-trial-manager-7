@@ -298,7 +298,44 @@ export default function AIAssistant({ onMenuClick }) {
         lastSavedSessionHashRef.current[activeSession.id] = sessionContentHash;
         await saveAiChatSession(activeSession, getAppState);
       } catch (err) {
-        console.warn('Background save active session to Firebase failed:', err);
+        const describeSessionStructure = (val, path = '$', depth = 0) => {
+          if (depth > 4) return [`${path}:maxDepth(${typeof val})`];
+          if (val === null) return [];
+          if (val === undefined) return [`${path}:undefined`];
+          if (Array.isArray(val)) {
+            const entries = [`${path}:array(${val.length})`];
+            val.slice(0, 5).forEach((el, idx) => {
+              if (Array.isArray(el)) {
+                entries.push(`${path}[${idx}]:NESTED_ARRAY(${el.length})`);
+              } else if (el && typeof el === 'object') {
+                entries.push(...describeSessionStructure(el, `${path}[${idx}]`, depth + 1));
+              } else if (el === undefined || typeof el === 'function' || typeof el === 'symbol') {
+                entries.push(`${path}[${idx}]:${typeof el}`);
+              }
+            });
+            return entries;
+          }
+          if (typeof val === 'object') {
+            const keys = Object.keys(val);
+            const res = [`${path}:object(${keys.join(',')})`];
+            if (depth < 4) {
+              for (const k of keys) {
+                if (k === 'content' || k === 'userPrompt' || k === 'text') continue;
+                const child = val[k];
+                if (Array.isArray(child) || (child && typeof child === 'object')) {
+                  res.push(...describeSessionStructure(child, `${path}.${k}`, depth + 1));
+                }
+              }
+            }
+            return res;
+          }
+          return [];
+        };
+        console.warn(
+          'Background save active session to Firebase failed:',
+          err?.code || err?.message || err,
+          describeSessionStructure(activeSession)
+        );
       }
     }, 1200);
 
