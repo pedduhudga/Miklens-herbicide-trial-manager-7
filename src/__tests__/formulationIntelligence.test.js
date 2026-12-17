@@ -329,4 +329,74 @@ describe('Phase 13 Item 1: Multi-Category Portfolio Scoring & Confounder Engine'
     expect(res.quadrantCounts.underperforming).toBe(0);
     expect(res.pendingEvaluationCount).toBe(1);
   });
+
+  it('classifies single-dose high-efficacy formulations tested <= targetDosage as star and strictly > targetDosage as dosage_gap, and detects 0-day observationDate/controlDuration baselines', () => {
+    const cleanW = JSON.stringify({ temp: 25, wind: 4, humidity: 60, rain: false });
+    const synthForms = [
+      { ID: 'FA', Name: 'SynthLowStar', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'FB', Name: 'SynthHighGap', Category: 'herbicide', IngredientsJSON: '[]' },
+      { ID: 'FC', Name: 'SynthDateBase', Category: 'herbicide', IngredientsJSON: '[]' }
+    ];
+    const synthTrials = [
+      { ID: 'C', ProjectID: 'PS', Category: 'herbicide', FormulationName: 'Untreated', IsControl: true },
+      // Case (a): Single-dose high efficacy tested <= targetDosage (18 ml/L <= 25 ml/L, ed90=null) -> star
+      {
+        ID: 'TA1',
+        ProjectID: 'PS',
+        Category: 'herbicide',
+        FormulationName: 'SynthLowStar',
+        Dosage: '18 ml/L',
+        EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 92 }]),
+        WeatherJSON: cleanW
+      },
+      // Case (b): Single-dose high efficacy tested > targetDosage (28 ml/L > 25 ml/L, ed90=null) -> dosage_gap
+      {
+        ID: 'TB1',
+        ProjectID: 'PS',
+        Category: 'herbicide',
+        FormulationName: 'SynthHighGap',
+        Dosage: '28 ml/L',
+        EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 93 }]),
+        WeatherJSON: cleanW
+      },
+      // Baseline-only via observationDate === ApplicationDate and controlDuration: 0
+      {
+        ID: 'TC1',
+        ProjectID: 'PS',
+        Category: 'herbicide',
+        FormulationName: 'SynthDateBase',
+        Dosage: '25 ml/L',
+        ApplicationDate: '2026-06-01',
+        FinalControlDuration: 0,
+        FinalEfficacy: 0,
+        observations: [{ observationDate: '2026-06-01', weedCover: 80 }],
+        WeatherJSON: cleanW
+      }
+    ];
+
+    const res = analyzeFormulationPortfolio({
+      trials: synthTrials,
+      formulations: synthForms,
+      category: 'herbicide',
+      targetDosage: 25,
+      targetUnit: 'ml/L',
+      targetEfficacy: 85
+    });
+
+    const lowStar = res.formulations.find(f => f.formulationName === 'SynthLowStar');
+    const highGap = res.formulations.find(f => f.formulationName === 'SynthHighGap');
+    const dateBase = res.formulations.find(f => f.formulationName === 'SynthDateBase');
+
+    expect(lowStar.ed90).toBeNull();
+    expect(lowStar.avgTestedDosage).toBe(18);
+    expect(lowStar.quadrant).toBe('star');
+
+    expect(highGap.ed90).toBeNull();
+    expect(highGap.avgTestedDosage).toBe(28);
+    expect(highGap.quadrant).toBe('dosage_gap');
+
+    expect(dateBase.pendingEvaluation).toBe(true);
+    expect(dateBase.weightedEfficacy).toBeNull();
+    expect(dateBase.quadrant).toBe('pending');
+  });
 });

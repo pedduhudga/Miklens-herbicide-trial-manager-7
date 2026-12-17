@@ -1211,33 +1211,37 @@ ${catAiLabels.sensorDirective}`
           const topRows = data.topRows || [];
           const headline = isFastDeterministicTool ? 'Scientific Intelligence & Optimizer' : `Instant Local Analysis (${activeCategory.toUpperCase()} • 0 API Quota)`;
           let md = `### ⚡ ${headline}\n\n`;
-          if (data.querySummary) md += `${data.querySummary}\n\n`;
-          else if (data.summary) md += `${data.summary}\n\n`;
           if (Array.isArray(data.steps) && data.steps.length > 0) {
+            if (data.querySummary) md += `${data.querySummary}\n\n`;
+            else if (data.summary && !data.steps.some(s => String(data.summary).includes(s.summary))) md += `${data.summary}\n\n`;
             md += data.steps.map(s => `- **Step ${s.stepNumber} — ${s.label}:** ${s.summary}`).join('\n');
-          } else if (Array.isArray(data.series) && data.series.length > 0) {
-            md += `| Formulation | Trials | Peak | Survival / Time-to-Failure | Washoff Events |\n| --- | --- | --- | --- | --- |\n`;
-            data.series.forEach(s => {
-              md += `| ${s.formulation} | ${s.trialCount} | ${s.peakEfficacy}% | ${s.survivalStatus} | ${s.rainWashoffEvents} |\n`;
-            });
-          } else if (data.leftTrialId || data.rightTrialId) {
-            md += `Loaded visual field comparison (${data.leftPhotoCount || 0} + ${data.rightPhotoCount || 0} photos). Inspect the side-by-side cards below.`;
-          } else if (rankings.length > 0) {
-            md += `| Formulation | Plots | Avg / Peak | Effective Control | Best Plot |\n| --- | --- | --- | --- | --- |\n`;
-            rankings.slice(0, 8).forEach(r => {
-              const effDays = r.effectiveControlDays ?? r.maxControlDays ?? 0;
-              md += `| [🧪 Formula: ${r.formulation}](#/formulations?focus=${encodeURIComponent(r.formulation)}) | ${r.plots} | ${r.avgEfficacy}% / ${r.maxEfficacy}% | ${effDays > 0 ? `${effDays}d` : '0d (single-day)'} | [🔬 Trial: ${r.formulation} @ ${r.bestDosage || 'Std'} (${r.bestTrialId})](#/trials?focus=${encodeURIComponent(r.bestTrialId)}) |\n`;
-            });
-          } else if (topRows.length > 0) {
-            md += `| Trial | Target | Dosage | Efficacy | Duration |\n| --- | --- | --- | --- | --- |\n`;
-            topRows.slice(0, 10).forEach(r => {
-              md += `| [🔬 Trial: ${r.treatment} @ ${r.dosage} (${r.trialId})](#/trials?focus=${encodeURIComponent(r.trialId)}) | ${r.target} | ${r.dosage} | ${r.efficacy}% | ${r.duration > 0 ? `${r.duration}d` : '0d'} |\n`;
-            });
-          } else if (executedTool.result.artifact) {
-            const artType = String(executedTool.result.artifact.artifactType || 'analysis').replace(/_/g, ' ');
-            md += `Completed **${artType}** locally using verified ${activeCategory} database records. Inspect the interactive Scientific Intelligence card for full breakdown, proposals, and supporting proof trials.`;
           } else {
-            md += `No matching records found in ${activeCategory.toUpperCase()}.`;
+            if (data.querySummary) md += `${data.querySummary}\n\n`;
+            else if (data.summary) md += `${data.summary}\n\n`;
+            if (Array.isArray(data.series) && data.series.length > 0) {
+              md += `| Formulation | Trials | Peak | Survival / Time-to-Failure | Washoff Events |\n| --- | --- | --- | --- | --- |\n`;
+              data.series.forEach(s => {
+                md += `| ${s.formulation} | ${s.trialCount} | ${s.peakEfficacy}% | ${s.survivalStatus} | ${s.rainWashoffEvents} |\n`;
+              });
+            } else if (data.leftTrialId || data.rightTrialId) {
+              md += `Loaded visual field comparison (${data.leftPhotoCount || 0} + ${data.rightPhotoCount || 0} photos). Inspect the side-by-side cards below.`;
+            } else if (rankings.length > 0) {
+              md += `| Formulation | Plots | Avg / Peak | Effective Control | Best Plot |\n| --- | --- | --- | --- | --- |\n`;
+              rankings.slice(0, 8).forEach(r => {
+                const effDays = r.effectiveControlDays ?? r.maxControlDays ?? 0;
+                md += `| [🧪 Formula: ${r.formulation}](#/formulations?focus=${encodeURIComponent(r.formulation)}) | ${r.plots} | ${r.avgEfficacy}% / ${r.maxEfficacy}% | ${effDays > 0 ? `${effDays}d` : '0d (single-day)'} | [🔬 Trial: ${r.formulation} @ ${r.bestDosage || 'Std'} (${r.bestTrialId})](#/trials?focus=${encodeURIComponent(r.bestTrialId)}) |\n`;
+              });
+            } else if (topRows.length > 0) {
+              md += `| Trial | Target | Dosage | Efficacy | Duration |\n| --- | --- | --- | --- | --- |\n`;
+              topRows.slice(0, 10).forEach(r => {
+                md += `| [🔬 Trial: ${r.treatment} @ ${r.dosage} (${r.trialId})](#/trials?focus=${encodeURIComponent(r.trialId)}) | ${r.target} | ${r.dosage} | ${r.efficacy}% | ${r.duration > 0 ? `${r.duration}d` : '0d'} |\n`;
+              });
+            } else if (executedTool.result.artifact) {
+              const artType = String(executedTool.result.artifact.artifactType || 'analysis').replace(/_/g, ' ');
+              md += `Completed **${artType}** locally using verified ${activeCategory} database records. Inspect the interactive Scientific Intelligence card for full breakdown, proposals, and supporting proof trials.`;
+            } else {
+              md += `No matching records found in ${activeCategory.toUpperCase()}.`;
+            }
           }
           reply = md;
         } else if (ragResult?.localGraphAnswer) {

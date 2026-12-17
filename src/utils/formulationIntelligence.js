@@ -58,14 +58,44 @@ export function getDoseToBatchUnitFactor(unit = 'ml/L') {
   return 1 / 1000;
 }
 
+function resolveObsDaa(obs, trial) {
+  if (!obs || typeof obs !== 'object') return 0;
+  const direct = parseOptionalNumber(obs.daa ?? obs.daysAfterApplication ?? obs.DAA ?? obs.daysAfterTreatment);
+  if (direct !== null) return direct;
+  const obsDateRaw = obs.observationDate ?? obs.ObservationDate ?? obs.date;
+  const appDateRaw = trial?.ApplicationDate ?? trial?.applicationDate ?? trial?.Date ?? trial?.StartDate;
+  if (obsDateRaw && appDateRaw) {
+    const obsMs = Date.parse(obsDateRaw);
+    const appMs = Date.parse(appDateRaw);
+    if (Number.isFinite(obsMs) && Number.isFinite(appMs)) {
+      return Math.round((obsMs - appMs) / 86400000);
+    }
+  }
+  return 0;
+}
+
 function getSortedObservations(trial) {
-  const parsed = safeJsonParse(trial?.EfficacyDataJSON, []);
-  const arr = Array.isArray(parsed)
-    ? parsed
-    : (parsed && Array.isArray(parsed.observations) ? parsed.observations : []);
+  const rawSources = [
+    trial?.EfficacyDataJSON,
+    trial?.ObservationsJSON,
+    trial?.observations,
+    trial?.Observations
+  ];
+  let arr = [];
+  for (const src of rawSources) {
+    if (!src) continue;
+    const parsed = Array.isArray(src) ? src : safeJsonParse(src, []);
+    const candidate = Array.isArray(parsed)
+      ? parsed
+      : (parsed && Array.isArray(parsed.observations) ? parsed.observations : []);
+    if (candidate.length > 0) {
+      arr = candidate;
+      break;
+    }
+  }
   return arr
     .filter(o => o && typeof o === 'object')
-    .sort((a, b) => Number(a.daa ?? a.daysAfterApplication ?? 0) - Number(b.daa ?? b.daysAfterApplication ?? 0));
+    .sort((a, b) => resolveObsDaa(a, trial) - resolveObsDaa(b, trial));
 }
 
 function readWeatherSignals(trial, obsList) {
@@ -229,24 +259,32 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
   const cat = normalizeCategory(category);
   const { numericDosage, dosageUnit, rawDosage } = parseTrialDosage(trial);
   const obsList = getSortedObservations(trial);
-  const baseObs = obsList.find(o => o.isBaseline || Number(o.daa ?? o.daysAfterApplication) === 0) || obsList[0] || null;
+  const baseObs = obsList.find(o => o.isBaseline || resolveObsDaa(o, trial) === 0) || obsList[0] || null;
   const latestObs = obsList.length > 0 ? obsList[obsList.length - 1] : null;
   const baseRawVal = baseObs ? parseOptionalNumber(getObservationPrimaryValue(cat, baseObs)) : null;
 
   const fallbackEff = getTrialCalculatedEfficacy(trial, cat);
+  const explicitControlDuration = parseOptionalNumber(trial?.FinalControlDuration ?? trial?.controlDuration ?? trial?.EffectiveControlDays);
+  const explicitDaa = parseOptionalNumber(trial?.daysAfterApplication ?? trial?.DAA);
   const hasExplicitPositiveOutcome = (
     (parseOptionalNumber(trial?.FinalEfficacy) ?? 0) > 0 ||
     (parseOptionalNumber(trial?.Efficacy) ?? 0) > 0 ||
     (parseOptionalNumber(trial?.ControlPct) ?? 0) > 0 ||
     Boolean(String(trial?.Result || '').trim() && !/^(?:pending|0%?)$/i.test(String(trial?.Result || '').trim()))
   );
-  const hasPostObs = obsList.some(o => Number(o.daa ?? o.daysAfterApplication ?? 0) > 0);
-  const isBaselineOnly = obsList.length > 0 && !hasPostObs && !hasExplicitPositiveOutcome;
+  const hasPostObs = obsList.some(o => resolveObsDaa(o, trial) > 0 && !o.isBaseline);
+  const isBaselineOnly = (
+    (obsList.length > 0 && !hasPostObs && !hasExplicitPositiveOutcome) ||
+    (obsList.length === 0 && !hasExplicitPositiveOutcome && (
+      explicitDaa === 0 ||
+      (explicitControlDuration === 0 && (parseOptionalNumber(trial?.YieldValue) ?? 0) === 0)
+    ))
+  );
 
   const obsEffPoints = obsList
-    .filter(o => o !== baseObs || Number(o.daa ?? o.daysAfterApplication ?? 0) > 0)
+    .filter(o => (o !== baseObs && !o.isBaseline) || resolveObsDaa(o, trial) > 0)
     .map(o => ({
-      daa: Number(o.daa ?? o.daysAfterApplication ?? 0),
+      daa: resolveObsDaa(o, trial),
       eff: getObsControlPct(o, cat, baseRawVal),
       raw: parseOptionalNumber(getObservationPrimaryValue(cat, o))
     }));
@@ -423,7 +461,7 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
       pctGainOverControl = Number((((latestRaw - baseRawVal) / baseRawVal) * 100).toFixed(1));
     }
   }
-  if (pctGainOverControl === null) {
+  if (pctGainOverControl === null && !isBaselineOnly) {
     pctGainOverControl = fallbackEff;
   }
 
@@ -435,7 +473,8 @@ export function extractCategoryTrialMetrics(trial, category = 'herbicide', optio
     primaryScore: pctGainOverControl,
     efficacy: pctGainOverControl,
     pctGainOverControl,
-    traitGains
+    traitGains,
+    isBaselineOnly: isBaselineOnly && pctGainOverControl === null
   };
 }
 
@@ -774,7 +813,7 @@ export function analyzeFormulationPortfolio({
     const hasStrongMean = evalEff !== null && evalEff >= effPassThreshold;
     const testedAboveTarget = row.ed90 === null &&
       row.minTestedDosage !== null &&
-      row.minTestedDosage > parsedTargetDose * 1.1;
+      row.minTestedDosage > parsedTargetDose;
     const hasDosageGap = row.dosageGapRatio !== null
       ? row.dosageGapRatio > 1.15
       : (hasHighPeak && (

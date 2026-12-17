@@ -20,86 +20,154 @@ import { logger } from '../utils/logger.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
-function flattenNestedArrayElement(item, depth = 0, sanitizer = cleanForFirestore) {
-  if (item === undefined) return null;
-  if (!Array.isArray(item)) return sanitizer(item);
-  // Firestore forbids nested arrays (array inside array): convert inner array into a plain indexed object
-  const obj = {};
-  item.forEach((cell, idx) => {
-    obj[`col_${idx}`] = flattenNestedArrayElement(cell, depth + 1, sanitizer);
-  });
-  return obj;
+const STRIP_FIRESTORE_VALUE = Symbol('STRIP_FIRESTORE_VALUE');
+
+function isFirestoreSentinelOrDate(value) {
+  if (value instanceof Date) return true;
+  if (typeof value._methodName === 'string' || typeof value.toDate === 'function') return true;
+  return false;
+}
+
+function isPlainObjectOrSafeValue(value) {
+  if (value === null || typeof value !== 'object') return true;
+  if (isFirestoreSentinelOrDate(value)) return true;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isInvalidFirestoreScalarOrClass(value) {
+  if (value === undefined) return true;
+  const t = typeof value;
+  if (t === 'function' || t === 'symbol' || t === 'bigint') return true;
+  if (t === 'number' && !Number.isFinite(value)) return true;
+  if (t === 'object' && value !== null && !Array.isArray(value) && !isPlainObjectOrSafeValue(value)) {
+    return true;
+  }
+  return false;
+}
+
+function flattenNestedArrayElement(item, depth = 0, sanitizer = cleanForFirestore, seen = new WeakSet()) {
+  if (isInvalidFirestoreScalarOrClass(item)) return STRIP_FIRESTORE_VALUE;
+  if (item === null) return null;
+  if (Array.isArray(item)) {
+    if (seen.has(item)) return STRIP_FIRESTORE_VALUE;
+    seen.add(item);
+    try {
+      // Firestore forbids nested arrays (array inside array at any depth): convert inner array into a plain indexed object
+      const obj = {};
+      item.forEach((cell, idx) => {
+        const sanitizedCell = flattenNestedArrayElement(cell, depth + 1, sanitizer, seen);
+        obj[`col_${idx}`] = sanitizedCell === STRIP_FIRESTORE_VALUE ? null : sanitizedCell;
+      });
+      return obj;
+    } finally {
+      seen.delete(item);
+    }
+  }
+  return sanitizer(item, seen);
 }
 
 /**
  * Sanitizes an AI chat session payload before persisting to Firestore:
- * - Converts any nested arrays (array-inside-array) into indexed objects so Firestore never throws
+ * - Converts any nested arrays (array-inside-array at any depth) into indexed objects so Firestore never throws
  *   "Property array contains an invalid nested entity".
  * - Strips bulky `trialDetails` arrays and caps `formulations` artifacts at 25 rows.
- * - Replaces `undefined` and non-finite numbers safely.
+ * - Strips `undefined`, `NaN`, `Infinity`, functions, symbols, bigints, and non-plain class instances.
  */
-export function sanitizeAiChatSessionForFirestore(value, keyName = '') {
-  if (value === null || value === undefined) return value;
-  if (value instanceof Date) return value;
-  if (typeof value === 'number' && !Number.isFinite(value)) return null;
-  if (Array.isArray(value)) {
-    const trimmed = (keyName === 'formulations' && value.length > 25) ? value.slice(0, 25) : value;
-    return trimmed.map(item => flattenNestedArrayElement(item, 0, sanitizeAiChatSessionForFirestore));
-  }
+export function sanitizeAiChatSessionForFirestore(value, keyName = '', seen = new WeakSet()) {
+  if (isInvalidFirestoreScalarOrClass(value)) return STRIP_FIRESTORE_VALUE;
+  if (value === null) return null;
   if (typeof value !== 'object') return value;
-  if (typeof value._methodName === 'string' || typeof value.toDate === 'function') return value;
-  const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (v === undefined) continue;
-    if (k === 'trialDetails') continue;
-    if (k !== 'logoBase64' && typeof v === 'string' && v.startsWith('data:image')) {
-      out[k] = '[base64-removed]';
-      continue;
+  if (isFirestoreSentinelOrDate(value)) return value;
+  if (seen.has(value)) return STRIP_FIRESTORE_VALUE;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const trimmed = (keyName === 'formulations' && value.length > 25) ? value.slice(0, 25) : value;
+      const outArr = [];
+      trimmed.forEach(item => {
+        const cleaned = flattenNestedArrayElement(item, 0, (v, s) => sanitizeAiChatSessionForFirestore(v, '', s), seen);
+        if (cleaned !== STRIP_FIRESTORE_VALUE) {
+          outArr.push(cleaned);
+        }
+      });
+      return outArr;
     }
-    out[k] = sanitizeAiChatSessionForFirestore(v, k);
+
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (k === 'trialDetails') continue;
+      if (isInvalidFirestoreScalarOrClass(v)) continue;
+      if (k !== 'logoBase64' && typeof v === 'string' && v.startsWith('data:image')) {
+        out[k] = '[base64-removed]';
+        continue;
+      }
+      const sanitizedVal = sanitizeAiChatSessionForFirestore(v, k, seen);
+      if (sanitizedVal !== STRIP_FIRESTORE_VALUE) {
+        out[k] = sanitizedVal;
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  return out;
 }
 
-function cleanForFirestore(obj) {
-  if (obj === null || obj === undefined) return obj;
-  if (obj instanceof Date) return obj;
-  if (Array.isArray(obj)) {
-    // Replace undefined and nested arrays — Firestore rejects undefined and arrays-inside-arrays
-    return obj.map(item => flattenNestedArrayElement(item, 0, cleanForFirestore));
-  }
-  if (typeof obj !== "object") return obj;
-  if (typeof obj._methodName === 'string' || typeof obj.toDate === 'function') return obj;
-  const out = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined) continue;
-    // Strip raw base64 image data strings (these should be in Google Drive, not Firestore)
-    // Exempt logoBase64 since the company logo needs to be stored in settings.
-    if (k !== 'logoBase64' && typeof v === 'string' && v.startsWith('data:image')) {
-      out[k] = '[base64-removed]';
-      continue;
-    }
-    // For JSON string fields that may contain embedded fileData (PhotoURLs, WeedPhotosJSON, etc.)
-    if (typeof v === 'string' && v.length > 50000) {
-      try {
-        const parsed = JSON.parse(v);
-        if (Array.isArray(parsed)) {
-          const stripped = parsed.map(item => {
-            if (item && typeof item === 'object' && item.fileData) {
-              const rest = { ...item };
-              delete rest.fileData;
-              return rest;
-            }
-            return item;
-          });
-          out[k] = JSON.stringify(stripped);
-          continue;
+function cleanForFirestore(obj, seen = new WeakSet()) {
+  if (isInvalidFirestoreScalarOrClass(obj)) return undefined;
+  if (obj === null) return null;
+  if (typeof obj !== 'object') return obj;
+  if (isFirestoreSentinelOrDate(obj)) return obj;
+  if (seen.has(obj)) return undefined;
+  seen.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      // Strip invalid scalars/class instances and flatten nested arrays — Firestore rejects undefined and arrays-inside-arrays
+      const outArr = [];
+      obj.forEach(item => {
+        const cleaned = flattenNestedArrayElement(item, 0, cleanForFirestore, seen);
+        if (cleaned !== STRIP_FIRESTORE_VALUE && cleaned !== undefined) {
+          outArr.push(cleaned);
         }
-      } catch { /* not JSON, keep as-is */ }
+      });
+      return outArr;
     }
-    out[k] = cleanForFirestore(v);
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (isInvalidFirestoreScalarOrClass(v)) continue;
+      // Strip raw base64 image data strings (these should be in Google Drive, not Firestore)
+      // Exempt logoBase64 since the company logo needs to be stored in settings.
+      if (k !== 'logoBase64' && typeof v === 'string' && v.startsWith('data:image')) {
+        out[k] = '[base64-removed]';
+        continue;
+      }
+      // For JSON string fields that may contain embedded fileData (PhotoURLs, WeedPhotosJSON, etc.)
+      if (typeof v === 'string' && v.length > 50000) {
+        try {
+          const parsed = JSON.parse(v);
+          if (Array.isArray(parsed)) {
+            const stripped = parsed.map(item => {
+              if (item && typeof item === 'object' && item.fileData) {
+                const rest = { ...item };
+                delete rest.fileData;
+                return rest;
+              }
+              return item;
+            });
+            out[k] = JSON.stringify(stripped);
+            continue;
+          }
+        } catch { /* not JSON, keep as-is */ }
+      }
+      const cleaned = cleanForFirestore(v, seen);
+      if (cleaned !== undefined) {
+        out[k] = cleaned;
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(obj);
   }
-  return out;
 }
 
 function snapToRecord(snap) {

@@ -324,5 +324,45 @@ describe('Phase 13 Item 2: Cross-Trial Ingredient Attribution & What-If Optimize
       targetUnit: 'ml/L'
     });
     expect(pred.supportingAnalogTrials.some(a => a.formulationName === 'F10 Pending')).toBe(false);
+    expect(costProposal.title).toContain('₹');
+  });
+
+  it('omits N/A placeholders from portfolio summaries and avoids duplicating step summaries in multi_tool_bundle', async () => {
+    const ings = [
+      { Name: 'Active Synth', Category: 'herbicide', Cost: 500, Unit: 'L' },
+      { Name: 'Carrier Water', Category: 'herbicide', Cost: 5, Unit: 'L' }
+    ];
+    const forms = [
+      {
+        ID: 'S_ONE',
+        Name: 'SynthSingle',
+        Code: 'SS-1',
+        Category: 'herbicide',
+        IngredientsJSON: JSON.stringify([
+          { name: 'Active Synth', quantity: 300, unit: 'ml' },
+          { name: 'Carrier Water', quantity: 700, unit: 'ml' }
+        ])
+      }
+    ];
+    const trls = [
+      { ID: 'CS1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'Untreated', IsControl: true },
+      { ID: 'TS1', ProjectID: 'P1', Category: 'herbicide', FormulationName: 'SynthSingle', Dosage: '30 ml/L', EfficacyDataJSON: JSON.stringify([{ daa: 14, controlPct: 91 }]) }
+    ];
+
+    const bundled = await detectAndExecuteAgronomicTool(
+      'Which of my herbicide formulations are closest to working at 25 ml/L? and Optimize SynthSingle formula for 25 ml/L',
+      { trials: trls, formulations: forms, ingredients: ings, activeCategory: 'herbicide' }
+    );
+
+    expect(bundled?.toolName).toBe('multi_tool_bundle');
+    const step1Sum = bundled.result.data.steps[0].summary;
+    const step2Sum = bundled.result.data.steps[1].summary;
+    expect(step1Sum).not.toContain('ED90=N/A');
+    expect(step1Sum).not.toContain('N/Ax');
+    expect(step1Sum).not.toContain('Cost@ED90=N/A');
+    expect(step1Sum).toContain('tested @ 30 ml/L');
+    expect(step2Sum).not.toContain('ED90=N/A');
+    expect(bundled.result.data.summary).not.toContain(step1Sum);
+    expect(bundled.result.data.summary).not.toContain(step2Sum);
   });
 });

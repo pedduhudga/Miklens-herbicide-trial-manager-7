@@ -2209,7 +2209,12 @@ function InChatFormulationOptimizationWidget({ data, onPromptClick }) {
 
   const baseCostL = Number(baseRow.costPerLiter ?? basePred.costPerLiter ?? 0);
   const optCostL = optPred.costPerLiter != null ? Number(optPred.costPerLiter) : null;
-  const costDelta = optCostL !== null ? Number((optCostL - baseCostL).toFixed(2)) : null;
+  const primaryDelta = optCostL !== null ? Number((optCostL - baseCostL).toFixed(2)) : null;
+  const proposalsWithCost = proposals.filter(p => typeof p.costDeltaPerL === 'number');
+  const isCombinedNet = proposalsWithCost.length > 1;
+  const costDelta = isCombinedNet
+    ? Number(proposalsWithCost.reduce((sum, p) => sum + p.costDeltaPerL, 0).toFixed(2))
+    : primaryDelta;
 
   return (
     <div className="my-3 bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3.5 not-prose">
@@ -2256,9 +2261,14 @@ function InChatFormulationOptimizationWidget({ data, onPromptClick }) {
           <div className="text-sm sm:text-base font-extrabold text-slate-900">₹{baseCostL.toFixed(2)}</div>
         </div>
         <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
-          <div className="text-[10px] font-bold uppercase text-indigo-700">Optimized Cost Delta</div>
+          <div className="text-[10px] font-bold uppercase text-indigo-700">
+            {isCombinedNet ? 'Net Cost Delta' : 'Optimized Cost Delta'}
+          </div>
           <div className={`text-sm sm:text-base font-extrabold ${costDelta !== null && costDelta <= 0 ? 'text-emerald-700' : 'text-indigo-900'}`}>
-            {costDelta !== null ? `${costDelta > 0 ? `+₹${costDelta}` : `-₹${Math.abs(costDelta)}`}/L` : '—'}
+            {costDelta !== null ? `${costDelta > 0 ? `+₹${costDelta.toFixed(2)}` : `-₹${Math.abs(costDelta).toFixed(2)}`}/L` : '—'}
+          </div>
+          <div className="text-[10px] text-indigo-700/80">
+            {isCombinedNet ? 'Net across combined proposals' : proposalsWithCost.length === 1 ? 'Single proposal net' : 'Estimated cost change'}
           </div>
         </div>
       </div>
@@ -2300,12 +2310,19 @@ function InChatFormulationOptimizationWidget({ data, onPromptClick }) {
         <div className="space-y-1.5">
           <div className="text-[10px] font-bold uppercase text-slate-500">Supporting Historical Proof Trials</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {analogs.slice(0, 4).map((a, idx) => (
-              <div key={a.formulationId || idx} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] flex items-center justify-between gap-2">
-                <span className="font-bold text-slate-800 truncate">{a.formulationName} ({a.similarityPct}% match, n={a.n})</span>
-                <span className="font-bold text-emerald-700 shrink-0">{a.weightedEfficacy}%</span>
-              </div>
-            ))}
+            {analogs.slice(0, 4).map((a, idx) => {
+              const isPendingAnalog = Boolean(a.pendingEvaluation) || a.weightedEfficacy == null || (a.n ?? a.sampleSize ?? 0) === 0;
+              return (
+                <div key={a.formulationId || idx} className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800 truncate">{a.formulationName} ({a.similarityPct}% match, n={a.n ?? a.sampleSize ?? 0})</span>
+                  {isPendingAnalog ? (
+                    <span className="font-semibold text-sky-700 shrink-0">Pending (0d)</span>
+                  ) : (
+                    <span className="font-bold text-emerald-700 shrink-0">{a.weightedEfficacy}%</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

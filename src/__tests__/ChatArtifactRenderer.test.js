@@ -220,4 +220,110 @@ describe('ChatArtifactRenderer - Interactive In-Chat Visual Artifacts', () => {
     expect(html).toContain('href="#/trials?focus=new%208"');
     expect(html).toContain('<a ');
   });
+
+  it('deep-sanitizes multi-level nested arrays, NaN/Infinity, functions, symbols, and class instances from AI chat sessions', () => {
+    class SyntheticInstance { constructor() { this.flag = true; } }
+    const deepPayload = {
+      id: 'sess_deep',
+      messages: [
+        {
+          role: 'assistant',
+          content: 'Analysis',
+          fnField: () => 'bad',
+          symField: Symbol('bad'),
+          nanField: Number.NaN,
+          infField: Number.POSITIVE_INFINITY,
+          instField: new SyntheticInstance(),
+          undefField: undefined,
+          toolResult: {
+            toolName: 'multi_tool_bundle',
+            steps: [
+              {
+                rows: [
+                  [['a1', 'a2'], ['b1', 'b2', undefined, Number.NaN, () => {}, new SyntheticInstance()]]
+                ],
+                observations: [[{ daa: 14 }, { daa: 21 }]],
+                ingredients: [[{ name: 'Active X', qty: 100 }]],
+                tables: { matrix: [[1, [2, [3]]]] }
+              }
+            ]
+          },
+          artifact: {
+            artifactType: 'multi_tool_bundle',
+            steps: [
+              {
+                stepNumber: 1,
+                artifact: {
+                  artifactType: 'formulation_portfolio',
+                  rows: [[10, 20], [30, 40]]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    };
+
+    const sanitized = sanitizeAiChatSessionForFirestore(deepPayload);
+    const walkAndAssertSafe = (val) => {
+      expect(val).not.toBeUndefined();
+      expect(typeof val).not.toBe('function');
+      expect(typeof val).not.toBe('symbol');
+      if (typeof val === 'number') {
+        expect(Number.isFinite(val)).toBe(true);
+      }
+      if (Array.isArray(val)) {
+        val.forEach(item => {
+          expect(Array.isArray(item)).toBe(false);
+          walkAndAssertSafe(item);
+        });
+      } else if (val && typeof val === 'object') {
+        const proto = Object.getPrototypeOf(val);
+        expect(proto === Object.prototype || proto === null || val instanceof Date).toBe(true);
+        Object.values(val).forEach(walkAndAssertSafe);
+      }
+    };
+
+    walkAndAssertSafe(sanitized);
+    expect(sanitized.messages[0].fnField).toBeUndefined();
+    expect(sanitized.messages[0].symField).toBeUndefined();
+    expect(sanitized.messages[0].nanField).toBeUndefined();
+    expect(sanitized.messages[0].infField).toBeUndefined();
+    expect(sanitized.messages[0].instField).toBeUndefined();
+  });
+
+  it('renders Pending (0d) for baseline-only historical proof analogs and distinguishes net vs gross cost deltas with currency', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ChatArtifactRenderer, {
+        artifactType: 'formulation_optimization',
+        data: {
+          formulationName: 'FormulaAlpha',
+          category: 'herbicide',
+          targetDosage: 25,
+          targetUnit: 'ml/L',
+          baselineRow: { ed90: 35, confidence: 'Medium', n: 4, costPerLiter: 300 },
+          optimizedPrediction: {
+            predictedEfficacyAtTarget: { estimate: 90 },
+            predictedEd90: 24.5,
+            costPerLiter: 320,
+            supportingAnalogTrials: [
+              { formulationId: 'AN_OK', formulationName: 'AnalogValid', similarityPct: 88, n: 3, weightedEfficacy: 91 },
+              { formulationId: 'AN_0D', formulationName: 'AnalogBaseline', similarityPct: 92, n: 1, weightedEfficacy: 0, pendingEvaluation: true }
+            ]
+          },
+          proposals: [
+            { id: 'dosage_down', type: 'dosage_down', title: 'Dosage-Down Boost', rationale: 'Add adjuvant', costDeltaPerL: 20 },
+            { id: 'cost_down', type: 'cost_down', title: 'Cost-Down Reformulation (₹35.00/L gross reduction)', rationale: 'Trim solvent', costDeltaPerL: -35 }
+          ]
+        }
+      })
+    );
+
+    expect(html).toContain('Pending (0d)');
+    expect(html).not.toContain('>0%<');
+    expect(html).toContain('Net Cost Delta');
+    expect(html).toContain('-₹15.00/L');
+    expect(html).toContain('Net across combined proposals');
+    expect(html).toContain('₹35.00/L gross reduction');
+  });
 });

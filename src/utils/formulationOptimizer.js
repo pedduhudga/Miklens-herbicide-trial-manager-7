@@ -406,7 +406,7 @@ export function predictFormulationOutcome({
   // 1. Score analog formulations via Jaccard + concentration proximity
   const analogs = [];
   port.formulations.forEach(f => {
-    if (f.n <= 0 || f.weightedEfficacy === null) return;
+    if (f.pendingEvaluation || f.n <= 0 || f.weightedEfficacy === null) return;
     const fIngs = parseRecipeIngredients(f.ingredients);
     if (fIngs.length === 0) return;
 
@@ -449,7 +449,12 @@ export function predictFormulationOutcome({
       sharedIngredients: sharedKeys.map(k => draftMap.get(k).displayName),
       sharedKeySet: new Set(sharedKeys),
       missingFromAnalogKeys: [...draftMap.keys()].filter(k => !fMap.has(k)),
-      proofTrialIds: (f.trialDetails || []).slice(0, 3).map(d => d.trialId).filter(Boolean)
+      proofTrialIds: (f.trialDetails || [])
+        .filter(d => !d.isBaselineOnly && d.primaryScore !== null)
+        .slice(0, 3)
+        .map(d => d.trialId)
+        .filter(Boolean),
+      pendingEvaluation: Boolean(f.pendingEvaluation)
     });
   });
 
@@ -582,7 +587,8 @@ export function predictFormulationOutcome({
     ed90: a.ed90,
     costPerLiter: a.costPerLiter,
     sharedIngredients: a.sharedIngredients,
-    proofTrialIds: a.proofTrialIds
+    proofTrialIds: a.proofTrialIds,
+    pendingEvaluation: Boolean(a.pendingEvaluation)
   }));
 
   return {
@@ -818,7 +824,7 @@ export function generateOptimizationProposals({
 
     if (bestSwap && (!costProposedIngs || (getFormulationCostDetails(costProposedIngs, catIngs).costPerUnit || 0) >= currentCostPerL)) {
       costProposedIngs = bestSwap.candidateIngs;
-      costRationale = `Replace ${bestSwap.replaced} with lower-cost compatible ${bestSwap.replacement}, saving ~${bestSwap.savingsPerL}/L without introducing tank-mix antagonism.`;
+      costRationale = `Replace ${bestSwap.replaced} with lower-cost compatible ${bestSwap.replacement}, saving ~₹${Number(bestSwap.savingsPerL).toFixed(2)}/L without introducing tank-mix antagonism.`;
     }
 
     if (costProposedIngs) {
@@ -838,7 +844,7 @@ export function generateOptimizationProposals({
         proposals.push({
           id: 'cost_down',
           type: 'cost_down',
-          title: `Cost-Down Reformulation (${Math.abs(costDeltaPerL)}/L reduction)`,
+          title: `Cost-Down Reformulation (₹${Math.abs(costDeltaPerL).toFixed(2)}/L gross reduction)`,
           rationale: costRationale,
           proposedIngredients: costProposedIngs,
           predictedEfficacyAtTarget: prediction.predictedEfficacyAtTarget,

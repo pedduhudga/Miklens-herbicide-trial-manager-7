@@ -1513,7 +1513,7 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
           data: {
             stepCount: steps.length,
             steps: steps.map(s => ({ stepNumber: s.stepNumber, toolName: s.toolName, label: s.label, summary: s.summary })),
-            summary: steps.map(s => s.summary).join('\n\n')
+            summary: `Completed ${steps.length}-step ${activeCategory} formulation analysis at target ${optExtractedDose} ${optExtractedUnit}.`
           },
           artifact: {
             artifactType: 'multi_tool_bundle',
@@ -2224,9 +2224,26 @@ export async function toolAnalyzeFormulationPortfolio(
   const starFormulations = portfolio.formulations.filter(f => f.quadrant === 'star');
   const costHeavyFormulations = portfolio.formulations.filter(f => f.quadrant === 'cost_heavy');
 
-  const topSummary = portfolio.formulations.slice(0, 5).map(f =>
-    `${f.formulationName} [${f.quadrant}, n=${f.n}, Eff=${f.weightedEfficacy ?? 'N/A'}%, ED90=${f.ed90 ?? 'N/A'}, Gap=${f.dosageGapRatio ?? 'N/A'}x, Cost@ED90=${f.costAtEd90 ?? 'N/A'}]`
-  ).join('; ');
+  const topSummary = portfolio.formulations.slice(0, 5).map(f => {
+    const parts = [f.quadrant, `n=${f.n}`];
+    if (f.pendingEvaluation) {
+      parts.push('Pending (0d)');
+    } else if (f.weightedEfficacy !== null && f.weightedEfficacy !== undefined) {
+      parts.push(`Eff=${f.weightedEfficacy}%`);
+    }
+    if (f.ed90 !== null && f.ed90 !== undefined) {
+      parts.push(`ED90=${f.ed90} ${portfolio.targetUnit}`);
+    } else if (f.avgTestedDosage !== null && f.avgTestedDosage !== undefined) {
+      parts.push(`tested @ ${f.avgTestedDosage} ${portfolio.targetUnit}`);
+    }
+    if (f.dosageGapRatio !== null && f.dosageGapRatio !== undefined) {
+      parts.push(`Gap=${f.dosageGapRatio}x`);
+    }
+    if (f.costAtEd90 !== null && f.costAtEd90 !== undefined) {
+      parts.push(`Cost@ED90=₹${Number(f.costAtEd90).toFixed(2)}`);
+    }
+    return `${f.formulationName} [${parts.join(', ')}]`;
+  }).join('; ');
 
   return {
     success: true,
@@ -2516,6 +2533,10 @@ export async function toolOptimizeFormulationForTarget(
       })
     : null;
 
+  const rateContextStr = targetRow.ed90 != null
+    ? `, current ED90=${targetRow.ed90} ${portfolio.targetUnit}`
+    : (targetRow.avgTestedDosage != null ? `, tested @ ${targetRow.avgTestedDosage} ${portfolio.targetUnit}` : '');
+
   return {
     success: true,
     data: {
@@ -2528,7 +2549,7 @@ export async function toolOptimizeFormulationForTarget(
       optimizedPrediction,
       proposals: optimization.proposals,
       topIngredientLifts: ingredientEffects.ingredients.slice(0, 5),
-      summary: `Optimization plan for ${targetRow.formulationName} (${activeCategory}, n=${targetRow.n}, ${targetRow.confidence} confidence, current ED90=${targetRow.ed90 ?? 'N/A'} ${portfolio.targetUnit}): generated ${optimization.proposals.length} proposal(s) targeting ${portfolio.targetDosage} ${portfolio.targetUnit}.`
+      summary: `Optimization plan for ${targetRow.formulationName} (${activeCategory}, n=${targetRow.n}, ${targetRow.confidence} confidence${rateContextStr}): generated ${optimization.proposals.length} proposal(s) targeting ${portfolio.targetDosage} ${portfolio.targetUnit}.`
     },
     artifact: {
       artifactType: 'formulation_optimization',
