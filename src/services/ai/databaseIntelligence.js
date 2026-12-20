@@ -23,6 +23,140 @@ function getTrialTarget(t) {
   return t.WeedSpecies || t.WeedTarget || t.DiseaseTarget || t.PestTarget || t.NutrientType || t.BiostimulantType || t.Target || 'Mixed';
 }
 
+const INVESTIGATOR_STOPWORDS = new Set([
+  'the', 'and', 'for', 'both', 'best', 'top', 'trial', 'trials', 'single', 'which',
+  'who', 'what', 'show', 'list', 'find', 'give', 'suggest', 'them', 'their', 'from',
+  'with', 'admin', 'user', 'users', 'scientist', 'viewer', 'developer', 'unassigned',
+  'miklens', 'herbicide', 'fungicide', 'pesticide', 'nutrition', 'biostimulant',
+  'plot', 'plots', 'control', 'efficacy', 'formulation', 'formula', 'crop', 'weed',
+  'test', 'tested', 'compare', 'vs', 'versus', 'one', 'all', 'our', 'new', 'old',
+  'active', 'completed', 'finalized', 'month', 'year', 'days', 'day', 'date', 'name'
+]);
+
+function escapeRegExp(s = '') {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildInvestigatorProfiles(catTrials = [], users = []) {
+  const profiles = new Map();
+  const addAlias = (key, label, alias) => {
+    const k = norm(key);
+    if (!k) return;
+    if (!profiles.has(k)) {
+      profiles.set(k, { key: k, label: label || key, aliases: new Set(), uids: new Set() });
+    }
+    const p = profiles.get(k);
+    if (alias && String(alias).trim()) {
+      const a = norm(alias);
+      p.aliases.add(a);
+      if (a.includes('@')) p.aliases.add(a.split('@')[0]);
+    }
+  };
+
+  for (const u of Array.isArray(users) ? users : []) {
+    const uid = String(u?.uid || u?.UID || u?.id || u?.ID || '').trim();
+    const label = String(u?.DisplayName || u?.displayName || u?.Name || u?.name || u?.Username || u?.Email || u?.email || uid).trim();
+    if (!label) continue;
+    const key = uid || label;
+    addAlias(key, label, label);
+    addAlias(key, label, u?.Username || u?.username);
+    addAlias(key, label, u?.Email || u?.email);
+    const p = profiles.get(norm(key));
+    if (uid) p.uids.add(norm(uid));
+    if (Array.isArray(u?.previousUids)) u.previousUids.forEach(x => x && p.uids.add(norm(x)));
+    if (Array.isArray(u?.PreviousUids)) u.PreviousUids.forEach(x => x && p.uids.add(norm(x)));
+  }
+
+  for (const t of catTrials) {
+    const inv = getTrialInvestigator(t);
+    if (!inv || norm(inv) === 'unassigned') continue;
+    const invEmail = String(t.InvestigatorEmail || '').trim();
+    const createdBy = String(t.CreatedBy || '').trim();
+
+    // Try merging with an existing user profile by UID, email, or name
+    let existingKey = null;
+    for (const [k, p] of profiles.entries()) {
+      if (
+        (createdBy && p.uids.has(norm(createdBy))) ||
+        (invEmail && p.aliases.has(norm(invEmail))) ||
+        p.aliases.has(norm(inv))
+      ) {
+        existingKey = k;
+        break;
+      }
+    }
+    const targetKey = existingKey || inv;
+    addAlias(targetKey, profiles.get(norm(targetKey))?.label || inv, inv);
+    if (invEmail) addAlias(targetKey, profiles.get(norm(targetKey))?.label || inv, invEmail);
+    if (createdBy) profiles.get(norm(targetKey)).uids.add(norm(createdBy));
+  }
+
+  return Array.from(profiles.values());
+}
+
+function matchMentionedInvestigators(qLower = '', profiles = []) {
+  const matched = [];
+  const seenKeys = new Set();
+
+  for (const p of profiles) {
+    let hit = false;
+    for (const alias of p.aliases) {
+      if (!alias || alias.length < 3 || INVESTIGATOR_STOPWORDS.has(alias)) continue;
+      // Match full alias OR first-name token (>= 3 chars) at word boundaries
+      const firstToken = alias.split(/[\s._-]+/)[0];
+      const candidates = firstToken && firstToken.length >= 3 && !INVESTIGATOR_STOPWORDS.has(firstToken)
+        ? [alias, firstToken]
+        : [alias];
+      for (const cand of candidates) {
+        if (cand.length < 3 || INVESTIGATOR_STOPWORDS.has(cand)) continue;
+        const re = new RegExp(`\\b${escapeRegExp(cand)}\\b`, 'i');
+        if (re.test(qLower)) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) break;
+    }
+    if (hit && !seenKeys.has(p.key)) {
+      seenKeys.add(p.key);
+      matched.push(p);
+    }
+  }
+  return matched;
+}
+
+function scoreAndFormatTrial(t, activeCategory) {
+  const eff = getTrialCalculatedEfficacy(t, activeCategory);
+  const days = getTrialDays(t);
+  const effNum = eff !== null && Number.isFinite(eff) ? Math.round(eff) : -1;
+  const score = (days >= 7 ? 200 : days > 0 ? 100 : 0) + (effNum > 0 ? effNum * 0.65 : 0) + Math.min(days, 60) * 0.6;
+  return {
+    id: String(t.ID || t.id),
+    form: t.FormulationName || 'Unknown',
+    dose: extractCleanDosage(t),
+    target: getTrialTarget(t),
+    crop: t.Crop || 'Non-Crop',
+    eff: effNum >= 0 ? effNum : null,
+    days,
+    score,
+    investigator: getTrialInvestigator(t),
+  };
+}
+
+function trialBelongsToInvestigator(t, profile) {
+  const fields = [t.InvestigatorName, t.InvestigatorEmail, t.SharedBy, t.CreatedBy]
+    .map(v => norm(v))
+    .filter(Boolean);
+  for (const f of fields) {
+    if (profile.uids.has(f)) return true;
+    for (const alias of profile.aliases) {
+      if (!alias || alias.length < 3) continue;
+      if (f === alias || f.includes(alias)) return true;
+    }
+  }
+  return false;
+}
+
 function getTrialInvestigator(t) {
   return String(t.InvestigatorName || t.InvestigatorEmail || t.SharedBy || t.CreatedBy || 'Unassigned').trim();
 }
@@ -644,6 +778,65 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       summary: md,
       data: { count: pending.length, trialIds: pending.map(t => String(t.ID || t.id)) }
     };
+  }
+
+  // 1.95. Per-investigator best trial lookup (e.g. "pavan and sandeep the best trial", "suggest best trial for pavan")
+  const wantsBestOrSingleTrial = /\b(best|top|winner|highest|longest|single|suggest|compare|trials?)\b/i.test(qLower)
+    && !/\b(how many|count)\b/i.test(qLower);
+  if (wantsBestOrSingleTrial) {
+    const invProfiles = buildInvestigatorProfiles(catTrials, context.users || []);
+    const matchedInvs = matchMentionedInvestigators(qLower, invProfiles);
+    if (matchedInvs.length > 0) {
+      const results = matchedInvs.map(profile => {
+        const invTrials = catTrials.filter(t => trialBelongsToInvestigator(t, profile));
+        const ranked = invTrials
+          .map(t => scoreAndFormatTrial(t, activeCategory))
+          .sort((a, b) => b.score - a.score || (b.eff ?? -1) - (a.eff ?? -1) || b.days - a.days);
+        return {
+          investigator: profile.label,
+          totalTrials: invTrials.length,
+          bestTrial: ranked[0] || null,
+          topTrials: ranked.slice(0, 3),
+        };
+      });
+
+      const withWinners = results.filter(r => r.bestTrial);
+      const overallWinner = withWinners.length > 0
+        ? [...withWinners].sort((a, b) => b.bestTrial.score - a.bestTrial.score || (b.bestTrial.eff ?? -1) - (a.bestTrial.eff ?? -1) || b.bestTrial.days - a.bestTrial.days)[0]
+        : null;
+
+      let md = '';
+      if (overallWinner) {
+        const wt = overallWinner.bestTrial;
+        const wEff = wt.eff !== null ? `${wt.eff}%` : 'Pending';
+        const wDays = wt.days > 0 ? `${wt.days}d` : '0d (single-day / baseline only)';
+        if (results.length >= 2) {
+          md += `**Single Best Trial Overall (${results.map(r => r.investigator).join(' vs ')}):** [🔬 Trial: ${wt.form} @ ${wt.dose} (${wt.id})](#/trials?focus=${encodeURIComponent(wt.id)}) by **${overallWinner.investigator}** — **${wEff}** efficacy, **${wDays}** control on **${wt.target}**.\n\n`;
+        } else {
+          md += `**Best ${activeCategory} Trial for ${overallWinner.investigator}:** [🔬 Trial: ${wt.form} @ ${wt.dose} (${wt.id})](#/trials?focus=${encodeURIComponent(wt.id)}) — **${wEff}** efficacy, **${wDays}** control on **${wt.target}** (out of ${overallWinner.totalTrials} trial(s)).\n\n`;
+        }
+      } else {
+        md += `No **${activeCategory}** Field Plot Trials found for ${results.map(r => `**${r.investigator}**`).join(', ')}.\n\n`;
+      }
+
+      md += `| Investigator | Plots | Best Trial | Efficacy | Control | Target |\n| --- | --- | --- | --- | --- | --- |\n`;
+      for (const r of results) {
+        if (!r.bestTrial) {
+          md += `| **${r.investigator}** | 0 | *No ${activeCategory} trials found* | — | — | — |\n`;
+        } else {
+          const bt = r.bestTrial;
+          md += `| **${r.investigator}** | ${r.totalTrials} | [🔬 Trial: ${bt.form} @ ${bt.dose} (${bt.id})](#/trials?focus=${encodeURIComponent(bt.id)}) | ${bt.eff !== null ? `${bt.eff}%` : 'Pending'} | ${bt.days > 0 ? `${bt.days}d` : '0d'} | ${bt.target} |\n`;
+        }
+      }
+
+      return {
+        matched: true,
+        intent: 'INVESTIGATOR_BEST_TRIAL',
+        provenance: 'Database Intelligence',
+        summary: md,
+        data: { investigators: results, overallWinner: overallWinner ? { investigator: overallWinner.investigator, trial: overallWinner.bestTrial } : null }
+      };
+    }
   }
 
   // 2. "Which investigator conducted the most successful trials?"

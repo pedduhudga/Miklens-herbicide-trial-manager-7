@@ -363,5 +363,33 @@ describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
       expect(pending.data.count).toBe(1);
       expect(pending.data.trialIds).toEqual(['c3']);
     });
+
+    it('answers "pavan and sandeep the best trial suggest both of them single trial which is the best" per investigator and overall', () => {
+      const users = [
+        { uid: 'u_pavan', DisplayName: 'Pavan Kumar', Email: 'pavan@miklens.com' },
+        { uid: 'u_sandeep', DisplayName: 'Sandeep R', Email: 'sandeep@miklens.com' },
+      ];
+      const invTrials = [
+        { ID: 'p1', Category: 'herbicide', FormulationName: 'Pavan-Best', WeedSpecies: 'Cyperus', Dosage: '5 ml/L', FinalEfficacy: 90, FinalControlDuration: 20, CreatedBy: 'u_pavan', InvestigatorName: 'Pavan Kumar' },
+        { ID: 'p2', Category: 'herbicide', FormulationName: 'Pavan-Low', WeedSpecies: 'Cyperus', Dosage: '5 ml/L', FinalEfficacy: 60, FinalControlDuration: 7, CreatedBy: 'u_pavan', InvestigatorName: 'Pavan Kumar' },
+        { ID: 's1', Category: 'herbicide', FormulationName: 'Sandeep-Best', WeedSpecies: 'Broadleaf', Dosage: '10 ml/L', FinalEfficacy: 95, FinalControlDuration: 25, CreatedBy: 'u_sandeep', InvestigatorName: 'Sandeep R' },
+        { ID: 'g1', Category: 'herbicide', FormulationName: 'Global-Other', WeedSpecies: 'Broadleaf', Dosage: '35 ml/L', FinalEfficacy: 100, FinalControlDuration: 26, CreatedBy: 'u_other', InvestigatorName: 'Ravi' },
+      ];
+      const res = answerStructuredDatabaseQuery(
+        'pavan and sandeep the best trial suggest both of them single trial which is the best',
+        { activeCategory: 'herbicide', trials: invTrials, formulations: [], projects: [], users }
+      );
+      expect(res.matched).toBe(true);
+      expect(res.intent).toBe('INVESTIGATOR_BEST_TRIAL');
+      expect(res.data.investigators).toHaveLength(2);
+      expect(res.data.overallWinner.trial.id).toBe('s1'); // MUST NOT pick Ravi's global trial g1!
+      const pavanRow = res.data.investigators.find(r => r.investigator.toLowerCase().includes('pavan'));
+      const sandeepRow = res.data.investigators.find(r => r.investigator.toLowerCase().includes('sandeep'));
+      expect(pavanRow.bestTrial.id).toBe('p1');
+      expect(sandeepRow.bestTrial.id).toBe('s1');
+      expect(res.summary).toContain('p1');
+      expect(res.summary).toContain('s1');
+      expect(res.summary).not.toContain('g1');
+    });
   });
 });
