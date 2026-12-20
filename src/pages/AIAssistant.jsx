@@ -3674,13 +3674,13 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2 shrink-0">
                         {isLoading && generationStage ? (
-                          <span className="hidden md:inline text-[11px] text-emerald-700 font-medium animate-pulse">
+                          <span className="hidden xl:inline whitespace-nowrap text-[11px] text-emerald-700 font-medium animate-pulse">
                             {generationStage} ({elapsedSeconds}s)
                           </span>
                         ) : (
-                          <span className="hidden md:inline text-[11px] text-[#64748B]">
+                          <span className="hidden 2xl:inline whitespace-nowrap text-[11px] text-[#64748B]">
                             Enter to send • Shift+Enter for new line
                           </span>
                         )}
@@ -3688,7 +3688,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                           <button
                             type="button"
                             onClick={handleStopGenerating}
-                            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
+                            className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
                             title="Stop generating response"
                           >
                             <Square className="w-3 h-3 fill-current" />
@@ -3698,7 +3698,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                           <button
                             type="submit"
                             disabled={!input.trim()}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           >
                             <span>Send</span>
                             <SendHorizontal className="w-3.5 h-3.5" />

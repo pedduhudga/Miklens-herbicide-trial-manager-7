@@ -489,6 +489,86 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     };
   }
 
+  // 1.7. Temporal best/top/list trial query (e.g. "my best trial of june 2026", "top trials in october", "trials from last month")
+  const namedMonthMatch = qLower.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s*,?\s*(20\d{2}))?\b/i);
+  const relativeMonthMatch = /\b(last\s+month|this\s+month)\b/i.test(qLower);
+  const isTemporalBestOrList = (namedMonthMatch || relativeMonthMatch)
+    && !sinceMonthMatch
+    && /\b(best|top|winner|highest|longest|trials?|list|show|find|rank|my)\b/i.test(qLower);
+  if (isTemporalBestOrList) {
+    const monthLookup = {
+      jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
+      may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7,
+      sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,
+    };
+    const now = context.nowDate instanceof Date ? context.nowDate : new Date();
+    let startDate;
+    let endDate;
+    let periodLabel;
+    if (namedMonthMatch) {
+      const mIdx = monthLookup[namedMonthMatch[1].toLowerCase()];
+      let yr = namedMonthMatch[2] ? parseInt(namedMonthMatch[2], 10) : now.getFullYear();
+      if (!namedMonthMatch[2] && mIdx > now.getMonth()) yr -= 1;
+      startDate = new Date(yr, mIdx, 1);
+      endDate = new Date(yr, mIdx + 1, 0, 23, 59, 59, 999);
+      periodLabel = `${startDate.toLocaleString('en-US', { month: 'long' })} ${yr}`;
+    } else if (/\bthis\s+month\b/i.test(qLower)) {
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+      periodLabel = startDate.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    } else {
+      const py = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+      const pm = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
+      startDate = new Date(py, pm, 1);
+      endDate = new Date(py, pm + 1, 0, 23, 59, 59, 999);
+      periodLabel = startDate.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    }
+    const sMs = startDate.getTime();
+    const eMs = endDate.getTime();
+    const matched = catTrials
+      .filter(t => {
+        const d = parseTrialDate(t);
+        if (!d) return false;
+        const ms = d.getTime();
+        return ms >= sMs && ms <= eMs;
+      })
+      .map(t => {
+        const eff = getTrialCalculatedEfficacy(t, activeCategory);
+        const days = getTrialDays(t);
+        const effNum = eff !== null && Number.isFinite(eff) ? Math.round(eff) : -1;
+        // Prefer sustained multi-day control over 0d single-day plots
+        const score = (days >= 7 ? 200 : days > 0 ? 100 : 0) + (effNum > 0 ? effNum * 0.65 : 0) + Math.min(days, 60) * 0.6;
+        return { t, id: String(t.ID || t.id), form: t.FormulationName || 'Unknown', dose: extractCleanDosage(t), target: getTrialTarget(t), eff: effNum >= 0 ? effNum : null, days, score, dateStr: String(t.Date || t.CreatedAt || '').slice(0, 10) };
+      })
+      .sort((a, b) => b.score - a.score || (b.eff ?? -1) - (a.eff ?? -1) || b.days - a.days);
+
+    if (matched.length === 0) {
+      return {
+        matched: true,
+        intent: 'TEMPORAL_BEST_TRIAL',
+        provenance: 'Database Intelligence',
+        summary: `No **${activeCategory}** Field Plot Trials were recorded in **${periodLabel}** (out of ${catTrials.length} total ${activeCategory} trials).`,
+        data: { periodLabel, count: 0, winner: null, trials: [] }
+      };
+    }
+
+    const w = matched[0];
+    const wEff = w.eff !== null ? `${w.eff}%` : 'Pending';
+    const wDays = w.days > 0 ? `${w.days}d` : '0d (single-day / baseline only)';
+    let md = `**Best ${activeCategory} Trial of ${periodLabel}:** [🔬 Trial: ${w.form} @ ${w.dose} (${w.id})](#/trials?focus=${encodeURIComponent(w.id)}) — **${wEff}** efficacy, **${wDays}** control on **${w.target}** (${matched.length} trial(s) recorded in ${periodLabel}).\n\n`;
+    md += `| Trial | Target | Efficacy | Control | Date |\n| --- | --- | --- | --- | --- |\n`;
+    matched.slice(0, 8).forEach(r => {
+      md += `| [🔬 Trial: ${r.form} @ ${r.dose} (${r.id})](#/trials?focus=${encodeURIComponent(r.id)}) | ${r.target} | ${r.eff !== null ? `${r.eff}%` : 'Pending'} | ${r.days > 0 ? `${r.days}d` : '0d'} | ${r.dateStr} |\n`;
+    });
+    return {
+      matched: true,
+      intent: 'TEMPORAL_BEST_TRIAL',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: { periodLabel, count: matched.length, winner: w, trials: matched.slice(0, 12) }
+    };
+  }
+
   // 2. "Which investigator conducted the most successful trials?"
   if (/\b(which|top|best)\b.*\binvestigator/i.test(qLower)) {
     const byInv = new Map();

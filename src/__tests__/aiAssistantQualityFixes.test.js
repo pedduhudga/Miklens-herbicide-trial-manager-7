@@ -3,6 +3,7 @@ import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRoute
 import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { generateCategoryChunks } from '../services/rag/ragChunker.js';
+import { filterTrialsByTemporalWindow } from '../services/rag/ragEngine.js';
 
 const MOCK_FORMULATIONS = [
   { ID: 'f1', Name: 'Alpha-X', Category: 'herbicide' },
@@ -248,6 +249,58 @@ describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
       expect(obs14.efficacy).toBeNull(); // Empty string '' must NOT be coerced to 0!
       const obs21 = t3Chunk.metadata.observations.find(o => o.daa === 21);
       expect(obs21.efficacy).toBe(92);
+    });
+
+    it('answers "my the best trial of june 2026" deterministically and prefers sustained control over 0d plots', () => {
+      const juneTrials = [
+        {
+          ID: 'j1',
+          Category: 'herbicide',
+          FormulationName: 'SingleDay-High',
+          WeedSpecies: 'Cyperus',
+          Dosage: '10 ml/L',
+          FinalEfficacy: 98,
+          FinalControlDuration: 0,
+          Date: '2026-06-05',
+        },
+        {
+          ID: 'j2',
+          Category: 'herbicide',
+          FormulationName: 'Sustained-Pro',
+          WeedSpecies: 'Cyperus',
+          Dosage: '5 ml/L',
+          FinalEfficacy: 88,
+          FinalControlDuration: 21,
+          Date: '2026-06-18',
+        },
+        {
+          ID: 'aug1',
+          Category: 'herbicide',
+          FormulationName: 'August-Only',
+          WeedSpecies: 'Cyperus',
+          Dosage: '5 ml/L',
+          FinalEfficacy: 99,
+          FinalControlDuration: 30,
+          Date: '2026-08-12',
+        },
+      ];
+      const tempRes = filterTrialsByTemporalWindow(juneTrials, 'my the best trial of june 2026', new Date('2026-12-20'));
+      expect(tempRes.matched).toBe(true);
+      expect(tempRes.label).toBe('June 2026');
+      expect(tempRes.windowTrials.map(t => t.ID)).toEqual(['j1', 'j2']);
+
+      const dbRes = answerStructuredDatabaseQuery('my the best trial of june 2026', {
+        activeCategory: 'herbicide',
+        trials: juneTrials,
+        formulations: [],
+        projects: [],
+        nowDate: new Date('2026-12-20'),
+      });
+      expect(dbRes.matched).toBe(true);
+      expect(dbRes.intent).toBe('TEMPORAL_BEST_TRIAL');
+      expect(dbRes.data.periodLabel).toBe('June 2026');
+      expect(dbRes.data.count).toBe(2);
+      expect(dbRes.data.winner.id).toBe('j2');
     });
   });
 });

@@ -35,7 +35,24 @@ export function filterTrialsByTemporalWindow(trials = [], query = '', nowDate = 
   const isThisWeek = /\bthis\s+week\b/i.test(qLower);
   const isRecent = /\b(?:recent|recently|latest|last\s+30\s+days|past\s+month)\b/i.test(qLower);
 
-  if (!isLastMonth && !isThisMonth && !isLastWeek && !isThisWeek && !isRecent) {
+  const monthLookup = {
+    jan: 0, january: 0,
+    feb: 1, february: 1,
+    mar: 2, march: 2,
+    apr: 3, april: 3,
+    may: 4,
+    jun: 5, june: 5,
+    jul: 6, july: 6,
+    aug: 7, august: 7,
+    sep: 8, sept: 8, september: 8,
+    oct: 9, october: 9,
+    nov: 10, november: 10,
+    dec: 11, december: 11,
+  };
+  const namedMonthMatch = qLower.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s*,?\s*(20\d{2}))?\b/i);
+  const yearOnlyMatch = !namedMonthMatch ? qLower.match(/\b(?:in|of|from|during|year)\s+(20\d{2})\b/i) : null;
+
+  if (!isLastMonth && !isThisMonth && !isLastWeek && !isThisWeek && !isRecent && !namedMonthMatch && !yearOnlyMatch) {
     return { matched: false, label: '', windowTrials: trials };
   }
 
@@ -44,7 +61,21 @@ export function filterTrialsByTemporalWindow(trials = [], query = '', nowDate = 
   let endMs = null;
   let label = '';
 
-  if (isThisMonth) {
+  if (namedMonthMatch) {
+    const mKey = namedMonthMatch[1].toLowerCase();
+    const mIdx = monthLookup[mKey];
+    let yr = namedMonthMatch[2] ? parseInt(namedMonthMatch[2], 10) : ref.getFullYear();
+    if (!namedMonthMatch[2] && mIdx > ref.getMonth()) yr -= 1;
+    startMs = new Date(yr, mIdx, 1).getTime();
+    endMs = new Date(yr, mIdx + 1, 0, 23, 59, 59, 999).getTime();
+    const prettyMonth = new Date(yr, mIdx, 1).toLocaleString('en-US', { month: 'long' });
+    label = `${prettyMonth} ${yr}`;
+  } else if (yearOnlyMatch) {
+    const yr = parseInt(yearOnlyMatch[1], 10);
+    startMs = new Date(yr, 0, 1).getTime();
+    endMs = new Date(yr, 11, 31, 23, 59, 59, 999).getTime();
+    label = `${yr}`;
+  } else if (isThisMonth) {
     startMs = new Date(ref.getFullYear(), ref.getMonth(), 1).getTime();
     endMs = new Date(ref.getFullYear(), ref.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
     label = 'this month';
