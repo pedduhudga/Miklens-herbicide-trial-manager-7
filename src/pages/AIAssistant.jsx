@@ -18,13 +18,13 @@ import {
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { 
-  Sparkles, SendHorizontal, Trash2, Copy, Check, Paperclip, X, Mic, MicOff, 
+  Sparkles, Trash2, Copy, Check, X, Mic, 
   Image as ImageIcon, Search, PlusCircle, MessageSquare, FlaskConical, Target, 
   TrendingUp, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Zap,
   Activity, Stethoscope, CloudSun, ArrowRight, PanelLeftClose,
   PanelLeftOpen, ChevronDown, Layers, Wrench, BarChart2, ShieldCheck,
   Compass, Award, Share2, Printer, History,
-  Square, Pencil, RefreshCw, ArrowDown
+  Pencil, RefreshCw, ArrowDown
 } from 'lucide-react';
 import { safeDecodeURIComponent } from '../utils/helpers.js';
 import { sanitizeAiContent } from '../utils/sanitize.js';
@@ -57,6 +57,7 @@ import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
+import { routeWithHybridEngine } from '../services/ai/hybridRouter.js';
 import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
 import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 import {
@@ -71,10 +72,7 @@ import {
 import { formatResearchMemoryContext, updateResearchMemory } from '../services/ai/researchMemory.js';
 import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIntelligence.js';
 import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
-import { 
-  detectAndExecuteAgronomicTool, 
-  toolParseVoiceScout
-} from '../services/aiTools.js';
+import { toolParseVoiceScout } from '../services/aiTools.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
 import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
 import TrialQuickPeekModal from '../components/TrialQuickPeekModal.jsx';
@@ -858,8 +856,21 @@ export default function AIAssistant({ onMenuClick }) {
 
       let executedTool = null;
       let pendingDataFix = null;
+      let routeMeta = { route: 'fast_local', routeLabel: 'Fast Local' };
       try {
-        executedTool = await detectAndExecuteAgronomicTool(userMsg, toolContext);
+        const hybridRes = await routeWithHybridEngine({
+          query: userMsg,
+          activeCategory,
+          context: toolContext,
+          history: newHistory.slice(-5, -1),
+          getAppState,
+          localOnly: Boolean(instantLocalMode || isOffline || img || dbIntelResult?.matched),
+        });
+        executedTool = hybridRes?.executedTool || null;
+        routeMeta = {
+          route: hybridRes?.route || 'rag_fallback',
+          routeLabel: hybridRes?.routeLabel || 'RAG Fallback',
+        };
         if (executedTool?.result?.artifact?.repairedTrialPayload && executedTool?.result?.artifact?.requiresConfirmation !== false) {
           // Never silently mutate database records: stage as a proposed fix requiring explicit user confirmation
           pendingDataFix = {
@@ -1676,6 +1687,8 @@ ${catAiLabels.sensorDirective}`
           model: actualResponderModel,
           responseMode,
           provenance: responseProvenance,
+          route: routeMeta.route,
+          routeLabel: routeMeta.routeLabel,
           evidenceVerification,
           userPrompt: userMsg,
           compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,
@@ -2990,6 +3003,17 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                   {msg.meta.provenance && (
                                     <span className="flex items-center gap-1 bg-teal-50 text-teal-800 border border-teal-200/70 px-2 py-0.5 rounded-md font-semibold">
                                       Source: {msg.meta.provenance}
+                                    </span>
+                                  )}
+                                  {msg.meta.routeLabel && (
+                                    <span className={`flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border ${
+                                      msg.meta.route === 'function_call'
+                                        ? 'bg-sky-50 text-sky-800 border-sky-200/70'
+                                        : msg.meta.route === 'fast_local'
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200/70'
+                                        : 'bg-slate-50 text-slate-700 border-slate-200/70'
+                                    }`}>
+                                      Route: {msg.meta.routeLabel}
                                     </span>
                                   )}
                                   {msg.meta.rag?.resolvedEntities?.formulation && (
