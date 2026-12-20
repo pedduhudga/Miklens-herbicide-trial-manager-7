@@ -31,6 +31,10 @@ db.version(4).stores({
   trash: 'id, entityType, category, deletedAt'
 });
 
+db.version(5).stores({
+  aiChatSessions: 'id, category, updatedAt, timestamp'
+});
+
 /**
  * Migration helper to copy data from a raw legacy IndexedDB store into a Dexie table.
  */

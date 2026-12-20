@@ -3,12 +3,13 @@
 // Verifies referenced Trial IDs, Formulation links, and observation completeness against live DB records.
 
 import { safeJsonParse } from '../../utils/helpers.js';
-import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
-import { calculateEfficacy, getObservationPrimaryValue } from '../../utils/categoryConfig.js';
-
-function norm(s = '') {
-  return String(s || '').trim().toLowerCase();
-}
+import {
+  normClaimText as norm,
+  extractSameRowWindow,
+  extractRecordedObservationEfficacies,
+  extractTrialCitations,
+  extractFormulaCitations,
+} from './claimChecker.js';
 
 /**
  * Verifies claims and record citations in an AI response against the actual category database.
@@ -42,11 +43,10 @@ export function verifyEvidenceBeforeAnswer({
   const checkedFormulations = [];
 
   // 1. Check all Trial focus links: [🔬 Trial: <Form> @ <Dose> (<ID>)](#/trials?focus=<ID>)
-  const trialLinkRe = /\[[^\]]*Trial:\s*([^@\]]+?)(?:\s*@[^\]]*)?\]\(#\/trials\?focus=([^)#\s]+)\)/gi;
-  let m;
-  while ((m = trialLinkRe.exec(String(responseText || ''))) !== null) {
-    const citedForm = norm(m[1]);
-    const citedId = decodeURIComponent(String(m[2] || '')).trim();
+  const trialCitations = extractTrialCitations(responseText);
+  for (const cite of trialCitations) {
+    const citedForm = cite.citedForm;
+    const citedId = cite.trialId;
     const tidLower = citedId.toLowerCase();
     checkedTrialIds.push(citedId);
 
@@ -65,7 +65,7 @@ export function verifyEvidenceBeforeAnswer({
       issues.push({
         type: 'formulation_mismatch',
         trialId: citedId,
-        message: `Trial "${citedId}" belongs to "${actualTrial.FormulationName}", not "${m[1].trim()}".`,
+        message: `Trial "${citedId}" belongs to "${actualTrial.FormulationName}", not "${cite.citedFormRaw}".`,
       });
     }
 
@@ -79,47 +79,12 @@ export function verifyEvidenceBeforeAnswer({
         });
       }
     } else {
-      // Check numeric efficacy & control duration on the SAME line/row as the cited trial link
-      // (prevents cross-row bleed into adjacent trials AND strips UUIDs/URLs so e.g. "402d" inside a UUID is never read as "402 days")
-      const fullText = String(responseText || '');
-      const lineStart = fullText.lastIndexOf('\n', m.index);
-      const lineEnd = fullText.indexOf('\n', m.index + m[0].length);
-      const rowText = fullText.slice(lineStart === -1 ? 0 : lineStart + 1, lineEnd === -1 ? fullText.length : lineEnd);
-      const windowStr = rowText
-        .replace(/\[[^\]]*\]\([^)]*\)/g, ' ')
-        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ');
+      // Check numeric efficacy & control duration on the SAME line/row (links & UUIDs stripped)
+      const windowStr = extractSameRowWindow(responseText, cite.index, cite.length);
       const effMatch = windowStr.match(/\b(\d{1,3})%(?!\w)/);
       if (effMatch) {
         const claimedEff = Number(effMatch[1]);
-        const sortedObs = [...obs].sort((a, b) => Number(a?.daa ?? a?.daysAfterApplication ?? 0) - Number(b?.daa ?? b?.daysAfterApplication ?? 0));
-        const baseObs = sortedObs.find(o => o?.isBaseline || Number(o?.daa ?? o?.daysAfterApplication ?? 0) === 0) || sortedObs[0] || null;
-        const baseRaw = baseObs ? Number(getObservationPrimaryValue(cat, baseObs)) : NaN;
-        const postObs = sortedObs.filter(o => Number(o?.daa ?? o?.daysAfterApplication ?? 0) > 0 && !o?.isBaseline);
-        const obsToInspect = postObs.length > 0 ? postObs : sortedObs;
-
-        const recordedSet = new Set();
-        const calcEff = getTrialCalculatedEfficacy(actualTrial, cat);
-        if (calcEff !== null && Number.isFinite(calcEff)) {
-          recordedSet.add(Math.round(calcEff));
-        }
-
-        obsToInspect.forEach(o => {
-          const rawDirect = o?.controlPct ?? o?.control ?? o?.Control ?? o?.wce ?? o?.efficacy ?? o?.Efficacy ?? o?.percentControl ?? o?.PercentControl ?? o?.mortality ?? o?.Mortality ?? o?.vigorImprovementPct;
-          const direct = (rawDirect === null || rawDirect === undefined || rawDirect === '') ? NaN : Number(rawDirect);
-          if (Number.isFinite(direct)) {
-            recordedSet.add(Math.round(direct));
-          } else if (Number.isFinite(baseRaw) && baseRaw > 0) {
-            const rawVal = Number(getObservationPrimaryValue(cat, o));
-            if (Number.isFinite(rawVal)) {
-              const derived = calculateEfficacy(cat, rawVal, baseRaw);
-              if (derived !== null && Number.isFinite(derived)) {
-                recordedSet.add(Math.round(Math.max(0, Math.min(100, derived))));
-              }
-            }
-          }
-        });
-
-        const recordedEffs = Array.from(recordedSet);
+        const recordedEffs = extractRecordedObservationEfficacies(actualTrial, cat);
         if (recordedEffs.length > 0 && !recordedEffs.some(r => Math.abs(r - claimedEff) <= 2)) {
           issues.push({
             type: 'numeric_efficacy_mismatch',
@@ -146,17 +111,17 @@ export function verifyEvidenceBeforeAnswer({
   }
 
   // 2. Check Formula focus links
-  const formLinkRe = /\[[^\]]*Formula:\s*([^\]]+)\]\(#\/formulations\?focus=([^)#\s]+)\)/gi;
-  while ((m = formLinkRe.exec(String(responseText || ''))) !== null) {
-    const citedName = norm(m[1]);
-    checkedFormulations.push(m[1].trim());
+  const formulaCitations = extractFormulaCitations(responseText);
+  for (const cite of formulaCitations) {
+    const citedName = cite.citedName;
+    checkedFormulations.push(cite.citedNameRaw);
     if (citedName && !formSet.has(citedName)) {
       const partial = Array.from(formSet).some(f => f.includes(citedName) || citedName.includes(f));
       if (!partial) {
         issues.push({
           type: 'missing_formulation_record',
-          formulation: m[1].trim(),
-          message: `Referenced formulation "${m[1].trim()}" was not found in the ${cat} database.`,
+          formulation: cite.citedNameRaw,
+          message: `Referenced formulation "${cite.citedNameRaw}" was not found in the ${cat} database.`,
         });
       }
     }

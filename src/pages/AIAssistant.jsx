@@ -31,6 +31,15 @@ import { sanitizeAiContent } from '../utils/sanitize.js';
 import { _callGeminiApiWithRetries, callGeminiApiStream, resetGeminiState } from '../services/ai.js';
 import { generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getAiChatSessions, saveAiChatSession, deleteAiChatSession } from '../services/dataLayer.js';
+import {
+  saveChatSessionsToIDB,
+  loadChatSessionsFromIDB,
+  deleteChatSessionFromIDB,
+  clearChatSessionsFromIDB,
+  searchChatSessionsOffline,
+} from '../services/ai/aiChatStore.js';
+import ChatSidebar from '../components/ai/ChatSidebar.jsx';
+import ChatComposer from '../components/ai/ChatComposer.jsx';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import safeStorage from '../utils/safeStorage.js';
 import { 
@@ -298,23 +307,8 @@ export default function AIAssistant({ onMenuClick }) {
     let mounted = true;
     if (!state.hasLoadedInitialData || !sessions || sessions.length === 0) return;
 
-    // 1. Immediately persist slimmed multi-category sessions to localStorage (prevents 5MB quota errors from bulky artifacts)
-    const slimForLocal = (list) => (Array.isArray(list) ? list.slice(0, 30) : []).map(s => ({
-      ...s,
-      messages: (Array.isArray(s.messages) ? s.messages.slice(-40) : []).map(m => (
-        m && typeof m === 'object'
-          ? {
-              ...m,
-              artifact: undefined,
-              pendingDataFix: undefined,
-              content: typeof m.content === 'string' && m.content.length > 12000
-                ? `${m.content.slice(0, 12000)}\n\n…*(truncated in local cache; full message stored in cloud)*`
-                : m.content,
-            }
-          : m
-      )),
-    }));
-    safeStorage.setJson('aiChatSessions', slimForLocal(allSessions));
+    // 1. Immediately persist full multi-category sessions to Dexie/IndexedDB (no 5MB localStorage quota limit)
+    saveChatSessionsToIDB(allSessions);
 
     // 2. Debounce and save ONLY the currently active/modified session to Firebase
     const activeSession = sessions.find(s => s.id === (currentSessionId || sessions[0]?.id));
@@ -394,26 +388,45 @@ export default function AIAssistant({ onMenuClick }) {
     }
   }, [state.hasLoadedInitialData, state.trials, state.formulations, state.projects, state.ingredients, activeCategory]);
 
-  // Load initial sessions
+  // Load initial sessions (IndexedDB first for instant offline access, then sync remote)
   useEffect(() => {
     let mounted = true;
     const fetchSessions = async () => {
       try {
-         const remoteSessions = await getAiChatSessions({}, getAppState);
-         if (mounted && remoteSessions && remoteSessions.length > 0) {
-            updateState({ aiChatSessions: remoteSessions });
-         } else if (mounted) {
-            const parsed = safeStorage.getJson('aiChatSessions', []);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-               updateState({ aiChatSessions: parsed });
+        const localIdbSessions = await loadChatSessionsFromIDB();
+        if (mounted && Array.isArray(localIdbSessions) && localIdbSessions.length > 0) {
+          updateState({ aiChatSessions: localIdbSessions });
+        }
+        const remoteSessions = await getAiChatSessions({}, getAppState);
+        if (mounted && remoteSessions && remoteSessions.length > 0) {
+          // Merge remote with local IndexedDB sessions (newest wins by updatedAt/timestamp)
+          const mergedMap = new Map();
+          for (const s of (localIdbSessions || [])) mergedMap.set(String(s.id), s);
+          for (const s of remoteSessions) {
+            const key = String(s.id || s.ID);
+            const existing = mergedMap.get(key);
+            if (!existing || Number(s.updatedAt || s.timestamp || 0) >= Number(existing.updatedAt || existing.timestamp || 0)) {
+              mergedMap.set(key, s);
             }
-         }
+          }
+          const merged = Array.from(mergedMap.values()).sort(
+            (a, b) => Number(b.updatedAt || b.timestamp || 0) - Number(a.updatedAt || a.timestamp || 0)
+          );
+          updateState({ aiChatSessions: merged });
+          saveChatSessionsToIDB(merged);
+        } else if (mounted && (!localIdbSessions || localIdbSessions.length === 0)) {
+          const parsed = safeStorage.getJson('aiChatSessions', []);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            updateState({ aiChatSessions: parsed });
+            saveChatSessionsToIDB(parsed);
+          }
+        }
       } catch (err) {
-         console.error('Failed to load chat sessions:', err);
+        console.error('Failed to load chat sessions:', err);
       }
     };
     if (state.hasLoadedInitialData) {
-       fetchSessions();
+      fetchSessions();
     }
     return () => { mounted = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2000,13 +2013,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       currentAiChatSessionId: currentSessionId === sessionId ? null : currentSessionId
     });
     try {
-      // Slimmed local backup to avoid 5MB localStorage quota pressure
-      safeStorage.setJson('aiChatSessions', remaining.slice(0, 30).map(s => ({
-        ...s,
-        messages: (Array.isArray(s.messages) ? s.messages.slice(-40) : []).map(m => (
-          m && typeof m === 'object' ? { ...m, artifact: undefined, pendingDataFix: undefined } : m
-        )),
-      })));
+      await deleteChatSessionFromIDB(sessionId);
       await deleteAiChatSession({ id: sessionId }, getAppState);
       toastService.show({ msg: 'Chat session deleted', type: 'info' });
     } catch (err) {
@@ -2030,12 +2037,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       const sessionsToDelete = [...sessions];
       const remainingSessions = allSessions.filter(s => (s.category || 'herbicide') !== activeCategory);
       updateState({ aiChatSessions: remainingSessions, currentAiChatSessionId: null });
-      safeStorage.setJson('aiChatSessions', remainingSessions.slice(0, 30).map(s => ({
-        ...s,
-        messages: (Array.isArray(s.messages) ? s.messages.slice(-40) : []).map(m => (
-          m && typeof m === 'object' ? { ...m, artifact: undefined, pendingDataFix: undefined } : m
-        )),
-      })));
+      await clearChatSessionsFromIDB(activeCategory);
 
       try {
           for (const session of sessionsToDelete) {
@@ -2130,12 +2132,34 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
     exportAiMessagePdf(msgContent, userQuestion, config.name);
   }, [config.name]);
 
-  const filteredSessions = sessions.filter(s => {
-    if (!sidebarSearchQuery.trim()) return true;
-    const q = sidebarSearchQuery.toLowerCase();
-    return (s.title || 'New Conversation').toLowerCase().includes(q) ||
-      (s.messages || []).some(m => (m.content || '').toLowerCase().includes(q));
-  });
+  const filteredSessions = useMemo(
+    () => searchChatSessionsOffline(sessions, sidebarSearchQuery),
+    [sessions, sidebarSearchQuery]
+  );
+
+  const handleCloseMobileSidebar = useCallback(() => setIsSidebarOpen(false), []);
+  const handleSidebarNewChat = useCallback(() => {
+    handleNewChat();
+    setIsSidebarOpen(false);
+  }, [handleNewChat]);
+  const handleSelectSession = useCallback((sessionId) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMsgIdx(null);
+    setExpandedSourcesIdx(null);
+    setStreamingMessage('');
+    setIsLoading(false);
+    setSearchQuery('');
+    setIsSearchOpen(false);
+    setActiveTab('chat');
+    updateState({ currentAiChatSessionId: sessionId });
+    try {
+      sessionStorage.setItem('last_ai_session_id', sessionId);
+    } catch { /* ignore sessionStorage errors */ }
+    setIsSidebarOpen(false);
+  }, [updateState]);
+  const handleToggleToolsDrawer = useCallback(() => setIsToolsDrawerOpen(prev => !prev), []);
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#F1F5F9]">
@@ -2157,166 +2181,23 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
           />
         )}
 
-        {/* ─── A. Left Conversation Sidebar (Collapsible & Responsive) ─── */}
-        <aside
-          aria-label="AI Conversations"
-          className={`
-            ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-            md:translate-x-0
-            fixed md:relative z-40 md:z-20
-            h-full bg-white text-[#0F172A] border-r border-[#E2E8F0]
-            flex flex-col transition-all duration-200 ease-out shrink-0
-            ${isSidebarCollapsed ? 'md:w-0 md:border-r-0 md:overflow-hidden md:opacity-0 md:pointer-events-none' : 'w-72 md:w-64 lg:w-72 md:opacity-100'}
-          `}
-        >
-          {/* Sidebar Header + New Conversation */}
-          <div className="p-3 border-b border-[#E2E8F0] space-y-2.5 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
-                  <MessageSquare className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-semibold text-xs text-[#0F172A] truncate">
-                    Conversations
-                  </h3>
-                  <p className="text-[11px] text-[#64748B] truncate">
-                    {config.name} • {sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(false)}
-                className="md:hidden p-1.5 text-[#64748B] hover:text-[#0F172A] rounded-lg hover:bg-[#F1F5F9]"
-                title="Close sidebar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => { handleNewChat(); setIsSidebarOpen(false); }}
-              className="w-full flex items-center justify-center gap-2 bg-[#059669] hover:bg-emerald-700 text-white px-3 py-2 rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
-              title="Start a new chat session"
-            >
-              <PlusCircle className="w-4 h-4 shrink-0" />
-              <span>New Conversation</span>
-            </button>
-
-            {/* Conversation Search Filter */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={sidebarSearchQuery}
-                onChange={(e) => setSidebarSearchQuery(e.target.value)}
-                placeholder="Filter conversations..."
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder-[#64748B] outline-none focus:bg-white focus:border-[#059669]"
-              />
-              {sidebarSearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
-                  title="Clear filter"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Sessions List */}
-          <div className="flex-1 overflow-y-auto px-2 py-2 space-y-1 custom-scrollbar">
-            {filteredSessions.map(session => {
-              const isActive = currentSessionId === session.id;
-              const msgCount = session.messages?.length || 0;
-              return (
-                <div
-                  key={session.id}
-                  className={`group relative rounded-lg transition-colors flex items-center ${
-                    isActive
-                      ? 'bg-[#059669]/10 text-[#0F172A] border border-[#059669]/25'
-                      : 'text-[#0F172A] hover:bg-[#F1F5F9] border border-transparent'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                        window.speechSynthesis.cancel();
-                      }
-                      setSpeakingMsgIdx(null);
-                      setExpandedSourcesIdx(null);
-                      setStreamingMessage('');
-                      setIsLoading(false);
-                      setSearchQuery('');
-                      setIsSearchOpen(false);
-                      setActiveTab('chat');
-                      updateState({ currentAiChatSessionId: session.id });
-                      try {
-                        sessionStorage.setItem('last_ai_session_id', session.id);
-                      } catch { /* ignore sessionStorage errors */ }
-                      setIsSidebarOpen(false);
-                    }}
-                    className="flex-1 flex items-start gap-2 text-left px-2.5 py-2 text-xs min-w-0 cursor-pointer"
-                  >
-                    <MessageSquare className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isActive ? 'text-[#059669]' : 'text-[#64748B]'}`} />
-                    <div className="truncate flex-1">
-                      <span className={`block truncate ${isActive ? 'font-semibold text-[#0F172A]' : 'font-medium text-[#0F172A]'}`}>
-                        {session.title || 'New Conversation'}
-                      </span>
-                      <span className="block text-[10px] text-[#64748B] mt-0.5">
-                        {msgCount} {msgCount === 1 ? 'message' : 'messages'}
-                      </span>
-                    </div>
-                  </button>
-
-                  {/* Individual Session Delete Button */}
-                  <button
-                    type="button"
-                    onClick={(e) => handleDeleteSession(e, session.id)}
-                    title="Delete session"
-                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 mr-1.5 text-[#64748B] hover:text-red-600 hover:bg-red-50 rounded-md transition-all shrink-0 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              );
-            })}
-
-            {filteredSessions.length === 0 && (
-              <div className="text-center py-8 px-3 text-xs text-[#64748B]">
-                <MessageSquare className="w-5 h-5 mx-auto mb-2 opacity-40" />
-                <p>
-                  {sidebarSearchQuery
-                    ? `No sessions match "${sidebarSearchQuery}"`
-                    : `No previous conversations in ${config.name}.`}
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Sidebar Footer */}
-          <div className="p-2.5 border-t border-[#E2E8F0] bg-[#F1F5F9]/60 flex flex-col gap-1.5 shrink-0">
-            {sessions.length > 0 && (
-              <button
-                type="button"
-                onClick={handleClear}
-                className="w-full flex items-center justify-center gap-1.5 text-xs text-[#64748B] hover:text-red-600 transition-colors py-1.5 rounded-lg hover:bg-red-50 cursor-pointer font-medium"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear All Sessions</span>
-              </button>
-            )}
-            <div className="text-[10px] text-[#64748B] text-center font-mono truncate">
-              Model: <span className="text-[#0F172A] font-semibold">{modelName}</span>
-            </div>
-          </div>
-        </aside>
+        {/* ─── A. Left Conversation Sidebar (Memoized & Offline Full-Text Search) ─── */}
+        <ChatSidebar
+          isSidebarOpen={isSidebarOpen}
+          isSidebarCollapsed={isSidebarCollapsed}
+          onCloseMobileSidebar={handleCloseMobileSidebar}
+          categoryName={config.name}
+          sessionsCount={sessions.length}
+          filteredSessions={filteredSessions}
+          currentSessionId={currentSessionId}
+          sidebarSearchQuery={sidebarSearchQuery}
+          onSidebarSearchChange={setSidebarSearchQuery}
+          onNewChat={handleSidebarNewChat}
+          onSelectSession={handleSelectSession}
+          onDeleteSession={handleDeleteSession}
+          onClearAll={handleClear}
+          modelName={modelName}
+        />
 
         {/* ─── B. Main Chat Workspace ─── */}
         <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden relative bg-[#F1F5F9]">
@@ -3637,137 +3518,26 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                     </div>
                   )}
 
-                  {/* Input Card */}
-                  <form
+                  {/* Input Card (Memoized for smooth token streaming) */}
+                  <ChatComposer
+                    input={input}
+                    inputRef={inputRef}
+                    fileInputRef={fileInputRef}
+                    categoryName={config.name}
+                    isLoading={isLoading}
+                    isListening={isListening}
+                    isToolsDrawerOpen={isToolsDrawerOpen}
+                    responseMode={responseMode}
+                    generationStage={generationStage}
+                    elapsedSeconds={elapsedSeconds}
                     onSubmit={handleSubmit}
-                    className="bg-white border border-[#E2E8F0] rounded-xl shadow-xs p-2 sm:p-2.5 focus-within:ring-2 focus-within:ring-[#059669]/20 focus-within:border-[#059669] transition"
-                  >
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleAttachImage}
-                    />
-
-                    {/* Multiline auto-expanding textarea */}
-                    <textarea
-                      ref={inputRef}
-                      rows={1}
-                      value={input}
-                      onChange={handleTextareaInput}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSubmit(e);
-                        }
-                      }}
-                      placeholder={`Ask about ${config.name.toLowerCase()} trials... (type / for commands, @ to pin a formula)`}
-                      disabled={isLoading}
-                      className="w-full px-2.5 py-1.5 bg-transparent text-sm text-[#0F172A] placeholder-[#64748B] outline-none resize-none max-h-36 custom-scrollbar leading-relaxed disabled:opacity-60"
-                    />
-
-                    {/* Input Controls Bar */}
-                    <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0]/80 mt-1">
-                      <div className="flex items-center gap-1">
-                        {/* Categorized Tools Popover Trigger */}
-                        <button
-                          type="button"
-                          onClick={() => setIsToolsDrawerOpen(prev => !prev)}
-                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                            isToolsDrawerOpen
-                              ? 'bg-[#059669]/10 text-[#059669]'
-                              : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9]'
-                          }`}
-                          title="Open specialized agronomic tools"
-                        >
-                          <Wrench className="w-3.5 h-3.5 text-[#059669]" />
-                          <span>Tools</span>
-                          <ChevronDown className={`w-3 h-3 transition-transform ${isToolsDrawerOpen ? 'rotate-180' : ''}`} />
-                        </button>
-
-                        {/* Attach Image */}
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          disabled={isLoading}
-                          title="Attach leaf/plot image for vegetation analysis"
-                          className="p-1.5 text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg transition cursor-pointer disabled:opacity-40"
-                        >
-                          <Paperclip className="w-4 h-4" />
-                        </button>
-
-                        {/* Voice Input */}
-                        <button
-                          type="button"
-                          onClick={handleVoiceInput}
-                          disabled={isLoading}
-                          title={isListening ? 'Stop listening' : 'Voice input'}
-                          className={`p-1.5 rounded-lg transition cursor-pointer disabled:opacity-40 ${
-                            isListening
-                              ? 'bg-red-50 text-red-600'
-                              : 'text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9]'
-                          }`}
-                        >
-                          {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                        </button>
-
-                        {/* LLM Reasoning & Grounding Mode Selector */}
-                        <div className="hidden sm:flex items-center bg-[#F1F5F9] p-0.5 rounded-lg border border-[#E2E8F0] ml-1" title="Choose AI reasoning depth & database strictness">
-                          {[
-                            { id: 'deep', label: 'Deep' },
-                            { id: 'concise', label: 'Concise' },
-                            { id: 'strict_db', label: 'Strict DB' }
-                          ].map(m => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => handleChangeResponseMode(m.id)}
-                              className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                                responseMode === m.id
-                                  ? 'bg-white text-[#059669] shadow-2xs'
-                                  : 'text-[#64748B] hover:text-[#0F172A]'
-                              }`}
-                            >
-                              {m.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {isLoading && generationStage ? (
-                          <span className="hidden xl:inline whitespace-nowrap text-[11px] text-emerald-700 font-medium animate-pulse">
-                            {generationStage} ({elapsedSeconds}s)
-                          </span>
-                        ) : (
-                          <span className="hidden 2xl:inline whitespace-nowrap text-[11px] text-[#64748B]">
-                            Enter to send • Shift+Enter for new line
-                          </span>
-                        )}
-                        {isLoading ? (
-                          <button
-                            type="button"
-                            onClick={handleStopGenerating}
-                            className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
-                            title="Stop generating response"
-                          >
-                            <Square className="w-3 h-3 fill-current" />
-                            <span>Stop</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="submit"
-                            disabled={!input.trim()}
-                            className="shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-lg bg-[#059669] hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs flex items-center gap-1.5 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                          >
-                            <span>Send</span>
-                            <SendHorizontal className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </form>
+                    onTextareaInput={handleTextareaInput}
+                    onAttachImage={handleAttachImage}
+                    onToggleTools={handleToggleToolsDrawer}
+                    onVoiceInput={handleVoiceInput}
+                    onChangeResponseMode={handleChangeResponseMode}
+                    onStopGenerating={handleStopGenerating}
+                  />
                 </div>
               </div>
 

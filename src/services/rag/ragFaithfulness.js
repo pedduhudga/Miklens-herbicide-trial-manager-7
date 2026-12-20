@@ -3,6 +3,8 @@
 // Audits AI-generated agronomic responses against verified retrieved RAG database records.
 // Strict entity-scoped verification: never falls back to unrelated records when an entity is named.
 
+import { isNonEfficacyPercentageContext } from '../ai/claimChecker.js';
+
 export function extractFactualClaims(responseText = '') {
   if (!responseText || typeof responseText !== 'string') return [];
 
@@ -17,9 +19,8 @@ export function extractFactualClaims(responseText = '') {
       const windowStart = Math.max(0, match.index - 45);
       const windowEnd = Math.min(responseText.length, match.index + match[0].length + 45);
       const nearby = responseText.slice(windowStart, windowEnd).toLowerCase();
-      const isNonEfficacyPercent = /\b(w\/v|v\/v|concentration|concentrate|adjuvant|in water|solution|surfactant|emulsifier|confidence|humidity|rh|chance|probability|rain|precip|cv|variance|similarity|match|moisture|slope|r2|discount|margin|error|threshold|share|quota)\b|%w/i.test(nearby);
-      const isEfficacy = /\b(efficacy|control|kill|suppression|desiccation|reduction|wce|mortality)\b/i.test(nearby);
-      if (isNonEfficacyPercent && !isEfficacy) {
+      const afterPctText = responseText.slice(match.index + match[0].length, match.index + match[0].length + 28);
+      if (isNonEfficacyPercentageContext(nearby, afterPctText)) {
         continue;
       }
       claims.push({
