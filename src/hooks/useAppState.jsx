@@ -557,7 +557,19 @@ export function AppStateProvider({ children }) {
     try {
       const parsed = safeStorage.getJson('appSettings', null);
       if (parsed) {
-        dispatch({ type: 'SET_STATE', payload: { settings: parsed } });
+        // One-time migration: move saved defaults / overloaded gemini-3.6-flash to gemini-3.5-flash-lite
+        if (!parsed.modelDefaultMigratedTo35FlashLite) {
+          const nextSettings = {
+            ...parsed,
+            selectedModel: (!parsed.selectedModel || parsed.selectedModel === 'gemini-3.6-flash') ? DEFAULT_GEMINI_MODEL : parsed.selectedModel,
+            apiModel: (!parsed.apiModel || parsed.apiModel === 'gemini-3.6-flash') ? DEFAULT_GEMINI_MODEL : parsed.apiModel,
+            modelDefaultMigratedTo35FlashLite: true,
+          };
+          safeStorage.setJson('appSettings', nextSettings);
+          dispatch({ type: 'SET_STATE', payload: { settings: nextSettings } });
+        } else {
+          dispatch({ type: 'SET_STATE', payload: { settings: parsed } });
+        }
         // Auto-initialize Firebase if config is saved and enabled
         if (parsed.firebaseEnabled && parsed.firebaseConfig?.apiKey && parsed.firebaseConfig?.projectId) {
           try {
