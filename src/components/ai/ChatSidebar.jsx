@@ -62,7 +62,7 @@ const ChatSidebar = memo(function ChatSidebar({
         <button
           type="button"
           onClick={onNewChat}
-          className="w-full flex items-center justify-center gap-2 bg-[#059669] hover:bg-emerald-700 text-white px-3 py-2 rounded-lg font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#059669] to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white px-3 py-2.5 rounded-xl font-semibold text-xs shadow-sm hover:shadow transition-all active:scale-[0.99] cursor-pointer"
           title="Start a new chat session"
         >
           <PlusCircle className="w-4 h-4 shrink-0" />
@@ -77,7 +77,7 @@ const ChatSidebar = memo(function ChatSidebar({
             value={sidebarSearchQuery}
             onChange={(e) => onSidebarSearchChange(e.target.value)}
             placeholder="Search titles & messages..."
-            className="w-full pl-8 pr-7 py-1.5 text-xs bg-[#F1F5F9] border border-[#E2E8F0] rounded-lg text-[#0F172A] placeholder-[#64748B] outline-none focus:bg-white focus:border-[#059669]"
+            className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-[#E2E8F0] rounded-xl text-[#0F172A] placeholder-[#64748B] outline-none focus:bg-white focus:border-[#059669] focus:ring-2 focus:ring-[#059669]/15 transition"
           />
           {sidebarSearchQuery && (
             <button
@@ -100,10 +100,10 @@ const ChatSidebar = memo(function ChatSidebar({
           return (
             <div
               key={session.id}
-              className={`group relative rounded-lg transition-colors flex items-center ${
+              className={`group relative rounded-xl transition-all flex items-center border ${
                 isActive
-                  ? 'bg-[#059669]/10 text-[#0F172A] border border-[#059669]/25'
-                  : 'text-[#0F172A] hover:bg-[#F1F5F9] border border-transparent'
+                  ? 'bg-emerald-50/80 text-[#0F172A] border-[#059669]/30 border-l-[3px] border-l-[#059669] shadow-2xs'
+                  : 'text-[#0F172A] hover:bg-slate-50 border-transparent hover:border-slate-200/80'
               }`}
             >
               <button
@@ -121,8 +121,8 @@ const ChatSidebar = memo(function ChatSidebar({
                       {session._matchSnippet}
                     </span>
                   ) : (
-                    <span className="block text-[10px] text-[#64748B] mt-0.5">
-                      {msgCount} {msgCount === 1 ? 'message' : 'messages'}
+                    <span className="inline-flex items-center text-[10px] font-medium text-[#64748B] bg-slate-100/90 px-1.5 py-0.2 rounded-full mt-1">
+                      {msgCount} {msgCount === 1 ? 'msg' : 'msgs'}
                     </span>
                   )}
                 </div>
@@ -141,9 +141,11 @@ const ChatSidebar = memo(function ChatSidebar({
         })}
 
         {filteredSessions.length === 0 && (
-          <div className="text-center py-8 px-3 text-xs text-[#64748B]">
-            <MessageSquare className="w-5 h-5 mx-auto mb-2 opacity-40" />
-            <p>
+          <div className="text-center py-8 px-3 mx-1 my-2 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 text-xs text-[#64748B]">
+            <div className="w-9 h-9 rounded-full bg-white border border-slate-200 shadow-2xs flex items-center justify-center mx-auto mb-2">
+              <MessageSquare className="w-4 h-4 text-slate-400" />
+            </div>
+            <p className="leading-relaxed">
               {sidebarSearchQuery
                 ? `No sessions match "${sidebarSearchQuery}"`
                 : `No previous conversations in ${categoryName}.`}
@@ -153,19 +155,20 @@ const ChatSidebar = memo(function ChatSidebar({
       </div>
 
       {/* Sidebar Footer */}
-      <div className="p-2.5 border-t border-[#E2E8F0] bg-[#F1F5F9]/60 flex flex-col gap-1.5 shrink-0">
+      <div className="p-2.5 border-t border-[#E2E8F0] bg-slate-50/80 flex flex-col gap-2 shrink-0">
         {sessionsCount > 0 && (
           <button
             type="button"
             onClick={onClearAll}
-            className="w-full flex items-center justify-center gap-1.5 text-xs text-[#64748B] hover:text-red-600 transition-colors py-1.5 rounded-lg hover:bg-red-50 cursor-pointer font-medium"
+            className="w-full flex items-center justify-center gap-1.5 text-xs text-[#64748B] hover:text-red-600 transition-colors py-1.5 rounded-xl hover:bg-red-50 cursor-pointer font-medium"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Clear All Sessions</span>
           </button>
         )}
-        <div className="text-[10px] text-[#64748B] text-center font-mono truncate">
-          Model: <span className="text-[#0F172A] font-semibold">{modelName}</span>
+        <div className="flex items-center justify-center gap-1.5 text-[10px] text-[#64748B] font-mono truncate bg-white border border-slate-200/90 rounded-full px-2.5 py-1 shadow-2xs">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+          <span className="truncate">{modelName}</span>
         </div>
       </div>
     </aside>

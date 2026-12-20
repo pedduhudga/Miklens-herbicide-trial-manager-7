@@ -3005,38 +3005,38 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                               {msg.meta && (
                                 <div className="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 font-mono not-prose">
                                   {msg.meta.duration && (
-                                    <span className="flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200/50">
+                                    <span className="inline-flex items-center gap-1 bg-slate-50 px-2.5 py-0.5 rounded-full border border-slate-200/70">
                                       <Clock className="w-3 h-3 text-slate-400" /> {msg.meta.duration}
                                     </span>
                                   )}
                                   {msg.meta.provenance && (
-                                    <span className="flex items-center gap-1 bg-teal-50 text-teal-800 border border-teal-200/70 px-2 py-0.5 rounded-md font-semibold">
+                                    <span className="inline-flex items-center gap-1 bg-teal-50/90 text-teal-800 border border-teal-200/80 px-2.5 py-0.5 rounded-full font-semibold">
                                       Source: {msg.meta.provenance}
                                     </span>
                                   )}
                                   {msg.meta.routeLabel && (
-                                    <span className={`flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold border ${
+                                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-semibold border ${
                                       msg.meta.route === 'function_call'
-                                        ? 'bg-sky-50 text-sky-800 border-sky-200/70'
+                                        ? 'bg-sky-50/90 text-sky-800 border-sky-200/80'
                                         : msg.meta.route === 'fast_local'
-                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200/70'
-                                        : 'bg-slate-50 text-slate-700 border-slate-200/70'
+                                        ? 'bg-emerald-50/90 text-emerald-800 border-emerald-200/80'
+                                        : 'bg-slate-50 text-slate-700 border-slate-200/80'
                                     }`}>
                                       Route: {msg.meta.routeLabel}
                                     </span>
                                   )}
                                   {msg.meta.rag?.resolvedEntities?.formulation && (
-                                    <span className="flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200/70 px-2 py-0.5 rounded-md font-semibold">
+                                    <span className="inline-flex items-center gap-1 bg-indigo-50/90 text-indigo-700 border border-indigo-200/80 px-2.5 py-0.5 rounded-full font-semibold">
                                       Locked: {msg.meta.rag.resolvedEntities.formulation}
                                     </span>
                                   )}
                                   {msg.meta.rag?.graphStats && msg.meta.rag.graphStats.edgesTraversed > 0 && (
-                                    <span className="flex items-center gap-1 bg-purple-50 text-purple-700 border border-purple-200/70 px-2 py-0.5 rounded-md font-semibold" title="Client-side Knowledge Graph multi-hop traversal (0 API tokens)">
+                                    <span className="inline-flex items-center gap-1 bg-purple-50/90 text-purple-700 border border-purple-200/80 px-2.5 py-0.5 rounded-full font-semibold" title="Client-side Knowledge Graph multi-hop traversal (0 API tokens)">
                                       GraphRAG: {msg.meta.rag.graphStats.edgesTraversed} hops
                                     </span>
                                   )}
                                   {msg.meta.rag?.tokenMetrics && (
-                                    <span className="flex items-center gap-1 bg-slate-50 text-slate-600 border border-slate-200/70 px-2 py-0.5 rounded-md" title="Estimated context tokens after pruning unused chunks">
+                                    <span className="inline-flex items-center gap-1 bg-slate-50 text-slate-600 border border-slate-200/80 px-2.5 py-0.5 rounded-full" title="Estimated context tokens after pruning unused chunks">
                                       ~{msg.meta.rag.tokenMetrics.tokenEstimate} tok{msg.meta.rag.tokenMetrics.tokensSaved > 0 && msg.meta.rag.tokenMetrics.savingsPct > 5 ? ` (-${msg.meta.rag.tokenMetrics.savingsPct}% vs unpruned)` : ''}
                                     </span>
                                   )}
