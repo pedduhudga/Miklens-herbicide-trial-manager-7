@@ -1301,7 +1301,11 @@ ${catAiLabels.sensorDirective}`
         : (ragResult?.chunkCount ? 'Gemini + Database' : 'Gemini AI');
       // Only short-circuit dbIntelResult when the query is purely factual/lookup (not asking "why", "explain", "recommend", "compare", etc.)
       const hasAnalyticalFollowOn = /\b(why|explain|reason|cause|improve|recommend|should we|compare|versus|\bvs\b|trend|pattern|insight|risk|suggest|what next|action plan)\b/i.test(userMsg);
-      const isDirectDbIntent = dbIntelResult?.intent === 'INVESTIGATOR_BEST_TRIAL' || dbIntelResult?.intent === 'TEMPORAL_BEST_TRIAL';
+      const isDirectDbIntent =
+        dbIntelResult?.intent === 'INVESTIGATOR_BEST_TRIAL' ||
+        dbIntelResult?.intent === 'TEMPORAL_BEST_TRIAL' ||
+        dbIntelResult?.intent === 'TARGET_BEST_TRIAL' ||
+        dbIntelResult?.intent === 'PROJECTS_SUMMARY';
       const hasDeepWhy = /\b(why|explain|reason|cause|root cause)\b/i.test(userMsg);
       const canFastPathDbIntel = Boolean(dbIntelResult?.matched) && (
         (isDirectDbIntent && !hasDeepWhy) ||

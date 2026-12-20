@@ -533,6 +533,25 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       filterLabels.push(`at location "${matchedLoc}"`);
     }
 
+    const invProfilesForCount = buildInvestigatorProfiles(catTrials, context.users || []);
+    const matchedInvsForCount = matchMentionedInvestigators(qLower, invProfilesForCount);
+    if (matchedInvsForCount.length > 0) {
+      const invSet = matchedInvsForCount;
+      filterLabels.push(`by ${invSet.map(p => `"${p.label}"`).join(' / ')}`);
+      const baseRes = searchDatabase({ trials, formulations, projects, activeCategory, filters });
+      const filteredByInv = baseRes.trials.filter(t => invSet.some(p => trialBelongsToInvestigator(t, p)));
+      const finInv = filteredByInv.filter(t => t.IsCompleted || t.ControlFinalized).length;
+      const actInv = filteredByInv.length - finInv;
+      const mdInv = `There are **${filteredByInv.length} ${activeCategory} Field Plot Trial(s)** ${filterLabels.join(', ')} (${actInv} active, ${finInv} finalized, out of ${baseRes.totalCategoryTrials} total ${activeCategory} trials).`;
+      return {
+        matched: true,
+        intent: 'DATABASE_COUNT',
+        provenance: 'Database Intelligence',
+        summary: mdInv,
+        data: { count: filteredByInv.length, total: baseRes.totalCategoryTrials, active: actInv, finalized: finInv, filtersApplied: filterLabels }
+      };
+    }
+
     const hasFilters = filterLabels.length > 0;
     const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
     const finalized = res.trials.filter(t => t.IsCompleted || t.ControlFinalized).length;
@@ -623,10 +642,11 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     };
   }
 
-  // 1.7. Temporal best/top/list trial query (e.g. "my best trial of june 2026", "top trials in october", "trials from last month")
+  // 1.7. Temporal best/top/list trial query (e.g. "my best trial of june 2026", "top trials in 2026", "trials from last month")
   const namedMonthMatch = qLower.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s*,?\s*(20\d{2}))?\b/i);
+  const yearOnlyMatch = !namedMonthMatch ? qLower.match(/\b(?:in|of|from|during|year)\s+(20\d{2})\b/i) : null;
   const relativeMonthMatch = /\b(last\s+month|this\s+month)\b/i.test(qLower);
-  const isTemporalBestOrList = (namedMonthMatch || relativeMonthMatch)
+  const isTemporalBestOrList = (namedMonthMatch || yearOnlyMatch || relativeMonthMatch)
     && !sinceMonthMatch
     && /\b(best|top|winner|highest|longest|trials?|list|show|find|rank|my)\b/i.test(qLower);
   if (isTemporalBestOrList) {
@@ -646,6 +666,11 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       startDate = new Date(yr, mIdx, 1);
       endDate = new Date(yr, mIdx + 1, 0, 23, 59, 59, 999);
       periodLabel = `${startDate.toLocaleString('en-US', { month: 'long' })} ${yr}`;
+    } else if (yearOnlyMatch) {
+      const yr = parseInt(yearOnlyMatch[1], 10);
+      startDate = new Date(yr, 0, 1);
+      endDate = new Date(yr, 11, 31, 23, 59, 59, 999);
+      periodLabel = `${yr}`;
     } else if (/\bthis\s+month\b/i.test(qLower)) {
       startDate = new Date(now.getFullYear(), now.getMonth(), 1);
       endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
@@ -837,6 +862,77 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
         data: { investigators: results, overallWinner: overallWinner ? { investigator: overallWinner.investigator, trial: overallWinner.bestTrial } : null }
       };
     }
+  }
+
+  // 1.96. Target / crop best trial lookup across all 5 categories (e.g. "best fungicide for powdery mildew", "best trial on rice")
+  if (/\b(best|top|winner|highest|longest|which)\b.*\b(trial|trials|formulation|formula|herbicide|fungicide|pesticide|nutrition|biostimulant)\b/i.test(qLower)
+    && !/\binvestigator\b/i.test(qLower)
+    && !/\b(compare|versus|\bvs\b|new\s+formula|novel\s+formula|create\s+formula|design\s+a?\s*formula)\b/i.test(qLower)) {
+    const cropNamesQ = Array.from(new Set(catTrials.map(t => t.Crop).filter(c => c && String(c).trim().length >= 3 && norm(c) !== 'non-crop')));
+    const targetNamesQ = Array.from(new Set([
+      ...KNOWN_AGRONOMIC_TARGETS,
+      ...catTrials.map(t => getTrialTarget(t)).filter(t => t && norm(t) !== 'mixed' && String(t).trim().length >= 3)
+    ]));
+    const matchedCropQ = findFuzzyEntityInQuery(qLower, cropNamesQ);
+    const isCropQuery = Boolean(matchedCropQ && /\b(on|in|for|crop)\b/i.test(qLower));
+    const matchedTargetQ = findFuzzyEntityInQuery(qLower, targetNamesQ);
+    const useTarget = matchedTargetQ && (!isCropQuery || norm(matchedTargetQ) !== norm(matchedCropQ)) ? matchedTargetQ : null;
+    const useCrop = isCropQuery ? matchedCropQ : null;
+
+    if (useTarget || useCrop) {
+      const subset = catTrials.filter(t => {
+        if (useTarget && !norm(getTrialTarget(t)).includes(norm(useTarget))) return false;
+        if (useCrop && !norm(t.Crop).includes(norm(useCrop))) return false;
+        return true;
+      });
+      const ranked = subset
+        .map(t => scoreAndFormatTrial(t, activeCategory))
+        .sort((a, b) => b.score - a.score || (b.eff ?? -1) - (a.eff ?? -1) || b.days - a.days);
+      const scopeLabel = [useTarget ? `target "${useTarget}"` : null, useCrop ? `crop "${useCrop}"` : null].filter(Boolean).join(' on ');
+      if (ranked.length === 0) {
+        return {
+          matched: true,
+          intent: 'TARGET_BEST_TRIAL',
+          provenance: 'Database Intelligence',
+          summary: `No **${activeCategory}** Field Plot Trials found for ${scopeLabel}.`,
+          data: { target: useTarget, crop: useCrop, count: 0, winner: null, trials: [] }
+        };
+      }
+      const w = ranked[0];
+      const wEff = w.eff !== null ? `${w.eff}%` : 'Pending';
+      const wDays = w.days > 0 ? `${w.days}d` : '0d (single-day / baseline only)';
+      let md = `**Best ${activeCategory} Trial for ${scopeLabel}:** [🔬 Trial: ${w.form} @ ${w.dose} (${w.id})](#/trials?focus=${encodeURIComponent(w.id)}) — **${wEff}** efficacy, **${wDays}** control (${ranked.length} matching trial(s)).\n\n`;
+      md += `| Trial | Target | Efficacy | Control | Crop |\n| --- | --- | --- | --- | --- |\n`;
+      ranked.slice(0, 8).forEach(r => {
+        md += `| [🔬 Trial: ${r.form} @ ${r.dose} (${r.id})](#/trials?focus=${encodeURIComponent(r.id)}) | ${r.target} | ${r.eff !== null ? `${r.eff}%` : 'Pending'} | ${r.days > 0 ? `${r.days}d` : '0d'} | ${r.crop} |\n`;
+      });
+      return {
+        matched: true,
+        intent: 'TARGET_BEST_TRIAL',
+        provenance: 'Database Intelligence',
+        summary: md,
+        data: { target: useTarget, crop: useCrop, count: ranked.length, winner: w, trials: ranked.slice(0, 12) }
+      };
+    }
+  }
+
+  // 1.97. Projects list / count lookup
+  if (/\b(list|show|all|how many|count)\b.*\bprojects?\b/i.test(qLower) && !/\bincomplete\b/i.test(qLower)) {
+    const md = catProjects.length === 0
+      ? `No **${activeCategory}** projects are recorded yet.`
+      : `Found **${catProjects.length} ${activeCategory} project(s)**:\n\n` +
+        catProjects.slice(0, 20).map(p => {
+          const pid = String(p.ID || p.id);
+          const pCount = catTrials.filter(t => String(t.ProjectID || t.ProjectId || '') === pid).length;
+          return `• **${p.ProjectName || p.Name || pid}** — ${pCount} trial(s)`;
+        }).join('\n');
+    return {
+      matched: true,
+      intent: 'PROJECTS_SUMMARY',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: { count: catProjects.length }
+    };
   }
 
   // 2. "Which investigator conducted the most successful trials?"
