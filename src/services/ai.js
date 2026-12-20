@@ -347,19 +347,19 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
       throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.', { cause: error });
     }
 
-    // Handle Model Overloaded (503)
+    // Handle Model Overloaded (503) — rotate immediately to a healthy model instead of stalling 6s on the same overloaded model
     if (status === 503 || errorMsg.includes('overloaded') || errorMsg.includes('unavailable')) {
       if (typeof shouldAbort === 'function' && shouldAbort()) {
         throw new Error('STREAM_ABORTED', { cause: error });
       }
-      if (retries < 2) {
-        await new Promise(res => setTimeout(res, 2000 * (retries + 1)));
+      if (rotateApiModel(getAppState)) {
+        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
+      }
+      if (retries < 1) {
+        await new Promise(res => setTimeout(res, 1000));
         if (typeof shouldAbort === 'function' && shouldAbort()) {
           throw new Error('STREAM_ABORTED', { cause: error });
         }
-        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
-      }
-      if (rotateApiModel(getAppState)) {
         return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
       }
     }

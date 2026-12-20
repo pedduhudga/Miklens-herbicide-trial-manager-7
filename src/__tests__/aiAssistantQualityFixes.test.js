@@ -4,6 +4,7 @@ import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligen
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
 import { generateCategoryChunks } from '../services/rag/ragChunker.js';
 import { filterTrialsByTemporalWindow } from '../services/rag/ragEngine.js';
+import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 
 const MOCK_FORMULATIONS = [
   { ID: 'f1', Name: 'Alpha-X', Category: 'herbicide' },
@@ -301,6 +302,39 @@ describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
       expect(dbRes.data.periodLabel).toBe('June 2026');
       expect(dbRes.data.count).toBe(2);
       expect(dbRes.data.winner.id).toBe('j2');
+    });
+
+    it('does not misread UUID segments like "402d" or adjacent table rows in evidenceVerifier', () => {
+      const uuidTrials = [
+        {
+          ID: '4c99f80b-0bd0-402d-a018-b07f1b135f73',
+          Category: 'herbicide',
+          FormulationName: 'FormulaA',
+          FinalEfficacy: 85,
+          FinalControlDuration: 17,
+          EfficacyDataJSON: JSON.stringify([{ daa: 17, controlPct: 85 }]),
+        },
+        {
+          ID: '14c07df0-9700-4014-80da-1d00c1ea1c3b',
+          Category: 'herbicide',
+          FormulationName: 'FormulaB',
+          FinalEfficacy: 75,
+          FinalControlDuration: 10,
+          EfficacyDataJSON: JSON.stringify([{ daa: 10, controlPct: 75 }]),
+        },
+      ];
+      const md = [
+        '| [🔬 Trial: FormulaA @ 5ml/L (4c99f80b-0bd0-402d-a018-b07f1b135f73)](#/trials?focus=4c99f80b-0bd0-402d-a018-b07f1b135f73) | 85% | 17d |',
+        '| [🔬 Trial: FormulaB @ 5ml/L (14c07df0-9700-4014-80da-1d00c1ea1c3b)](#/trials?focus=14c07df0-9700-4014-80da-1d00c1ea1c3b) | 75% | 10d |',
+      ].join('\n');
+      const res = verifyEvidenceBeforeAnswer({
+        responseText: md,
+        trials: uuidTrials,
+        formulations: [],
+        activeCategory: 'herbicide',
+      });
+      expect(res.issues).toEqual([]);
+      expect(res.verified).toBe(true);
     });
   });
 });

@@ -79,8 +79,15 @@ export function verifyEvidenceBeforeAnswer({
         });
       }
     } else {
-      // Check numeric efficacy & control duration near the cited trial link
-      const windowStr = String(responseText || '').slice(Math.max(0, m.index - 40), m.index + m[0].length + 90);
+      // Check numeric efficacy & control duration on the SAME line/row as the cited trial link
+      // (prevents cross-row bleed into adjacent trials AND strips UUIDs/URLs so e.g. "402d" inside a UUID is never read as "402 days")
+      const fullText = String(responseText || '');
+      const lineStart = fullText.lastIndexOf('\n', m.index);
+      const lineEnd = fullText.indexOf('\n', m.index + m[0].length);
+      const rowText = fullText.slice(lineStart === -1 ? 0 : lineStart + 1, lineEnd === -1 ? fullText.length : lineEnd);
+      const windowStr = rowText
+        .replace(/\[[^\]]*\]\([^)]*\)/g, ' ')
+        .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ');
       const effMatch = windowStr.match(/\b(\d{1,3})%(?!\w)/);
       if (effMatch) {
         const claimedEff = Number(effMatch[1]);
@@ -97,7 +104,8 @@ export function verifyEvidenceBeforeAnswer({
         }
 
         obsToInspect.forEach(o => {
-          const direct = Number(o?.controlPct ?? o?.control ?? o?.Control ?? o?.wce ?? o?.efficacy ?? o?.Efficacy ?? o?.percentControl ?? o?.PercentControl ?? o?.mortality ?? o?.Mortality ?? o?.vigorImprovementPct);
+          const rawDirect = o?.controlPct ?? o?.control ?? o?.Control ?? o?.wce ?? o?.efficacy ?? o?.Efficacy ?? o?.percentControl ?? o?.PercentControl ?? o?.mortality ?? o?.Mortality ?? o?.vigorImprovementPct;
+          const direct = (rawDirect === null || rawDirect === undefined || rawDirect === '') ? NaN : Number(rawDirect);
           if (Number.isFinite(direct)) {
             recordedSet.add(Math.round(direct));
           } else if (Number.isFinite(baseRaw) && baseRaw > 0) {
