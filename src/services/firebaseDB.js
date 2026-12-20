@@ -955,7 +955,10 @@ export async function fbGetAiChatSessions(userId) {
   return fbGetAll(COLLECTIONS.aiChatSessions, userId);
 }
 
-function stripNestedArraysStrictly(value) {
+const MAX_FIRESTORE_DEPTH = 12;
+
+function stripNestedArraysStrictly(value, depth = 0) {
+  if (depth > MAX_FIRESTORE_DEPTH) return null;
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     const out = [];
@@ -965,13 +968,13 @@ function stripNestedArraysStrictly(value) {
       if (Array.isArray(el)) {
         const obj = {};
         el.forEach((cell, idx) => {
-          obj[`col_${idx}`] = stripNestedArraysStrictly(cell === undefined ? null : cell);
+          obj[`col_${idx}`] = stripNestedArraysStrictly(cell === undefined ? null : cell, depth + 1);
         });
         out.push(obj);
       } else if (el !== null && typeof el === 'object') {
         const proto = Object.getPrototypeOf(el);
         if (proto !== Object.prototype && proto !== null && !(el instanceof Date)) continue;
-        out.push(stripNestedArraysStrictly(el));
+        out.push(stripNestedArraysStrictly(el, depth + 1));
       } else {
         out.push(el);
       }
@@ -982,9 +985,10 @@ function stripNestedArraysStrictly(value) {
   if (proto !== Object.prototype && proto !== null && !(value instanceof Date)) return {};
   const objOut = {};
   for (const [k, v] of Object.entries(value)) {
+    if (!k || /^__.*__$/.test(k)) continue;
     if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
     if (typeof v === 'number' && !Number.isFinite(v)) continue;
-    objOut[k] = stripNestedArraysStrictly(v);
+    objOut[k] = stripNestedArraysStrictly(v, depth + 1);
   }
   return objOut;
 }
@@ -1001,14 +1005,39 @@ export async function fbSaveAiChatSession(data, userId) {
   const baseObj = (sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)) ? sanitized : {};
 
   // Strict JSON round-trip check before attaching root-level serverTimestamp(),
-  // followed by explicit array validation guaranteeing zero nested arrays / non-plain entities.
+  // followed by explicit array/depth validation guaranteeing zero nested arrays / non-plain entities.
   let roundTripped = baseObj;
   try {
     roundTripped = JSON.parse(JSON.stringify(baseObj));
   } catch (rtErr) {
     logger.warn('[FirestoreSave] JSON round-trip fallback triggered:', rtErr?.message || rtErr);
   }
-  const strictPlainObj = stripNestedArraysStrictly(roundTripped);
+  let strictPlainObj = stripNestedArraysStrictly(roundTripped);
+
+  // Guard against Firestore's 1 MiB document size limit (keep full rich artifacts in Dexie/IndexedDB)
+  try {
+    if (JSON.stringify(strictPlainObj).length > 750000 && Array.isArray(strictPlainObj.messages)) {
+      strictPlainObj = {
+        ...strictPlainObj,
+        messages: strictPlainObj.messages.map(m => (
+          m && typeof m === 'object' && m.artifact
+            ? {
+                ...m,
+                artifact: {
+                  artifactType: m.artifact.artifactType || 'summary',
+                  title: m.artifact.title || '',
+                  category: m.artifact.category || strictPlainObj.category || 'herbicide',
+                  summary: m.artifact.summary || '',
+                  _slimmedForCloud: true,
+                },
+              }
+            : m
+        )),
+      };
+    }
+  } catch (sizeErr) {
+    logger.warn('[FirestoreSave] Size-guard check skipped:', sizeErr?.message || sizeErr);
+  }
 
   const record = {
     ...(strictPlainObj && typeof strictPlainObj === 'object' && !Array.isArray(strictPlainObj) ? strictPlainObj : {}),
@@ -1018,7 +1047,25 @@ export async function fbSaveAiChatSession(data, userId) {
   if (issues.length > 0) {
     logger.warn('[FirestoreSave] Invalid payload path:', issues);
   }
-  await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), record, { merge: true });
+  try {
+    await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), record, { merge: true });
+  } catch (setErr) {
+    // Final ultra-safe cloud write fallback: strip heavy artifacts so conversation text still syncs cleanly
+    if (setErr?.code === 'invalid-argument' && Array.isArray(record.messages)) {
+      const textOnlyRecord = {
+        ...record,
+        messages: record.messages.map(m => (
+          m && typeof m === 'object'
+            ? { role: m.role || 'assistant', content: String(m.content || '').slice(0, 30000) }
+            : m
+        )),
+        _updatedAt: serverTimestamp(),
+      };
+      await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), textOnlyRecord, { merge: true });
+      return textOnlyRecord;
+    }
+    throw setErr;
+  }
   return record;
 }
 

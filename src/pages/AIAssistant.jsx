@@ -358,7 +358,8 @@ export default function AIAssistant({ onMenuClick }) {
         };
         console.warn(
           'Background save active session to Firebase failed:',
-          err?.code || err?.message || err,
+          err?.code || 'unknown',
+          err?.message || err,
           describeSessionStructure(activeSession)
         );
       }
