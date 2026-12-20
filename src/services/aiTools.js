@@ -128,9 +128,9 @@ export async function toolRunAnova({ target, metric = 'controlPct', design = 'RC
     if (treatments.length < 2) limitations.push('Fewer than 2 distinct treatments available.');
 
     const significanceText = !hasCommonDaa
-      ? 'Numerical comparison only â€” no common post-treatment DAA across trials'
+      ? 'Numerical comparison only — no common post-treatment DAA across trials'
       : !hasValidReplication
-      ? 'Numerical comparison only â€” insufficient replication for statistical significance testing'
+      ? 'Numerical comparison only — insufficient replication for statistical significance testing'
       : isSignificant
       ? `Statistically Significant at DAA ${commonDaa} (p = ${pVal} < 0.05)`
       : `Not Statistically Significant at DAA ${commonDaa} (p = ${pVal} >= 0.05); differences are numerical only`;
@@ -211,8 +211,8 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
       useLon = 77.5946;
       isFallbackLocation = true;
       locName = location
-        ? `${location} (Unresolved coordinates â€” showing Bangalore, Karnataka fallback)`
-        : 'Bangalore, Karnataka (Fallback Reference â€” specify your field location or enable GPS)';
+        ? `${location} (Unresolved coordinates — showing Bangalore, Karnataka fallback)`
+        : 'Bangalore, Karnataka (Fallback Reference — specify your field location or enable GPS)';
     }
   }
 
@@ -237,7 +237,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
     }));
 
     const fallbackNote = isFallbackLocation
-      ? ' [Fallback location: Bangalore, Karnataka â€” provide your field location or GPS for local accuracy.]'
+      ? ' [Fallback location: Bangalore, Karnataka — provide your field location or GPS for local accuracy.]'
       : '';
 
     return {
@@ -300,7 +300,7 @@ export async function toolEvaluateColbyAndCost({ ingredients, targetSpecies = ''
   // 2. Cost derivation using current inventory rates
   const costDetails = getFormulationCostDetails(rawIngs, inventory);
   const costPerLiter = costDetails.costPerUnit > 0
-    ? `â‚¹${costDetails.costPerUnit.toFixed(2)} ${costDetails.unitLabel}`
+    ? `₹${costDetails.costPerUnit.toFixed(2)} ${costDetails.unitLabel}`
     : 'N/A';
   const costSummary = costDetails.pricedCount > 0
     ? `${costDetails.pricedCount}/${costDetails.totalCount} ingredients priced (${costDetails.unitLabel})`
@@ -366,7 +366,7 @@ export async function toolEvaluateColbyAndCost({ ingredients, targetSpecies = ''
       susceptibleWeeds: targetList,
       moderateWeeds: modList,
       tolerantWeeds: tolList,
-      costPerLiter: costDetails.costPerUnit > 0 ? `â‚¹${costDetails.costPerUnit.toFixed(2)}${costDetails.unitLabel}` : null,
+      costPerLiter: costDetails.costPerUnit > 0 ? `₹${costDetails.costPerUnit.toFixed(2)}${costDetails.unitLabel}` : null,
       hasAntagonism,
       antagonismReason,
       isDuplicate: !!duplicate,
@@ -580,7 +580,7 @@ export async function toolAuditTrialDoctor(options = {}, context = {}) {
       id: 'weather-heat-stress',
       severity: 'insight',
       title: `High Heat Stress Correlation (${highTempFailures.length} Trials Failed)`,
-      description: `${highTempFailures.length} trial(s) involving [${formulas}] failed when temperature was â‰¥32°C at spray time. Recommend adding organosilicone penetrant or spraying early morning.`,
+      description: `${highTempFailures.length} trial(s) involving [${formulas}] failed when temperature was ≥32°C at spray time. Recommend adding organosilicone penetrant or spraying early morning.`,
       actionPrompt: 'How can we adjust carrier volume or adjuvants for high heat spraying?'
     });
     insightCount++;
@@ -591,7 +591,7 @@ export async function toolAuditTrialDoctor(options = {}, context = {}) {
       id: 'weather-low-humidity',
       severity: 'insight',
       title: `Low Humidity Evaporation Risk (${lowHumidityFailures.length} Trials Affected)`,
-      description: `${lowHumidityFailures.length} trials recorded low relative humidity (â‰¤40%) at application, increasing droplet evaporation risk.`,
+      description: `${lowHumidityFailures.length} trials recorded low relative humidity (≤40%) at application, increasing droplet evaporation risk.`,
       actionPrompt: 'What anti-evaporant adjuvants can prevent premature droplet dryout?'
     });
     insightCount++;
@@ -919,7 +919,7 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
       .map(t => Number(t.FinalControlDuration || calculateEffectiveControlDays(t) || 0))
       .filter(d => d > 0);
 
-    // Strictly report null / Not tested when no empirical data exists â€” NEVER invent numbers!
+    // Strictly report null / Not tested when no empirical data exists — NEVER invent numbers!
     const meanEff = effs.length > 0 ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : null;
     const peakEff = effs.length > 0 ? Math.round(Math.max(...effs)) : null;
     const avgDur = durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : null;
@@ -927,7 +927,7 @@ export async function toolHeadToHeadBenchmark({ formulaA, formulaB, target = '' 
     let costPerL = 'N/A';
     if (fObj) {
       const cost = calculateFormulationCost(fObj, ingredients);
-      if (cost) costPerL = `â‚¹${cost.toFixed(2)}/L`;
+      if (cost) costPerL = `₹${cost.toFixed(2)}/L`;
     }
 
     return {
@@ -1213,7 +1213,7 @@ export async function toolQueryDatabaseAggregator(params = {}, context = {}) {
   const avgEff = rows.length > 0 ? Math.round(rows.reduce((a, b) => a + b.efficacy, 0) / rows.length) : 0;
   const hasEffectiveWinner = scored.some(s => s.tier >= 2);
   const thresholdPrefix = (!hasEffectiveWinner && scored.length > 0)
-    ? `No trial reached >=${effThreshold}% for these exact filters â€” showing Top ${rows.length} Best Available Bets. `
+    ? `No trial reached >=${effThreshold}% for these exact filters — showing Top ${rows.length} Best Available Bets. `
     : '';
 
   return {
@@ -1350,14 +1350,14 @@ export async function toolDiagnoseTrialVariance({ formulation = null, target = n
 
   if (bestTrial && worstTrial && bestTrial.trialId !== worstTrial.trialId) {
     confirmedFindings.push(
-      `${isLikeForLike ? '[Like-for-Like Pair]' : '[Unmatched Pair â€” Confounders Present]'} ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`
+      `${isLikeForLike ? '[Like-for-Like Pair]' : '[Unmatched Pair — Confounders Present]'} ${bestTrial.formulation} achieved ${bestTrial.efficacy}% (${bestTrial.controlDays}d) in Trial ${bestTrial.trialId} vs ${worstTrial.efficacy}% (${worstTrial.controlDays}d) in Trial ${worstTrial.trialId}.`
     );
     if (bestTrial.dosage !== worstTrial.dosage) {
-      confirmedFindings.push(`Confounder â€” Dosage differed: ${bestTrial.dosage} (higher) vs ${worstTrial.dosage} (lower).`);
+      confirmedFindings.push(`Confounder — Dosage differed: ${bestTrial.dosage} (higher) vs ${worstTrial.dosage} (lower).`);
       hypotheses.push('Possible explanation: Lower active dose in the second trial reduced biological kill below threshold.');
     }
     if (bestTrial.target !== worstTrial.target) {
-      confirmedFindings.push(`Confounder â€” Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
+      confirmedFindings.push(`Confounder — Target spectrum differed: ${bestTrial.target} vs ${worstTrial.target}.`);
       hypotheses.push('Possible explanation: Target species susceptibility differed between plots.');
     }
     if (worstTrial.hasWashoff) {
@@ -2177,7 +2177,7 @@ export async function executeMultiStepLocalPlan(userMessage, context = {}) {
       data: {
         stepCount: executedSteps.length,
         steps: executedSteps.map(s => ({ stepNumber: s.stepNumber, toolName: s.toolName, label: s.label, summary: s.summary })),
-        querySummary: `Executed ${executedSteps.length}-step local research plan (${executedSteps.map(s => s.label).join(' â†’ ')}) with 0 API quota.`
+        querySummary: `Executed ${executedSteps.length}-step local research plan (${executedSteps.map(s => s.label).join(' → ')}) with 0 API quota.`
       },
       artifact: {
         artifactType: 'multi_tool_bundle',

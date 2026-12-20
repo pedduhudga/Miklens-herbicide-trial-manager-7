@@ -93,6 +93,7 @@ const FormulationOptimizer = safeLazy(() => import('./pages/FormulationOptimizer
 const Trash = safeLazy(() => import('./pages/Trash.jsx'));
 const CompareTrials = safeLazy(() => import('./pages/CompareTrials.jsx'));
 const CategorySelector = safeLazy(() => import('./pages/CategorySelector.jsx'));
+const QuickJumpModal = safeLazy(() => import('./components/QuickJumpModal.jsx'));
 const Setup = safeLazy(() => import('./pages/Setup.jsx'));
 const Login = safeLazy(() => import('./pages/Login.jsx'));
 const MigrationTool = safeLazy(() => import('./pages/MigrationTool.jsx'));
@@ -881,6 +882,14 @@ function AppLayout() {
       <LoadingOverlay />
       <PWAStatus />
       <QuotaExceededModal />
+      <Suspense fallback={null}>
+        <QuickJumpModal
+          trials={state.trials}
+          formulations={state.formulations}
+          projects={state.projects}
+          activeCategory={state.activeCategory || 'herbicide'}
+        />
+      </Suspense>
       
       {state.activeConflict && (
         <ConflictResolverModal

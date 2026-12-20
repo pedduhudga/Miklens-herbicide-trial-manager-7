@@ -214,12 +214,6 @@ const TrialCard = memo(function TrialCard({
     ? ((activePhotoIdx % allCardPhotos.length) + allCardPhotos.length) % allCardPhotos.length
     : 0;
 
-  useEffect(() => {
-    if (allCardPhotos.length > 0 && activePhotoIdx >= allCardPhotos.length) {
-      setActivePhotoIdx(0);
-    }
-  }, [allCardPhotos.length, activePhotoIdx]);
-
   const handlePrevPhoto = useCallback((e) => {
     if (e?.stopPropagation) e.stopPropagation();
     if (allCardPhotos.length <= 1) return;
@@ -292,23 +286,21 @@ const TrialCard = memo(function TrialCard({
 
   const [photoFitMode, setPhotoFitMode] = useState('contain'); // 'contain' (Full Photo uncropped) | 'cover' (Fill)
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
-  const [lightboxHighResSrc, setLightboxHighResSrc] = useState(null);
+  const [lightboxHighRes, setLightboxHighRes] = useState({ forSrc: null, url: null });
+  const lightboxHighResSrc = lightboxPhoto && lightboxHighRes.forSrc === lightboxPhoto.src ? lightboxHighRes.url : null;
   const lightboxTouchRef = useRef({ startX: 0, startY: 0, startTime: 0 });
 
   // Preload 1600px high-res image for the open lightbox photo while showing cached thumbnail immediately
   useEffect(() => {
-    if (!lightboxPhoto) {
-      setLightboxHighResSrc(null);
-      return;
-    }
+    if (!lightboxPhoto) return;
     let cancelled = false;
-    setLightboxHighResSrc(null);
-    const targetHighRes = resolvePhotoSrc(lightboxPhoto.rawItem, 1600) || lightboxPhoto.src;
-    if (!targetHighRes || targetHighRes === lightboxPhoto.src) return;
+    const baseSrc = lightboxPhoto.src;
+    const targetHighRes = resolvePhotoSrc(lightboxPhoto.rawItem, 1600) || baseSrc;
+    if (!targetHighRes || targetHighRes === baseSrc) return;
     const img = new window.Image();
     img.referrerPolicy = 'no-referrer';
     img.onload = () => {
-      if (!cancelled) setLightboxHighResSrc(targetHighRes);
+      if (!cancelled) setLightboxHighRes({ forSrc: baseSrc, url: targetHighRes });
     };
     img.src = targetHighRes;
     return () => { cancelled = true; };
