@@ -101,6 +101,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            // Icons (check before generic 'react' match so lucide-react gets its own chunk)
+            if (id.includes('lucide-react')) {
+              return 'vendor-icons';
+            }
+
             // Core React ecosystem
             if (id.includes('react') || id.includes('react-dom') || id.includes('scheduler') || id.includes('react-router')) {
               return 'vendor-react';
@@ -150,11 +155,6 @@ export default defineConfig({
             // QR codes
             if (id.includes('qrcode') || id.includes('jsqr')) {
               return 'vendor-qr';
-            }
-
-            // Icons
-            if (id.includes('lucide-react')) {
-              return 'vendor-icons';
             }
 
             // Utilities

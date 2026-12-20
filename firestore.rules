@@ -269,8 +269,10 @@ service cloud.firestore {
     }
 
     match /aiChatSessions/{sessionId} {
-      allow read: if isAuthorized();
-      allow write: if isNotViewer();
+      allow read: if isAdmin() || isOwner(resource.data);
+      allow create: if isNotViewer() && (isAdmin() || isOwner(request.resource.data));
+      allow update: if isNotViewer() && (isAdmin() || (isOwner(resource.data) && isOwner(request.resource.data)));
+      allow delete: if isNotViewer() && (isAdmin() || isOwner(resource.data));
     }
 
     match /embeddingsAll/{embeddingId} {
