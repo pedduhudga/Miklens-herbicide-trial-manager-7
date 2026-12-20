@@ -27,6 +27,7 @@ import {
 } from './pdf/pdfDocumentSections.js';
 
 export {
+  addSectionHeading,
   paginate16Photos,
   renderAuditTrailPage,
   addDecimalHeading,
