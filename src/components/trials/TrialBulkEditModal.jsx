@@ -162,20 +162,39 @@ export default function TrialBulkEditModal({
               if (bulkEditForm.MainFactor.trim()) updates.MainFactor = bulkEditForm.MainFactor.trim();
               if (bulkEditForm.SubFactor.trim()) updates.SubFactor = bulkEditForm.SubFactor.trim();
               const ids = Array.from(selectedForBulk);
-              const updated = (getAppState().trials || state.trials || []).map((t) => {
+              const existingTrials = getAppState().trials || state.trials || [];
+              const candidates = existingTrials.map((t) => {
                 if (!ids.includes(t.ID)) return t;
                 const n = { ...t, ...updates };
                 if (bulkEditForm.Notes.trim()) n.Notes = n.Notes ? `${n.Notes}\n${bulkEditForm.Notes.trim()}` : bulkEditForm.Notes.trim();
                 return n;
               });
-              updateState({ trials: updated });
-              for (const t of updated.filter((t) => ids.includes(t.ID))) {
-                try { await updateTrial(t, getAppState); } catch (e) {}
+              const failedIds = new Set();
+              let successCount = 0;
+              for (const t of candidates.filter((item) => ids.includes(item.ID))) {
+                try {
+                  await updateTrial(t, getAppState);
+                  successCount += 1;
+                } catch {
+                  failedIds.add(t.ID);
+                }
+              }
+              const finalTrials = existingTrials.map((t) => {
+                if (!ids.includes(t.ID) || failedIds.has(t.ID)) return t;
+                return candidates.find((c) => c.ID === t.ID) || t;
+              });
+              updateState({ trials: finalTrials });
+              if (failedIds.size > 0) {
+                toastService.show({
+                  msg: `${successCount} trial${successCount === 1 ? '' : 's'} updated; ${failedIds.size} failed to save`,
+                  type: successCount > 0 ? 'warning' : 'error',
+                });
+                return;
               }
               setBulkEditForm({ InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
               onClose();
               clearBulk();
-              toastService.show({ msg: `${ids.length} trials updated`, type: 'success' });
+              toastService.show({ msg: `${successCount} trials updated`, type: 'success' });
             }}
             className="btn-primary px-5 py-2 rounded-lg text-sm font-semibold"
           >

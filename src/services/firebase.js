@@ -108,7 +108,8 @@ export function getCategoryCollection(categoryId, collectionType) {
   }
   // Category-specific collections
   const validCategories = ['herbicide', 'fungicide', 'pesticide', 'nutrition', 'biostimulant'];
-  const cat = validCategories.includes(categoryId) ? categoryId : 'herbicide';
+  const normalizedCat = String(categoryId || 'herbicide').trim().toLowerCase();
+  const cat = validCategories.includes(normalizedCat) ? normalizedCat : 'herbicide';
   
   // Use legacy non-prefixed collection names for Herbicide category to keep existing user data
   if (cat === 'herbicide') {

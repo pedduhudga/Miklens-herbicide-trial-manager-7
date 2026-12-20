@@ -2589,7 +2589,10 @@ export default function Formulations({ onMenuClick }) {
 
           {/* Real-time Estimated Cost Breakdown Strip */}
           {(() => {
-            const costDetails = getFormulationCostDetails(ingredients, state.ingredients || []);
+            const categoryIngredients = (state.ingredients || []).filter(
+              (ing) => (ing.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase()
+            );
+            const costDetails = getFormulationCostDetails(ingredients, categoryIngredients);
             const hasUnpriced = costDetails.unpricedIngredients.length > 0;
             return (
               <div className="space-y-1.5">

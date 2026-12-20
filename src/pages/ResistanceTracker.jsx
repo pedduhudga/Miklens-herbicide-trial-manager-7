@@ -67,6 +67,9 @@ export default function ResistanceTracker({ onMenuClick }) {
     return [...new Set(trials.map(t => t.FormulationName).filter(Boolean))].sort();
   }, [trials, isSupported]);
 
+  const effectiveSelectedTarget = targetSpecies.includes(selectedTarget) ? selectedTarget : '';
+  const effectiveSelectedFormulation = formulationNames.includes(selectedFormulation) ? selectedFormulation : '';
+
   // MoA label
   const moaLabel = activeCategory === 'herbicide' ? 'HRAC' : activeCategory === 'fungicide' ? 'FRAC' : 'IRAC';
 
@@ -91,8 +94,8 @@ export default function ResistanceTracker({ onMenuClick }) {
     trials.forEach(trial => {
       const targetVal = trial[config.targetField] || trial.Target || trial.DiseaseTarget || trial.PestTarget || trial.CropTarget || trial.WeedSpecies;
       if (!targetVal || !trial.FormulationName) return;
-      if (selectedTarget && targetVal !== selectedTarget) return;
-      if (selectedFormulation && trial.FormulationName !== selectedFormulation) return;
+      if (effectiveSelectedTarget && targetVal !== effectiveSelectedTarget) return;
+      if (effectiveSelectedFormulation && trial.FormulationName !== effectiveSelectedFormulation) return;
 
       const efficacy = getFinalEfficacy(trial);
       if (efficacy === null) return;
@@ -142,7 +145,9 @@ export default function ResistanceTracker({ onMenuClick }) {
       const overallAvg = profile.trials.reduce((a, t) => a + t._efficacy, 0) / profile.trials.length;
       const level = classifyResistance(effiDrop, years.length);
 
-      const formulation = (state.formulations || []).find(f => f.Name === profile.formulation);
+      const formulation = (state.formulations || []).find(
+        f => f.Name === profile.formulation && ((f.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase())
+      );
       let moa = formulation?.Notes?.match(/MoA[:\s]+([A-Z0-9/+-]+)/i)?.[1] || 
                 formulation?.ModeOfAction || null;
 
@@ -187,7 +192,7 @@ export default function ResistanceTracker({ onMenuClick }) {
       if (sortBy === 'location') return a.location.localeCompare(b.location);
       return 0;
     });
-  }, [trials, selectedTarget, selectedFormulation, sortBy, state.formulations, isSupported, activeCategory]);
+  }, [trials, effectiveSelectedTarget, effectiveSelectedFormulation, sortBy, state.formulations, isSupported, activeCategory]);
 
   // Summary stats
   const summary = useMemo(() => {

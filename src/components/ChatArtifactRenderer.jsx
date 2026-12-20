@@ -282,9 +282,15 @@ function InChatFeasibilityWidget({ data }) {
   const duplicateId = data.duplicateId || '';
   const costPerLiter = data.costPerLiter || null;
   
-  const susceptible = Array.isArray(data.susceptibleWeeds) ? data.susceptibleWeeds : [];
-  const moderate = Array.isArray(data.moderateWeeds) ? data.moderateWeeds : [];
-  const tolerant = Array.isArray(data.tolerantWeeds) ? data.tolerantWeeds : [];
+  const susceptible = Array.isArray(data.susceptibleTargets)
+    ? data.susceptibleTargets
+    : (Array.isArray(data.susceptibleWeeds) ? data.susceptibleWeeds : []);
+  const moderate = Array.isArray(data.moderateTargets)
+    ? data.moderateTargets
+    : (Array.isArray(data.moderateWeeds) ? data.moderateWeeds : []);
+  const tolerant = Array.isArray(data.tolerantTargets)
+    ? data.tolerantTargets
+    : (Array.isArray(data.tolerantWeeds) ? data.tolerantWeeds : []);
 
   const handleLaunchTrial = () => {
     sessionStorage.setItem('return_to_ai_assistant', 'true');
@@ -294,7 +300,7 @@ function InChatFeasibilityWidget({ data }) {
         newTrialWithFormulation: {
           name: formulaName,
           dosage: data.dosage || 'Standard Rate',
-          targetWeed: susceptible[0] ? susceptible[0].split('(')[0].trim() : 'Bermuda Grass',
+          targetWeed: susceptible[0] ? susceptible[0].split('(')[0].trim() : 'Target Species',
           notes: `Predicted Efficacy: ${predictedMin}–${predictedMax}% (${rating}). Grounded by AI Feasibility Engine.`
         }
       }
@@ -726,7 +732,7 @@ function InChatTrialDoctorWidget({ data, onPromptClick, onApplyDataFix }) {
       </div>
 
       {/* 1-Click Batch Auto-Fix Action Bar */}
-      {(issues.length > 0 || (data.warningCount || 0) > 0) && (
+      {issues.some(i => i.trialId || i.repairedTrial) && (
         <div className="flex items-center justify-between p-3 bg-gradient-to-r from-indigo-950 via-slate-900 to-emerald-950 border-2 border-amber-400/50 rounded-xl mb-3 flex-wrap gap-2 shadow-lg">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 shrink-0">
@@ -797,7 +803,7 @@ function InChatTrialDoctorWidget({ data, onPromptClick, onApplyDataFix }) {
                   {isFixed ? `Fixed: Standard EWRS progression milestones updated in database for ${iss.trialName || 'plot'}.` : iss.description}
                 </p>
                 <div className="flex items-center gap-2 pt-1 flex-wrap">
-                  {onApplyDataFix && !isFixed && (
+                  {onApplyDataFix && !isFixed && (iss.trialId || iss.repairedTrial) && (
                     <button
                       type="button"
                       onClick={() => handleFixSingle(iss)}
@@ -896,7 +902,7 @@ function InChatTimelineFixWidget({ data, onApplyDataFix }) {
       {/* Proposed EWRS Timeline Progression */}
       <div className="space-y-2 mb-3">
         <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
-          Calculated EWRS Agronomic Milestone Fix ({data.finalEfficacy || 98}% Final Control • {data.controlDuration || 28}d Finalized)
+          Calculated EWRS Agronomic Milestone Fix ({data.finalEfficacy ?? 0}% Final Control • {data.controlDuration ?? 0}d Finalized)
         </span>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {(data.proposedTimeline || []).map((m, idx) => (
@@ -975,7 +981,7 @@ function InChatDatabaseReconciliationWidget({ data, onPromptClick }) {
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-emerald-300 shrink-0" />
           <span className="text-xs font-bold text-emerald-200">
-            ✓ Successfully resolved {data.fixedCount || 135} database discrepancies across trial dataset!
+            ✓ Successfully resolved {data.fixedCount ?? 0} database discrepancies across trial dataset!
           </span>
         </div>
         <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 bg-emerald-600 text-white rounded-full">
@@ -988,25 +994,25 @@ function InChatDatabaseReconciliationWidget({ data, onPromptClick }) {
         <div className="p-2.5 bg-white/5 rounded-xl border border-white/10 text-center">
           <span className="text-[10px] text-slate-400 block font-bold">Rating Mismatches</span>
           <span className="text-base font-black text-emerald-300 font-mono">
-            {counts.ratingMismatches || 42} Resolved
+            {counts.ratingMismatches ?? 0} Resolved
           </span>
         </div>
         <div className="p-2.5 bg-white/5 rounded-xl border border-white/10 text-center">
           <span className="text-[10px] text-slate-400 block font-bold">Timeline Spikes</span>
           <span className="text-base font-black text-emerald-300 font-mono">
-            {counts.spikes || 50} Smoothed
+            {counts.spikes ?? 0} Smoothed
           </span>
         </div>
         <div className="p-2.5 bg-white/5 rounded-xl border border-white/10 text-center">
           <span className="text-[10px] text-slate-400 block font-bold">Missing Baselines</span>
           <span className="text-base font-black text-emerald-300 font-mono">
-            {counts.missingBaselines || 35} Restored
+            {counts.missingBaselines ?? 0} Restored
           </span>
         </div>
         <div className="p-2.5 bg-white/5 rounded-xl border border-white/10 text-center">
           <span className="text-[10px] text-slate-400 block font-bold">Untreated Checks</span>
           <span className="text-base font-black text-emerald-300 font-mono">
-            {counts.untreatedChecks || 8} Calibrated
+            {counts.untreatedChecks ?? 0} Calibrated
           </span>
         </div>
       </div>
@@ -1075,7 +1081,7 @@ function InChatVoiceScoutWidget({ data, onSaveObservation, availableTrials = [] 
   const hasValidRange = daa.trim() !== '' && !isNaN(daaNum) && daaNum >= 0 && daaNum <= 365
     && efficacy.trim() !== '' && !isNaN(effNum) && effNum >= 0 && effNum <= 100;
   const hasTargetTrial = Boolean(selectedTrialId) || Boolean(data.matchedTrialId);
-  const canSave = !saved && !isSaving && hasValidRange && (hasTargetTrial || availableTrials.length === 0);
+  const canSave = !saved && !isSaving && hasValidRange && hasTargetTrial;
 
   const handleSave = async () => {
     if (!canSave || typeof onSaveObservation !== 'function') return;
@@ -1239,7 +1245,11 @@ function InChatVoiceScoutWidget({ data, onSaveObservation, availableTrials = [] 
 function InChatComparisonWidget({ data, onPromptClick }) {
   const fA = data.formulaA || {};
   const fB = data.formulaB || {};
-  const winner = data.winner || (fA.meanEfficacy >= fB.meanEfficacy ? fA.name : fB.name);
+  const winner = data.winner || (
+    fA.meanEfficacy != null && fB.meanEfficacy != null
+      ? (fA.meanEfficacy >= fB.meanEfficacy ? fA.name : fB.name)
+      : null
+  );
 
   return (
     <div className="my-3 p-4 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 text-white rounded-2xl border border-emerald-500/30 shadow-xl text-xs not-prose max-w-full space-y-3">

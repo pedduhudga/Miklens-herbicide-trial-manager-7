@@ -221,9 +221,14 @@ export function fbOnAuthStateChanged(callback) {
   const auth = getFirebaseAuth();
   return onAuthStateChanged(auth, async (fbUser) => {
     if (fbUser) {
-      const profile = await getUserProfile(fbUser.uid);
-      const token = await fbUser.getIdToken();
-      callback({ fbUser, profile, token });
+      try {
+        const profile = await getUserProfile(fbUser.uid);
+        const token = await fbUser.getIdToken();
+        callback({ fbUser, profile, token });
+      } catch (err) {
+        console.warn('[Firebase] Auth state profile hydration failed:', err?.message || err);
+        callback({ fbUser, profile: null, token: null });
+      }
     } else {
       callback(null);
     }
@@ -256,12 +261,13 @@ export async function fbGetUserProfile(uid) {
 }
 
 export async function fbAdminUpdateUserPassword(email, currentPassword, newPassword) {
+  let tempApp = null;
   try {
     const apps = getApps();
     if (apps.length === 0) throw new Error('Primary Firebase App not initialized.');
     const config = apps[0].options;
     const tempAppName = `tempApp_update_${Date.now()}`;
-    const tempApp = initializeApp(config, tempAppName);
+    tempApp = initializeApp(config, tempAppName);
     const tempAuth = getFirebaseAuthInstance(tempApp);
 
     // Sign in as the target user using their current password
@@ -274,11 +280,6 @@ export async function fbAdminUpdateUserPassword(email, currentPassword, newPassw
       throw new Error('Authentication failed or user session not established.');
     }
 
-    try {
-      await tempApp.delete();
-    } catch (e) {
-      console.warn('[Firebase] Temp App cleanup failed:', e);
-    }
     return { success: true };
   } catch (err) {
     const map = {
@@ -286,6 +287,14 @@ export async function fbAdminUpdateUserPassword(email, currentPassword, newPassw
       'auth/weak-password': 'New password must be at least 6 characters.',
     };
     return { success: false, message: map[err.code] || err.message };
+  } finally {
+    if (tempApp) {
+      try {
+        await tempApp.delete();
+      } catch (e) {
+        console.warn('[Firebase] Temp App cleanup failed:', e);
+      }
+    }
   }
 }
 

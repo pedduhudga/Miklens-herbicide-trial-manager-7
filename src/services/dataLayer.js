@@ -189,8 +189,8 @@ function enforceActiveCategory(payload, getAppState, operation) {
                           'addBlock', 'updateBlock', 'deleteBlock', 'finalizeTrial', 'updateTrialStatus', 'addBatchTrials', 'importAllData'];
   
   if (writeOperations.includes(operation)) {
-    // Validate payload category consistency
-    if (payload?.Category && payload.Category !== activeCategory) {
+    // Validate payload category consistency (case-insensitive)
+    if (payload?.Category && String(payload.Category).trim().toLowerCase() !== activeCategory) {
       throw new Error(`Category isolation violation: Cannot ${operation} ${payload.Category} data when active category is ${activeCategory}. This would mix data across category boundaries.`);
     }
     
@@ -245,13 +245,14 @@ function filterDataByCategory(data, category) {
 }
 
 function getRecordCategory(collectionType, payload, getAppState) {
-  if (payload?.Category) return payload.Category;
-  if (payload?.category) return payload.category;
+  if (payload?.Category) return String(payload.Category).trim().toLowerCase();
+  if (payload?.category) return String(payload.category).trim().toLowerCase();
 
   const state = getAppState ? getAppState() : {};
   const list = state[collectionType] || [];
   const record = list.find(r => r.ID === (payload?.id || payload?.ID) || r.id === (payload?.id || payload?.ID));
-  return record?.Category || record?.category || getCategory(getAppState);
+  const raw = record?.Category || record?.category;
+  return raw ? String(raw).trim().toLowerCase() : getCategory(getAppState);
 }
 
 function getUserId(getAppState) {
@@ -381,12 +382,12 @@ function mirror(action, payload, getAppState) {
 
 async function loadCategoryDataFromDexie(category) {
   const [trials, projects, formulations, ingredients, organisations, blocks] = await Promise.all([
-    loadOfflineData('trials'),
-    loadOfflineData('projects'),
-    loadOfflineData('formulations'),
-    loadOfflineData('ingredients'),
-    loadOfflineData('organisations'),
-    loadOfflineData('blocks'),
+    loadOfflineData('trials', category),
+    loadOfflineData('projects', category),
+    loadOfflineData('formulations', category),
+    loadOfflineData('ingredients', category),
+    loadOfflineData('organisations', category),
+    loadOfflineData('blocks', category),
   ]);
   const filtered = filterDataByCategory(
     { trials, projects, formulations, ingredients, organisations, blocks },
@@ -729,9 +730,12 @@ export async function updateFormulation(payload, getAppState) {
     if (formulationCategory !== category) {
       throw new Error(`Category mismatch: Cannot update ${formulationCategory} formulation when active category is ${category}`);
     }
-    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateFormulation(category, payload));
-    mirror('updateFormulation', payload, getAppState);
-    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: payload, category, getAppState });
+    const state = getAppState ? getAppState() : {};
+    const existing = (state.formulations || []).find(f => String(f.ID || f.id) === String(payload.ID || payload.id));
+    const enrichedPayload = existing?._docId && !payload._docId ? { ...payload, _docId: existing._docId } : payload;
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateFormulation(category, enrichedPayload));
+    mirror('updateFormulation', enrichedPayload, getAppState);
+    triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: enrichedPayload, category, getAppState });
     return result;
   }
   const sheetRes = await sheetDB.apiCall('updateFormulation', payload, true, getAppState);
@@ -811,8 +815,11 @@ export async function updateIngredient(payload, getAppState) {
     if (ingredientCategory && ingredientCategory !== category) {
       throw new Error(`Category mismatch: Cannot update ${ingredientCategory} ingredient when active category is ${category}`);
     }
-    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateIngredient(category, payload));
-    mirror('updateIngredient', payload, getAppState);
+    const state = getAppState ? getAppState() : {};
+    const existing = (state.ingredients || []).find(i => String(i.ID || i.id) === String(payload.ID || payload.id));
+    const enrichedPayload = existing?._docId && !payload._docId ? { ...payload, _docId: existing._docId } : payload;
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateIngredient(category, enrichedPayload));
+    mirror('updateIngredient', enrichedPayload, getAppState);
     return result;
   }
   return sheetDB.apiCall('updateIngredient', payload, true, getAppState);
@@ -891,8 +898,11 @@ export async function updateProject(payload, getAppState) {
     if (projectCategory !== category) {
       throw new Error(`Category mismatch: Cannot update ${projectCategory} project when active category is ${category}`);
     }
-    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateProject(category, payload));
-    mirror('updateProject', payload, getAppState);
+    const state = getAppState ? getAppState() : {};
+    const existing = (state.projects || []).find(p => String(p.ID || p.id) === String(payload.ID || payload.id));
+    const enrichedPayload = existing?._docId && !payload._docId ? { ...payload, _docId: existing._docId } : payload;
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbCatUpdateProject(category, enrichedPayload));
+    mirror('updateProject', enrichedPayload, getAppState);
     return result;
   }
   return sheetDB.updateProject(payload, getAppState);
@@ -925,8 +935,9 @@ export async function getBlocks(payload, getAppState) {
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
     const allowedUids = getAllowedUids(getAppState);
+    const sharedWithUid = getSharedWithUid(getAppState);
     logger.log(`[DataLayer] Loading blocks for category: ${category} (category-specific collection)`);
-    return fbDB.fbCatGetBlocks(category, allowedUids);
+    return fbDB.fbCatGetBlocks(category, allowedUids, sharedWithUid);
   }
   // Google Sheets doesn't support blocks collection yet
   logger.log(`[DataLayer] Blocks not supported in Google Sheets backend, returning empty array for category: ${category}`);
@@ -1010,6 +1021,20 @@ export async function addOrganisation(payload, getAppState) {
     return result;
   }
   return sheetDB.addOrganisation(payload, getAppState);
+}
+
+export async function updateOrganisation(payload, getAppState) {
+  const { useFirebase } = getConfig(getAppState);
+  if (useFirebase) {
+    if (!checkOwnership('organisations', payload.id || payload.ID, getAppState, 'update')) {
+      throw new Error("Permission Denied: You cannot edit another user's organisation.");
+    }
+    const id = payload._docId || payload.id || payload.ID;
+    const result = await runTrackedFirebaseWrite(() => fbDB.fbUpdateOrganisation(id, payload));
+    mirror('updateOrganisation', payload, getAppState);
+    return result;
+  }
+  return sheetDB.updateOrganisation(payload, getAppState);
 }
 
 export async function deleteOrganisation(payload, getAppState) {

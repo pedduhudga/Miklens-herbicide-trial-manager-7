@@ -27,6 +27,7 @@ import HarvestAiResultModal from '../components/HarvestAiResultModal.jsx';
 import LargeScalePhotoAndBulkBar from '../components/largeScaleTrials/LargeScalePhotoAndBulkBar.jsx';
 import {
   addProject,
+  updateProject,
   deleteProject,
   addTrial,
   deleteTrial,
@@ -737,7 +738,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
       toast('Viewer role cannot move sub-trials.', 'error');
       return;
     }
-    const activeProjects = (state.projects || []).filter(p => p.Design === 'LargeScale');
+    const activeProjects = (state.projects || []).filter(p => p.Design === 'LargeScale' && ((p.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase()));
     if (activeProjects.length <= 1) {
       toastService.show({ msg: 'No other large field workspaces to move to.', type: 'info' });
       return;
@@ -2080,7 +2081,9 @@ export default function LargeScaleTrials({ onMenuClick }) {
       ...(isEdit ? {} : { CreatedAt: new Date().toISOString() })
     };
     try {
-      const res = await addProject(payload, getAppState);
+      const res = isEdit
+        ? await updateProject(payload, getAppState)
+        : await addProject(payload, getAppState);
       if (isEdit) {
         updateState({ projects: state.projects.map(p => p.ID === payload.ID ? payload : p) });
         toastService.show({ msg: 'Master Workspace Updated!', type: 'success' });

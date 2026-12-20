@@ -39,7 +39,7 @@ export default function SprayCalculatorModal({ isOpen, onClose, onApply, initial
     setTotalSprayVolume(parseFloat(finalVolume.toFixed(3)));
 
     // 3. Number of Tanks
-    const tanks = finalVolume / tankSize;
+    const tanks = tankSize > 0 ? finalVolume / tankSize : 0;
     setNumTanks(parseFloat(tanks.toFixed(2)));
 
     // 4. Total Product Required (g or mL)
@@ -48,7 +48,7 @@ export default function SprayCalculatorModal({ isOpen, onClose, onApply, initial
     setTotalProductRequired(parseFloat(totalProd.toFixed(2)));
 
     // 5. Product Per Tank (g or mL per tank)
-    const prodPerTank = (totalProd / finalVolume) * tankSize;
+    const prodPerTank = (finalVolume > 0 && tankSize > 0) ? (totalProd / finalVolume) * tankSize : 0;
     setProductPerTank(parseFloat(prodPerTank.toFixed(2)));
   }, [appRate, carrierVolume, plotLength, plotWidth, numReplicates, plotAreaManual, tankSize, safetyFactor]);
 

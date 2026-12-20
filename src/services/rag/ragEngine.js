@@ -979,24 +979,32 @@ export async function syncIncrementalRecord({
 
   // True differential path when in-memory index exists and a single record is specified
   if (existing && targetId && entityType) {
-    const keptChunks = existing.chunks.filter(c => String(c.entityId) !== targetId);
-    const keptVectors = existing.vectorEntries.filter(v => String(v.chunk?.entityId) !== targetId);
+    const isAggregateChunk = (c) => !c?.entityId || c?.entityType === 'aggregate' || c?.entityType === 'summary';
+    const keptChunks = existing.chunks.filter(c => String(c.entityId) !== targetId && !isAggregateChunk(c));
+    const keptVectors = existing.vectorEntries.filter(v => String(v.chunk?.entityId) !== targetId && !isAggregateChunk(v.chunk));
 
     let newChunks = [];
     let newVectorEntries = [];
-    if (action !== 'delete') {
-      const upsertInto = (arr, item) => {
-        const list = Array.isArray(arr) ? arr : [];
-        const rest = list.filter(x => String(x?.ID || x?.id || '') !== targetId);
-        return item ? [item, ...rest] : rest;
-      };
-      newChunks = generateCategoryChunks({
-        trials: entityType === 'trial' ? upsertInto(trials, record) : trials,
-        formulations: entityType === 'formulation' ? upsertInto(formulations, record) : formulations,
-        projects: entityType === 'project' ? upsertInto(projects, record) : projects,
-        ingredients: entityType === 'ingredient' ? upsertInto(ingredients, record) : ingredients,
-        activeCategory: cat,
-      }).filter(c => String(c.entityId) === targetId);
+    const upsertInto = (arr, item) => {
+      const list = Array.isArray(arr) ? arr : [];
+      const rest = list.filter(x => String(x?.ID || x?.id || '') !== targetId);
+      return action !== 'delete' && item ? [item, ...rest] : rest;
+    };
+    const nextTrials = entityType === 'trial' ? upsertInto(trials, record) : trials;
+    const nextFormulations = entityType === 'formulation' ? upsertInto(formulations, record) : formulations;
+    const nextProjects = entityType === 'project' ? upsertInto(projects, record) : projects;
+    const nextIngredients = entityType === 'ingredient' ? upsertInto(ingredients, record) : ingredients;
+
+    const allGenerated = generateCategoryChunks({
+      trials: nextTrials,
+      formulations: nextFormulations,
+      projects: nextProjects,
+      ingredients: nextIngredients,
+      activeCategory: cat,
+    });
+    newChunks = allGenerated.filter(c => (action !== 'delete' && String(c.entityId) === targetId) || isAggregateChunk(c));
+
+    if (newChunks.length > 0) {
 
       const useCloud = existing.vectorModelVersion && existing.vectorModelVersion !== LOCAL_VECTOR_VERSION && embeddingConfig?.enabled;
       if (useCloud && newChunks.length > 0) {

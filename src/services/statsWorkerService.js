@@ -200,6 +200,11 @@ export function terminateWorker() {
     worker = null;
     isReady = false;
     readyPromise = null;
+    pendingCallbacks.forEach(({ reject }) => {
+      if (typeof reject === 'function') {
+        reject(new Error('Stats worker terminated'));
+      }
+    });
     pendingCallbacks.clear();
   }
 }

@@ -331,10 +331,6 @@ CRITICAL RULES:
       CreatedAt: nowISO
     };
 
-    // Prepend to local state immediately
-    const newForms = [payload, ...(formulations || [])];
-    updateState({ formulations: newForms });
-
     try {
       await validateCategoryDataOperation('addFormulation', payload, getAppState);
     } catch (vErr) {
@@ -343,13 +339,17 @@ CRITICAL RULES:
         showCategoryValidationToast(vErr);
         return;
       }
+      toastService.show({ msg: 'Failed to validate formulation', type: 'error' });
+      return;
     }
 
     try {
       await addFormulation(payload, getAppState);
+      const newForms = [payload, ...(formulations || [])];
+      updateState({ formulations: newForms });
       setSavedFormulas(prev => ({ ...prev, [candidate.Code]: true }));
       toastService.show({ msg: `Saved novel formulation "${payload.Name}" (${payload.Code})!`, type: 'success' });
-    } catch (err) {
+    } catch {
       toastService.show({ msg: 'Failed to save formulation', type: 'error' });
     }
   };

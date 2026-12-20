@@ -15,7 +15,7 @@ import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, AlertCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
 import CloudBackup from '../components/CloudBackup.jsx';
 import { exportCSV, exportZIP, importCSV, exportToExcel, exportTrialObservations } from '../utils/exportUtils.js';
-import { updateTrial, addTrial, addProject, updateProject, addFormulation, updateFormulation, addIngredient, updateIngredient, addOrganisation, importAllData } from '../services/dataLayer.js'; // Adjust as needed
+import { updateTrial, addTrial, addProject, updateProject, addFormulation, updateFormulation, addIngredient, updateIngredient, addOrganisation, updateOrganisation, importAllData } from '../services/dataLayer.js'; // Adjust as needed
 import { calculateDAA } from '../utils/dateUtils.js';
 import { analyzePhoto, generateTextWithAI, getAPIKeys } from '../services/multiProviderAI.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
@@ -246,8 +246,12 @@ export default function DataManagement({ onMenuClick }) {
       const dataByEntity = {
         trials: state.trials || [],
         projects: state.projects || [],
-        formulations: state.formulations || [],
-        ingredients: state.ingredients || [],
+        formulations: (state.formulations || []).filter(f =>
+          (f.Category === activeCategory) || (!f.Category && activeCategory === 'herbicide')
+        ),
+        ingredients: (state.ingredients || []).filter(i =>
+          (i.Category === activeCategory) || (!i.Category && activeCategory === 'herbicide')
+        ),
         organisations: state.organisations || [],
       };
       await exportToExcel(dataByEntity, 'Miklens_AllData');
@@ -273,8 +277,12 @@ export default function DataManagement({ onMenuClick }) {
         projects: (state.projects || []).filter(p => 
           (p.Category === activeCategory) || (!p.Category && activeCategory === 'herbicide')
         ),
-        formulations: state.formulations || [],
-        ingredients: state.ingredients || [],
+        formulations: (state.formulations || []).filter(f =>
+          (f.Category === activeCategory) || (!f.Category && activeCategory === 'herbicide')
+        ),
+        ingredients: (state.ingredients || []).filter(i =>
+          (i.Category === activeCategory) || (!i.Category && activeCategory === 'herbicide')
+        ),
       };
       await exportToExcel(dataByEntity, `Miklens_${activeCategory}`);
       toast(`Excel export for ${catConfig.name} complete`);
@@ -1424,6 +1432,8 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
     if (isRecalculating) return;
     setIsRecalculating(true);
     const safeJsonParse = (str, fallback = []) => {
+      if (Array.isArray(str)) return str;
+      if (str && typeof str === 'object') return str;
       try { return JSON.parse(str) || fallback; } catch { return fallback; }
     };
     
@@ -1575,7 +1585,8 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
                 toast("Download permission is disabled for your account", "error");
                 return;
               }
-              exportZIP(state.trials); 
+              const catTrials = (state.trials || []).filter(t => (t.Category === activeCategory) || (!t.Category && activeCategory === 'herbicide'));
+              exportZIP(catTrials); 
               toast('Generating ZIP…', 'info'); 
             }}
               disabled={!canDownload}
@@ -1915,6 +1926,7 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
 
                 data.forEach(row => {
                   if (!row.ID) row.ID = Date.now().toString() + Math.random().toString(36).substr(2, 5);
+                  if (key !== 'organisations' && !row.Category) row.Category = activeCategory;
                   const existingIndex = currentData.findIndex(item => item.ID === row.ID);
                   if (existingIndex >= 0) {
                     currentData[existingIndex] = { ...currentData[existingIndex], ...row };
@@ -1935,7 +1947,7 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
                     else if (key === 'projects') await (isNew ? addProject(record, getAppState) : updateProject(record, getAppState));
                     else if (key === 'formulations') await (isNew ? addFormulation(record, getAppState) : updateFormulation(record, getAppState));
                     else if (key === 'ingredients') await (isNew ? addIngredient(record, getAppState) : updateIngredient(record, getAppState));
-                    else if (key === 'organisations' && isNew) await addOrganisation(record, getAppState);
+                    else if (key === 'organisations') await (isNew ? addOrganisation(record, getAppState) : updateOrganisation(record, getAppState));
                   } catch (csvDbErr) {
                     console.warn(`[CSV Import] Failed to persist ${key} record ${record.ID}:`, csvDbErr);
                   }

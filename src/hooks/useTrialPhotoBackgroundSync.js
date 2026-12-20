@@ -117,11 +117,9 @@ export function useTrialPhotoBackgroundSync({
     // Initial reconciliation after mount settles
     immediateTimer = setTimeout(() => {
       if (!isUnmounted && !isPausedByContext() && isOnline()) {
-        try {
-          reconcileRef.current?.();
-        } catch {
+        Promise.resolve(reconcileRef.current?.()).catch(() => {
           // handled by next scheduled cycle
-        }
+        });
       }
     }, 2000);
 

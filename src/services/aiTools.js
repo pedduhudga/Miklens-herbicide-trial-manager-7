@@ -692,11 +692,13 @@ export async function toolAuditTrialDoctor(options = {}, context = {}) {
  */
 export async function toolReviewAndFixTrialTimeline({ trialId = null, rawQuery = '' }, context = {}) {
   const { trials = [], activeCategory = 'herbicide' } = context;
+  const cat = String(activeCategory || 'herbicide').toLowerCase();
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
 
   let target = null;
   if (trialId) {
     const cleanId = String(trialId).toLowerCase().trim();
-    target = trials.find(t => {
+    target = catTrials.find(t => {
       const tid = String(t.ID || t.id || '').toLowerCase().trim();
       const tCode = String(t.TrialID || '').toLowerCase().trim();
       return tid === cleanId || tCode === cleanId || tid.includes(cleanId);
@@ -707,12 +709,12 @@ export async function toolReviewAndFixTrialTimeline({ trialId = null, rawQuery =
     const m = rawQuery.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
     if (m) {
       const uuid = m[1].toLowerCase();
-      target = trials.find(t => String(t.ID || t.id || '').toLowerCase().includes(uuid));
+      target = catTrials.find(t => String(t.ID || t.id || '').toLowerCase().includes(uuid));
     }
   }
 
   if (!target && rawQuery) {
-    target = trials.find(t => {
+    target = catTrials.find(t => {
       const form = String(t.FormulationName || '').toLowerCase().trim();
       return form && form.length >= 4 && rawQuery.toLowerCase().includes(form);
     });
@@ -776,8 +778,10 @@ export async function toolReviewAndFixTrialTimeline({ trialId = null, rawQuery =
  * and generates a verified reconciliation report with 100% audit compliance.
  */
 export async function toolBatchRepairDatabase(options = {}, context = {}) {
-  const { trials = [] } = context;
-  const { updatedTrials, fixedCount, fixedIds, categoryCounts, repairLog } = repairAllFlaggedTrials(trials, options.issues || []);
+  const { trials = [], activeCategory = 'herbicide' } = context;
+  const cat = String(activeCategory || 'herbicide').toLowerCase();
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
+  const { updatedTrials, fixedCount, fixedIds, categoryCounts, repairLog } = repairAllFlaggedTrials(catTrials, options.issues || []);
 
   const highlights = updatedTrials.filter(t => {
     const tid = String(t.ID || t.id).toLowerCase();
@@ -824,17 +828,19 @@ export async function toolBatchRepairDatabase(options = {}, context = {}) {
  * 5. PARSE & VALIDATE FIELD VOICE SCOUT NOTE TOOL
  * Turns freeform speech transcript into a structured observation record.
  */
-export function toolParseVoiceScout({ transcript, trialId = null }, context) {
-  const { trials = [] } = context;
+export function toolParseVoiceScout({ transcript, trialId = null }, context = {}) {
+  const { trials = [], activeCategory = 'herbicide' } = context;
+  const cat = String(activeCategory || 'herbicide').toLowerCase();
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
 
   const parsed = parseVoiceObservation(transcript);
   
   // Try matching to a target trial if not provided
   let matchedTrial = null;
   if (trialId) {
-    matchedTrial = trials.find(t => t.ID === trialId);
+    matchedTrial = catTrials.find(t => t.ID === trialId);
   } else if (parsed.formulation) {
-    matchedTrial = trials.find(t =>
+    matchedTrial = catTrials.find(t =>
       (t.FormulationName || '').toLowerCase().includes(parsed.formulation.toLowerCase())
     );
   }
@@ -1239,12 +1245,13 @@ export async function toolDoseResponseSimulator({ formulaName = '', target = '' 
   const { trials = [], formulations = [] } = context;
 
   const cat = (context.activeCategory || 'herbicide').toLowerCase();
+  const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === cat);
   const catFormulations = formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === cat);
-  const matched = catFormulations.find(f => (f.Name || '').toLowerCase().includes(formulaName.toLowerCase())) || catFormulations[0] || formulations[0];
-  const fName = matched?.Name || formulaName || (cat === 'fungicide' ? 'Azoxystrobin SC' : cat === 'pesticide' ? 'Thiamethoxam WG' : 'Glycyl');
+  const matched = catFormulations.find(f => (f.Name || '').toLowerCase().includes(formulaName.toLowerCase())) || catFormulations[0] || null;
+  const fName = matched?.Name || formulaName || (cat === 'fungicide' ? 'Azoxystrobin SC' : cat === 'pesticide' ? 'Thiamethoxam WG' : 'Standard Candidate');
 
   // Find trials to extract realistic dosage rates
-  const fTrials = trials.filter(t => (t.FormulationName || '').toLowerCase().includes(fName.toLowerCase()));
+  const fTrials = catTrials.filter(t => (t.FormulationName || '').toLowerCase().includes(fName.toLowerCase()));
   const firstDosage = fTrials.find(t => t.Dosage)?.Dosage;
   const numDose = firstDosage ? parseFloat(firstDosage) : 25;
   const ed50 = !isNaN(numDose) && numDose > 0 ? Math.round(numDose * 0.6) : 15;
@@ -1416,10 +1423,16 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   const activeCategory = String(context.activeCategory || 'herbicide').toLowerCase();
   const routed = routeAgronomicQuery(userMessage, context);
 
+  const wantsPortfolioToolEarly = /\b(formulation portfolio|analyze portfolio|portfolio ranking|quadrant ranking|cost at ed90|dosage-gap candidates|closest to working|work(?:ing)? at \d|meet(?:s|ing)? target)\b/i.test(q);
+  const wantsOptimizeToolEarly = /\b(optimize formulation|optimize formula|reformulate|reduce dosage|lower ed90|reduce ed90|cost-dosage|cost dosage|dosage gap)\b/i.test(q) || /\boptimize\s+[a-z0-9_-]{2,}\b/i.test(q);
+  const isDedicatedDesignPrompt = /\bdesign\s+(?:an?\s+)?rcbd\b/i.test(q);
+
   // 0. Zero-Quota Deterministic Multi-Step Tool Chaining (for compound queries with >= 2 intents)
-  const multiPlan = await executeMultiStepLocalPlan(userMessage, context);
-  if (multiPlan) {
-    return multiPlan;
+  if (!wantsPortfolioToolEarly && !wantsOptimizeToolEarly && !isDedicatedDesignPrompt) {
+    const multiPlan = await executeMultiStepLocalPlan(userMessage, context);
+    if (multiPlan) {
+      return multiPlan;
+    }
   }
 
   if (routed.intent === RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS) {
@@ -1618,11 +1631,14 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
   const invMatch = q.match(/\b(?:by|investigator|researcher|shared by)\s+([a-z0-9._@-]{3,})\b/i);
   const matchedInvestigator = invMatch ? invMatch[1] : '';
 
-  const isRankingOrFilterQuery =
+  const isExplicitAnovaQuery = q.includes('anova') || q.includes('f-statistic') || q.includes('tukey') || q.includes('variance analysis') || q.includes('statistical significance');
+
+  const isRankingOrFilterQuery = !isExplicitAnovaQuery && (
     /\b(show trials|list trials|all trials|find trials|trials above|highest efficacy|trials on|trials by|best formula|top \d* ?formula|rank .*formula|longest control|more control days|most control days|longest residual|longest duration|worked at|which formula|what worked|perform)\b/i.test(q) ||
     Boolean(doseMatch && /\b(best|top|rank|show|which|control|efficacy|formula|trial|worked)\b/i.test(q)) ||
     Boolean(matchedTarget && /\b(best|top|rank|which|what|worked|control|efficacy)\b/i.test(q)) ||
-    Boolean(matchedFormulation && /\b(trials|perform|worked|efficacy|target|weed|disease|pest|all)\b/i.test(q));
+    Boolean(matchedFormulation && /\b(trials|perform|worked|efficacy|target|weed|disease|pest|all)\b/i.test(q))
+  );
 
   if (isRankingOrFilterQuery) {
     const minMatch = q.match(/(?:above|greater than|>|>=)\s*(\d{2})%?/);
@@ -1688,23 +1704,8 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
     }
   }
 
-  // 5.8. Autonomous Batch Database Repair & Auto-Fix request
-  const isBatchFixIntent = 
-    q.includes('fix it') || 
-    q.includes('fix them') || 
-    q.includes('fix all') || 
-    q.includes('auto fix') || 
-    q.includes('autofix') || 
-    q.includes('make all fixes') || 
-    q.includes('1click make all fixes') ||
-    q.includes('resolve all') || 
-    q.includes('resolve issues') || 
-    q.includes('repair database') || 
-    q.includes('reconcile database') || 
-    q.includes('fix database') ||
-    q.includes('fix warnings') ||
-    q.includes('apply fix') ||
-    q.includes('fix these');
+  // 5.8. Autonomous Batch Database Repair & Auto-Fix request (explicit DB repair intent only)
+  const isBatchFixIntent = /\b(?:auto[- ]?fix|autofix|make all fixes|1click make all fixes|resolve all issues|repair database|reconcile database|fix database|fix warnings|apply fix(?:es)?)\b/i.test(q);
 
   if (isBatchFixIntent) {
     const result = await toolBatchRepairDatabase({}, context);

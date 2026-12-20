@@ -523,6 +523,10 @@ export async function fbAddOrganisation(data, userId) {
   return fbAdd(COLLECTIONS.organisations, data, userId);
 }
 
+export async function fbUpdateOrganisation(id, data) {
+  return fbUpdate(COLLECTIONS.organisations, id, data);
+}
+
 export async function fbDeleteOrganisation(id) {
   return fbDelete(COLLECTIONS.organisations, id);
 }

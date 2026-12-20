@@ -809,8 +809,9 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         }
                         console.groupEnd();
                     }
-                    updateAppState({ syncQueue: getAppState().syncQueue });
-                    saveSyncQueueOffline(getAppState().syncQueue).catch(err => console.error('[HighTechSync] Failed to persist queue offline:', err));
+                    const nextQueue = [...(getAppState().syncQueue || [])];
+                    updateAppState({ syncQueue: nextQueue });
+                    saveSyncQueueOffline(nextQueue).catch(err => console.error('[HighTechSync] Failed to persist queue offline:', err));
                     renderSyncStatus();
                 }
                 } finally {

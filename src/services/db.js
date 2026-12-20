@@ -191,7 +191,10 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
         }
         return buildQueueError('fetch', error.message);
     } finally {
-        if (showOverlay) if(getAppState().platformAdapter?.showLoading) getAppState().platformAdapter.showLoading(false);
+        const liveState = typeof getAppState === 'function' ? getAppState() : null;
+        if (showOverlay && liveState?.platformAdapter?.showLoading) {
+            liveState.platformAdapter.showLoading(false);
+        }
     }
 }
 
@@ -317,7 +320,7 @@ function normalizeArrayResponse(response, key) {
     }
 
     if (!arr) {
-        if (response._errType || response.message || response.error) {
+        if (response && (response._errType || response.message || response.error)) {
             console.warn('Received non-array API response for list fetch:', { key, response });
         } else {
             console.warn('Unable to normalize API response to array:', { key, response });
@@ -334,7 +337,17 @@ function normalizeArrayResponse(response, key) {
     });
 }
 
-export const getAllData = (payload, getAppState, showOverlay = true) => apiCall('getAllData', payload, showOverlay, getAppState);
+export const getAllData = (payload, getAppState, showOverlay = true) =>
+    apiCall('getAllData', payload, showOverlay, getAppState).then(res => {
+        if (!res || typeof res !== 'object') return res;
+        const out = { ...res };
+        for (const [k, v] of Object.entries(out)) {
+            if (Array.isArray(v)) {
+                out[k] = v.map(item => (item && typeof item === 'object' && !Array.isArray(item) ? reassembleChunkedFields(item) : item));
+            }
+        }
+        return out;
+    });
 export const getTrials = (payload, getAppState, showOverlay = true) => apiCall('getTrials', payload, showOverlay, getAppState).then(res => normalizeArrayResponse(res, 'trials'));
 export const addTrial = (payload, getAppState, showOverlay = true) => apiCall('addTrial', payload, showOverlay, getAppState);
 export const updateTrial = (payload, getAppState, showOverlay = true) => apiCall('updateTrialRecord', payload, showOverlay, getAppState);
@@ -358,6 +371,7 @@ export const getIngredients = (payload, getAppState, showOverlay = true) => apiC
 export const deleteIngredient = (payload, getAppState, showOverlay = true) => apiCall('deleteIngredient', payload, showOverlay, getAppState);
 export const getOrganisations = (payload, getAppState, showOverlay = true) => apiCall('getOrganisations', payload, showOverlay, getAppState).then(res => normalizeArrayResponse(res, 'organisations'));
 export const addOrganisation = (payload, getAppState, showOverlay = true) => apiCall('addOrganisation', payload, showOverlay, getAppState);
+export const updateOrganisation = (payload, getAppState, showOverlay = true) => apiCall('updateOrganisation', payload, showOverlay, getAppState);
 export const deleteOrganisation = (payload, getAppState, showOverlay = true) => apiCall('deleteOrganisation', payload, showOverlay, getAppState);
 export const deleteProject = (payload, getAppState, showOverlay = true) => apiCall('deleteProject', payload, showOverlay, getAppState);
 

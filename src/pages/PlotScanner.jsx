@@ -514,7 +514,7 @@ export default function PlotScanner({ onMenuClick }) {
         try {
           const { db } = await import('../services/dexieDB.js');
           const offlineTrial = await db.trials.get(String(parsed.data));
-          if (offlineTrial) {
+          if (offlineTrial && (offlineTrial.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase()) {
             trial = offlineTrial;
           }
         } catch (err) {
@@ -711,7 +711,7 @@ export default function PlotScanner({ onMenuClick }) {
       }
 
       const appState = getAppState();
-      const trial = appState.trials?.find((t) => t.ID === trialId);
+      const trial = appState.trials?.find((t) => t.ID === trialId) || (quickModal?.trial?.ID === trialId ? quickModal.trial : null);
       if (!trial) {
         setUploadStatus({ msg: "Trial not found.", type: "error" });
         setTimeout(() => setUploadStatus(null), 3000);
@@ -1009,13 +1009,15 @@ export default function PlotScanner({ onMenuClick }) {
   const handleRescan = useCallback(
     (item) => {
       if (item.trialId) {
-        const trial = state.trials.find((t) => t.ID === item.trialId);
+        const trial = state.trials.find(
+          (t) => t.ID === item.trialId && ((t.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase())
+        );
         setQuickModal({ trial: trial || null, raw: item.raw });
       } else {
         setScannerOpen(true);
       }
     },
-    [state.trials],
+    [state.trials, activeCategory],
   );
 
   const recentCount = history.filter((h) => h.matched).length;

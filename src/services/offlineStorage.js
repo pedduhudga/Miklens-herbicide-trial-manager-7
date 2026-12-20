@@ -103,7 +103,7 @@ export async function saveOfflineData(storeName, data) {
   }
 }
 
-export async function loadOfflineData(storeName) {
+export async function loadOfflineData(storeName, categoryOverride = null) {
   if (!STORES.includes(storeName)) return [];
   try {
     await initOfflineDB();
@@ -112,10 +112,10 @@ export async function loadOfflineData(storeName) {
     
     const results = await table.toArray();
     
-    // Filter all category-scoped stores by activeCategory to prevent cross-contamination
+    // Filter all category-scoped stores by requested or activeCategory to prevent cross-contamination
     if (CATEGORY_SCOPED_STORES.has(storeName)) {
-      const activeCategory = safeStorage.getItem('activeCategory', 'herbicide');
-      return results.filter(item => (item.Category || 'herbicide') === activeCategory);
+      const targetCategory = String(categoryOverride || safeStorage.getItem('activeCategory', 'herbicide') || 'herbicide').trim().toLowerCase();
+      return results.filter(item => String(item.Category || 'herbicide').trim().toLowerCase() === targetCategory);
     }
     
     return results;
@@ -393,7 +393,7 @@ export async function updateSyncStatus(id, status, error = null) {
   await initOfflineDB();
 
   await db.transaction('readwrite', db.syncQueue, async () => {
-    const item = await db.syncQueue.get(parseStoreKey(id));
+    const item = (await db.syncQueue.get(String(id))) || (await db.syncQueue.get(parseStoreKey(id)));
     if (item) {
       item.status = status;
       item.lastAttempt = new Date().toISOString();
@@ -407,13 +407,18 @@ export async function updateSyncStatus(id, status, error = null) {
 
 export async function removeFromSyncQueue(id) {
   await initOfflineDB();
-  await db.syncQueue.delete(parseStoreKey(id));
+  await db.syncQueue.delete(String(id));
+  const parsed = parseStoreKey(id);
+  if (parsed !== String(id)) {
+    await db.syncQueue.delete(parsed);
+  }
 }
 
 export async function createConflict(entityType, entityId, localData, serverData) {
   await initOfflineDB();
 
   const conflict = {
+    id: `conflict_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     entityType,
     entityId: String(entityId),
     localData,

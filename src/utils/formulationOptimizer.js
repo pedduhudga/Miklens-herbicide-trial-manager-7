@@ -396,11 +396,14 @@ export function predictFormulationOutcome({
 
   const effMap = new Map(effEffects.ingredients.map(i => [i.ingredientKey, i]));
 
-  // Build normalized draft ingredient map
+  // Build normalized draft ingredient map (canonicalized to ml / g for cross-unit similarity)
   const draftMap = new Map();
   cleanDraft.forEach(ing => {
     const { key, displayName } = getIngredientKey(ing.name, catIngs);
-    if (key) draftMap.set(key, { ...ing, key, displayName });
+    if (!key) return;
+    const cUnit = getCanonicalIngredientUnit(ing.unit);
+    const cQty = normalizeIngredientQtyToUnit(ing.quantity, ing.unit, cUnit);
+    draftMap.set(key, { ...ing, quantity: cQty, unit: cUnit, key, displayName });
   });
 
   // 1. Score analog formulations via Jaccard + concentration proximity
@@ -413,7 +416,10 @@ export function predictFormulationOutcome({
     const fMap = new Map();
     fIngs.forEach(ing => {
       const { key, displayName } = getIngredientKey(ing.name, catIngs);
-      if (key) fMap.set(key, { ...ing, key, displayName });
+      if (!key) return;
+      const cUnit = getCanonicalIngredientUnit(ing.unit);
+      const cQty = normalizeIngredientQtyToUnit(ing.quantity, ing.unit, cUnit);
+      fMap.set(key, { ...ing, quantity: cQty, unit: cUnit, key, displayName });
     });
 
     const sharedKeys = [];
@@ -785,7 +791,10 @@ export function generateOptimizationProposals({
       );
       costProposedIngs = baseIngs.map((item, idx) => {
         if (idx === overDosedIdx) return { ...item, quantity: trimmedQty };
-        if (idx === carrierIdx && savedQty > 0) return { ...item, quantity: Number((item.quantity + savedQty).toFixed(1)) };
+        if (idx === carrierIdx && savedQty > 0) {
+          const savedInCarrierUnit = normalizeIngredientQtyToUnit(savedQty, targetIng.unit, item.unit || targetIng.unit);
+          return { ...item, quantity: Number((item.quantity + savedInCarrierUnit).toFixed(1)) };
+        }
         return { ...item };
       });
       costRationale = hasSensiblePlateau

@@ -313,7 +313,7 @@ export default function Ingredients({ onMenuClick }) {
     }
   };
 
-  const sortedIngredients = [...(state.ingredients || [])].filter(ing => ing && ing.Name)
+  const sortedIngredients = [...(state.ingredients || [])].filter(ing => ing && ing.Name && ((ing.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase()))
     .sort((a, b) => String(b.ID).localeCompare(String(a.ID), undefined, { numeric: true }));
 
   const filteredIngredients = sortedIngredients.filter(ing => {

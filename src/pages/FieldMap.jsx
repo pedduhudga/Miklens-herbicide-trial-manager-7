@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useTrials } from '../hooks/useAppState.jsx';
+import { useTrials, useActiveCategory } from '../hooks/useAppState.jsx';
 import TopBar from '../components/TopBar.jsx';
 import L from 'leaflet';
 import { X, Calendar, MapPin, Target, ChevronRight, WifiOff } from 'lucide-react';
@@ -15,6 +15,7 @@ const RESULT_COLORS = {
 
 export default function FieldMap({ onMenuClick }) {
   const trials = useTrials();
+  const activeCategory = useActiveCategory();
   const navigate = useNavigate();
   const mapRef = useRef(null);
   const markersLayerRef = useRef(null);
@@ -24,10 +25,12 @@ export default function FieldMap({ onMenuClick }) {
   const [tileError, setTileError] = useState(false);
 
   const geoTrials = useMemo(() => (trials || []).filter(t => {
+    const cat = (t.Category || 'herbicide').toLowerCase();
+    if (cat !== (activeCategory || 'herbicide').toLowerCase()) return false;
     const lat = parseFloat(t.Lat);
     const lon = parseFloat(t.Lon);
     return isFinite(lat) && isFinite(lon) && lat !== 0 && lon !== 0;
-  }), [trials]);
+  }), [trials, activeCategory]);
   const geoTrialsCount = geoTrials.length;
 
   // Initialize Leaflet map once when container is available and geoTrials exist

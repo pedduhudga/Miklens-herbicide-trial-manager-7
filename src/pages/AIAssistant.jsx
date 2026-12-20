@@ -227,7 +227,7 @@ export default function AIAssistant({ onMenuClick }) {
 
   const filteredHistory = history.filter(msg => {
     if (!searchQuery.trim()) return true;
-    return msg.content.toLowerCase().includes(searchQuery.toLowerCase());
+    return String(msg?.content || '').toLowerCase().includes(searchQuery.toLowerCase());
   });
 
   // Migrate legacy chat history on mount
@@ -256,7 +256,9 @@ export default function AIAssistant({ onMenuClick }) {
     sessionStorage.removeItem('return_to_ai_assistant');
 
     if (returnToAi && lastSessionId) {
-      const match = (state.aiChatSessions || []).find(s => s.id === lastSessionId);
+      const match = (state.aiChatSessions || []).find(
+        s => s.id === lastSessionId && (s.category || 'herbicide') === activeCategory
+      );
       if (match) {
         updateState({ currentAiChatSessionId: lastSessionId });
         return;
@@ -265,14 +267,18 @@ export default function AIAssistant({ onMenuClick }) {
 
     // If state.currentAiChatSessionId is already valid in active category sessions, keep it!
     if (state.currentAiChatSessionId) {
-      const exists = (state.aiChatSessions || []).some(s => s.id === state.currentAiChatSessionId);
+      const exists = (state.aiChatSessions || []).some(
+        s => s.id === state.currentAiChatSessionId && (s.category || 'herbicide') === activeCategory
+      );
       if (exists) return;
     }
 
-    // If no active session is selected, load the most recent session in this category if available
+    // If no active session is selected in this category, load the most recent session in this category if available
     const categorySessions = (state.aiChatSessions || []).filter(s => (s.category || 'herbicide') === activeCategory);
-    if (categorySessions.length > 0 && !state.currentAiChatSessionId) {
+    if (categorySessions.length > 0) {
       updateState({ currentAiChatSessionId: categorySessions[0].id });
+    } else if (state.currentAiChatSessionId) {
+      updateState({ currentAiChatSessionId: null });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -283,8 +289,8 @@ export default function AIAssistant({ onMenuClick }) {
     let mounted = true;
     if (!state.hasLoadedInitialData || !sessions || sessions.length === 0) return;
 
-    // 1. Immediately persist full sessions to local storage (0 Firebase quota, offline-safe)
-    safeStorage.setJson('aiChatSessions', sessions);
+    // 1. Immediately persist full multi-category sessions to local storage (never wipe other categories)
+    safeStorage.setJson('aiChatSessions', allSessions);
 
     // 2. Debounce and save ONLY the currently active/modified session to Firebase
     const activeSession = sessions.find(s => s.id === (currentSessionId || sessions[0]?.id));
@@ -617,7 +623,7 @@ export default function AIAssistant({ onMenuClick }) {
    */
   const handleApplyDataFix = async (fixTarget) => {
     const { applyDataFixAction } = await import('../services/aiActionHandlers.js');
-    await applyDataFixAction({
+    return await applyDataFixAction({
       fixTarget,
       isViewer,
       trials: state.trials,
@@ -698,7 +704,7 @@ export default function AIAssistant({ onMenuClick }) {
     const displayContent = img ? `📎 [Image: ${img.name}]\n${userMsg}` : userMsg;
     const newHistory = [...history, { role: 'user', content: displayContent }];
 
-    let activeSessionId = currentSessionId;
+    let activeSessionId = currentSession ? currentSession.id : null;
     let newSessions = [...allSessions];
 
     if (!activeSessionId) {
@@ -1875,7 +1881,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       currentAiChatSessionId: currentSessionId === sessionId ? null : currentSessionId
     });
     try {
-      safeStorage.setJson('aiChatSessions', remaining.filter(s => (s.category || 'herbicide') === activeCategory));
+      safeStorage.setJson('aiChatSessions', remaining);
       await deleteAiChatSession({ id: sessionId }, getAppState);
       toastService.show({ msg: 'Chat session deleted', type: 'info' });
     } catch (err) {
@@ -2844,7 +2850,8 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                       type="button"
                                       disabled={isViewer}
                                       onClick={async () => {
-                                        await handleApplyDataFix(msg.pendingDataFix.type === 'batch_all' ? msg.pendingDataFix : msg.pendingDataFix.repairedTrialPayload);
+                                        const fixRes = await handleApplyDataFix(msg.pendingDataFix.type === 'batch_all' ? msg.pendingDataFix : msg.pendingDataFix.repairedTrialPayload);
+                                        if (fixRes && fixRes.success === false) return;
                                         const nextSessions = [...allSessions];
                                         const sIdx = nextSessions.findIndex(s => s.id === currentSessionId);
                                         if (sIdx !== -1 && nextSessions[sIdx].messages[originalIndex]) {
@@ -3033,7 +3040,8 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                   navigate={navigate}
                                   onOpenTrialQuickPeek={(trialId) => {
                                     const cleanId = String(trialId).trim().toLowerCase();
-                                    const foundTrial = (state.trials || []).find(t => {
+                                    const catTrials = (state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase());
+                                    const foundTrial = catTrials.find(t => {
                                       const tid = String(t.ID || t.id || '').trim().toLowerCase();
                                       const tCode = String(t.TrialID || '').trim().toLowerCase();
                                       return tid === cleanId || tCode === cleanId || tid.includes(cleanId);

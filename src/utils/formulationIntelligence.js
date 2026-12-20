@@ -58,6 +58,23 @@ export function getDoseToBatchUnitFactor(unit = 'ml/L') {
   return 1 / 1000;
 }
 
+function normalizeDosageToTargetUnit(numericDosage, fromUnit, targetUnit) {
+  if (numericDosage === null || !Number.isFinite(numericDosage) || numericDosage <= 0) return null;
+  const fromNorm = String(fromUnit || '').trim().toLowerCase();
+  const toNorm = String(targetUnit || '').trim().toLowerCase();
+  if (!fromNorm || !toNorm || fromNorm === toNorm) return numericDosage;
+  const sprayVolUnits = new Set(['ml/l', 'ml/10l', 'cc/l', 'cc', 'ml', 'l/l', 'l/10l']);
+  const sprayWtUnits = new Set(['g/l', 'gm/l', 'g/10l', 'gm/10l', 'mg/l']);
+  if ((sprayVolUnits.has(fromNorm) && sprayVolUnits.has(toNorm)) || (sprayWtUnits.has(fromNorm) && sprayWtUnits.has(toNorm))) {
+    const fromFactor = getDoseToBatchUnitFactor(fromNorm);
+    const toFactor = getDoseToBatchUnitFactor(toNorm);
+    if (fromFactor > 0 && toFactor > 0) {
+      return Number((numericDosage * (fromFactor / toFactor)).toFixed(4));
+    }
+  }
+  return numericDosage;
+}
+
 function parseDaaToken(val) {
   if (val === null || val === undefined || val === '') return null;
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
@@ -234,16 +251,17 @@ export function scoreTrialConfounders(trial, category = 'herbicide', options = {
 
 function getObsControlPct(obs, category, baseVal) {
   if (!obs) return null;
+  const isGrowth = category === 'nutrition' || category === 'biostimulant';
   const directKeys = ['controlPct', 'control', 'Control', 'wce', 'WCE', 'dce', 'DCE', 'efficacy', 'Efficacy', 'percentControl', 'PercentControl', 'mortality', 'Mortality'];
   for (const key of directKeys) {
     const v = parseOptionalNumber(obs[key]);
-    if (v !== null) return Math.max(0, Math.min(100, v));
+    if (v !== null) return isGrowth ? v : Math.max(0, Math.min(100, v));
   }
   const rawPrimary = getObservationPrimaryValue(category, obs);
   if (rawPrimary !== null && baseVal !== null && baseVal > 0) {
     const calc = calculateEfficacy(category, Number(rawPrimary), baseVal);
     if (calc !== null && Number.isFinite(calc)) {
-      return Math.max(0, Math.min(100, Number(calc.toFixed(1))));
+      return isGrowth ? Number(calc.toFixed(1)) : Math.max(0, Math.min(100, Number(calc.toFixed(1))));
     }
   }
   return null;
@@ -696,6 +714,8 @@ export function analyzeFormulationPortfolio({
         confounderCounts.set(flag, (confounderCounts.get(flag) || 0) + 1);
       });
 
+      const normalizedDosage = normalizeDosageToTargetUnit(metrics.numericDosage, metrics.dosageUnit, targetUnit);
+
       if (metrics.primaryScore !== null && Number.isFinite(metrics.primaryScore)) {
         weightedSum += metrics.primaryScore * conf.qualityWeight;
         totalWeight += conf.qualityWeight;
@@ -705,22 +725,22 @@ export function analyzeFormulationPortfolio({
           peakEfficacy = metrics.primaryScore;
         }
 
-        if (metrics.numericDosage !== null && metrics.numericDosage > 0) {
-          testedDosages.push(metrics.numericDosage);
+        if (normalizedDosage !== null && normalizedDosage > 0) {
+          testedDosages.push(normalizedDosage);
           dosePoints.push({
-            dose: metrics.numericDosage,
+            dose: normalizedDosage,
             response: metrics.primaryScore,
             qualityWeight: conf.qualityWeight
           });
         }
-      } else if (metrics.numericDosage !== null && metrics.numericDosage > 0) {
-        testedDosages.push(metrics.numericDosage);
+      } else if (normalizedDosage !== null && normalizedDosage > 0) {
+        testedDosages.push(normalizedDosage);
       }
 
       trialDetails.push({
         trialId: t.ID || t.id,
         dosage: metrics.rawDosage,
-        numericDosage: metrics.numericDosage,
+        numericDosage: normalizedDosage,
         primaryScore: metrics.primaryScore,
         isBaselineOnly: false,
         qualityWeight: conf.qualityWeight,
