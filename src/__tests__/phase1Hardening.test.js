@@ -151,10 +151,12 @@ describe('Phase 1: Critical Bug Fixes, SW Sync & Free-Tier Security Hardening', 
       expect(rules).toContain("allow read, write: if isAuthorized() && docId == ('mfa_' + request.auth.uid);");
       expect(rules).toContain("settingId == 'globalQR'");
       expect(rules).toContain("(settingId == 'adminKeys' && isAuthorized())");
-      for (const col of ['analysisLog', 'syncConflicts', 'sprayLogs', 'massObservations', 'aiChatSessions', 'embeddingsAll']) {
+      for (const col of ['analysisLog', 'syncConflicts', 'sprayLogs', 'massObservations', 'embeddingsAll']) {
         const blockRegex = new RegExp(`match /${col}/\\{[^}]+\\}\\s*\\{\\s*allow read: if isAuthorized\\(\\);\\s*allow write: if isNotViewer\\(\\);`);
         expect(rules).toMatch(blockRegex);
       }
+      // aiChatSessions is strictly owner-or-admin scoped
+      expect(rules).toMatch(/match \/aiChatSessions\/\{[^}]+\}\s*\{\s*allow read: if isAdmin\(\) \|\| isOwner\(resource\.data\);\s*allow create: if isNotViewer\(\) && \(isAdmin\(\) \|\| isOwner\(request\.resource\.data\)\);\s*allow update: if isNotViewer\(\) && \(isAdmin\(\) \|\| \(isOwner\(resource\.data\) && isOwner\(request\.resource\.data\)\)\);\s*allow delete: if isNotViewer\(\) && \(isAdmin\(\) \|\| isOwner\(resource\.data\)\);/);
     });
 
     it('escapes HTML in formulationDossier print output', async () => {
