@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 
-// Mock React useMemo to execute immediately
+// Mock React hooks to execute immediately
 vi.mock('react', () => ({
-  useMemo: (fn) => fn()
+  useMemo: (fn) => fn(),
+  useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
 }));
 
 import { useTrialsFilter } from '../hooks/useTrialsFilter.js';

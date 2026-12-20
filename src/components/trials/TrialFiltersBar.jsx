@@ -1,8 +1,7 @@
-import React from 'react';
 import safeStorage from '../../utils/safeStorage.js';
 import {
   Search, X, SlidersHorizontal, Grid, Calendar, FileDown,
-  RefreshCw, FolderPlus, Plus, Columns3, Mic, Sparkles, Clock, Camera, AlertTriangle, CheckCircle2, Download
+  RefreshCw, FolderPlus, Plus, Columns3, Mic, Sparkles, Download
 } from 'lucide-react';
 
 export default function TrialFiltersBar({
@@ -137,7 +136,7 @@ export default function TrialFiltersBar({
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search trials..."
-            className="w-full pl-9 pr-7 sm:pr-8 py-1.5 sm:py-2 text-xs sm:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white"
+            className="w-full pl-9 pr-7 sm:pr-8 py-1.5 sm:py-2 text-xs sm:text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-400/50 focus:border-emerald-400 bg-slate-50/70 focus:bg-white transition"
           />
           {search && (
             <button
@@ -471,14 +470,14 @@ export default function TrialFiltersBar({
                 key={k}
                 type="button"
                 onClick={() => setActiveTab(k)}
-                className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 flex items-center gap-1.5 active:scale-95 touch-manipulation ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 flex items-center gap-1.5 active:scale-95 touch-manipulation ${
                   activeTab === k
-                    ? 'bg-[#154734] text-white shadow-xs'
+                    ? 'bg-gradient-to-r from-[#154734] to-[#059669] text-white shadow-sm'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 <span>{label}</span>
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none ${
                   activeTab === k ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
                 }`}>
                   {tabCounts[k] || 0}
@@ -528,7 +527,7 @@ export default function TrialFiltersBar({
                 : '⚡ High Kill (≥70%)'}
             </span>
             {performanceCounts?.highKill !== undefined && (
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none ${
                 performanceFilter === 'high-kill' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-[#154734]'
               }`}>
                 {performanceCounts.highKill}
@@ -554,7 +553,7 @@ export default function TrialFiltersBar({
                 : '⏳ Long Residual (≥15d)'}
             </span>
             {performanceCounts?.longControl !== undefined && (
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none ${
                 performanceFilter === 'long-control' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-700'
               }`}>
                 {performanceCounts.longControl}
@@ -572,7 +571,7 @@ export default function TrialFiltersBar({
           >
             <span>⚠️ Needs Obs (&gt;7d)</span>
             {performanceCounts?.needsObs !== undefined && (
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none ${
                 performanceFilter === 'needs-obs' ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-700'
               }`}>
                 {performanceCounts.needsObs}
@@ -591,7 +590,7 @@ export default function TrialFiltersBar({
             >
               <span>🌱 Regrowth</span>
               {performanceCounts?.regrowth !== undefined && (
-                <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none ${
                   performanceFilter === 'regrowth' ? 'bg-white/20 text-white' : 'bg-orange-100 text-orange-700'
                 }`}>
                   {performanceCounts.regrowth}
@@ -610,7 +609,7 @@ export default function TrialFiltersBar({
           >
             <span>📸 With Photos</span>
             {performanceCounts?.hasPhotos !== undefined && (
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold leading-none ${
                 performanceFilter === 'has-photos' ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-700'
               }`}>
                 {performanceCounts.hasPhotos}

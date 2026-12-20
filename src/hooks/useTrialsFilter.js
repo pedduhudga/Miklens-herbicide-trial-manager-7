@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
@@ -85,8 +85,12 @@ export function filterTrialsByOwner(trials = [], { filterOwner = 'all', user = n
     if (nameVariations.has(invLower)) return true;
 
     if (emailPrefix && emailPrefix.length >= 3) {
-      const firstWord = invLower.split(/\s+/)[0];
-      if (firstWord === emailPrefix || invLower.includes(emailPrefix) || emailPrefix.includes(firstWord)) {
+      const firstWord = invLower.split(/\s+/)[0] || '';
+      if (
+        firstWord === emailPrefix ||
+        invLower.includes(emailPrefix) ||
+        (firstWord.length >= 3 && emailPrefix.includes(firstWord))
+      ) {
         return true;
       }
     }
@@ -130,7 +134,6 @@ function scoreTrialSearch(trial, query) {
 
   const trialName = String(trial.TrialName || '').toLowerCase().trim();
   const formName = String(trial.FormulationName || '').toLowerCase().trim();
-  const formId = String(trial.FormulationID || '').toLowerCase().trim();
   const projName = String(trial.ProjectName || '').toLowerCase().trim();
   const target = String(trial.WeedSpecies || trial.DiseaseTarget || trial.PestTarget || trial.CropTarget || trial.Target || '').toLowerCase().trim();
   const crop = String(trial.Crop || trial.CropCrop || '').toLowerCase().trim();
@@ -251,6 +254,7 @@ export function useTrialsFilter(trials, {
   activeCategory = 'herbicide',
   performanceFilter = 'all'
 }) {
+  const [nowMs] = useState(() => Date.now());
   return useMemo(() => {
     let list = [...trials];
     
@@ -320,7 +324,7 @@ export function useTrialsFilter(trials, {
     } else if (performanceFilter === 'long-control') {
       list = list.filter(t => getTrialControlDays(t) >= 15);
     } else if (performanceFilter === 'needs-obs') {
-      const now = Date.now();
+      const now = nowMs;
       const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
       list = list.filter(t => {
         const isFinalized = t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true';
@@ -468,6 +472,7 @@ export function useTrialsFilter(trials, {
     filterOwner,
     registeredUsers,
     activeCategory,
-    performanceFilter
+    performanceFilter,
+    nowMs
   ]);
 }

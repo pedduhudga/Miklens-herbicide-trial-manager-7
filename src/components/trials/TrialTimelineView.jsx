@@ -1,5 +1,5 @@
-import React, { memo, useState, useEffect, useRef } from 'react';
-import { Calendar, ChevronRight, Search, Sparkles } from 'lucide-react';
+import { memo, useState, useEffect, useRef } from 'react';
+import { Calendar, ChevronRight, Search } from 'lucide-react';
 import TrialCard from '../TrialCard.jsx';
 
 /**

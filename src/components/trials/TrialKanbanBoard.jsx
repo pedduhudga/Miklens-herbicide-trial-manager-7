@@ -1,7 +1,7 @@
-import React, { memo, useState, useMemo } from 'react';
+import { memo, useState, useMemo } from 'react';
 import {
   ClipboardList, Activity, FlaskConical, CheckCircle, Archive,
-  MapPin, Calendar, Camera, Eye, Edit, Star, ShieldCheck
+  MapPin, Calendar, Camera, Eye, Edit
 } from 'lucide-react';
 import { safeJsonParse } from '../../utils/helpers.js';
 
