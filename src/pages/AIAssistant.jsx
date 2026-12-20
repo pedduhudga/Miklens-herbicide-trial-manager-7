@@ -20,9 +20,9 @@ import TopBar from '../components/TopBar.jsx';
 import { 
   Sparkles, Trash2, Copy, Check, X, Mic, 
   Image as ImageIcon, Search, PlusCircle, MessageSquare, FlaskConical, Target, 
-  TrendingUp, Volume2, VolumeX, Sliders, ShieldAlert, Clock, Zap,
+  TrendingUp, Volume2, VolumeX, Sliders, ShieldAlert,
   Activity, Stethoscope, CloudSun, ArrowRight, PanelLeftClose,
-  PanelLeftOpen, ChevronDown, Layers, Wrench, BarChart2, ShieldCheck,
+  PanelLeftOpen, Layers, Wrench, BarChart2,
   Compass, Award, Share2, Printer, History,
   Pencil, RefreshCw, ArrowDown
 } from 'lucide-react';
@@ -40,6 +40,9 @@ import {
 } from '../services/ai/aiChatStore.js';
 import ChatSidebar from '../components/ai/ChatSidebar.jsx';
 import ChatComposer from '../components/ai/ChatComposer.jsx';
+import ChatMessageMetaBar from '../components/ai/ChatMessageMetaBar.jsx';
+import ChatStreamingStatus from '../components/ai/ChatStreamingStatus.jsx';
+import { describeSessionStructure } from '../services/ai/aiSessionDiagnostics.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import safeStorage from '../utils/safeStorage.js';
 import { 
@@ -323,39 +326,6 @@ export default function AIAssistant({ onMenuClick }) {
         lastSavedSessionHashRef.current[activeSession.id] = sessionContentHash;
         await saveAiChatSession(activeSession, getAppState);
       } catch (err) {
-        const describeSessionStructure = (val, path = '$', depth = 0) => {
-          if (depth > 4) return [`${path}:maxDepth(${typeof val})`];
-          if (val === null) return [];
-          if (val === undefined) return [`${path}:undefined`];
-          if (Array.isArray(val)) {
-            const entries = [`${path}:array(${val.length})`];
-            val.slice(0, 5).forEach((el, idx) => {
-              if (Array.isArray(el)) {
-                entries.push(`${path}[${idx}]:NESTED_ARRAY(${el.length})`);
-              } else if (el && typeof el === 'object') {
-                entries.push(...describeSessionStructure(el, `${path}[${idx}]`, depth + 1));
-              } else if (el === undefined || typeof el === 'function' || typeof el === 'symbol') {
-                entries.push(`${path}[${idx}]:${typeof el}`);
-              }
-            });
-            return entries;
-          }
-          if (typeof val === 'object') {
-            const keys = Object.keys(val);
-            const res = [`${path}:object(${keys.join(',')})`];
-            if (depth < 4) {
-              for (const k of keys) {
-                if (k === 'content' || k === 'userPrompt' || k === 'text') continue;
-                const child = val[k];
-                if (Array.isArray(child) || (child && typeof child === 'object')) {
-                  res.push(...describeSessionStructure(child, `${path}.${k}`, depth + 1));
-                }
-              }
-            }
-            return res;
-          }
-          return [];
-        };
         console.warn(
           'Background save active session to Firebase failed:',
           err?.code || 'unknown',
@@ -3001,79 +2971,12 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                 </div>
                               )}
 
-                              {/* Telemetry Footer */}
-                              {msg.meta && (
-                                <div className="mt-3 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 font-mono not-prose">
-                                  {msg.meta.duration && (
-                                    <span className="inline-flex items-center gap-1 bg-slate-50 px-2.5 py-0.5 rounded-full border border-slate-200/70">
-                                      <Clock className="w-3 h-3 text-slate-400" /> {msg.meta.duration}
-                                    </span>
-                                  )}
-                                  {msg.meta.provenance && (
-                                    <span className="inline-flex items-center gap-1 bg-teal-50/90 text-teal-800 border border-teal-200/80 px-2.5 py-0.5 rounded-full font-semibold">
-                                      Source: {msg.meta.provenance}
-                                    </span>
-                                  )}
-                                  {msg.meta.routeLabel && (
-                                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-semibold border ${
-                                      msg.meta.route === 'function_call'
-                                        ? 'bg-sky-50/90 text-sky-800 border-sky-200/80'
-                                        : msg.meta.route === 'fast_local'
-                                        ? 'bg-emerald-50/90 text-emerald-800 border-emerald-200/80'
-                                        : 'bg-slate-50 text-slate-700 border-slate-200/80'
-                                    }`}>
-                                      Route: {msg.meta.routeLabel}
-                                    </span>
-                                  )}
-                                  {msg.meta.rag?.resolvedEntities?.formulation && (
-                                    <span className="inline-flex items-center gap-1 bg-indigo-50/90 text-indigo-700 border border-indigo-200/80 px-2.5 py-0.5 rounded-full font-semibold">
-                                      Locked: {msg.meta.rag.resolvedEntities.formulation}
-                                    </span>
-                                  )}
-                                  {msg.meta.rag?.graphStats && msg.meta.rag.graphStats.edgesTraversed > 0 && (
-                                    <span className="inline-flex items-center gap-1 bg-purple-50/90 text-purple-700 border border-purple-200/80 px-2.5 py-0.5 rounded-full font-semibold" title="Client-side Knowledge Graph multi-hop traversal (0 API tokens)">
-                                      GraphRAG: {msg.meta.rag.graphStats.edgesTraversed} hops
-                                    </span>
-                                  )}
-                                  {msg.meta.rag?.tokenMetrics && (
-                                    <span className="inline-flex items-center gap-1 bg-slate-50 text-slate-600 border border-slate-200/80 px-2.5 py-0.5 rounded-full" title="Estimated context tokens after pruning unused chunks">
-                                      ~{msg.meta.rag.tokenMetrics.tokenEstimate} tok{msg.meta.rag.tokenMetrics.tokensSaved > 0 && msg.meta.rag.tokenMetrics.savingsPct > 5 ? ` (-${msg.meta.rag.tokenMetrics.savingsPct}% vs unpruned)` : ''}
-                                    </span>
-                                  )}
-                                  {msg.meta.rag && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => setExpandedSourcesIdx(isSourcesExpanded ? null : originalIndex)}
-                                        className="flex items-center gap-1 text-emerald-700 bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200/70 px-2 py-0.5 rounded-md font-semibold cursor-pointer transition active:scale-95"
-                                        title="Click to inspect verified ground-truth sources retrieved for this answer"
-                                      >
-                                        <Sparkles className="w-2.5 h-2.5 text-emerald-500" />
-                                        <span>Keyword + Concept Retrieval ({msg.meta.rag.chunkCount} docs • {msg.meta.rag.retrievalDuration}ms)</span>
-                                        <ChevronDown className={`w-3 h-3 text-emerald-600 transition-transform ${isSourcesExpanded ? 'rotate-180' : ''}`} />
-                                      </button>
-                                      {msg.meta.rag.faithfulness && (
-                                        <span 
-                                          className={`flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-[10px] ${
-                                            msg.meta.rag.faithfulness.isFaithful 
-                                              ? 'text-emerald-700 bg-emerald-50 border border-emerald-200/80' 
-                                              : 'text-amber-700 bg-amber-50 border border-amber-200/80'
-                                          }`}
-                                          title={`Numeric claim check: ${msg.meta.rag.faithfulness.verifiedClaimsCount}/${msg.meta.rag.faithfulness.totalClaims || 0} numeric claims matched database records (${msg.meta.rag.faithfulness.faithfulnessScore}%).`}
-                                        >
-                                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                                          <span>{msg.meta.rag.faithfulness.auditBadge}</span>
-                                        </span>
-                                      )}
-                                    </>
-                                  )}
-                                  {msg.meta.compressionRatio > 0 && (
-                                    <span className="flex items-center gap-1 text-blue-700 bg-blue-50 border border-blue-200/60 px-2 py-0.5 rounded-md font-semibold">
-                                      <Zap className="w-2.5 h-2.5 text-blue-500" /> Context -{msg.meta.compressionRatio}%
-                                    </span>
-                                  )}
-                                </div>
-                              )}
+                              {/* Telemetry Footer (Memoized) */}
+                              <ChatMessageMetaBar
+                                meta={msg.meta}
+                                isSourcesExpanded={isSourcesExpanded}
+                                onToggleSources={() => setExpandedSourcesIdx(isSourcesExpanded ? null : originalIndex)}
+                              />
 
                               {/* Interactive Ground-Truth Sources Drawer 2.0 */}
                               {isSourcesExpanded && msg.meta?.rag?.sources?.length > 0 && (
@@ -3108,59 +3011,17 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                   })
                 )}
 
-                {/* ─── Streaming Live Bubble ─── */}
-                {isLoading && streamingMessage && (
-                  <div className="flex justify-start mb-6 max-w-4xl mx-auto w-full">
-                    <div className="w-full rounded-xl rounded-tl-xs p-4 sm:p-5 bg-white border border-[#059669]/40 shadow-xs text-[#0F172A] text-sm">
-                      <div className="flex items-center gap-2 pb-2 mb-3 border-b border-slate-100">
-                        <div 
-                          className="w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs animate-pulse" 
-                          style={{ backgroundColor: config.color.hexLight, color: config.color.hex }}
-                        >
-                          <Sparkles className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="font-bold text-xs text-slate-800">
-                          Miklens Agronomic AI
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-mono font-bold animate-pulse">
-                          Streaming Live ({elapsedSeconds}s)
-                        </span>
-                      </div>
-                      <div 
-                        className="text-sm leading-relaxed max-w-full overflow-hidden"
-                        dangerouslySetInnerHTML={{ __html: sanitizeAiContent(streamingMessage, {
-                          linkClass: 'font-semibold underline',
-                          linkStyle: `color: ${config.color.hex}`
-                        }) }}
-                      />
-                      <span className="inline-block w-2 h-4 bg-emerald-500 animate-pulse ml-1 align-middle rounded-xs" />
-                    </div>
-                  </div>
-                )}
-
-                {/* ─── Intelligent Thinking Card ─── */}
-                {isLoading && !streamingMessage && (
-                  <div className="flex justify-start items-start gap-3 my-4 max-w-4xl mx-auto w-full">
-                    <div className="w-8 h-8 rounded-lg bg-[#059669]/10 text-[#059669] flex items-center justify-center shrink-0">
-                      <Sparkles className="w-4 h-4 animate-spin" style={{ animationDuration: '3s' }} />
-                    </div>
-                    <div className="bg-white border border-[#E2E8F0] rounded-xl rounded-tl-xs px-4 py-3 shadow-xs max-w-md">
-                      <div className="flex items-center gap-2 mb-1.5">
-                        <span className="text-base">{THINKING_PHASES[thinkingPhase]?.icon || '🔍'}</span>
-                        <span className="text-xs font-bold text-slate-800 animate-pulse">
-                          {THINKING_PHASES[thinkingPhase]?.label || 'Analyzing...'}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4 text-[10px] text-slate-400 font-mono">
-                        <span className="flex items-center gap-1 text-emerald-600 font-medium">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-                          {instantLocalMode ? 'Instant Local RAG (0 API)' : 'Gemini + Keyword/Concept RAG'}
-                        </span>
-                        <span>{elapsedSeconds}s elapsed</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
+                {/* ─── Streaming Live Bubble & Thinking Card (Memoized) ─── */}
+                <ChatStreamingStatus
+                  isLoading={isLoading}
+                  streamingMessage={streamingMessage}
+                  elapsedSeconds={elapsedSeconds}
+                  thinkingPhase={thinkingPhase}
+                  thinkingPhases={THINKING_PHASES}
+                  instantLocalMode={instantLocalMode}
+                  accentHex={config.color.hex}
+                  accentLightHex={config.color.hexLight}
+                />
 
                 <div ref={messagesEndRef} />
               </div>
