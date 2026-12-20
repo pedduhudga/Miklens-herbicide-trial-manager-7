@@ -197,6 +197,7 @@ export default function AIAssistant({ onMenuClick }) {
   const messagesContainerRef = useRef(null);
   const isUserNearBottomRef = useRef(true);
   const cancelGenerationRef = useRef(false);
+  const lazyLogsCacheRef = useRef({ sprayLogs: null, sprayTs: 0, analysisLogs: null, analysisTs: 0 });
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [generationStage, setGenerationStage] = useState('');
   const inputRef = useRef(null);
@@ -774,22 +775,33 @@ export default function AIAssistant({ onMenuClick }) {
       }
 
       // === AGENTIC AGRONOMIC TOOL EXECUTION LAYER ===
-      // Lazy-load sprayLogs / analysisLogs from Firestore ONLY when the user explicitly asks about them
-      let liveSprayLogs = state.sprayLogs || [];
-      let liveAnalysisLogs = state.analysisLogs || [];
+      // Lazy-load sprayLogs / analysisLogs from Firestore ONLY when explicitly asked (5-min session cache)
+      const LOG_CACHE_TTL_MS = 5 * 60 * 1000;
+      const nowMs = Date.now();
+      const cache = lazyLogsCacheRef.current;
+      let liveSprayLogs = (state.sprayLogs?.length ? state.sprayLogs : (cache.sprayLogs && (nowMs - cache.sprayTs) < LOG_CACHE_TTL_MS ? cache.sprayLogs : [])) || [];
+      let liveAnalysisLogs = (state.analysisLogs?.length ? state.analysisLogs : (cache.analysisLogs && (nowMs - cache.analysisTs) < LOG_CACHE_TTL_MS ? cache.analysisLogs : [])) || [];
       const wantsSprayLogs = /\bspray\s*logs?\b/i.test(userMsg);
       const wantsAnalysisLogs = /\banalysis\s*logs?\b/i.test(userMsg);
       if ((wantsSprayLogs || wantsAnalysisLogs) && state.settings?.firebaseEnabled && !isOffline) {
         try {
           const { fbGetSprayLogs, fbGetAnalysisLogs } = await import('../services/firebaseDB.js');
           const uid = state.auth?.user?.uid || state.auth?.user?.id || null;
-          if (wantsSprayLogs && liveSprayLogs.length === 0) {
+          if (wantsSprayLogs && liveSprayLogs.length === 0 && (!cache.sprayLogs || (nowMs - cache.sprayTs) >= LOG_CACHE_TTL_MS)) {
             const fetchedSpray = await fbGetSprayLogs(uid);
-            if (Array.isArray(fetchedSpray)) liveSprayLogs = fetchedSpray;
+            if (Array.isArray(fetchedSpray)) {
+              liveSprayLogs = fetchedSpray;
+              cache.sprayLogs = fetchedSpray;
+              cache.sprayTs = Date.now();
+            }
           }
-          if (wantsAnalysisLogs && liveAnalysisLogs.length === 0) {
+          if (wantsAnalysisLogs && liveAnalysisLogs.length === 0 && (!cache.analysisLogs || (nowMs - cache.analysisTs) >= LOG_CACHE_TTL_MS)) {
             const fetchedAnalysis = await fbGetAnalysisLogs(uid);
-            if (Array.isArray(fetchedAnalysis)) liveAnalysisLogs = fetchedAnalysis;
+            if (Array.isArray(fetchedAnalysis)) {
+              liveAnalysisLogs = fetchedAnalysis;
+              cache.analysisLogs = fetchedAnalysis;
+              cache.analysisTs = Date.now();
+            }
           }
         } catch (lazyErr) {
           logger.warn('[AI Assistant] Lazy log fetch skipped:', lazyErr?.message || lazyErr);
@@ -1280,6 +1292,7 @@ ${catAiLabels.sensorDirective}`
       }
 
       let reply = '';
+      let actualResponderModel = activeModelName;
       setStreamingMessage('');
 
       // === ZERO-API DETERMINISTIC FAST-PATH (Database Intelligence, Instant Local Mode, Strict-DB Graph Match, or Deterministic Phase 13 Tools) ===
@@ -1293,9 +1306,11 @@ ${catAiLabels.sensorDirective}`
         if (canFastPathDbIntel) {
           reply = `### 🗄️ Database Intelligence (${activeCategory.toUpperCase()} • 0 API Tokens)\n\n${dbIntelResult.summary}`;
           responseProvenance = 'Database Intelligence';
+          actualResponderModel = 'Local DB Engine (0 tokens)';
         } else if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode && !isFastDeterministicTool) {
           reply = `### 🛡️ Strict DB Verified Answer (0 API Tokens • GraphRAG)\n\n${ragResult.localGraphAnswer}`;
           responseProvenance = 'Database Intelligence';
+          actualResponderModel = 'Local GraphRAG (0 tokens)';
         } else if (executedTool && executedTool.result?.success) {
           const data = executedTool.result.data || {};
           const rankings = data.formulationRankings || [];
@@ -1403,6 +1418,7 @@ ${catAiLabels.sensorDirective}`
           throw new Error('Streaming AI returned empty response');
         }
         reply = streamedReply;
+        actualResponderModel = (typeof window !== 'undefined' && window._activeApiModelOverride) || activeModelName;
       } catch (streamErr) {
         console.warn('[AI Assistant] Streaming call failed:', streamErr.message);
         const isQuotaOrRateLimit = /\b(429|quota|rate.?limit|resource_exhausted|exhausted|api key|no gemini)\b/i.test(streamErr.message || '');
@@ -1458,6 +1474,7 @@ ${catAiLabels.sensorDirective}`
 
         if (isQuotaOrRateLimit) {
           reply = buildLocalFallbackReply(streamErr.message);
+          actualResponderModel = 'Local RAG Fallback';
         } else {
           const withTimeout = (promise, ms) => {
             let tid = null;
@@ -1499,6 +1516,7 @@ ${catAiLabels.sensorDirective}`
 
           if (fb1 && String(fb1).trim()) {
             reply = fb1;
+            actualResponderModel = (typeof window !== 'undefined' && window._activeApiModelOverride) || fallbackModelName;
           } else {
             let fb2 = '';
             let fb2Err = '';
@@ -1510,8 +1528,10 @@ ${catAiLabels.sensorDirective}`
             }
             if (fb2 && String(fb2).trim()) {
               reply = fb2;
+              actualResponderModel = 'Fallback Provider';
             } else {
               reply = buildLocalFallbackReply([fb1Err, fb2Err].filter(Boolean).join(' / ') || 'Empty AI response');
+              actualResponderModel = 'Local RAG Fallback';
             }
           }
         }
@@ -1613,7 +1633,7 @@ ${catAiLabels.sensorDirective}`
         suggestions,
         meta: {
           duration,
-          model: activeModelName,
+          model: actualResponderModel,
           responseMode,
           provenance: responseProvenance,
           evidenceVerification,

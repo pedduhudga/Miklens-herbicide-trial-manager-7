@@ -336,5 +336,32 @@ describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
       expect(res.issues).toEqual([]);
       expect(res.verified).toBe(true);
     });
+
+    it('handles failed trials, crop breakdown, and active trials missing observations deterministically', () => {
+      const extTrials = [
+        { ID: 'c1', Category: 'herbicide', FormulationName: 'F1', Crop: 'Rice', WeedSpecies: 'Cyperus', FinalEfficacy: 90, FinalControlDuration: 21, IsCompleted: true, EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 90 }]) },
+        { ID: 'c2', Category: 'herbicide', FormulationName: 'F2', Crop: 'Maize', WeedSpecies: 'Cyperus', FinalEfficacy: 40, FinalControlDuration: 5, IsCompleted: true, EfficacyDataJSON: JSON.stringify([{ daa: 7, controlPct: 40 }]) },
+        { ID: 'c3', Category: 'herbicide', FormulationName: 'F3', Crop: 'Rice', WeedSpecies: 'Parthenium', FinalEfficacy: null, IsCompleted: false, EfficacyDataJSON: '[]' },
+      ];
+      const extCtx = { activeCategory: 'herbicide', trials: extTrials, formulations: [], projects: [] };
+
+      const failed = answerStructuredDatabaseQuery('Which trials failed?', extCtx);
+      expect(failed.matched).toBe(true);
+      expect(failed.intent).toBe('FAILED_TRIALS_QUERY');
+      expect(failed.data.count).toBe(1);
+      expect(failed.data.trials[0].id).toBe('c2');
+
+      const crops = answerStructuredDatabaseQuery('Which crop performed best?', extCtx);
+      expect(crops.matched).toBe(true);
+      expect(crops.intent).toBe('CROP_BREAKDOWN');
+      expect(crops.data.rankedCrops[0].crop).toBe('Rice');
+      expect(crops.data.rankedCrops[0].avgEfficacy).toBe(90);
+
+      const pending = answerStructuredDatabaseQuery('Which active trials are missing observations?', extCtx);
+      expect(pending.matched).toBe(true);
+      expect(pending.intent).toBe('PENDING_OBSERVATIONS_QUERY');
+      expect(pending.data.count).toBe(1);
+      expect(pending.data.trialIds).toEqual(['c3']);
+    });
   });
 });

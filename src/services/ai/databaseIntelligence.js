@@ -569,6 +569,83 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     };
   }
 
+  // 1.8. Failed / poor-control / below-threshold trials
+  const belowThreshMatch = qLower.match(/(?:below|under|less\s+than|<)\s*(\d{1,3})\s*%/i);
+  if (/\b(failed|poor|underperform(?:ing|ed)?|worst|lowest)\b.*\btrials?\b|\btrials?\b.*\b(failed|poor|underperform(?:ing|ed)?|below\s+\d+%?|under\s+\d+%?|less\s+than\s+\d+%?)\b/i.test(qLower)) {
+    const failThreshold = belowThreshMatch ? Number(belowThreshMatch[1]) : (activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 10 : 50);
+    const failedTrials = catTrials
+      .map(t => {
+        const eff = getTrialCalculatedEfficacy(t, activeCategory);
+        const days = getTrialDays(t);
+        return { t, id: String(t.ID || t.id), form: t.FormulationName || 'Unknown', dose: extractCleanDosage(t), target: getTrialTarget(t), eff: eff !== null && Number.isFinite(eff) ? Math.round(eff) : null, days };
+      })
+      .filter(r => r.eff !== null && r.eff < failThreshold)
+      .sort((a, b) => a.eff - b.eff || a.days - b.days);
+    const md = failedTrials.length === 0
+      ? `No evaluated **${activeCategory}** Field Plot Trials scored below **${failThreshold}%** efficacy.`
+      : `Found **${failedTrials.length} ${activeCategory} trial(s)** below **${failThreshold}%** efficacy:\n\n| Trial | Target | Efficacy | Control |\n| --- | --- | --- | --- |\n` +
+        failedTrials.slice(0, 15).map(r => `| [🔬 Trial: ${r.form} @ ${r.dose} (${r.id})](#/trials?focus=${encodeURIComponent(r.id)}) | ${r.target} | ${r.eff}% | ${r.days > 0 ? `${r.days}d` : '0d'} |`).join('\n');
+    return {
+      matched: true,
+      intent: 'FAILED_TRIALS_QUERY',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: { count: failedTrials.length, threshold: failThreshold, trials: failedTrials.slice(0, 20) }
+    };
+  }
+
+  // 1.9. Crop performance breakdown
+  if (/\b(which|top|best)\b.*\bcrops?\b|\bcrop\s+breakdown\b|\bby\s+crop\b/i.test(qLower)) {
+    const byCrop = new Map();
+    for (const t of catTrials) {
+      const crop = String(t.Crop || 'Non-Crop / Unspecified').trim();
+      if (!byCrop.has(crop)) byCrop.set(crop, { crop, total: 0, effSum: 0, effCount: 0, successful: 0, maxDays: 0 });
+      const row = byCrop.get(crop);
+      row.total++;
+      const days = getTrialDays(t);
+      if (days > row.maxDays) row.maxDays = days;
+      const eff = getTrialCalculatedEfficacy(t, activeCategory);
+      if (eff !== null && Number.isFinite(eff)) {
+        row.effSum += eff;
+        row.effCount++;
+        if (eff >= effThreshold) row.successful++;
+      }
+    }
+    const rankedCrops = Array.from(byCrop.values())
+      .map(r => ({ ...r, avgEfficacy: r.effCount > 0 ? Math.round(r.effSum / r.effCount) : null }))
+      .sort((a, b) => (b.avgEfficacy ?? -1) - (a.avgEfficacy ?? -1) || b.total - a.total);
+    const md = rankedCrops.length === 0
+      ? `No ${activeCategory} trials with crop records found.`
+      : `**${rankedCrops[0].crop}** leads across **${rankedCrops.length}** crop group(s) (threshold >= ${effThreshold}%):\n\n| Crop | Plots | Successful | Mean Efficacy | Max Duration |\n| --- | --- | --- | --- | --- |\n` +
+        rankedCrops.slice(0, 12).map(r => `| ${r.crop} | ${r.total} | ${r.successful} | ${r.avgEfficacy !== null ? `${r.avgEfficacy}%` : 'N/A'} | ${r.maxDays}d |`).join('\n');
+    return {
+      matched: true,
+      intent: 'CROP_BREAKDOWN',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: { rankedCrops, efficacyThreshold: effThreshold }
+    };
+  }
+
+  // 1.10. Active trials needing / missing observations
+  if (/\b(need(?:s|ing)?|missing|pending|overdue|without)\b.*\bobservations?\b/i.test(qLower) && !/\bformulations?\b/i.test(qLower)) {
+    const pending = catTrials.filter(t => !t.IsCompleted && !t.ControlFinalized && !hasObservations(t));
+    const md = pending.length === 0
+      ? `All active **${activeCategory}** Field Plot Trials have at least one logged observation.`
+      : `Found **${pending.length} active ${activeCategory} trial(s)** with **0 logged observations**:\n\n` +
+        pending.slice(0, 15).map(t => {
+          const tid = String(t.ID || t.id);
+          return `• [🔬 Trial: ${t.FormulationName || 'Unknown'} @ ${extractCleanDosage(t)} (${tid})](#/trials?focus=${encodeURIComponent(tid)}) — ${getTrialTarget(t)}`;
+        }).join('\n');
+    return {
+      matched: true,
+      intent: 'PENDING_OBSERVATIONS_QUERY',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: { count: pending.length, trialIds: pending.map(t => String(t.ID || t.id)) }
+    };
+  }
+
   // 2. "Which investigator conducted the most successful trials?"
   if (/\b(which|top|best)\b.*\binvestigator/i.test(qLower)) {
     const byInv = new Map();

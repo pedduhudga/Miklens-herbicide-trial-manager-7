@@ -110,8 +110,12 @@ export function sanitizeAiContent(content, options = {}) {
   }
 
   // 1. Style tables with executive responsive containers, headers, and striped rows
-  html = html.replace(/<table>/g, '<div class="my-3.5 overflow-x-auto rounded-xl border border-slate-200/90 shadow-2xs bg-white"><table class="w-full text-xs text-left border-collapse min-w-[550px]">');
-  html = html.replace(/<\/table>/g, '</table></div>');
+  // Only apply min-w-[550px] to wide (4+ column) tables so 2–3 column summaries fit mobile cleanly without forced horizontal scroll
+  html = html.replace(/<table>([\s\S]*?)<\/table>/g, (match, inner) => {
+    const colCount = (inner.match(/<th(?=[\s>])/g) || []).length;
+    const minWidthClass = colCount >= 4 ? ' min-w-[550px]' : '';
+    return `<div class="my-3.5 overflow-x-auto rounded-xl border border-slate-200/90 shadow-2xs bg-white"><table class="w-full text-xs text-left border-collapse${minWidthClass}">${inner}</table></div>`;
+  });
   html = html.replace(/<thead>/g, '<thead class="bg-gradient-to-r from-slate-100 to-slate-50 text-slate-800 font-bold uppercase text-[11px] tracking-wider border-b border-slate-200">');
   html = html.replace(/<th(?=[\s>])/g, '<th class="px-3.5 py-2.5 font-bold text-slate-800 border-r border-slate-200/60 last:border-r-0 whitespace-nowrap"');
   html = html.replace(/<td(?=[\s>])/g, '<td class="px-3.5 py-2.5 text-slate-700 border-b border-slate-100 border-r border-slate-100/60 last:border-r-0 hover:bg-emerald-50/30 transition-colors"');
