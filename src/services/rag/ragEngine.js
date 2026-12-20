@@ -464,8 +464,8 @@ export function resolveFormulationFilter({ q = '', conversationHistory = [], cat
         if (Array.isArray(parsed)) {
           ingNames = parsed.map(i => String(i?.name || i?.IngredientName || '').trim().toLowerCase()).filter(n => n.length >= 2);
         }
-      } catch {
-        // ignore malformed JSON
+      } catch (parseErr) {
+        logger.debug?.('[RAG] Skipped malformed IngredientsJSON for formulation:', fName, parseErr?.message || parseErr);
       }
       if (ingNames.length === 0 && f.IngredientNames) {
         ingNames = String(f.IngredientNames).split(/[,;+]/).map(s => s.trim().toLowerCase()).filter(n => n.length >= 2);
@@ -728,8 +728,8 @@ export async function rerankWithCrossEncoderOrFallback(chunks = [], query = '', 
           .sort((a, b) => b.s - a.s)
           .map(x => x.c);
       }
-    } catch {
-      // Fall back to local overlap + graph centrality reranker
+    } catch (rerankErr) {
+      logger.debug?.('[RAG] Neural reranker unavailable, falling back to local reranker:', rerankErr?.message || rerankErr);
     }
   }
   return rerankChunksByOverlap(chunks, query, graphTraversal);

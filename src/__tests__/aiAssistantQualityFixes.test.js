@@ -391,5 +391,30 @@ describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
       expect(res.summary).toContain('s1');
       expect(res.summary).not.toContain('g1');
     });
+
+    it('enforces word boundaries and excludes Control stopwords in queryRouter comparisonPair', () => {
+      const ctx = {
+        activeCategory: 'herbicide',
+        trials: [
+          { ID: 'x1', Category: 'herbicide', FormulationName: 'AP' },
+          { ID: 'x2', Category: 'herbicide', FormulationName: 'EX' },
+          { ID: 'x3', Category: 'herbicide', FormulationName: 'Control' },
+          { ID: 'x4', Category: 'herbicide', FormulationName: 'UTC' },
+          { ID: 'x5', Category: 'herbicide', FormulationName: 'Alpha-X' },
+        ],
+        formulations: [],
+      };
+      // "AP" inside "application" and "EX" inside "example" MUST NOT falsely match
+      const r1 = routeAgronomicQuery('Compare application example vs control', ctx);
+      expect(r1.entities.comparisonPair).toBeNull();
+
+      // Exact standalone 2-letter codes still match
+      const r2 = routeAgronomicQuery('Compare AP vs EX', ctx);
+      expect(r2.entities.comparisonPair).toEqual(['AP', 'EX']);
+
+      // "optimize <name> formula" routes to FORMULATION_INTELLIGENCE
+      const r3 = routeAgronomicQuery('optimize Alpha-X formula', ctx);
+      expect(r3.intent).toBe(RESEARCH_INTENTS.FORMULATION_INTELLIGENCE);
+    });
   });
 });

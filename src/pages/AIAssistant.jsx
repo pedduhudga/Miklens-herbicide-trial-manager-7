@@ -298,8 +298,23 @@ export default function AIAssistant({ onMenuClick }) {
     let mounted = true;
     if (!state.hasLoadedInitialData || !sessions || sessions.length === 0) return;
 
-    // 1. Immediately persist full multi-category sessions to local storage (never wipe other categories)
-    safeStorage.setJson('aiChatSessions', allSessions);
+    // 1. Immediately persist slimmed multi-category sessions to localStorage (prevents 5MB quota errors from bulky artifacts)
+    const slimForLocal = (list) => (Array.isArray(list) ? list.slice(0, 30) : []).map(s => ({
+      ...s,
+      messages: (Array.isArray(s.messages) ? s.messages.slice(-40) : []).map(m => (
+        m && typeof m === 'object'
+          ? {
+              ...m,
+              artifact: undefined,
+              pendingDataFix: undefined,
+              content: typeof m.content === 'string' && m.content.length > 12000
+                ? `${m.content.slice(0, 12000)}\n\n…*(truncated in local cache; full message stored in cloud)*`
+                : m.content,
+            }
+          : m
+      )),
+    }));
+    safeStorage.setJson('aiChatSessions', slimForLocal(allSessions));
 
     // 2. Debounce and save ONLY the currently active/modified session to Firebase
     const activeSession = sessions.find(s => s.id === (currentSessionId || sessions[0]?.id));
@@ -1985,7 +2000,13 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       currentAiChatSessionId: currentSessionId === sessionId ? null : currentSessionId
     });
     try {
-      safeStorage.setJson('aiChatSessions', remaining);
+      // Slimmed local backup to avoid 5MB localStorage quota pressure
+      safeStorage.setJson('aiChatSessions', remaining.slice(0, 30).map(s => ({
+        ...s,
+        messages: (Array.isArray(s.messages) ? s.messages.slice(-40) : []).map(m => (
+          m && typeof m === 'object' ? { ...m, artifact: undefined, pendingDataFix: undefined } : m
+        )),
+      })));
       await deleteAiChatSession({ id: sessionId }, getAppState);
       toastService.show({ msg: 'Chat session deleted', type: 'info' });
     } catch (err) {
@@ -2009,7 +2030,12 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
       const sessionsToDelete = [...sessions];
       const remainingSessions = allSessions.filter(s => (s.category || 'herbicide') !== activeCategory);
       updateState({ aiChatSessions: remainingSessions, currentAiChatSessionId: null });
-      safeStorage.setJson('aiChatSessions', remainingSessions);
+      safeStorage.setJson('aiChatSessions', remainingSessions.slice(0, 30).map(s => ({
+        ...s,
+        messages: (Array.isArray(s.messages) ? s.messages.slice(-40) : []).map(m => (
+          m && typeof m === 'object' ? { ...m, artifact: undefined, pendingDataFix: undefined } : m
+        )),
+      })));
 
       try {
           for (const session of sessionsToDelete) {

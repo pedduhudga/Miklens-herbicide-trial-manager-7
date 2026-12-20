@@ -218,13 +218,18 @@ export async function _callGeminiApiWithRetries(apiCallFunction, getAppState, re
       throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.', { cause: error });
     }
 
-    // Handle Model Overloaded (503)
+    // Handle Model Overloaded (503) — cache 3-min cooldown and rotate immediately so outer timeouts don't kill retries mid-sleep
     if (status === 503 || errorMsg.includes('overloaded') || errorMsg.includes('unavailable') || errorMsg.includes('high demand')) {
-      if (retries < 2) {
-        await new Promise(res => setTimeout(res, 2000 * (retries + 1)));
-        return _callGeminiApiWithRetries(apiCallFunction, getAppState, retries + 1);
+      blockedModels[currentBlockKey] = Date.now() + 180000;
+      if (typeof window !== 'undefined') {
+        window._geminiBlockedModels = blockedModels;
+        safeStorage.setJson('ai_blocked_models', blockedModels);
       }
       if (rotateApiModel(getAppState)) {
+        return _callGeminiApiWithRetries(apiCallFunction, getAppState, retries + 1);
+      }
+      if (retries < 1) {
+        await new Promise(res => setTimeout(res, 1000));
         return _callGeminiApiWithRetries(apiCallFunction, getAppState, retries + 1);
       }
     }

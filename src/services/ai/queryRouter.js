@@ -18,6 +18,23 @@ export const RESEARCH_INTENTS = {
   GENERAL_RESEARCH: 'GENERAL_RESEARCH'
 };
 
+const ROUTER_FORM_STOPWORDS = new Set([
+  'control', 'utc', 'check', 'untreated', 'untreated check', 'standard',
+  'test', 'sample', 'water', 'blank', 'none', 'unknown', 'n/a'
+]);
+
+function escapeRegExp(s = '') {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isUsableFormulationName(name = '') {
+  const n = String(name || '').trim().toLowerCase();
+  if (n.length < 2) return false;
+  if (ROUTER_FORM_STOPWORDS.has(n)) return false;
+  if (/\b(untreated|control\s+plot|check\s+plot)\b/i.test(n)) return false;
+  return true;
+}
+
 /**
  * Routes a natural-language agronomic query to the appropriate specialist engine(s)
  */
@@ -30,8 +47,8 @@ export function routeAgronomicQuery(query = '', context = {}) {
 
   const catTrials = trials.filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory);
   const catFormNames = Array.from(new Set([
-    ...catTrials.map(t => t.FormulationName).filter(Boolean),
-    ...formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory).map(f => f.Name).filter(Boolean)
+    ...catTrials.map(t => t.FormulationName).filter(isUsableFormulationName),
+    ...formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory).map(f => f.Name).filter(isUsableFormulationName)
   ]));
   const catLocations = Array.from(new Set(
     catTrials.map(t => t.Location).filter(l => l && String(l).trim().length >= 3)
@@ -48,15 +65,17 @@ export function routeAgronomicQuery(query = '', context = {}) {
     : rawTarget;
   const matchedFormulation = findFuzzyEntityInQuery(qLower, catFormNames) || null;
 
-  // Match up to 2 distinct formulation names for comparison prompts (longest first to avoid substring shadowing)
+  // Match up to 2 distinct formulation names for comparison prompts (longest first + word boundaries to avoid substring shadowing like "AP" in "application")
   const sortedFormNames = [...catFormNames].sort((a, b) => b.length - a.length);
   const comparisonPair = [];
   let qRemaining = qLower;
   for (const fn of sortedFormNames) {
     const fnLower = fn.toLowerCase();
-    if (fnLower.length >= 2 && qRemaining.includes(fnLower)) {
+    if (fnLower.length < 2) continue;
+    const boundaryRe = new RegExp(`(?<![a-z0-9])${escapeRegExp(fnLower)}(?![a-z0-9])`, 'i');
+    if (boundaryRe.test(qRemaining)) {
       comparisonPair.push(fn);
-      qRemaining = qRemaining.replace(fnLower, ' ');
+      qRemaining = qRemaining.replace(boundaryRe, ' ');
       if (comparisonPair.length === 2) break;
     }
   }
@@ -85,7 +104,7 @@ export function routeAgronomicQuery(query = '', context = {}) {
     intent = RESEARCH_INTENTS.CROSS_TRIAL_INTELLIGENCE;
     requiredEvidence = ['cross_trial_aggregation'];
   } else if (
-    /\b(new formula|novel formula|novel recipe|create formula|build formula|design a formula|design formula|suggest a (?:new |novel )?(?:formula|formulation|recipe|candidate)|formulate|optimize formula|optimization|ingredient compatibility|tank-mix compatibility)\b/i.test(qLower)
+    /\b(new formula|novel formula|novel recipe|create formula|build formula|design a formula|design formula|suggest a (?:new |novel )?(?:formula|formulation|recipe|candidate)|formulate|optimize\s+(?:[a-z0-9._-]+\s+)?(?:formula|formulation)|optimization|ingredient compatibility|tank-mix compatibility)\b/i.test(qLower)
   ) {
     intent = RESEARCH_INTENTS.FORMULATION_INTELLIGENCE;
     requiredEvidence = ['ingredients', 'compatibility', 'historical_hits', 'predicted_disclaimer'];
