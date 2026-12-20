@@ -215,7 +215,7 @@ export async function _callGeminiApiWithRetries(apiCallFunction, getAppState, re
         await new Promise(res => setTimeout(res, 1000));
         return _callGeminiApiWithRetries(apiCallFunction, getAppState, retries + 1);
       }
-      throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.');
+      throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.', { cause: error });
     }
 
     // Handle Model Overloaded (503)
@@ -249,7 +249,10 @@ export function callGeminiApi(description, apiCallFunction, getAppState) {
  * Executes a streaming Gemini API call with automatic retry, key rotation, and model fallback.
  * Calls onChunk(chunkText, fullAccumulatedText) as tokens arrive in real-time.
  */
-export async function callGeminiApiStream({ contents, config, onChunk, getAppState, retries = 0 }) {
+export async function callGeminiApiStream({ contents, config, onChunk, getAppState, retries = 0, shouldAbort = null }) {
+  if (typeof shouldAbort === 'function' && shouldAbort()) {
+    throw new Error('STREAM_ABORTED');
+  }
   const genAI = getGenAIClient(getAppState);
   if (!genAI) {
     const fallbackText = await streamOpenAICompatibleChat({ contents, config, onChunk });
@@ -264,7 +267,7 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
   if (blockedModels[currentBlockKey] && Date.now() < blockedModels[currentBlockKey]) {
     console.warn(`[AI Stream] Model ${currentModel} (key ${currentBlockKey}) is temporarily blocked due to rate limiting. Rotating...`);
     if (rotateApiKey(getAppState) || rotateApiModel(getAppState)) {
-      return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
+      return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
     }
   }
 
@@ -277,6 +280,10 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
     });
 
     for await (const chunk of stream) {
+      if (typeof shouldAbort === 'function' && shouldAbort()) {
+        if (fullText && fullText.length > 50) return fullText;
+        throw new Error('STREAM_ABORTED');
+      }
       let chunkText = '';
       if (typeof chunk?.text === 'string') {
         chunkText = chunk.text;
@@ -330,21 +337,30 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
           rotateApiModel(getAppState);
         }
         await new Promise(res => setTimeout(res, 1000));
-        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
+        if (typeof shouldAbort === 'function' && shouldAbort()) {
+          throw new Error('QUOTA_EXCEEDED: Stream aborted during rate-limit backoff.', { cause: error });
+        }
+        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
       }
       const fallbackText = await streamOpenAICompatibleChat({ contents, config, onChunk });
       if (fallbackText) return fallbackText;
-      throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.');
+      throw new Error('QUOTA_EXCEEDED: All Gemini models and API keys have reached rate limits. Please try again in a few moments.', { cause: error });
     }
 
     // Handle Model Overloaded (503)
     if (status === 503 || errorMsg.includes('overloaded') || errorMsg.includes('unavailable')) {
+      if (typeof shouldAbort === 'function' && shouldAbort()) {
+        throw new Error('STREAM_ABORTED', { cause: error });
+      }
       if (retries < 2) {
         await new Promise(res => setTimeout(res, 2000 * (retries + 1)));
-        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
+        if (typeof shouldAbort === 'function' && shouldAbort()) {
+          throw new Error('STREAM_ABORTED', { cause: error });
+        }
+        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
       }
       if (rotateApiModel(getAppState)) {
-        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
+        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
       }
     }
 
@@ -352,7 +368,7 @@ export async function callGeminiApiStream({ contents, config, onChunk, getAppSta
     if (status === 404 || errorMsg.includes('not found') || errorMsg.includes('deprecated')) {
       console.warn(`[AI Stream] Model ${currentModel} not found or deprecated. Rotating...`);
       if (rotateApiModel(getAppState)) {
-        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1 });
+        return callGeminiApiStream({ contents, config, onChunk, getAppState, retries: retries + 1, shouldAbort });
       }
     }
 

@@ -33,9 +33,39 @@ export function routeAgronomicQuery(query = '', context = {}) {
     ...catTrials.map(t => t.FormulationName).filter(Boolean),
     ...formulations.filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory).map(f => f.Name).filter(Boolean)
   ]));
+  const catLocations = Array.from(new Set(
+    catTrials.map(t => t.Location).filter(l => l && String(l).trim().length >= 3)
+  ));
+  const catCrops = Array.from(new Set(
+    catTrials.map(t => t.Crop).filter(c => c && String(c).trim().length >= 3 && String(c).trim().toLowerCase() !== 'non-crop')
+  ));
 
-  const target = findFuzzyEntityInQuery(qLower, KNOWN_AGRONOMIC_TARGETS) || null;
+  const matchedCrop = findFuzzyEntityInQuery(qLower, catCrops) || null;
+  const matchedLocation = findFuzzyEntityInQuery(qLower, catLocations) || null;
+  const rawTarget = findFuzzyEntityInQuery(qLower, KNOWN_AGRONOMIC_TARGETS) || null;
+  const target = (rawTarget && matchedCrop && rawTarget.toLowerCase() === matchedCrop.toLowerCase() && /\b(on|in|for|crop)\b/i.test(qLower))
+    ? null
+    : rawTarget;
   const matchedFormulation = findFuzzyEntityInQuery(qLower, catFormNames) || null;
+
+  // Match up to 2 distinct formulation names for comparison prompts (longest first to avoid substring shadowing)
+  const sortedFormNames = [...catFormNames].sort((a, b) => b.length - a.length);
+  const comparisonPair = [];
+  let qRemaining = qLower;
+  for (const fn of sortedFormNames) {
+    const fnLower = fn.toLowerCase();
+    if (fnLower.length >= 2 && qRemaining.includes(fnLower)) {
+      comparisonPair.push(fn);
+      qRemaining = qRemaining.replace(fnLower, ' ');
+      if (comparisonPair.length === 2) break;
+    }
+  }
+
+  const statusFilter =
+    (/\b(active|ongoing|running|in progress)\b/i.test(qLower) && !/\b(finalized|completed)\b/i.test(qLower)) ? 'active' :
+    (/\b(finalized|completed|closed)\b/i.test(qLower) && !/\b(active|ongoing)\b/i.test(qLower)) ? 'completed' :
+    null;
+
   const doseMatch = qLower.match(/(?:^|[\s(])(\d+(?:\.\d+)?)\s*(ml\/l|ml\/acre|ml\/15l|ml|l\/ha|l\/acre|g\/l|g\/ha|g\/15l|kg\/ha|kg\/acre|ppm|%)(?=$|[\s),.;:!?])/i);
   const dosage = doseMatch ? `${doseMatch[1]}${doseMatch[2].toLowerCase()}` : null;
 
@@ -83,7 +113,11 @@ export function routeAgronomicQuery(query = '', context = {}) {
     entities: {
       target,
       formulation: matchedFormulation,
-      dosage
+      dosage,
+      crop: matchedCrop,
+      location: matchedLocation,
+      status: statusFilter,
+      comparisonPair: comparisonPair.length >= 2 ? comparisonPair : null,
     },
     requiredEvidence
   };

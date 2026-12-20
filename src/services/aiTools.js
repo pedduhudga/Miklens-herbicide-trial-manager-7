@@ -1560,17 +1560,11 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
 
   // 1. Head-to-Head Comparison request (e.g. "compare A vs B", "Glycyl vs Goweed")
   if (/\b(compare|versus|\bvs\b|head to head|head-to-head|which is better|which one is best|between them)\b/i.test(q)) {
-    // Extract candidate names from active formulations
-    const allForms = (context.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory);
-    let matchedForms = [];
-    allForms.forEach(f => {
-      const fn = (f.Name || '').toLowerCase();
-      if (fn && q.includes(fn)) {
-        matchedForms.push(f.Name);
-      }
-    });
-
-    const formulaA = matchedForms[0] || null;
+    // Use router's longest-first non-overlapping comparisonPair (covers both formulations and trials)
+    const matchedForms = Array.isArray(routed.entities?.comparisonPair)
+      ? routed.entities.comparisonPair
+      : [];
+    const formulaA = matchedForms[0] || routed.entities?.formulation || null;
     const formulaB = matchedForms[1] || null;
     const result = await toolHeadToHeadBenchmark({ formulaA, formulaB }, context);
     return { toolName: 'head_to_head_benchmark', result };
@@ -1578,14 +1572,7 @@ export async function detectAndExecuteAgronomicTool(userMessage, context = {}) {
 
   // 2. Dose-Response / ED50 Simulation request
   if (/\b(dose response|dose-response|ed50|ed90|dosage curve|simulate dose|dosage response|what dose)\b/i.test(q)) {
-    let formulaName = '';
-    const allForms = (context.formulations || []).filter(f => (f.Category || 'herbicide').toLowerCase() === activeCategory);
-    for (const f of allForms) {
-      if (q.includes((f.Name || '').toLowerCase())) {
-        formulaName = f.Name;
-        break;
-      }
-    }
+    const formulaName = routed.entities?.formulation || '';
     const result = await toolDoseResponseSimulator({ formulaName }, context);
     return { toolName: 'dose_response_simulator', result };
   }

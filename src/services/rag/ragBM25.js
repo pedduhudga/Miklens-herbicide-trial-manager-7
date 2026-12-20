@@ -49,7 +49,7 @@ export function tokenizeAgronomicText(text = '', includeBigrams = true) {
 
   const rawTokens = text
     .toLowerCase()
-    .replace(/[^\w\s\-\.\/%]/g, ' ')
+    .replace(/[^\w\s./%-]/g, ' ')
     .split(/\s+/)
     .filter(t => t.length > 1 && !STOP_WORDS.has(t));
 

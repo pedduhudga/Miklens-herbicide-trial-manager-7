@@ -392,6 +392,13 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       filterLabels.push(`with >= ${filters.minEfficacy}% efficacy`);
     }
 
+    const locationNames = Array.from(new Set(catTrials.map(t => t.Location).filter(l => l && String(l).trim().length >= 3)));
+    const matchedLoc = findFuzzyEntityInQuery(qLower, locationNames);
+    if (matchedLoc) {
+      filters.location = matchedLoc;
+      filterLabels.push(`at location "${matchedLoc}"`);
+    }
+
     const hasFilters = filterLabels.length > 0;
     const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
     const finalized = res.trials.filter(t => t.IsCompleted || t.ControlFinalized).length;
@@ -405,6 +412,80 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       provenance: 'Database Intelligence',
       summary: md,
       data: { count: res.trials.length, total: res.totalCategoryTrials, active, finalized, filtersApplied: filterLabels }
+    };
+  }
+
+  // 1.5. Executive database overview / status breakdown
+  if (/\b(executive summary|database overview|overall summary|summarize (?:all|our|the) trials|status breakdown|portfolio overview)\b/i.test(qLower)) {
+    const finalizedCount = catTrials.filter(t => t.IsCompleted || t.ControlFinalized).length;
+    const activeCount = catTrials.length - finalizedCount;
+    const effs = catTrials.map(t => getTrialCalculatedEfficacy(t, activeCategory)).filter(v => v !== null && Number.isFinite(v));
+    const avgEff = effs.length > 0 ? Math.round(effs.reduce((a, b) => a + b, 0) / effs.length) : null;
+    const passingCount = effs.filter(v => v >= effThreshold).length;
+    const missingObsCount = catTrials.filter(t => !hasObservations(t)).length;
+    const topTargetMap = new Map();
+    catTrials.forEach(t => {
+      const tgt = getTrialTarget(t);
+      if (tgt && tgt !== 'Mixed') topTargetMap.set(tgt, (topTargetMap.get(tgt) || 0) + 1);
+    });
+    const topTargets = Array.from(topTargetMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const md =
+      `### ${activeCategory.toUpperCase()} Executive Database Overview\n\n` +
+      `| Metric | Value |\n| --- | --- |\n` +
+      `| Total Field Plot Trials | **${catTrials.length}** (${activeCount} active, ${finalizedCount} finalized) |\n` +
+      `| Registered Formulations | **${catForms.length}** |\n` +
+      `| Trials Meeting >= ${effThreshold}% Threshold | **${passingCount}** / ${effs.length} evaluated |\n` +
+      `| Mean Efficacy (Evaluated Plots) | **${avgEff !== null ? `${avgEff}%` : 'N/A'}** |\n` +
+      `| Missing Observations | **${missingObsCount}** plot(s) |\n` +
+      (topTargets.length > 0 ? `\n**Top Target Species:** ${topTargets.map(([name, c]) => `${name} (${c})`).join(', ')}` : '');
+    return {
+      matched: true,
+      intent: 'DATABASE_OVERVIEW',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: {
+        totalTrials: catTrials.length,
+        activeCount,
+        finalizedCount,
+        formulationsCount: catForms.length,
+        avgEfficacy: avgEff,
+        passingCount,
+        evaluatedCount: effs.length,
+        missingObsCount,
+      }
+    };
+  }
+
+  // 1.6. Location performance breakdown
+  if (/\b(which|top|best)\b.*\blocations?\b|\blocation breakdown\b|\bby location\b/i.test(qLower)) {
+    const byLoc = new Map();
+    for (const t of catTrials) {
+      const loc = String(t.Location || 'Unspecified Station').trim();
+      if (!byLoc.has(loc)) byLoc.set(loc, { location: loc, total: 0, effSum: 0, effCount: 0, maxDays: 0, successful: 0 });
+      const row = byLoc.get(loc);
+      row.total++;
+      const days = getTrialDays(t);
+      if (days > row.maxDays) row.maxDays = days;
+      const eff = getTrialCalculatedEfficacy(t, activeCategory);
+      if (eff !== null && Number.isFinite(eff)) {
+        row.effSum += eff;
+        row.effCount++;
+        if (eff >= effThreshold) row.successful++;
+      }
+    }
+    const rankedLocs = Array.from(byLoc.values())
+      .map(r => ({ ...r, avgEfficacy: r.effCount > 0 ? Math.round(r.effSum / r.effCount) : null }))
+      .sort((a, b) => (b.avgEfficacy ?? -1) - (a.avgEfficacy ?? -1) || b.total - a.total);
+    const md = rankedLocs.length === 0
+      ? `No ${activeCategory} trials with location records found.`
+      : `**${rankedLocs[0].location}** leads across **${rankedLocs.length}** location(s) (threshold >= ${effThreshold}%):\n\n| Location | Plots | Successful | Mean Efficacy | Max Duration |\n| --- | --- | --- | --- | --- |\n` +
+        rankedLocs.slice(0, 12).map(r => `| ${r.location} | ${r.total} | ${r.successful} | ${r.avgEfficacy !== null ? `${r.avgEfficacy}%` : 'N/A'} | ${r.maxDays}d |`).join('\n');
+    return {
+      matched: true,
+      intent: 'LOCATION_BREAKDOWN',
+      provenance: 'Database Intelligence',
+      summary: md,
+      data: { rankedLocations: rankedLocs, efficacyThreshold: effThreshold }
     };
   }
 

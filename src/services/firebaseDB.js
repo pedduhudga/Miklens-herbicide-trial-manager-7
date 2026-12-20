@@ -633,6 +633,10 @@ export async function fbGetGlobalQRSettings() {
 
 // ─── Analysis Log ────────────────────────────────────────────────────────────
 
+export async function fbGetAnalysisLogs(userId) {
+  return fbGetAll(COLLECTIONS.analysisLog, userId);
+}
+
 export async function fbAddAnalysisLog(data, userId) {
   return fbAdd(COLLECTIONS.analysisLog, data, userId);
 }

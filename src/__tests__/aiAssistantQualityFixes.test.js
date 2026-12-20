@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
 import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
+import { generateCategoryChunks } from '../services/rag/ragChunker.js';
 
 const MOCK_FORMULATIONS = [
   { ID: 'f1', Name: 'Alpha-X', Category: 'herbicide' },
@@ -177,6 +178,76 @@ describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
       const audit = auditResponseFaithfulness(text, chunks);
       expect(audit.unsupportedClaimsCount).toBeGreaterThan(0);
       expect(audit.isFaithful).toBe(false);
+    });
+  });
+
+  describe('Phase 2 AI upgrades: comparisonPair, locations, overview & status', () => {
+    const richTrials = [
+      { ...MOCK_TRIALS[0], Location: 'Bengaluru' },
+      { ...MOCK_TRIALS[1], Location: 'Mysuru' },
+      { ...MOCK_TRIALS[2], Location: 'Bengaluru' },
+    ];
+    const richForms = [
+      { ID: 'f0', Name: 'Alpha', Category: 'herbicide' },
+      ...MOCK_FORMULATIONS,
+    ];
+    const ctx = { activeCategory: 'herbicide', trials: richTrials, formulations: richForms, projects: [] };
+
+    it('extracts longest non-overlapping comparisonPair and structured entities', () => {
+      const routed = routeAgronomicQuery('Compare Alpha-X vs Beta-Y on Rice at Bengaluru', ctx);
+      expect(routed.intent).toBe(RESEARCH_INTENTS.COMPARISON);
+      expect(routed.entities.comparisonPair).toEqual(['Alpha-X', 'Beta-Y']);
+      expect(routed.entities.crop).toBe('Rice');
+      expect(routed.entities.location).toBe('Bengaluru');
+      expect(routed.entities.target).toBeNull();
+    });
+
+    it('filters "how many trials" by location', () => {
+      const res = answerStructuredDatabaseQuery('How many trials at Bengaluru?', ctx);
+      expect(res.data.count).toBe(2);
+      expect(res.data.total).toBe(3);
+    });
+
+    it('returns deterministic executive database overview', () => {
+      const res = answerStructuredDatabaseQuery('Give me an executive summary of all trials', ctx);
+      expect(res.matched).toBe(true);
+      expect(res.intent).toBe('DATABASE_OVERVIEW');
+      expect(res.data.totalTrials).toBe(3);
+      expect(res.data.activeCount).toBe(1);
+      expect(res.data.finalizedCount).toBe(2);
+      expect(res.data.formulationsCount).toBe(3);
+    });
+
+    it('ranks locations by mean efficacy deterministically', () => {
+      const res = answerStructuredDatabaseQuery('Which location performed best?', ctx);
+      expect(res.matched).toBe(true);
+      expect(res.intent).toBe('LOCATION_BREAKDOWN');
+      expect(res.data.rankedLocations[0].location).toBe('Bengaluru');
+      expect(res.data.rankedLocations[0].avgEfficacy).toBe(90);
+      expect(res.data.rankedLocations[1].location).toBe('Mysuru');
+    });
+
+    it('preserves observation aliases and excludes null/empty entries in RAG chunks', () => {
+      const chunks = generateCategoryChunks({
+        trials: [MOCK_TRIALS[1], MOCK_TRIALS[2]],
+        formulations: MOCK_FORMULATIONS,
+        projects: [],
+        ingredients: [],
+        activeCategory: 'herbicide',
+      });
+      const t2Chunk = chunks.find(c => c.entityId === 't2' && c.metadata?.observations);
+      expect(t2Chunk).toBeTruthy();
+      const obs10 = t2Chunk.metadata.observations.find(o => o.daa === 10);
+      expect(obs10).toBeTruthy();
+      expect(obs10.efficacy).toBeNull(); // Must NOT be coerced to 0!
+
+      const t3Chunk = chunks.find(c => c.entityId === 't3' && c.metadata?.observations);
+      expect(t3Chunk).toBeTruthy();
+      const obs14 = t3Chunk.metadata.observations.find(o => o.daa === 14);
+      expect(obs14).toBeTruthy();
+      expect(obs14.efficacy).toBeNull(); // Empty string '' must NOT be coerced to 0!
+      const obs21 = t3Chunk.metadata.observations.find(o => o.daa === 21);
+      expect(obs21.efficacy).toBe(92);
     });
   });
 });

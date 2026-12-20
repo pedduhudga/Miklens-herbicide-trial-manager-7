@@ -7,6 +7,8 @@ import {
   useFormulations,
   useIngredients,
   useBlocks,
+  useOrganisations,
+  useUsers,
   useSettings,
   useActiveCategory,
   useHasLoadedInitialData,
@@ -90,6 +92,8 @@ export default function AIAssistant({ onMenuClick }) {
   const rawFormulations = useFormulations();
   const rawIngredients = useIngredients();
   const rawBlocks = useBlocks();
+  const rawOrganisations = useOrganisations();
+  const rawUsers = useUsers();
   const rawSettings = useSettings();
   const rawActiveCategory = useActiveCategory();
   const hasLoadedInitialData = useHasLoadedInitialData();
@@ -105,6 +109,8 @@ export default function AIAssistant({ onMenuClick }) {
       formulations: rawFormulations,
       ingredients: rawIngredients,
       blocks: rawBlocks,
+      organisations: rawOrganisations,
+      users: rawUsers,
       settings: rawSettings,
       activeCategory: rawActiveCategory,
       hasLoadedInitialData,
@@ -119,6 +125,8 @@ export default function AIAssistant({ onMenuClick }) {
     rawFormulations,
     rawIngredients,
     rawBlocks,
+    rawOrganisations,
+    rawUsers,
     rawSettings,
     rawActiveCategory,
     hasLoadedInitialData,
@@ -769,6 +777,28 @@ export default function AIAssistant({ onMenuClick }) {
       }
 
       // === AGENTIC AGRONOMIC TOOL EXECUTION LAYER ===
+      // Lazy-load sprayLogs / analysisLogs from Firestore ONLY when the user explicitly asks about them
+      let liveSprayLogs = state.sprayLogs || [];
+      let liveAnalysisLogs = state.analysisLogs || [];
+      const wantsSprayLogs = /\bspray\s*logs?\b/i.test(userMsg);
+      const wantsAnalysisLogs = /\banalysis\s*logs?\b/i.test(userMsg);
+      if ((wantsSprayLogs || wantsAnalysisLogs) && state.settings?.firebaseEnabled && !isOffline) {
+        try {
+          const { fbGetSprayLogs, fbGetAnalysisLogs } = await import('../services/firebaseDB.js');
+          const uid = state.auth?.user?.uid || state.auth?.user?.id || null;
+          if (wantsSprayLogs && liveSprayLogs.length === 0) {
+            const fetchedSpray = await fbGetSprayLogs(uid);
+            if (Array.isArray(fetchedSpray)) liveSprayLogs = fetchedSpray;
+          }
+          if (wantsAnalysisLogs && liveAnalysisLogs.length === 0) {
+            const fetchedAnalysis = await fbGetAnalysisLogs(uid);
+            if (Array.isArray(fetchedAnalysis)) liveAnalysisLogs = fetchedAnalysis;
+          }
+        } catch (lazyErr) {
+          logger.warn('[AI Assistant] Lazy log fetch skipped:', lazyErr?.message || lazyErr);
+        }
+      }
+
       const toolContext = {
         trials: state.trials || [],
         formulations: state.formulations || [],
@@ -776,8 +806,9 @@ export default function AIAssistant({ onMenuClick }) {
         ingredients: state.ingredients || [],
         blocks: state.blocks || [],
         organisations: state.organisations || [],
-        sprayLogs: state.sprayLogs || [],
-        analysisLogs: state.analysisLogs || [],
+        users: state.users || [],
+        sprayLogs: liveSprayLogs,
+        analysisLogs: liveAnalysisLogs,
         userRole: state.auth?.user?.role || 'scientist',
         activeCategory
       };
@@ -822,8 +853,8 @@ export default function AIAssistant({ onMenuClick }) {
       }
 
       // === MULTI-TURN CONVERSATION MEMORY ASSEMBLY ===
-      // Keep only the last 6 messages (3 recent turns) to prevent unbounded token growth across long sessions
-      const rawPast = newHistory.slice(-7, -1);
+      // Keep the last 10 messages (5 recent turns) with preserved structure for strong multi-turn reasoning
+      const rawPast = newHistory.slice(-11, -1);
       const isFollowUp = rawPast.length > 0;
       const turnCount = Math.floor(rawPast.length / 2) + 1;
 
@@ -934,11 +965,20 @@ export default function AIAssistant({ onMenuClick }) {
         ? createNeuralRerankerProvider({ apiKey: geminiKey, model: activeModelName })
         : null;
 
-      // Enrich short/referential follow-up queries with the prior user turn so RAG retrieves the right trials
+      // Enrich short/referential follow-up queries with BOTH the prior user turn AND entities from the last assistant turn
       const prevUserTurn = isFollowUp ? (rawPast.filter(m => m.role === 'user').slice(-1)[0]?.content || '') : '';
-      const isShortOrReferential = userMsg.split(/\s+/).length <= 7 || /\b(it|them|those|that|this|these|why|how|second|first|both|more|details|dosage)\b/i.test(userMsg);
-      const effectiveRagQuery = (isFollowUp && prevUserTurn && isShortOrReferential)
-        ? `${prevUserTurn} — ${userMsg}`
+      const prevAssistantTurn = isFollowUp ? (rawPast.filter(m => m.role === 'assistant').slice(-1)[0]?.content || '') : '';
+      const isShortOrReferential = userMsg.split(/\s+/).length <= 8 || /\b(it|them|those|that|this|these|why|how|second|first|third|both|above|previous|earlier|winner|more|details|dosage|compare)\b/i.test(userMsg);
+      const prevAssistantEntities = [];
+      if (isFollowUp && isShortOrReferential && prevAssistantTurn) {
+        const fMatches = [...prevAssistantTurn.matchAll(/Formula:\s*([^\]\n)]+)/gi)].map(m => m[1].trim()).filter(Boolean);
+        const tMatches = [...prevAssistantTurn.matchAll(/focus=([^)#\s]+)/gi)].map(m => decodeURIComponent(m[1]).trim()).filter(Boolean);
+        for (const e of [...new Set([...fMatches, ...tMatches])].slice(0, 6)) {
+          prevAssistantEntities.push(e);
+        }
+      }
+      const effectiveRagQuery = (isFollowUp && isShortOrReferential && (prevUserTurn || prevAssistantEntities.length > 0))
+        ? [prevUserTurn, prevAssistantEntities.length ? `Referenced: ${prevAssistantEntities.join(', ')}` : '', userMsg].filter(Boolean).join(' — ')
         : userMsg;
 
       if (isDatabaseQuery) {
@@ -1128,10 +1168,10 @@ ADVANCED SCIENTIFIC & AGRONOMIC SYNTHESIS STANDARD:
    - Answer STRICTLY what the user asks. If the user asks about trial data, diagnostics, audits, or trial performance, focus 100% on the factual data, numbers, observations, and links.
    - DO NOT output unrequested textbook lectures on Biochemical Mode of Action (MoA), carrier volume, droplet spectrum, or Delta-T windows UNLESS the user explicitly asks for spraying instructions or mode of action.
    - When a Trial Doctor audit or data inquiry is processed: provide a clean, concise audit summary explaining data consistency and real trial facts without repeating generic spraying protocols.
-4. COMPACT & CLEAN BENCHMARK TABLES (WHEN COMPARING OR RANKING):
+3. COMPACT & CLEAN BENCHMARK TABLES (WHEN COMPARING OR RANKING):
    - Avoid oversized, wide spreadsheets. Keep comparison tables compact and sleek (max 4 columns) so they fit comfortably on mobile and desktop:
      | Formulation | ${config.targetLabel || 'Target'} | Max ${config.primaryMetric?.key || 'Efficacy'} & Duration | Field Plot Trial Link |
-5. CRITICAL ANTI-REPETITION (CONVERSATION TURN: ${turnCount}):
+4. CRITICAL ANTI-REPETITION (CONVERSATION TURN: ${turnCount}):
    ${isFollowUp ? `- ZERO REPETITIVE GREETINGS OR REDUNDANT TABLES: This is an ACTIVE CONTINUING DIALOGUE (Turn ${turnCount}). A leaderboard was already presented. Focus purely on drill-down comparison, ratios, or field decision-making.
    - When asked "Among these which is best?": Announce the undisputed #1 overall winner immediately in line 1, contrast alternatives, and finish with a crisp 2-line field recommendation.` : `- Begin directly with the core scientific answer. Avoid generic introductions.`}
 
@@ -1182,14 +1222,22 @@ ${compressedContext}`;
         if (hMsg.role === 'user') {
           conversationTurns.push({
             role: 'user',
-            parts: [{ text: (hMsg.content || '').slice(0, 600) }]
+            parts: [{ text: (hMsg.content || '').slice(0, 800) }]
           });
         } else if (hMsg.role === 'assistant') {
-          const cleanHistoryText = (hMsg.content || '')
+          const stripped = (hMsg.content || '')
             .replace(/```(?:artifact(?::[a-z_]+)?|suggestions?|followups?)[\s\S]*?```/gi, '')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 1200);
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+          let cleanHistoryText = stripped.slice(0, 2200);
+          // Preserve Trial/Formula references from truncated tail so follow-ups still resolve exact IDs
+          if (stripped.length > 2200) {
+            const tail = stripped.slice(2200);
+            const tailLinks = [...tail.matchAll(/\[(?:🔬 Trial|🧪 Formula):[^\]]+\]\([^)]+\)/g)].map(m => m[0]).slice(0, 6);
+            if (tailLinks.length > 0) {
+              cleanHistoryText += `\n[Additional cited records: ${tailLinks.join(', ')}]`;
+            }
+          }
           if (cleanHistoryText) {
             conversationTurns.push({
               role: 'model',
@@ -1326,6 +1374,9 @@ ${catAiLabels.sensorDirective}`
       if (cancelGenerationRef.current) return;
       setGenerationStage('Streaming AI response...');
       try {
+        let streamTimedOut = false;
+        let streamTimerId = null;
+        const shouldAbortStream = () => streamTimedOut || cancelGenerationRef.current;
         const streamedReply = await Promise.race([
           callGeminiApiStream({
             contents: sanitizedTurns,
@@ -1333,14 +1384,22 @@ ${catAiLabels.sensorDirective}`
               systemInstruction: fullSystemCtx
             },
             onChunk: (chunkText, fullAccumulated) => {
-              if (!cancelGenerationRef.current) {
+              if (!shouldAbortStream()) {
                 setStreamingMessage(fullAccumulated);
               }
             },
-            getAppState
+            getAppState,
+            shouldAbort: shouldAbortStream
           }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Streaming AI request timed out after 20s')), 20000))
-        ]);
+          new Promise((_, reject) => {
+            streamTimerId = setTimeout(() => {
+              streamTimedOut = true;
+              reject(new Error('Streaming AI request timed out after 15s'));
+            }, 15000);
+          })
+        ]).finally(() => {
+          if (streamTimerId) clearTimeout(streamTimerId);
+        });
         if (!streamedReply || !String(streamedReply).trim()) {
           throw new Error('Streaming AI returned empty response');
         }
@@ -1401,10 +1460,17 @@ ${catAiLabels.sensorDirective}`
         if (isQuotaOrRateLimit) {
           reply = buildLocalFallbackReply(streamErr.message);
         } else {
-          const withTimeout = (promise, ms) => Promise.race([
-            promise,
-            new Promise((_, reject) => setTimeout(() => reject(new Error('Fallback AI request timed out after 12s')), ms))
-          ]);
+          const withTimeout = (promise, ms) => {
+            let tid = null;
+            return Promise.race([
+              promise,
+              new Promise((_, reject) => {
+                tid = setTimeout(() => reject(new Error(`Fallback AI request timed out after ${Math.round(ms / 1000)}s`)), ms);
+              })
+            ]).finally(() => {
+              if (tid) clearTimeout(tid);
+            });
+          };
 
           const fallbackModelName = /3\.6|3\.8|pro/i.test(activeModelName)
             ? 'gemini-3.5-flash-lite'
@@ -1426,7 +1492,7 @@ ${catAiLabels.sensorDirective}`
           let fb1 = '';
           let fb1Err = '';
           try {
-            fb1 = await withTimeout(_callGeminiApiWithRetries(geminiFallbackCall, getAppState), 12000);
+            fb1 = await withTimeout(_callGeminiApiWithRetries(geminiFallbackCall, getAppState), 8000);
           } catch (geminiErr) {
             fb1Err = geminiErr.message;
             console.warn('[AI Assistant] Non-streaming Gemini fallback failed:', geminiErr.message);
@@ -1439,7 +1505,7 @@ ${catAiLabels.sensorDirective}`
             let fb2Err = '';
             try {
               const fallbackPrompt = `${fullSystemCtx}\n\nUser: ${userMsg}`;
-              fb2 = await withTimeout(generateTextWithAI(fallbackPrompt, fullSystemCtx), 10000);
+              fb2 = await withTimeout(generateTextWithAI(fallbackPrompt, fullSystemCtx), 8000);
             } catch (fallbackErr) {
               fb2Err = fallbackErr.message;
             }

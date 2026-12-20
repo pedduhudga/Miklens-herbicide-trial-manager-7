@@ -113,8 +113,10 @@ Field Notes / Observations: ${t.Notes || t.Description || 'Normal application be
     const structuredObservations = Array.isArray(rawObs)
       ? rawObs
           .map(o => {
-            const daaVal = Number(o.daa ?? o.day ?? o.DAA);
-            const effVal = Number(o.controlPct ?? o.control ?? o.efficacy ?? o[primaryObsField]);
+            const rawDaa = o?.daa ?? o?.daysAfterApplication ?? o?.day ?? o?.DAA;
+            const rawEff = o?.controlPct ?? o?.control ?? o?.Control ?? o?.wce ?? o?.efficacy ?? o?.Efficacy ?? o?.percentControl ?? o?.PercentControl ?? o?.mortality ?? o?.Mortality ?? o?.vigorImprovementPct ?? o?.[primaryObsField];
+            const daaVal = (rawDaa === null || rawDaa === undefined || rawDaa === '') ? NaN : Number(rawDaa);
+            const effVal = (rawEff === null || rawEff === undefined || rawEff === '') ? NaN : Number(rawEff);
             if (!Number.isFinite(daaVal) && !Number.isFinite(effVal)) return null;
             return {
               daa: Number.isFinite(daaVal) ? daaVal : null,
