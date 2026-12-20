@@ -761,15 +761,12 @@ export default function AIAssistant({ onMenuClick }) {
           responseMode
         });
         if (casualMsgObj) {
-          const sIdx = newSessions.findIndex(s => s.id === activeSessionId);
-          if (sIdx !== -1) {
-            newSessions[sIdx] = {
-              ...newSessions[sIdx],
-              messages: [...newHistory, casualMsgObj],
-              timestamp: Date.now()
-            };
-            updateState({ aiChatSessions: newSessions });
-          }
+          const updatedSessions = newSessions.map(s =>
+            s.id === activeSessionId
+              ? { ...s, messages: [...newHistory, casualMsgObj], timestamp: Date.now(), updatedAt: Date.now() }
+              : s
+          );
+          updateState({ aiChatSessions: updatedSessions, currentAiChatSessionId: activeSessionId });
           setIsLoading(false);
           setStreamingMessage('');
           return;
@@ -896,10 +893,10 @@ export default function AIAssistant({ onMenuClick }) {
         nextExperiment: null
       });
 
-      const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
-          if (sessionIndex !== -1) {
-            newSessions[sessionIndex] = {
-              ...newSessions[sessionIndex],
+      const updatedSessions = newSessions.map(s =>
+        s.id === activeSessionId
+          ? {
+              ...s,
               messages: [
                 ...newHistory,
                 {
@@ -910,10 +907,12 @@ export default function AIAssistant({ onMenuClick }) {
                     timestamp: new Date().toLocaleTimeString()
                   }
                 }
-              ]
-            };
-            updateState({ aiChatSessions: newSessions });
-          }
+              ],
+              updatedAt: Date.now()
+            }
+          : s
+      );
+      updateState({ aiChatSessions: updatedSessions, currentAiChatSessionId: activeSessionId });
           setIsLoading(false);
           setStreamingMessage('');
           return;
@@ -1653,17 +1652,19 @@ ${catAiLabels.sensorDirective}`
         nextExperiment: executedTool?.result?.data?.nextExperiment || executedTool?.result?.data?.protocolTitle || null
       });
 
-      const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
-      if (sessionIndex !== -1) {
-        newSessions[sessionIndex] = {
-          ...newSessions[sessionIndex],
-          messages: [
-            ...newHistory,
-            assistantMessageObj
-          ]
-        };
-        updateState({ aiChatSessions: newSessions });
-      }
+      const updatedSessions = newSessions.map(s =>
+        s.id === activeSessionId
+          ? {
+              ...s,
+              messages: [
+                ...newHistory,
+                assistantMessageObj
+              ],
+              updatedAt: Date.now()
+            }
+          : s
+      );
+      updateState({ aiChatSessions: updatedSessions, currentAiChatSessionId: activeSessionId });
     } catch (err) {
       const duration = ((Date.now() - startTime) / 1000).toFixed(1) + 's';
       // Persist user/project/category research memory for intelligent multi-session continuity
@@ -1677,21 +1678,23 @@ ${catAiLabels.sensorDirective}`
         nextExperiment: null
       });
 
-      const sessionIndex = newSessions.findIndex(s => s.id === activeSessionId);
-      if (sessionIndex !== -1) {
-        newSessions[sessionIndex] = {
-          ...newSessions[sessionIndex],
-          messages: [
-            ...newHistory,
-            {
-              role: 'assistant',
-              content: `⚠️ ${err.message}`,
-              meta: { duration, timestamp: new Date().toLocaleTimeString() }
+      const updatedSessions = newSessions.map(s =>
+        s.id === activeSessionId
+          ? {
+              ...s,
+              messages: [
+                ...newHistory,
+                {
+                  role: 'assistant',
+                  content: `⚠️ ${err.message}`,
+                  meta: { duration, timestamp: new Date().toLocaleTimeString() }
+                }
+              ],
+              updatedAt: Date.now()
             }
-          ]
-        };
-        updateState({ aiChatSessions: newSessions });
-      }
+          : s
+      );
+      updateState({ aiChatSessions: updatedSessions, currentAiChatSessionId: activeSessionId });
     } finally {
       setIsLoading(false);
       setStreamingMessage('');
