@@ -500,6 +500,41 @@ async function invokeGeminiFunctionCalling({
 }
 
 /**
+ * Detects an empty 0-row database query tool result so it never hijacks
+ * Tier 1 or renders a useless "0 verified record(s)" table above prose.
+ */
+export function isEmptyDatabaseQueryTool(executedTool) {
+  if (!executedTool || !executedTool.result) return false;
+  const toolName = String(executedTool.toolName || '').toLowerCase();
+  const art = executedTool.result.artifact;
+  const artType = String(art?.artifactType || '').toLowerCase();
+  const isDbQuery =
+    toolName === 'query_database_aggregator' ||
+    toolName === 'database_query' ||
+    artType === 'data_table' ||
+    artType === 'database_query';
+  if (!isDbQuery) return false;
+
+  const data = executedTool.result.data || {};
+  const totalMatching = data.totalMatching ?? art?.totalCount ?? null;
+  const rowsLen = Array.isArray(data.topRows)
+    ? data.topRows.length
+    : Array.isArray(art?.rows)
+    ? art.rows.length
+    : 0;
+  return (totalMatching === 0) || (rowsLen === 0);
+}
+
+/**
+ * Identifies broad/analytical paraphrases where a generic DATABASE_QUERY
+ * regex match (triggered by words like "trials" or a bare dosage) should
+ * escalate to Tier 2 function calling or Tier 3 RAG instead of locking Fast Local.
+ */
+function isBroadAnalyticalQuery(query = '') {
+  return /\b(weather\s+patterns?|stand\s+out|leaking\s+money|cost\s+leak|wasting\s+(?:money|budget)|re-?test|weakest\s+formula|action\s+plan|trends?\s+across)\b/i.test(String(query || ''));
+}
+
+/**
  * Main Phase 15 Hybrid Agronomic Router:
  *   Tier 1: Fast Deterministic Local Path (0ms, 0 API tokens)
  *   Tier 2: Native Gemini Function Calling Fallback (only for ambiguous/GENERAL_RESEARCH queries)
@@ -537,7 +572,34 @@ export async function routeWithHybridEngine({
     logger.warn('[HybridRouter] Tier 1 tool execution warning:', tier1Err?.message || tier1Err);
   }
 
-  const tier1HighConfidence = Boolean(executedTool?.result?.success) || routedQuery.intent !== RESEARCH_INTENTS.GENERAL_RESEARCH;
+  // Never let an empty 0-row DB query hijack Tier 1 or emit a blank table card
+  const isEmptyDb = isEmptyDatabaseQueryTool(executedTool);
+  if (isEmptyDb) {
+    executedTool = null;
+  }
+
+  const isGenericDbIntent = routedQuery.intent === RESEARCH_INTENTS.DATABASE_QUERY;
+  const isBroadQuery = isBroadAnalyticalQuery(q);
+  const isNonDbToolMatch = Boolean(executedTool?.result?.success) && !isBroadQuery;
+  const isNonDbHighConfidenceIntent =
+    routedQuery.intent !== RESEARCH_INTENTS.GENERAL_RESEARCH &&
+    !isGenericDbIntent &&
+    !isBroadQuery;
+
+  // For broad analytical paraphrases (e.g. "weather patterns", "cost leaks", "re-test weakest formula"),
+  // discard a naive DB table match so Tier 2 / Tier 3 answers the actual question.
+  if (isBroadQuery && executedTool) {
+    const tn = String(executedTool.toolName || '').toLowerCase();
+    if (tn === 'query_database_aggregator' || tn === 'database_query') {
+      executedTool = null;
+    }
+  }
+
+  const tier1HighConfidence =
+    (Boolean(executedTool?.result?.success) && !isBroadQuery) ||
+    isNonDbToolMatch ||
+    isNonDbHighConfidenceIntent;
+
   if (tier1HighConfidence) {
     return {
       route: 'fast_local',
@@ -594,7 +656,7 @@ export async function routeWithHybridEngine({
     for (const call of validCalls) {
       try {
         const res = await executeValidatedToolCall(call, toolContext, q);
-        if (res?.result?.success) {
+        if (res?.result?.success && !isEmptyDatabaseQueryTool(res)) {
           executedSteps.push({
             stepNumber: executedSteps.length + 1,
             toolName: res.toolName,

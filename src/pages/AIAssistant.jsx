@@ -57,7 +57,7 @@ import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { getTrialCalculatedEfficacy, findTrialByFocusParam } from '../utils/formulationTrialUtils.js';
 import { calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
 import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
-import { routeWithHybridEngine } from '../services/ai/hybridRouter.js';
+import { routeWithHybridEngine, isEmptyDatabaseQueryTool } from '../services/ai/hybridRouter.js';
 import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
 import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 import {
@@ -1590,8 +1590,9 @@ ${catAiLabels.sensorDirective}`
       }
 
       if (cancelGenerationRef.current) return;
-      // Ensure artifact block is included if tool was executed
-      if (executedTool && executedTool.result?.artifact) {
+      // Ensure artifact block is included if tool was executed (never prepend an empty 0-row DB query table)
+      const suppressEmptyDbCard = isEmptyDatabaseQueryTool(executedTool);
+      if (executedTool && executedTool.result?.artifact && !suppressEmptyDbCard) {
         const art = executedTool.result.artifact;
         const hasArtifactInContent = parseMessageContent(reply).some(p => p.type === 'artifact');
         if (!hasArtifactInContent) {
@@ -1676,10 +1677,17 @@ ${catAiLabels.sensorDirective}`
           })
         : null;
 
+      const effectiveArtifact = (executedTool?.result?.artifact && !suppressEmptyDbCard)
+        ? executedTool.result.artifact
+        : null;
+      const effectiveRoute = (routeMeta.route === 'fast_local' && !effectiveArtifact && responseProvenance !== 'Database Intelligence' && responseProvenance !== 'Scientific Tool')
+        ? { route: 'rag_fallback', routeLabel: 'RAG Fallback' }
+        : routeMeta;
+
       const assistantMessageObj = {
         role: 'assistant',
         content: cleanContent,
-        artifact: executedTool?.result?.artifact || null,
+        artifact: effectiveArtifact,
         pendingDataFix,
         suggestions,
         meta: {
@@ -1687,8 +1695,8 @@ ${catAiLabels.sensorDirective}`
           model: actualResponderModel,
           responseMode,
           provenance: responseProvenance,
-          route: routeMeta.route,
-          routeLabel: routeMeta.routeLabel,
+          route: effectiveRoute.route,
+          routeLabel: effectiveRoute.routeLabel,
           evidenceVerification,
           userPrompt: userMsg,
           compressionRatio: ragResult?.chunkCount ? undefined : compressionRatio,

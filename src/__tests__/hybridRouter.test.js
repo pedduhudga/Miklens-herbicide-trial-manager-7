@@ -3,6 +3,7 @@ import {
   GEMINI_TOOL_DECLARATIONS,
   MAX_CHAINED_TOOL_CALLS,
   validateAndSanitizeToolCall,
+  isEmptyDatabaseQueryTool,
   routeWithHybridEngine,
 } from '../services/ai/hybridRouter.js';
 
@@ -220,5 +221,61 @@ describe('Phase 15 — Hybrid Agronomic Router', () => {
     expect(localRes.route).toBe('rag_fallback');
     expect(localRes.geminiCalls).toBe(0);
     expect(localMock).not.toHaveBeenCalled();
+  });
+
+  it('Hotfix: portfolio query stays Fast Local, while cost-leak and weather-pattern paraphrases escalate past empty DB queries', async () => {
+    // 1. Clear portfolio query -> Fast Local (0 Gemini calls)
+    const mockPortfolioGemini = vi.fn();
+    const portfolioRes = await routeWithHybridEngine({
+      query: 'Which of my herbicide formulations are closest to working at 25 ml/L?',
+      activeCategory: 'herbicide',
+      trials: SYNTHETIC_TRIALS,
+      formulations: SYNTHETIC_FORMULATIONS,
+      callGeminiFn: mockPortfolioGemini,
+    });
+    expect(portfolioRes.route).toBe('fast_local');
+    expect(portfolioRes.routeLabel).toBe('Fast Local');
+    expect(portfolioRes.geminiCalls).toBe(0);
+    expect(mockPortfolioGemini).not.toHaveBeenCalled();
+
+    // 2. Paraphrased cost-leak / re-test query -> escalates to Tier 2 (Function Call)
+    const mockCostGemini = vi.fn().mockResolvedValue({
+      functionCalls: [{ name: 'analyze_formulation_portfolio', args: { targetDosage: 25, targetUnit: 'ml/L' } }],
+    });
+    const costRes = await routeWithHybridEngine({
+      query: "what's leaking money across my formulas around 25 ml per litre and give me a plan to re-test my weakest formula?",
+      activeCategory: 'herbicide',
+      trials: SYNTHETIC_TRIALS,
+      formulations: SYNTHETIC_FORMULATIONS,
+      callGeminiFn: mockCostGemini,
+    });
+    expect(mockCostGemini).toHaveBeenCalledTimes(1);
+    expect(costRes.route).toBe('function_call');
+    expect(costRes.routeLabel).toBe('Function Call');
+    expect(costRes.executedTool?.toolName).toBe('analyze_formulation_portfolio');
+
+    // 3. Open-ended weather pattern query -> NEVER returns an empty 0-row Full-Database Query table
+    const mockWeatherGemini = vi.fn().mockResolvedValue({ functionCalls: [] });
+    const weatherRes = await routeWithHybridEngine({
+      query: 'what weather patterns stand out in our recent trials?',
+      activeCategory: 'herbicide',
+      trials: SYNTHETIC_TRIALS,
+      formulations: SYNTHETIC_FORMULATIONS,
+      callGeminiFn: mockWeatherGemini,
+    });
+    expect(mockWeatherGemini).toHaveBeenCalledTimes(1);
+    expect(weatherRes.route).toBe('rag_fallback');
+    expect(weatherRes.routeLabel).toBe('RAG Fallback');
+    expect(weatherRes.executedTool).toBeNull();
+
+    // 4. Empty DB query detector catches 0-row data_table artifacts
+    expect(isEmptyDatabaseQueryTool({
+      toolName: 'query_database_aggregator',
+      result: { success: true, data: { totalMatching: 0, topRows: [] }, artifact: { artifactType: 'data_table', rows: [], totalCount: 0 } },
+    })).toBe(true);
+    expect(isEmptyDatabaseQueryTool({
+      toolName: 'query_database_aggregator',
+      result: { success: true, data: { totalMatching: 2, topRows: [{}, {}] }, artifact: { artifactType: 'data_table', rows: [{}, {}], totalCount: 2 } },
+    })).toBe(false);
   });
 });
