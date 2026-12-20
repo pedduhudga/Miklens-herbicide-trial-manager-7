@@ -59,9 +59,9 @@ const ChatComposer = memo(function ChatComposer({
         className="w-full px-2.5 py-1.5 bg-transparent text-sm text-[#0F172A] placeholder-[#64748B] outline-none resize-none max-h-36 custom-scrollbar leading-relaxed disabled:opacity-60"
       />
 
-      {/* Input Controls Bar */}
-      <div className="flex items-center justify-between pt-1.5 border-t border-[#E2E8F0]/80 mt-1 gap-2">
-        <div className="flex items-center gap-1 min-w-0">
+      {/* Input Controls Bar (wraps cleanly at narrow widths so Strict DB never overlaps Send) */}
+      <div className="flex flex-wrap items-center justify-between pt-1.5 border-t border-[#E2E8F0]/80 mt-1 gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
           <button
             type="button"
             onClick={onToggleTools}

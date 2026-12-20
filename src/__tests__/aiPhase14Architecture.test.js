@@ -10,6 +10,7 @@ import {
 } from '../services/ai/claimChecker.js';
 import { verifyEvidenceBeforeAnswer } from '../services/ai/evidenceVerifier.js';
 import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
+import { sanitizeAiChatSessionForFirestore } from '../services/firebaseDB.js';
 
 describe('Phase 14 Architecture: IndexedDB Offline Search & Unified Claim Checker', () => {
   describe('aiChatStore offline full-text search', () => {
@@ -126,6 +127,45 @@ describe('Phase 14 Architecture: IndexedDB Offline Search & Unified Claim Checke
       });
       expect(verifyRes.verified).toBe(true);
       expect(verifyRes.issues).toEqual([]);
+    });
+  });
+
+  describe('Firestore portfolio artifact slimming', () => {
+    it('caps a 225-item deeply nested formulation_portfolio artifact at <= 25 compact scalar rows', () => {
+      const formulations = Array.from({ length: 225 }, (_, i) => ({
+        name: `Formula-${i + 1}`,
+        quadrant: i < 4 ? 'star' : 'dosage_gap',
+        avgEfficacy: 90 - (i % 40),
+        trialCount: 3,
+        confidence: 'High',
+        deepNested: { a: { b: { c: { d: { e: ['nested'] } } } } },
+        supportingTrials: [{ id: `t-${i}`, obs: [{ daa: 7, pct: 80 }] }],
+      }));
+      const session = {
+        id: 'sess-1',
+        title: 'Portfolio test',
+        messages: [
+          {
+            role: 'assistant',
+            content: 'Summary',
+            artifact: {
+              artifactType: 'formulation_portfolio',
+              category: 'herbicide',
+              formulations,
+            },
+          },
+        ],
+      };
+
+      const sanitized = sanitizeAiChatSessionForFirestore(session);
+      const outForms = sanitized.messages[0].artifact.formulations;
+      expect(outForms.length).toBeLessThanOrEqual(25);
+      expect(outForms[0].name).toBe('Formula-1');
+      expect(outForms[0].avgEfficacy).toBe(90);
+      expect(outForms[0].deepNested).toBeUndefined();
+      expect(outForms[0].supportingTrials).toBeUndefined();
+      // Original in-memory session (used by React state & Dexie) stays completely untouched
+      expect(session.messages[0].artifact.formulations).toHaveLength(225);
     });
   });
 });

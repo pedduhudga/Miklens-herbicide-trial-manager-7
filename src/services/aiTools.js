@@ -228,7 +228,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
       hour: `${w.hour}:00`,
       score: w.score,
       verdict: w.riskLevel?.label || 'Fair',
-      temp: `${Math.round(w.conditions.temperature)}Â°C`,
+      temp: `${Math.round(w.conditions.temperature)}°C`,
       wind: `${Math.round(w.conditions.windSpeed)} km/h`,
       humidity: `${Math.round(w.conditions.humidity)}%`,
       deltaT: Number(w.deltaT).toFixed(1),
@@ -250,7 +250,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
           hour: `${best.hour}:00`,
           score: best.score,
           label: best.riskLevel?.label || 'Good',
-          temp: `${Math.round(best.conditions.temperature)}Â°C`,
+          temp: `${Math.round(best.conditions.temperature)}°C`,
           wind: `${Math.round(best.conditions.windSpeed)} km/h`,
           humidity: `${Math.round(best.conditions.humidity)}%`,
           deltaT: Number(best.deltaT).toFixed(1)
@@ -269,7 +269,7 @@ export async function toolCheckSprayWindow({ location, lat, lon, targetDate = nu
           hour: `${best.hour}:00`,
           score: best.score,
           label: best.riskLevel?.label || 'Good',
-          temp: `${Math.round(best.conditions.temperature)}Â°C`,
+          temp: `${Math.round(best.conditions.temperature)}°C`,
           wind: `${Math.round(best.conditions.windSpeed)} km/h`,
           deltaT: Number(best.deltaT).toFixed(1)
         } : null,
@@ -580,7 +580,7 @@ export async function toolAuditTrialDoctor(options = {}, context = {}) {
       id: 'weather-heat-stress',
       severity: 'insight',
       title: `High Heat Stress Correlation (${highTempFailures.length} Trials Failed)`,
-      description: `${highTempFailures.length} trial(s) involving [${formulas}] failed when temperature was â‰¥32Â°C at spray time. Recommend adding organosilicone penetrant or spraying early morning.`,
+      description: `${highTempFailures.length} trial(s) involving [${formulas}] failed when temperature was â‰¥32°C at spray time. Recommend adding organosilicone penetrant or spraying early morning.`,
       actionPrompt: 'How can we adjust carrier volume or adjuvants for high heat spraying?'
     });
     insightCount++;
@@ -1368,7 +1368,7 @@ export async function toolDiagnoseTrialVariance({ formulation = null, target = n
       hypotheses.push('Possible explanation: If rainfall occurred shortly after spraying, partial washoff may have reduced retention.');
     }
     if (worstTrial.temp && Number(worstTrial.temp) >= 34) {
-      confirmedFindings.push(`Observed elevated temperature (${worstTrial.temp}Â°C) in the lower-performing trial.`);
+      confirmedFindings.push(`Observed elevated temperature (${worstTrial.temp}°C) in the lower-performing trial.`);
       hypotheses.push('Possible explanation: Rapid droplet evaporation / heat stress reduced foliar uptake.');
     }
     if (worstTrial.growthStage !== bestTrial.growthStage && worstTrial.growthStage !== 'Unspecified') {

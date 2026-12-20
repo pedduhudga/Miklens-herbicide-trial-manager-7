@@ -162,6 +162,19 @@ export function sanitizeAiChatSessionForFirestore(value, keyName = '', seen = ne
       const trimmed = (keyName === 'formulations' && value.length > 25) ? value.slice(0, 25) : value;
       const outArr = [];
       trimmed.forEach(item => {
+        // Slim formulation portfolio rows to compact scalars only (drops deeply nested objects/arrays that exceed Firestore maxDepth / invalid-argument)
+        if (keyName === 'formulations' && item && typeof item === 'object' && !Array.isArray(item)) {
+          const compactRow = {};
+          for (const [fk, fv] of Object.entries(item)) {
+            if (fv === null || typeof fv === 'string' || typeof fv === 'boolean') {
+              compactRow[fk] = typeof fv === 'string' && fv.length > 240 ? fv.slice(0, 240) : fv;
+            } else if (typeof fv === 'number' && Number.isFinite(fv)) {
+              compactRow[fk] = fv;
+            }
+          }
+          outArr.push(compactRow);
+          return;
+        }
         const cleaned = flattenNestedArrayElement(item, 0, (v, s) => sanitizeAiChatSessionForFirestore(v, '', s), seen);
         if (cleaned !== STRIP_FIRESTORE_VALUE) {
           outArr.push(cleaned);
