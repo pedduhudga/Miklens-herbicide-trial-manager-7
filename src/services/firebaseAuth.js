@@ -26,7 +26,7 @@ async function getUserProfile(uid) {
     const data = { ...snap.data() };
     delete data.Password;
     delete data.password;
-    return { uid, ...data };
+    return { ...data, uid };
   }
   return null;
 }

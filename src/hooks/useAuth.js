@@ -33,7 +33,7 @@ export function useAuth() {
         dispatch({
           type: 'SET_AUTH',
           payload: {
-            user: { ...user, role },
+            user: { ...user, uid: result.uid, role },
             token: result.token,
             uid: result.uid,
             username,
@@ -94,6 +94,7 @@ export function useAuth() {
 
   return {
     user,
+    uid: authSlice?.uid || user?.uid || '',
     token: authSlice?.token,
     isAuthenticated,
     isAdmin,

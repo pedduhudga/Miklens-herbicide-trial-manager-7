@@ -31,7 +31,7 @@ import { toastService } from '../services/toastService.js';
 
 export default function SecuritySettings() {
   const settings = useSettings();
-  const { user } = useAuth();
+  const { user, uid: authUid } = useAuth();
   const { confirm } = useConfirm();
   const fbEnabled = !!settings?.firebaseEnabled;
   const scriptUrl = settings?.scriptUrl || '';
@@ -60,7 +60,7 @@ export default function SecuritySettings() {
   const [addingPasskey, setAddingPasskey] = useState(false);
   const webAuthnReady = isWebAuthnSupported();
 
-  const uid = user?.uid || user?.ID || '';
+  const uid = authUid || user?.uid || user?.ID || '';
   const userEmail = user?.Username || user?.email || '';
 
   const notify = (msg, type = 'info') => {

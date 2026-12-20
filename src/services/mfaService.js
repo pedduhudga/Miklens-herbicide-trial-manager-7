@@ -109,13 +109,13 @@ export const DEFAULT_MFA_CONFIG = {
 };
 
 function resolveUid(explicitUid) {
-  if (explicitUid) return explicitUid;
   try {
     if (isFirebaseReady()) {
-      return getFirebaseAuth().currentUser?.uid || '';
+      const liveUid = getFirebaseAuth().currentUser?.uid;
+      if (liveUid) return liveUid;
     }
   } catch { /* ignore */ }
-  return '';
+  return explicitUid || '';
 }
 
 function mfaDocRef(uid) {
@@ -341,7 +341,7 @@ export async function gsSendSecurityAlert(scriptUrl, appSecretToken, { alertEmai
 export async function registerPasskeyInMfa({ uid = '', email = '', userName = '' } = {}) {
   const resolvedUid = resolveUid(uid);
   const auth = isFirebaseReady() ? getFirebaseAuth() : null;
-  const resolvedEmail = email || auth?.currentUser?.email || '';
+  const resolvedEmail = auth?.currentUser?.email || email || '';
   if (!resolvedUid || !resolvedEmail) {
     throw new Error('You must be signed in with Firebase to register a Passkey.');
   }
