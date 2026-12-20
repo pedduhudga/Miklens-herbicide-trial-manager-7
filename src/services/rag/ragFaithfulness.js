@@ -17,9 +17,9 @@ export function extractFactualClaims(responseText = '') {
       const windowStart = Math.max(0, match.index - 45);
       const windowEnd = Math.min(responseText.length, match.index + match[0].length + 45);
       const nearby = responseText.slice(windowStart, windowEnd).toLowerCase();
-      const isConcentration = /\b(w\/v|v\/v|concentration|concentrate|adjuvant|in water|solution|surfactant|emulsifier)\b|%w/i.test(nearby);
+      const isNonEfficacyPercent = /\b(w\/v|v\/v|concentration|concentrate|adjuvant|in water|solution|surfactant|emulsifier|confidence|humidity|rh|chance|probability|rain|precip|cv|variance|similarity|match|moisture|slope|r2|discount|margin|error|threshold|share|quota)\b|%w/i.test(nearby);
       const isEfficacy = /\b(efficacy|control|kill|suppression|desiccation|reduction|wce|mortality)\b/i.test(nearby);
-      if (isConcentration && !isEfficacy) {
+      if (isNonEfficacyPercent && !isEfficacy) {
         continue;
       }
       claims.push({

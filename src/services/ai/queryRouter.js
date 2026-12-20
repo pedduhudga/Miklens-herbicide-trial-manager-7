@@ -36,7 +36,7 @@ export function routeAgronomicQuery(query = '', context = {}) {
 
   const target = findFuzzyEntityInQuery(qLower, KNOWN_AGRONOMIC_TARGETS) || null;
   const matchedFormulation = findFuzzyEntityInQuery(qLower, catFormNames) || null;
-  const doseMatch = qLower.match(/\b(\d+(?:\.\d+)?)\s*(ml\/l|ml|l\/ha|g\/l|g\/ha|kg\/ha|%)\b/i);
+  const doseMatch = qLower.match(/(?:^|[\s(])(\d+(?:\.\d+)?)\s*(ml\/l|ml\/acre|ml\/15l|ml|l\/ha|l\/acre|g\/l|g\/ha|g\/15l|kg\/ha|kg\/acre|ppm|%)(?=$|[\s),.;:!?])/i);
   const dosage = doseMatch ? `${doseMatch[1]}${doseMatch[2].toLowerCase()}` : null;
 
   let intent = RESEARCH_INTENTS.GENERAL_RESEARCH;
@@ -48,13 +48,15 @@ export function routeAgronomicQuery(query = '', context = {}) {
   } else if (/\b(compare|versus|\bvs\b|head to head|head-to-head)\b/i.test(qLower) || /\bdifference between\b.*\band\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.COMPARISON;
     requiredEvidence = ['head_to_head_stats', 'significance_check'];
-  } else if (/\b(why did|perform poorly|failed in|drop in efficacy|second trial|regrowth|what went wrong|root cause|inconsistent in)\b/i.test(qLower)) {
+  } else if (/\b(why did|why is|why was|why didn'?t|why does|perform poorly|poor control|low efficacy|low control|failed in|did not work|didn'?t work|drop in efficacy|second trial|regrowth|what went wrong|what caused|root cause|inconsistent in)\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS;
     requiredEvidence = ['linked_trials', 'weather', 'timelines', 'hypotheses'];
   } else if (/\b(repeatedly|inconsistently|sufficient evidence|occur frequently|different treatment responses|incomplete observations|poor persistence|cross-trial|across all trials|which weeds.*poor|which formulations.*inconsistent|which locations|which ingredients.*successful)\b/i.test(qLower)) {
     intent = RESEARCH_INTENTS.CROSS_TRIAL_INTELLIGENCE;
     requiredEvidence = ['cross_trial_aggregation'];
-  } else if (/\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|candidate|workflow|compatibility)\b/i.test(qLower)) {
+  } else if (
+    /\b(new formula|novel formula|novel recipe|create formula|build formula|design a formula|design formula|suggest a (?:new |novel )?(?:formula|formulation|recipe|candidate)|formulate|optimize formula|optimization|ingredient compatibility|tank-mix compatibility)\b/i.test(qLower)
+  ) {
     intent = RESEARCH_INTENTS.FORMULATION_INTELLIGENCE;
     requiredEvidence = ['ingredients', 'compatibility', 'historical_hits', 'predicted_disclaimer'];
   } else if (/\b(anova|f-statistic|tukey|variance analysis|statistical significance)\b/i.test(qLower)) {

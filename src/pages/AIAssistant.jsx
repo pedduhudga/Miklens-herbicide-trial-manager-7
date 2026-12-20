@@ -904,7 +904,7 @@ export default function AIAssistant({ onMenuClick }) {
       );
       const isRecipeDesignIntent = !isFastDeterministicTool && (
         routedQuery.intent === RESEARCH_INTENTS.FORMULATION_INTELLIGENCE ||
-        /\b(suggest|design|new formula|novel|create formula|build formula|formulate|optimize|recipe|candidate|improve formula|mix)\b/i.test(userMsg)
+        /\b(new formula|novel formula|novel recipe|create formula|build formula|design a formula|design formula|suggest a (?:new |novel )?(?:formula|formulation|recipe|candidate)|formulate|optimize formula|improve formula)\b/i.test(userMsg)
       );
       const isFeasibilityIntent = /\b(will .* work|feasibility|feasible|predict|spectrum|susceptible|tolerant)\b/i.test(userMsg);
       const isDatabaseQuery = isDatabaseResearchQuery({
@@ -1078,7 +1078,7 @@ CRITICAL: Any predicted efficacy for a novel candidate MUST be clearly labeled a
         : `\nRESPONSE MODE: DEEP RESEARCH SYNTHESIS
 - Provide complete scientific synthesis across all retrieved trials, weather/rainfastness interactions, formulation chemistry, and concrete next experimental steps.`;
 
-      const isCompactPrompt = isFollowUp || responseMode === 'concise' || responseMode === 'strict_db';
+      const isCompactPrompt = responseMode === 'concise' || responseMode === 'strict_db';
       const compactTelemetry = isCompactPrompt
         ? `CATEGORY: ${activeCategory.toUpperCase()} (${liveCatTrials.length} trials, ${liveCatForms.length} formulations)`
         : liveDbTelemetry;
@@ -1239,8 +1239,11 @@ ${catAiLabels.sensorDirective}`
       let responseProvenance = executedTool?.result?.success
         ? 'Scientific Tool'
         : (ragResult?.chunkCount ? 'Gemini + Database' : 'Gemini AI');
-      if ((dbIntelResult?.matched || instantLocalMode || isOffline || isFastDeterministicTool || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
-        if (dbIntelResult?.matched) {
+      // Only short-circuit dbIntelResult when the query is purely factual/lookup (not asking "why", "explain", "recommend", "compare", etc.)
+      const hasAnalyticalFollowOn = /\b(why|explain|reason|cause|improve|recommend|should we|compare|versus|\bvs\b|trend|pattern|insight|risk|suggest|what next|action plan)\b/i.test(userMsg);
+      const canFastPathDbIntel = Boolean(dbIntelResult?.matched) && (!hasAnalyticalFollowOn || instantLocalMode || isOffline || responseMode === 'strict_db');
+      if ((canFastPathDbIntel || instantLocalMode || isOffline || isFastDeterministicTool || (responseMode === 'strict_db' && ragResult?.localGraphAnswer)) && !img && !isRecipeDesignIntent) {
+        if (canFastPathDbIntel) {
           reply = `### 🗄️ Database Intelligence (${activeCategory.toUpperCase()} • 0 API Tokens)\n\n${dbIntelResult.summary}`;
           responseProvenance = 'Database Intelligence';
         } else if (responseMode === 'strict_db' && ragResult?.localGraphAnswer && !instantLocalMode && !isFastDeterministicTool) {

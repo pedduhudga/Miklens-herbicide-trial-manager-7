@@ -1,0 +1,182 @@
+import { describe, it, expect } from 'vitest';
+import { routeAgronomicQuery, RESEARCH_INTENTS } from '../services/ai/queryRouter.js';
+import { answerStructuredDatabaseQuery } from '../services/ai/databaseIntelligence.js';
+import { auditResponseFaithfulness } from '../services/rag/ragFaithfulness.js';
+
+const MOCK_FORMULATIONS = [
+  { ID: 'f1', Name: 'Alpha-X', Category: 'herbicide' },
+  { ID: 'f2', Name: 'Beta-Y', Category: 'herbicide' },
+];
+
+const MOCK_TRIALS = [
+  {
+    ID: 't1',
+    Category: 'herbicide',
+    FormulationName: 'Alpha-X',
+    FormulationID: 'f1',
+    WeedSpecies: 'Cyperus rotundus',
+    Crop: 'Rice',
+    Dosage: '5 ml/L',
+    FinalEfficacy: 88,
+    FinalControlDuration: 21,
+    IsCompleted: true,
+    ControlFinalized: true,
+    Date: '2026-08-10',
+    Rainfall: 0,
+    EfficacyDataJSON: JSON.stringify([
+      { daa: 0, controlPct: 0 },
+      { daa: 7, controlPct: 82 },
+      { daa: 14, controlPct: 88 },
+    ]),
+  },
+  {
+    ID: 't2',
+    Category: 'herbicide',
+    FormulationName: 'Beta-Y',
+    FormulationID: 'f2',
+    WeedSpecies: 'Cyperus rotundus',
+    Crop: 'Maize',
+    Dosage: '10 ml/L',
+    FinalEfficacy: 55,
+    FinalControlDuration: 7,
+    IsCompleted: false,
+    ControlFinalized: false,
+    Date: '2026-09-15',
+    Rainfall: 12,
+    // Contains a null efficacy entry that MUST NOT be coerced to 0%
+    EfficacyDataJSON: JSON.stringify([
+      { daysAfterApplication: 0, Control: 0 },
+      { daysAfterApplication: 7, Control: 60 },
+      { daysAfterApplication: 10, Control: null },
+      { daysAfterApplication: 14, Control: 55 },
+    ]),
+  },
+  {
+    ID: 't3',
+    Category: 'herbicide',
+    FormulationName: 'Alpha-X',
+    FormulationID: 'f1',
+    WeedSpecies: 'Parthenium hysterophorus',
+    Crop: 'Non-Crop',
+    Dosage: '2.5%',
+    FinalEfficacy: 92,
+    FinalControlDuration: 28,
+    IsCompleted: true,
+    ControlFinalized: true,
+    Date: '2026-10-05',
+    Rainfall: 8,
+    // Only null after valid 7 DAA reading -> must NOT register a false drop to 0%
+    EfficacyDataJSON: JSON.stringify([
+      { daysAfterApplication: 0, wce: 0 },
+      { daysAfterApplication: 7, wce: 90 },
+      { daysAfterApplication: 14, wce: '' },
+      { daysAfterApplication: 21, wce: 92 },
+    ]),
+  },
+  {
+    ID: 't4',
+    Category: 'fungicide',
+    FormulationName: 'Fungi-Z',
+    WeedSpecies: 'Leaf Blight',
+    Crop: 'Tomato',
+    FinalEfficacy: 85,
+    IsCompleted: true,
+    Date: '2026-10-10',
+  },
+];
+
+describe('AI Assistant Quality & Rigorous Edge-Case Fixes', () => {
+  describe('queryRouter accuracy', () => {
+    const ctx = { activeCategory: 'herbicide', trials: MOCK_TRIALS, formulations: MOCK_FORMULATIONS };
+
+    it('extracts percentage, ppm, and regional dosage units accurately', () => {
+      expect(routeAgronomicQuery('Show trials at 2.5%', ctx).entities.dosage).toBe('2.5%');
+      expect(routeAgronomicQuery('Any plot tested at 10% dilution?', ctx).entities.dosage).toBe('10%');
+      expect(routeAgronomicQuery('What happened at 500 ppm?', ctx).entities.dosage).toBe('500ppm');
+      expect(routeAgronomicQuery('Check trials with 150 ml/acre', ctx).entities.dosage).toBe('150ml/acre');
+    });
+
+    it('does not hijack non-recipe queries containing "suggest" or "workflow"', () => {
+      const r1 = routeAgronomicQuery('Suggest the best formulation for Cyperus', ctx);
+      expect(r1.intent).toBe(RESEARCH_INTENTS.DATABASE_QUERY);
+      expect(r1.intent).not.toBe(RESEARCH_INTENTS.FORMULATION_INTELLIGENCE);
+
+      const r2 = routeAgronomicQuery('Check our spray workflow for active plots', ctx);
+      expect(r2.intent).not.toBe(RESEARCH_INTENTS.FORMULATION_INTELLIGENCE);
+    });
+
+    it('still routes genuine formulation design & optimization prompts correctly', () => {
+      expect(routeAgronomicQuery('Suggest a new formula for Cyperus', ctx).intent).toBe(RESEARCH_INTENTS.FORMULATION_INTELLIGENCE);
+      expect(routeAgronomicQuery('Design a novel recipe using organic solvents', ctx).intent).toBe(RESEARCH_INTENTS.FORMULATION_INTELLIGENCE);
+      expect(routeAgronomicQuery('Check tank-mix compatibility between Alpha-X and adjuvant', ctx).intent).toBe(RESEARCH_INTENTS.FORMULATION_INTELLIGENCE);
+    });
+
+    it('routes natural failure phrasings to ROOT_CAUSE_DIAGNOSIS', () => {
+      expect(routeAgronomicQuery("Why didn't Beta-Y work on Cyperus?", ctx).intent).toBe(RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS);
+      expect(routeAgronomicQuery('What caused low control in trial t2?', ctx).intent).toBe(RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS);
+      expect(routeAgronomicQuery('Why was efficacy low after spray?', ctx).intent).toBe(RESEARCH_INTENTS.ROOT_CAUSE_DIAGNOSIS);
+    });
+  });
+
+  describe('databaseIntelligence filtered counting & rainfall impact', () => {
+    const ctx = { activeCategory: 'herbicide', trials: MOCK_TRIALS, formulations: MOCK_FORMULATIONS, projects: [] };
+
+    it('applies active/finalized filters to "how many trials" queries', () => {
+      const activeRes = answerStructuredDatabaseQuery('How many active trials do we have?', ctx);
+      expect(activeRes.data.count).toBe(1);
+      expect(activeRes.data.total).toBe(3);
+
+      const finRes = answerStructuredDatabaseQuery('How many finalized trials are there?', ctx);
+      expect(finRes.data.count).toBe(2);
+      expect(finRes.data.total).toBe(3);
+    });
+
+    it('applies target, formulation, crop, and efficacy threshold filters to "how many trials"', () => {
+      const targetRes = answerStructuredDatabaseQuery('How many trials tested Cyperus?', ctx);
+      expect(targetRes.data.count).toBe(2);
+
+      const formRes = answerStructuredDatabaseQuery('How many trials used Alpha-X?', ctx);
+      expect(formRes.data.count).toBe(2);
+
+      const effRes = answerStructuredDatabaseQuery('How many trials achieved at least 80% efficacy?', ctx);
+      expect(effRes.data.count).toBe(2);
+
+      const cropRes = answerStructuredDatabaseQuery('How many trials on Rice?', ctx);
+      expect(cropRes.data.count).toBe(1);
+    });
+
+    it('handles null/empty observation values and alias keys in rainfall impact check', () => {
+      const res = answerStructuredDatabaseQuery('Find trials where efficacy decreased after rainfall', ctx);
+      expect(res.matched).toBe(true);
+      // t2 dropped from 60 -> 55 with 12mm rain (true drop)
+      // t3 had '' between 90 -> 92 with 8mm rain (MUST NOT be flagged as a false drop to 0%)
+      expect(res.data.count).toBe(1);
+    });
+  });
+
+  describe('ragFaithfulness non-efficacy percentage exclusion', () => {
+    const chunks = [
+      {
+        id: 'c1',
+        entityId: 't1',
+        title: 'Trial Alpha-X (t1)',
+        text: 'Alpha-X achieved 88% control on Cyperus at 21 days.',
+        metadata: { trialId: 't1', formulation: 'Alpha-X', efficacy: 88, controlDays: 21 },
+      },
+    ];
+
+    it('does not falsely flag confidence, RH, CV, or rain probability percentages as efficacy hallucinations', () => {
+      const text = 'Alpha-X achieved 88% control at 21 days. Statistical confidence is 95% with 12% CV, 65% RH humidity, and 40% rain probability.';
+      const audit = auditResponseFaithfulness(text, chunks);
+      expect(audit.unsupportedClaimsCount).toBe(0);
+      expect(audit.isFaithful).toBe(true);
+    });
+
+    it('still catches genuinely hallucinated efficacy claims for a named formulation', () => {
+      const text = 'Alpha-X achieved 99% control on Cyperus.';
+      const audit = auditResponseFaithfulness(text, chunks);
+      expect(audit.unsupportedClaimsCount).toBeGreaterThan(0);
+      expect(audit.isFaithful).toBe(false);
+    });
+  });
+});

@@ -342,32 +342,69 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
     ? Number(customThreshMatch[1])
     : (activeCategory === 'nutrition' || activeCategory === 'biostimulant') ? 15 : 70;
 
-  // 1. "How many trials since <Month>?" or "How many trials do we have?"
+  // 1. "How many trials since <Month>?" / filtered counts (active, finalized, target, formulation, efficacy)
   const monthNames = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
   const sinceMonthMatch = qLower.match(/\bsince\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(\d{4}))?\b/i);
   if (sinceMonthMatch || /\bhow many\b.*\btrials\b/i.test(qLower)) {
     let sinceDate = null;
-    let sinceLabel = '';
+    const filterLabels = [];
     if (sinceMonthMatch) {
       const mIdx = monthNames.indexOf(sinceMonthMatch[1].toLowerCase());
       const now = new Date();
       let yr = sinceMonthMatch[2] ? parseInt(sinceMonthMatch[2], 10) : now.getFullYear();
       if (!sinceMonthMatch[2] && mIdx > now.getMonth()) yr -= 1;
       sinceDate = new Date(yr, mIdx, 1);
-      sinceLabel = `since ${sinceMonthMatch[1][0].toUpperCase()}${sinceMonthMatch[1].slice(1)} ${yr}`;
+      filterLabels.push(`since ${sinceMonthMatch[1][0].toUpperCase()}${sinceMonthMatch[1].slice(1)} ${yr}`);
     }
-    const res = searchDatabase({ trials, formulations, projects, activeCategory, filters: { sinceDate } });
+
+    const filters = { sinceDate };
+    if (/\b(active|ongoing|running|in progress)\b/i.test(qLower) && !/\b(finalized|completed)\b/i.test(qLower)) {
+      filters.status = 'active';
+      filterLabels.push('active');
+    } else if (/\b(finalized|completed|closed)\b/i.test(qLower) && !/\b(active|ongoing)\b/i.test(qLower)) {
+      filters.status = 'completed';
+      filterLabels.push('finalized');
+    }
+
+    const cropNames = Array.from(new Set(catTrials.map(t => t.Crop).filter(c => c && String(c).trim().length >= 3 && norm(c) !== 'non-crop')));
+    const matchedCrop = findFuzzyEntityInQuery(qLower, cropNames);
+    const isCropFilter = Boolean(matchedCrop && /\b(on|in|for|crop)\b/i.test(qLower));
+    if (isCropFilter) {
+      filters.crop = matchedCrop;
+      filterLabels.push(`on crop "${matchedCrop}"`);
+    }
+
+    const matchedTarget = findFuzzyEntityInQuery(qLower, KNOWN_AGRONOMIC_TARGETS);
+    if (matchedTarget && (!isCropFilter || norm(matchedTarget) !== norm(matchedCrop))) {
+      filters.target = matchedTarget;
+      filterLabels.push(`targeting "${matchedTarget}"`);
+    }
+
+    const formNames = Array.from(new Set([...catForms.map(f => f.Name), ...catTrials.map(t => t.FormulationName)].filter(Boolean)));
+    const matchedForm = findFuzzyEntityInQuery(qLower, formNames);
+    if (matchedForm) {
+      filters.formulation = matchedForm;
+      filterLabels.push(`using "${matchedForm}"`);
+    }
+
+    if (customThreshMatch) {
+      filters.minEfficacy = Number(customThreshMatch[1]);
+      filterLabels.push(`with >= ${filters.minEfficacy}% efficacy`);
+    }
+
+    const hasFilters = filterLabels.length > 0;
+    const res = searchDatabase({ trials, formulations, projects, activeCategory, filters });
     const finalized = res.trials.filter(t => t.IsCompleted || t.ControlFinalized).length;
     const active = res.trials.length - finalized;
-    const md = sinceDate
-      ? `There are **${res.trials.length} ${activeCategory} Field Plot Trial(s)** recorded ${sinceLabel} (${active} active, ${finalized} finalized, out of ${res.totalCategoryTrials} total ${activeCategory} trials).`
+    const md = hasFilters
+      ? `There are **${res.trials.length} ${activeCategory} Field Plot Trial(s)** ${filterLabels.join(', ')} (${active} active, ${finalized} finalized, out of ${res.totalCategoryTrials} total ${activeCategory} trials).`
       : `There are **${res.totalCategoryTrials} total ${activeCategory} Field Plot Trial(s)** (${active} active, ${finalized} finalized) across **${catForms.length} registered formulations**.`;
     return {
       matched: true,
       intent: 'DATABASE_COUNT',
       provenance: 'Database Intelligence',
       summary: md,
-      data: { count: res.trials.length, total: res.totalCategoryTrials, active, finalized }
+      data: { count: res.trials.length, total: res.totalCategoryTrials, active, finalized, filtersApplied: filterLabels }
     };
   }
 
@@ -455,7 +492,14 @@ export function answerStructuredDatabaseQuery(query = '', context = {}) {
       const hadRain = Number(t.Rainfall || 0) > 0 || /\brain|washoff|rain_flush\b/i.test(String(t.Notes || ''));
       if (!hadRain) return false;
       const obs = safeJsonParse(t.EfficacyDataJSON, [])
-        .map(o => ({ daa: Number(o.daa ?? o.day ?? 0), eff: Number(o.controlPct ?? o.control ?? o.efficacy) }))
+        .map(o => {
+          const rawEff = o?.controlPct ?? o?.control ?? o?.Control ?? o?.wce ?? o?.efficacy ?? o?.Efficacy ?? o?.percentControl ?? o?.PercentControl ?? o?.mortality ?? o?.Mortality ?? o?.vigorImprovementPct;
+          const effVal = (rawEff === null || rawEff === undefined || rawEff === '') ? NaN : Number(rawEff);
+          return {
+            daa: Number(o?.daa ?? o?.daysAfterApplication ?? o?.day ?? 0),
+            eff: effVal
+          };
+        })
         .filter(o => Number.isFinite(o.eff))
         .sort((a, b) => a.daa - b.daa);
       for (let i = 1; i < obs.length; i++) {
