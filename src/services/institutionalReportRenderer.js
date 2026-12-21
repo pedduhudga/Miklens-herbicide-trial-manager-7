@@ -424,9 +424,20 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
   doc.text(titleLines, 14, y);
   y += titleLines.length * 6.8;
 
+  const locationIsCoordsHeader = /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(String(dc.locationName || '').trim());
+  const headerLocation = (() => {
+    if (locationIsCoordsHeader && isMeaningful(dc.latitude) && isMeaningful(dc.longitude)) {
+      const latNum = Number(String(dc.latitude).replace(/[^0-9.\-]/g, ''));
+      const lonNum = Number(String(dc.longitude).replace(/[^0-9.\-]/g, ''));
+      if (Number.isFinite(latNum) && Number.isFinite(lonNum)) {
+        return `${latNum.toFixed(6)}, ${lonNum.toFixed(6)}`;
+      }
+    }
+    return isMeaningful(dc.locationName) ? dc.locationName : '';
+  })();
   const subtitleParts = [
     cat.charAt(0).toUpperCase() + cat.slice(1) + ' Field Trial Report',
-    isMeaningful(dc.locationName) ? dc.locationName : '',
+    headerLocation,
     isMeaningful(dc.reportDate) ? dc.reportDate : '',
   ].filter(Boolean);
   doc.setFontSize(9);
