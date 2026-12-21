@@ -111,14 +111,24 @@ function buildTrialDetailRows(reportData) {
   if (treatments.length > 0 && isMeaningful(treatments[0].dosePerLitre) && treatments[0].dosePerLitre !== 'As recommended') {
     add('Dosage', treatments[0].dosePerLitre);
   }
-  add('Location', dc.locationName);
-  if (isMeaningful(dc.latitude) && isMeaningful(dc.longitude)) {
-    const latNum = Number(String(dc.latitude).replace(/[^0-9.\-]/g, ''));
-    const lonNum = Number(String(dc.longitude).replace(/[^0-9.\-]/g, ''));
-    const gpsFmt = (Number.isFinite(latNum) && Number.isFinite(lonNum))
-      ? `${latNum.toFixed(6)}, ${lonNum.toFixed(6)}`
-      : `${dc.latitude}, ${dc.longitude}`;
-    add('GPS Coordinates', gpsFmt);
+  const locationIsCoords = /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(String(dc.locationName || '').trim());
+  const hasLatLon = isMeaningful(dc.latitude) && isMeaningful(dc.longitude);
+  const formattedGps = hasLatLon
+    ? (() => {
+        const latNum = Number(String(dc.latitude).replace(/[^0-9.\-]/g, ''));
+        const lonNum = Number(String(dc.longitude).replace(/[^0-9.\-]/g, ''));
+        return (Number.isFinite(latNum) && Number.isFinite(lonNum))
+          ? `${latNum.toFixed(6)}, ${lonNum.toFixed(6)}`
+          : `${dc.latitude}, ${dc.longitude}`;
+      })()
+    : '';
+  if (!locationIsCoords) {
+    add('Location', dc.locationName);
+  }
+  if (formattedGps) {
+    add('GPS Coordinates', formattedGps);
+  } else if (locationIsCoords) {
+    add('GPS Coordinates', dc.locationName);
   }
   add('Trial Date', dc.reportDate);
   add('Design', dc.studyDesign);
@@ -627,7 +637,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
         r.soilMoisture !== null ? `${r.soilMoisture}%` : '—',
         r.cumulativeRainSinceApp !== null ? `${r.cumulativeRainSinceApp} mm` : '—',
         r.gddSinceApp !== null ? String(r.gddSinceApp) : '—',
-        r.rainfastnessRisk || '—',
+        Number(r.daa) === 0 && r.rainfastnessRisk ? r.rainfastnessRisk : '—',
       ]),
       theme: 'grid',
       headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 7.4, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
@@ -770,7 +780,9 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(...MUTED_RGB);
       doc.setFontSize(7.5);
-      if (isMeaningful(dc.reportDate)) doc.text(`Date: ${dc.reportDate}`, 14, y + 9.5);
+      const signOffDate = isMeaningful(dc.finalizationDate) ? dc.finalizationDate : dc.reportDate;
+      const dateLabel = isMeaningful(dc.finalizationDate) ? 'Finalized' : 'Date';
+      if (isMeaningful(signOffDate)) doc.text(`${dateLabel}: ${signOffDate}`, 14, y + 9.5);
     }
     if (isMeaningful(dc.approvedBy)) {
       doc.setDrawColor(...BORDER_RGB);
@@ -1292,7 +1304,9 @@ export async function generateInstitutionalDocx(reportData, options = {}) {
   if (sec.includeSignOff && (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy))) {
     children.push(new Paragraph({ text: '' }));
     if (isMeaningful(dc.preparedBy)) {
-      children.push(dPara(`Prepared by: ${dc.preparedBy}${isMeaningful(dc.reportDate) ? `  (${dc.reportDate})` : ''}`, { size: 18, color: HEX_MUTED, spaceAfter: 40 }));
+      const signOffDate = isMeaningful(dc.finalizationDate) ? dc.finalizationDate : dc.reportDate;
+      const dateLabel = isMeaningful(dc.finalizationDate) ? 'Finalized' : 'Date';
+      children.push(dPara(`Prepared by: ${dc.preparedBy}${isMeaningful(signOffDate) ? `  (${dateLabel}: ${signOffDate})` : ''}`, { size: 18, color: HEX_MUTED, spaceAfter: 40 }));
     }
     if (isMeaningful(dc.approvedBy)) {
       children.push(dPara(`Reviewed by: ${dc.approvedBy}`, { size: 18, color: HEX_MUTED, spaceAfter: 40 }));
