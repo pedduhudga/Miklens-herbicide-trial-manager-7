@@ -245,6 +245,24 @@ export default function TrialObservationModal({
                       if (aiData.overallAssessment) aiNotes.push(aiData.overallAssessment);
                       if (aiData.notes) aiNotes.push(aiData.notes);
                       updatedObs.notes = aiNotes.join(' | ') || updatedObs.notes;
+        const trimmedAiNote = String(updatedObs.notes || '').trim();
+        const looksTruncated = trimmedAiNote.length > 20 && /\b(of|the|and|or|in|to|for|with|by|at|on|from|as|that|which|into|about)$/i.test(trimmedAiNote);
+        const noteSentences = trimmedAiNote
+          .split(/(?<=[.!?])\s+|\s*\|\s*/)
+          .map(s => s.trim().toLowerCase())
+          .filter(s => s.length > 35);
+        const hasDuplicateParagraph = noteSentences.length !== new Set(noteSentences).size;
+        if (looksTruncated) {
+          toastService.show({
+            msg: 'AI note may be cut off at the end — please review and finish the last sentence before saving.',
+            type: 'warning',
+          });
+        } else if (hasDuplicateParagraph) {
+          toastService.show({
+            msg: 'AI note appears to contain a repeated paragraph — please review before saving.',
+            type: 'warning',
+          });
+        }
 
                       if (aiData.targets && Array.isArray(aiData.targets)) {
                         updatedObs.weedDetails = aiData.targets.map((t) => ({

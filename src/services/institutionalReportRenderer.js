@@ -317,8 +317,12 @@ function drawCleanProgressChart(doc, reportData, x, y, w, h) {
     doc.setFontSize(6.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(...TEXT_RGB);
-    const ly = pt.val >= 86 ? py + 4.2 : py - 2.4;
-    doc.text(`${pt.val.toFixed(1)}%`, px, ly, { align: 'center' });
+    if (pt.daa === minDaa && pt.val <= 5) {
+      doc.text(`${pt.val.toFixed(1)}%`, px + 4.5, py - 3.0, { align: 'left' });
+    } else {
+      const ly = pt.val >= 86 ? py + 4.2 : py - 2.4;
+      doc.text(`${pt.val.toFixed(1)}%`, px, ly, { align: 'center' });
+    }
 
     doc.setFontSize(6.5);
     doc.setFont('helvetica', 'normal');
@@ -476,11 +480,14 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
 
   // ── Weather (only if genuinely recorded) ───────────────────────────────────
   const w = dc.weather || {};
+  const obs0 = timeline.find(t => Number(t.daa) === 0);
+  const rainfastAt0 = obs0 && isMeaningful(obs0.rainfastnessRisk) ? String(obs0.rainfastnessRisk) : null;
   const weatherPairs = [
     ['Temperature', isMeaningful(w.temperature) ? `${w.temperature} °C` : null],
     ['Humidity', isMeaningful(w.humidity) ? `${w.humidity}%` : null],
     ['Wind Speed', isMeaningful(w.wind) ? `${w.wind} km/h` : null],
     ['Rainfall', isMeaningful(w.rain) ? `${w.rain} mm` : null],
+    ['Rainfastness (0 DAA)', rainfastAt0],
   ].filter(([, val]) => val !== null);
 
   if (sec.includeWeather && weatherPairs.length > 0) {
@@ -547,7 +554,41 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
   const sLines = doc.splitTextToSize(summaryText, contentW);
   if (y + sLines.length * 4.6 > ph - 18) { doc.addPage(); y = 20; }
   doc.text(sLines, 14, y + 1);
-  y += sLines.length * 4.6 + 6;
+  y += sLines.length * 4.6 + 4;
+
+  // Regrowth / finalization clarity (strictly from saved DB fields)
+  if (String(dc.status || '').toLowerCase() === 'finalized') {
+    const spRows = reportData.speciesByDaa || [];
+    const spDaasAll = reportData.speciesMatrixDaas || [];
+    const finalDaaVal = spDaasAll.length > 0 ? spDaasAll[spDaasAll.length - 1] : (timeline.length > 0 ? timeline[timeline.length - 1].daa : null);
+    const regrowthSp = spRows.find(r => /regrowth/i.test(String(r.latestStatus || '')));
+    if (regrowthSp && finalDaaVal !== null) {
+      const cov = regrowthSp.byDaa?.[finalDaaVal];
+      const covText = (cov !== undefined && cov !== null) ? ` (${Number(cov).toFixed(1)}% cover)` : '';
+      const rLine = `Trial finalized at ${finalDaaVal} DAA with active regrowth noted in ${regrowthSp.species}${covText}, indicating the end of effective control duration.`;
+      doc.setFontSize(8.2);
+      doc.setFont('helvetica', 'italic');
+      doc.setTextColor(...TEXT_RGB);
+      const rLines = doc.splitTextToSize(rLine, contentW);
+      if (y + rLines.length * 4.2 > ph - 18) { doc.addPage(); y = 20; }
+      doc.text(rLines, 14, y + 1);
+      y += rLines.length * 4.2 + 3;
+    }
+  }
+
+  // Non-replicated single-plot methodology note
+  if (/non-replicated|single plot/i.test(String(dc.replications || ''))) {
+    const mNote = 'Note: Single-plot non-replicated screening trial; observed control (%) is calculated relative to the 0 DAA pre-treatment baseline rather than a concurrent untreated control (UTC).';
+    doc.setFontSize(7.8);
+    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(...MUTED_RGB);
+    const mLines = doc.splitTextToSize(mNote, contentW);
+    if (y + mLines.length * 3.8 > ph - 18) { doc.addPage(); y = 20; }
+    doc.text(mLines, 14, y + 1);
+    y += mLines.length * 3.8 + 4;
+  } else {
+    y += 2;
+  }
   }
 
   // ── 3. Recorded Target Species (deduplicated, ONLY if recorded) ────────────
@@ -639,7 +680,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
       startY: y,
       margin: { left: 14, right: 14 },
       tableWidth: contentW,
-      head: [['DAA', 'Temp (°C)', 'RH (%)', 'Soil Temp', 'Soil Moist.', 'Cum. Rain', 'GDD', 'Rainfast']],
+      head: [['DAA', 'Temp (°C)', 'RH (%)', 'Soil Temp', 'Soil Moist.', 'Cum. Rain', 'GDD (base 10°C)', 'Rainfast']],
       body: microRows.map(r => [
         String(r.daa),
         r.weatherTemp !== null ? String(r.weatherTemp) : '—',
@@ -648,7 +689,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
         r.soilMoisture !== null ? `${r.soilMoisture}%` : '—',
         r.cumulativeRainSinceApp !== null ? `${r.cumulativeRainSinceApp} mm` : '—',
         r.gddSinceApp !== null ? String(r.gddSinceApp) : '—',
-        Number(r.daa) === 0 && r.rainfastnessRisk ? r.rainfastnessRisk : '—',
+        r.rainfastnessRisk || '—',
       ]),
       theme: 'grid',
       headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 7.4, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },

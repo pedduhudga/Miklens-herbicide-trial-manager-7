@@ -880,8 +880,12 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
                             }
                         }
                         gddSinceApp = Math.round(gddSum);
+                        const intervalDays = Math.max(1, intData.daily.time.length);
+                        if (gddSinceApp > 25 * intervalDays) {
+                            console.warn(`[Observation Weather] Unrealistically high GDD (${gddSinceApp} over ${intervalDays} day(s) for ${appDate} -> ${obsDate}). Verify base temperature (10°C) and daily temperature data.`);
+                        }
 
-                        intervalSummary = `${cumulativeRainSinceApp}mm rain (${rainEventsCount} rain events) · Mean ${meanTempSinceApp ?? '—'}°C · ${gddSinceApp} GDD since spray`;
+                        intervalSummary = `${cumulativeRainSinceApp}mm rain (${rainEventsCount} rain events) · Mean ${meanTempSinceApp ?? '—'}°C · ${gddSinceApp} GDD (base 10°C) since spray`;
                         if (isHerbicideCategory) {
                             dailyRainPattern = analyzeDailyRainPattern(intData.daily, appDate, obsDate);
                         }
@@ -960,6 +964,7 @@ export async function fetchObservationWeather(lat, lon, obsDateStr, appDateStr =
             agronomicImpact: agronomicImpact.trim() || null,
             condition: currentRain > 0 ? 'Precipitation' : (currentHumidity > 75 ? 'High Humidity' : (currentTemp > 30 ? 'Warm & Dry' : 'Moderate')),
             provider: ambientWeather?.provider || 'Open-Meteo',
+            weatherFetchedForDate: obsDate,
             obsDate,
             appDate
         };
