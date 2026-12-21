@@ -407,6 +407,8 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     weatherContext,
     status: (primaryTrial.IsCompleted === true || primaryTrial.IsCompleted === 'true') ? 'Finalized' : 'Active / In Progress',
     result: primaryTrial.Result || 'Pending Evaluation',
+    finalControlDuration: primaryTrial.FinalControlDuration || '',
+    finalizationDate: primaryTrial.FinalizationDate || '',
     userNotes: primaryTrial.Notes || '',
     userConclusion: primaryTrial.Conclusion || '',
   };
@@ -601,10 +603,67 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
       weedCover: currentCover,
       controlPct: parseFloat(controlPct.toFixed(1)),
       status,
+      bbchStage: o.bbchStage || '',
       notes: cleanNotes,
-      photo: o.photoUrl || o.photo || (Array.isArray(o.photos) ? o.photos[0] : null)
+      photo: o.photoUrl || o.photo || (Array.isArray(o.photos) ? o.photos[0] : null),
+      weatherTemp: o.weatherTemp ?? null,
+      weatherHumidity: o.weatherHumidity ?? null,
+      weatherWind: o.weatherWind ?? null,
+      weatherRain: o.weatherRain ?? null,
+      soilTemp: o.soilTemp ?? null,
+      soilMoisture: o.soilMoisture ?? null,
+      cumulativeRainSinceApp: o.cumulativeRainSinceApp ?? null,
+      gddSinceApp: o.gddSinceApp ?? null,
+      rainfastnessRisk: o.rainfastnessRisk || '',
+      visualVigor: o.visualVigor ?? o.vigorRating ?? null,
+      deficiencySign: o.deficiencySign || '',
+      deficiencySeverity: o.deficiencySeverity ?? null,
+      leafColorScore: o.leafColorScore ?? null,
+      interveinalChlorosis: o.interveinalChlorosis ?? null,
+      leafMarginNecrosis: o.leafMarginNecrosis ?? null,
+      canopyCoveragePct: o.canopyCoveragePct ?? null,
+      chlorosisIncidencePct: o.chlorosisIncidencePct ?? null,
+      plantHeight: o.plantHeight ?? o.plant_height ?? o['Plant Height'] ?? null,
     };
   });
+
+  // 5b. Species-by-DAA Cover Matrix (deduplicated, real weedDetails only)
+  const speciesByDaaMap = new Map();
+  const speciesDaasSet = new Set();
+  const PLACEHOLDER_SP_MATRIX_RE = /^(no weeds detected|healthy crop.*|n\/a|none detected|none)$/i;
+  sortedObs.forEach(obs => {
+    const daaVal = Number(obs.daa || 0);
+    if (!Array.isArray(obs.weedDetails)) return;
+    obs.weedDetails.forEach(wd => {
+      const rawSp = (wd?.species || '').trim();
+      if (!rawSp || PLACEHOLDER_SP_MATRIX_RE.test(rawSp)) return;
+      const tax = getBotanicalTaxonomy(rawSp);
+      const key = String(tax.scientificName || rawSp).toLowerCase();
+      if (!speciesByDaaMap.has(key)) {
+        speciesByDaaMap.set(key, { species: tax.scientificName, byDaa: {}, latestStatus: '' });
+      }
+      const entry = speciesByDaaMap.get(key);
+      if (wd.cover !== undefined && wd.cover !== null && wd.cover !== '') {
+        entry.byDaa[daaVal] = Number(wd.cover);
+        speciesDaasSet.add(daaVal);
+      }
+      if (wd.status) entry.latestStatus = wd.status;
+    });
+  });
+  const speciesMatrixDaas = Array.from(speciesDaasSet).sort((a, b) => a - b);
+  const speciesByDaa = Array.from(speciesByDaaMap.values()).filter(e => Object.keys(e.byDaa).length > 0);
+
+  // 5c. Microclimate & Soil Weather Log (only rows with recorded values)
+  const microclimateTimeline = treatmentTimeline.filter(t =>
+    t.weatherTemp !== null || t.weatherHumidity !== null || t.soilTemp !== null ||
+    t.soilMoisture !== null || t.cumulativeRainSinceApp !== null || t.gddSinceApp !== null
+  );
+
+  // 5d. Nutrition Assessment Log (only rows with nutrition metrics)
+  const nutritionTimeline = treatmentTimeline.filter(t =>
+    t.visualVigor !== null || t.canopyCoveragePct !== null || t.plantHeight !== null ||
+    t.leafColorScore !== null || t.chlorosisIncidencePct !== null || Boolean(t.deficiencySign)
+  );
 
   // 6. Species-wise Efficacy Analysis (Table 2)
   const speciesEfficacyMap = {};
@@ -1050,6 +1109,10 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     hasPhytotoxicityData,
     efficacyAnalysis,
     treatmentTimeline,
+    speciesByDaa,
+    speciesMatrixDaas,
+    microclimateTimeline,
+    nutritionTimeline,
     statistics,
     treatmentMetrics,
     hasBiomassData,

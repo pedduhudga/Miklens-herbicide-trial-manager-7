@@ -436,14 +436,27 @@ export async function generateProjectDocx(reportData, options = {}) {
     ],
   });
 
-  const metaPairs = [
-    ['Crop', meta.crop || '—', 'Variety', meta.variety || '—'],
-    ['Location', meta.location || '—', 'Investigator', meta.investigator || '—'],
-    ['Organisation', meta.organisation || '—', 'Previous Crop', meta.previousCrop || '—'],
-    ['Irrigation Method', meta.irrigationMethod || '—', 'Plant Population', meta.plantPopulation || '—'],
-    ['Trial Period', appDates, 'Report Date', meta.reportDate || new Date().toISOString().slice(0, 10)],
-    ['Target Species', meta.targetSpecies || '—', 'GPS Coordinates', meta.gps || '—'],
-  ];
+  const rawMetaItems = [
+    ['Crop', meta.crop],
+    ['Variety', meta.variety],
+    ['Location', meta.location],
+    ['Investigator', meta.investigator],
+    ['Organisation', meta.organisation],
+    ['Previous Crop', meta.previousCrop],
+    ['Irrigation Method', meta.irrigationMethod],
+    ['Plant Population', meta.plantPopulation],
+    ['Trial Period', appDates !== '—' ? appDates : ''],
+    ['Report Date', meta.reportDate || new Date().toISOString().slice(0, 10)],
+    ['Target Species', meta.targetSpecies],
+    ['GPS Coordinates', meta.gps],
+  ].filter(([, val]) => val !== null && val !== undefined && String(val).trim() !== '' && String(val).trim() !== '—');
+
+  const metaPairs = [];
+  for (let i = 0; i < rawMetaItems.length; i += 2) {
+    const left = rawMetaItems[i];
+    const right = rawMetaItems[i + 1] || ['', ''];
+    metaPairs.push([left[0], String(left[1]), right[0], String(right[1])]);
+  }
 
   const metaTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -534,8 +547,12 @@ export async function generateProjectDocx(reportData, options = {}) {
       ? reportData.executiveSummary
       : buildExecutiveSummary(reportData, options.template || 'standard');
 
+  // Dynamic sequential section numbering — never skips numbers when optional sections are omitted
+  let docxSecNo = 0;
+  const nextDocxSec = (label) => `${++docxSecNo}. ${label}`;
+
   const execSummaryElements = execSummaryText ? [
-    heading('1. Executive Summary', HeadingLevel.HEADING_2, accentHex),
+    heading(nextDocxSec('Executive Summary'), HeadingLevel.HEADING_2, accentHex),
     spacer(),
     calloutBox(execSummaryText, accentHex, 'F8FAFC'),
     spacer(),
@@ -549,7 +566,7 @@ export async function generateProjectDocx(reportData, options = {}) {
   const target = meta.targetSpecies || '—';
 
   const section1Elements = [
-    heading('2. Trial Design & Methodology', HeadingLevel.HEADING_2),
+    heading(nextDocxSec('Trial Design & Methodology'), HeadingLevel.HEADING_2),
     spacer(),
     bodyPara(
       `The trial was conducted using a ${meta.designLabel || meta.design || 'RCBD'} with ${nTrt} treatment(s) ` +
@@ -579,7 +596,7 @@ export async function generateProjectDocx(reportData, options = {}) {
   ]);
 
   const section2Elements = [
-    heading('3. Treatment List', HeadingLevel.HEADING_2),
+    heading(nextDocxSec('Treatment List'), HeadingLevel.HEADING_2),
     spacer(),
     makeTable(
       ['#', 'Treatment / Formulation', 'Dosage', 'Application Timing', 'Replications', 'Role'],
@@ -602,7 +619,7 @@ export async function generateProjectDocx(reportData, options = {}) {
   const daaLabel = (meta.daa !== undefined && meta.daa !== null) ? String(meta.daa) : 'Final';
 
   let section3Elements = [
-    heading('4. Raw Observation Data', HeadingLevel.HEADING_2),
+    heading(nextDocxSec('Raw Observation Data'), HeadingLevel.HEADING_2),
     spacer(),
     bodyPara(
       `Primary parameter: ${paramLabel}. Observation timing: ${daaLabel} DAA.`
@@ -660,7 +677,7 @@ export async function generateProjectDocx(reportData, options = {}) {
   });
 
   const section4Elements = [
-    heading('5. Treatment Means & Statistics', HeadingLevel.HEADING_2),
+    heading(nextDocxSec('Treatment Means & Statistics'), HeadingLevel.HEADING_2),
     spacer(),
   ];
 
@@ -868,7 +885,7 @@ export async function generateProjectDocx(reportData, options = {}) {
     });
 
     section5Elements.push(
-      heading('6. Time-Series Means', HeadingLevel.HEADING_2),
+      heading(nextDocxSec('Time-Series Means'), HeadingLevel.HEADING_2),
       spacer(),
       makeTable(tsHeaders, tsRows),
       spacer()
@@ -948,7 +965,7 @@ export async function generateProjectDocx(reportData, options = {}) {
     });
 
     section7Elements.push(
-      heading('7. Yield Analysis', HeadingLevel.HEADING_2),
+      heading(nextDocxSec('Yield Analysis'), HeadingLevel.HEADING_2),
       spacer(),
       makeTable(
         ['Treatment', 'n', 'Mean', 'SD', 'SE', 'Efficacy (%)', 'CLD', 'Sig.'],
@@ -1131,7 +1148,7 @@ export async function generateProjectDocx(reportData, options = {}) {
     ]);
 
     section8Elements.push(
-      heading('8. Weather Conditions', HeadingLevel.HEADING_2),
+      heading(nextDocxSec('Weather Conditions'), HeadingLevel.HEADING_2),
       spacer(),
       makeTable(
         ['Date', 'DAA', 'Temp (°C)', 'Humidity (%)', 'Wind (km/h)', 'Rain (mm)'],
@@ -1177,7 +1194,7 @@ export async function generateProjectDocx(reportData, options = {}) {
     `Statistical analysis: ${(postHoc || 'LSD').toUpperCase()} at α = ${alpha}.`;
 
   const section9Elements = [
-    heading('9. Conclusions & Recommendations', HeadingLevel.HEADING_2, accentHex),
+    heading(nextDocxSec('Conclusions & Recommendations'), HeadingLevel.HEADING_2, accentHex),
     spacer(),
     calloutBox(conclusionText, accentHex, 'F8FAFC'),
     spacer(),

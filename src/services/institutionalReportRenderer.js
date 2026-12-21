@@ -20,6 +20,7 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  ImageRun,
   Table,
   TableRow,
   TableCell,
@@ -137,6 +138,12 @@ function buildTrialDetailRows(reportData) {
     add('Region', [dc.state, dc.country].filter(isMeaningful).join(', '));
   }
   add('Status', dc.status);
+  if (isMeaningful(dc.finalControlDuration)) {
+    add('Control Duration', `${dc.finalControlDuration}${/day|daa|dat/i.test(String(dc.finalControlDuration)) ? '' : ' days'}`);
+  }
+  if (isMeaningful(dc.finalizationDate)) {
+    add('Finalized On', dc.finalizationDate);
+  }
   if (isMeaningful(dc.result) && dc.result !== 'Pending Evaluation') {
     add('Result', dc.result);
   }
@@ -333,7 +340,23 @@ function applyCleanPdfFooters(doc, titleText) {
  * CLEAN, SIMPLE, HUMAN-FRIENDLY PDF REPORT
  * ─────────────────────────────────────────────────────────────────────────────
  */
-export async function generateInstitutionalPDF(reportData) {
+export async function generateInstitutionalPDF(reportData, options = {}) {
+  const sec = {
+    includeTrialDetails: true,
+    includeWeather: true,
+    includeSummary: true,
+    includeSpecies: true,
+    includeSpeciesMatrix: true,
+    includeNutrition: true,
+    includeMicroclimate: true,
+    includeComparison: true,
+    includeHarvest: true,
+    includeChart: true,
+    includeTimeline: true,
+    includePhotos: true,
+    includeSignOff: true,
+    ...(options?.sections || {}),
+  };
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const pw = doc.internal.pageSize.getWidth();
   const ph = doc.internal.pageSize.getHeight();
@@ -348,7 +371,14 @@ export async function generateInstitutionalPDF(reportData) {
 
   const productLabel = dc.productName || 'Field Trial';
   const contextLabel = dc.isNonCrop ? (dc.siteType || 'Open Field') : (dc.cropDisplay || dc.crop || '');
-  const reportTitle = contextLabel ? `${productLabel} — ${contextLabel}` : productLabel;
+  const reportTitle = (options?.customTitle && options.customTitle.trim())
+    ? options.customTitle.trim()
+    : (contextLabel ? `${productLabel} — ${contextLabel}` : productLabel);
+
+  // Dynamic sequential section numbering — never skips or leaves gaps
+  let pdfSecNo = 0;
+  const nextPdfTitle = (label) => `${++pdfSecNo}. ${label}`;
+  let currentPhotosSecNo = null;
 
   // ── Header (Minimalist, zero fake report numbers/SOPs) ─────────────────────
   let y = 16;
@@ -382,8 +412,8 @@ export async function generateInstitutionalPDF(reportData) {
 
   // ── 1. Trial Details ───────────────────────────────────────────────────────
   const detailRows = buildTrialDetailRows(reportData);
-  if (detailRows.length > 0) {
-    y = pdfSectionTitle(doc, 'Trial Details', y, ph);
+  if (sec.includeTrialDetails && detailRows.length > 0) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Trial Details'), y, ph);
     const pairedRows = [];
     for (let i = 0; i < detailRows.length; i += 2) {
       const left = detailRows[i];
@@ -417,8 +447,8 @@ export async function generateInstitutionalPDF(reportData) {
     ['Rainfall', isMeaningful(w.rain) ? `${w.rain} mm` : null],
   ].filter(([, val]) => val !== null);
 
-  if (weatherPairs.length > 0) {
-    y = pdfSectionTitle(doc, 'Weather Conditions', y, ph);
+  if (sec.includeWeather && weatherPairs.length > 0) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Weather Conditions'), y, ph);
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
@@ -433,7 +463,8 @@ export async function generateInstitutionalPDF(reportData) {
   }
 
   // ── 2. Key Findings & Summary ──────────────────────────────────────────────
-  y = pdfSectionTitle(doc, 'Summary & Key Results', y, ph);
+  if (sec.includeSummary) {
+  y = pdfSectionTitle(doc, nextPdfTitle('Summary & Key Results'), y, ph);
   const summaryRows = [];
   if (timeline.length > 0) {
     summaryRows.push([
@@ -481,10 +512,11 @@ export async function generateInstitutionalPDF(reportData) {
   if (y + sLines.length * 4.6 > ph - 18) { doc.addPage(); y = 20; }
   doc.text(sLines, 14, y + 1);
   y += sLines.length * 4.6 + 6;
+  }
 
   // ── 3. Recorded Target Species (deduplicated, ONLY if recorded) ────────────
-  if (reportData.hasRecordedFlora && reportData.weedFloraTable.length > 0) {
-    y = pdfSectionTitle(doc, cat === 'herbicide' ? 'Observed Weed Species' : 'Recorded Targets', y, ph);
+  if (sec.includeSpecies && reportData.hasRecordedFlora && reportData.weedFloraTable.length > 0) {
+    y = pdfSectionTitle(doc, nextPdfTitle(cat === 'herbicide' ? 'Observed Weed Species' : 'Recorded Targets'), y, ph);
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
@@ -512,10 +544,88 @@ export async function generateInstitutionalPDF(reportData) {
     y = doc.lastAutoTable.finalY + 7;
   }
 
+  // ── 3b. Species-by-DAA Cover Progression (from real weedDetails) ───────────
+  const spMatrix = reportData.speciesByDaa || [];
+  const spDaas = reportData.speciesMatrixDaas || [];
+  if (sec.includeSpeciesMatrix && spMatrix.length > 0 && spDaas.length > 0 && cat === 'herbicide') {
+    y = pdfSectionTitle(doc, nextPdfTitle('Weed Cover by Species (%)'), y, ph);
+    const shownDaas = spDaas.slice(0, 6);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      tableWidth: contentW,
+      head: [['Species', ...shownDaas.map(d => `${d} DAA`), 'Status']],
+      body: spMatrix.map(row => [
+        row.species,
+        ...shownDaas.map(d => row.byDaa[d] !== undefined ? `${Number(row.byDaa[d]).toFixed(1)}%` : '—'),
+        row.latestStatus || '—',
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 7.8, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
+      styles: { fontSize: 7.6, cellPadding: 2, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2, textColor: TEXT_RGB },
+      alternateRowStyles: { fillColor: ALT_ROW_RGB },
+      columnStyles: { 0: { halign: 'left', fontStyle: 'italic' } },
+    });
+    y = doc.lastAutoTable.finalY + 7;
+  }
+
+  // ── 3c. Nutrition Assessment Metrics (only if recorded) ────────────────────
+  const nutRows = reportData.nutritionTimeline || [];
+  if (sec.includeNutrition && nutRows.length > 0 && (cat === 'nutrition' || cat === 'biostimulant')) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Crop Nutrition & Vigor Measurements'), y, ph);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      tableWidth: contentW,
+      head: [['DAA', 'Vigor', 'Canopy %', 'Height', 'Leaf Color', 'Chlorosis %', 'Deficiency']],
+      body: nutRows.map(r => [
+        String(r.daa),
+        r.visualVigor !== null ? String(r.visualVigor) : '—',
+        r.canopyCoveragePct !== null ? `${r.canopyCoveragePct}%` : '—',
+        r.plantHeight !== null ? String(r.plantHeight) : '—',
+        r.leafColorScore !== null ? String(r.leafColorScore) : '—',
+        r.chlorosisIncidencePct !== null ? `${r.chlorosisIncidencePct}%` : '—',
+        r.deficiencySign || '—',
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 7.6, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
+      styles: { fontSize: 7.6, cellPadding: 2, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2, textColor: TEXT_RGB },
+      alternateRowStyles: { fillColor: ALT_ROW_RGB },
+    });
+    y = doc.lastAutoTable.finalY + 7;
+  }
+
+  // ── 3d. Observation Weather & Soil Microclimate (only if recorded) ─────────
+  const microRows = reportData.microclimateTimeline || [];
+  if (sec.includeMicroclimate && microRows.length > 0) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Weather & Soil Microclimate by Observation'), y, ph);
+    autoTable(doc, {
+      startY: y,
+      margin: { left: 14, right: 14 },
+      tableWidth: contentW,
+      head: [['DAA', 'Temp (°C)', 'RH (%)', 'Soil Temp', 'Soil Moist.', 'Cum. Rain', 'GDD', 'Rainfast']],
+      body: microRows.map(r => [
+        String(r.daa),
+        r.weatherTemp !== null ? String(r.weatherTemp) : '—',
+        r.weatherHumidity !== null ? String(r.weatherHumidity) : '—',
+        r.soilTemp !== null ? `${r.soilTemp}°C` : '—',
+        r.soilMoisture !== null ? `${r.soilMoisture}%` : '—',
+        r.cumulativeRainSinceApp !== null ? `${r.cumulativeRainSinceApp} mm` : '—',
+        r.gddSinceApp !== null ? String(r.gddSinceApp) : '—',
+        r.rainfastnessRisk || '—',
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 7.4, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
+      styles: { fontSize: 7.4, cellPadding: 1.9, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2, textColor: TEXT_RGB },
+      alternateRowStyles: { fillColor: ALT_ROW_RGB },
+    });
+    y = doc.lastAutoTable.finalY + 7;
+  }
+
   // ── 4. Treatment Comparison (ONLY if multiple treatments exist) ────────────
   const tMetrics = reportData.treatmentMetrics || [];
-  if (tMetrics.length > 1) {
-    y = pdfSectionTitle(doc, 'Treatment Comparison', y, ph);
+  if (sec.includeComparison && tMetrics.length > 1) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Treatment Comparison'), y, ph);
     const intervals = (reportData.assessmentIntervals || []).slice(0, 4);
     const headRow = ['Treatment', 'Dosage', '0 DAA', ...intervals.map(d => `${d} DAA`)];
     const bodyRows = tMetrics.map(t => [
@@ -541,7 +651,7 @@ export async function generateInstitutionalPDF(reportData) {
     // ANOVA table ONLY if valid (no error)
     const anova = reportData.statistics?.anova;
     if (anova && !anova.error && (anova.fStatistic ?? anova.fVal) != null) {
-      y = pdfSectionTitle(doc, 'Statistical Summary (ANOVA)', y, ph);
+      y = pdfSectionTitle(doc, nextPdfTitle('Statistical Summary (ANOVA)'), y, ph);
       const rows = [
         ['Treatments', String(anova.dfTreat ?? '—'), (anova.ssTreat ?? 0).toFixed(2), (anova.msTreat ?? 0).toFixed(2), (anova.fStatistic ?? anova.fVal).toFixed(2), anova.pValue != null ? (anova.pValue < 0.0001 ? '< 0.0001' : anova.pValue.toFixed(4)) : '—'],
         ...(anova.dfBlock > 0 ? [['Blocks', String(anova.dfBlock), (anova.ssBlock ?? 0).toFixed(2), (anova.msBlock ?? 0).toFixed(2), anova.fBlock != null ? anova.fBlock.toFixed(2) : '—', anova.pBlock != null ? anova.pBlock.toFixed(4) : '—']] : []),
@@ -569,8 +679,8 @@ export async function generateInstitutionalPDF(reportData) {
   }
 
   // ── 5. Harvest Pickings (ONLY if recorded) ─────────────────────────────────
-  if (reportData.harvestPickings && reportData.harvestPickings.length > 0) {
-    y = pdfSectionTitle(doc, 'Harvest Records', y, ph);
+  if (sec.includeHarvest && reportData.harvestPickings && reportData.harvestPickings.length > 0) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Harvest Records'), y, ph);
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
@@ -594,16 +704,16 @@ export async function generateInstitutionalPDF(reportData) {
   }
 
   // ── 6. Progression Chart ───────────────────────────────────────────────────
-  if (timeline.length >= 2) {
+  if (sec.includeChart && timeline.length >= 2) {
     if (y + 52 > ph - 18) { doc.addPage(); y = 20; }
-    y = pdfSectionTitle(doc, 'Observation Progression', y, ph);
+    y = pdfSectionTitle(doc, nextPdfTitle('Observation Progression'), y, ph);
     drawCleanProgressChart(doc, reportData, 14, y, contentW, 46);
     y += 53;
   }
 
   // ── 7. Chronological Observation Log ───────────────────────────────────────
-  if (timeline.length > 0) {
-    y = pdfSectionTitle(doc, 'Observation Log', y, ph);
+  if (sec.includeTimeline && timeline.length > 0) {
+    y = pdfSectionTitle(doc, nextPdfTitle('Observation Log'), y, ph);
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
@@ -614,7 +724,7 @@ export async function generateInstitutionalPDF(reportData) {
         t.date || '—',
         formatMetric(t.weedCover, cat),
         `${Number(t.controlPct || 0).toFixed(1)}%`,
-        t.notes || '—',
+        [t.bbchStage ? `[${t.bbchStage}]` : '', t.notes || ''].filter(Boolean).join(' ') || '—',
       ]),
       theme: 'grid',
       headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 8, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
@@ -632,7 +742,7 @@ export async function generateInstitutionalPDF(reportData) {
   }
 
   // ── 8. Simple Sign-off (only genuine investigator/approver if recorded) ────
-  if (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy)) {
+  if (sec.includeSignOff && (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy))) {
     if (y + 22 > ph - 16) { doc.addPage(); y = 22; }
     doc.setDrawColor(...BORDER_RGB);
     doc.setLineWidth(0.3);
@@ -659,9 +769,10 @@ export async function generateInstitutionalPDF(reportData) {
 
   // ── 9. Field Photos (ONLY if photos exist — clean 2x2 grid) ────────────────
   const photos = Array.isArray(reportData.photoUrls) ? reportData.photoUrls : [];
-  if (photos.length > 0) {
+  if (sec.includePhotos && photos.length > 0) {
     doc.addPage();
-    y = pdfSectionTitle(doc, `Field Photos (${photos.length})`, 20, ph);
+    currentPhotosSecNo = ++pdfSecNo;
+    y = pdfSectionTitle(doc, `${currentPhotosSecNo}. Field Photos (${photos.length})`, 20, ph);
 
     const cols = 2;
     const gapX = 6;
@@ -675,7 +786,7 @@ export async function generateInstitutionalPDF(reportData) {
       const rowInPage = Math.floor((i % 4) / cols);
       if (i > 0 && i % 4 === 0) {
         doc.addPage();
-        y = pdfSectionTitle(doc, `Field Photos (${i + 1}–${Math.min(i + 4, photos.length)} of ${photos.length})`, 20, ph);
+        y = pdfSectionTitle(doc, `${currentPhotosSecNo}. Field Photos (${i + 1}–${Math.min(i + 4, photos.length)} of ${photos.length})`, 20, ph);
       }
 
       const cx = 14 + col * (cardW + gapX);
@@ -780,7 +891,23 @@ function dPara(text, { italic = false, size = 19, color = HEX_TEXT, spaceAfter =
  * CLEAN, SIMPLE, HUMAN-FRIENDLY DOCX REPORT
  * ─────────────────────────────────────────────────────────────────────────────
  */
-export async function generateInstitutionalDocx(reportData) {
+export async function generateInstitutionalDocx(reportData, options = {}) {
+  const sec = {
+    includeTrialDetails: true,
+    includeWeather: true,
+    includeSummary: true,
+    includeSpecies: true,
+    includeSpeciesMatrix: true,
+    includeNutrition: true,
+    includeMicroclimate: true,
+    includeComparison: true,
+    includeHarvest: true,
+    includeChart: true,
+    includeTimeline: true,
+    includePhotos: true,
+    includeSignOff: true,
+    ...(options?.sections || {}),
+  };
   const dc = reportData.docControl || {};
   const cat = (reportData.category || 'herbicide').toLowerCase();
   const p = reportData.statistics?.progression || { baselineCover: 0, finalCover: 0, netReduction: 0, peakControl: 0, peakDaa: 0, phytoScore: 0 };
@@ -790,9 +917,19 @@ export async function generateInstitutionalDocx(reportData) {
 
   const productLabel = dc.productName || 'Field Trial';
   const contextLabel = dc.isNonCrop ? (dc.siteType || 'Open Field') : (dc.cropDisplay || dc.crop || '');
-  const reportTitle = contextLabel ? `${productLabel} — ${contextLabel}` : productLabel;
+  const reportTitle = (options?.customTitle && options.customTitle.trim())
+    ? options.customTitle.trim()
+    : (contextLabel ? `${productLabel} — ${contextLabel}` : productLabel);
+
+  // Dynamic sequential section numbering — never skips or leaves gaps
+  let pdfSecNo = 0;
+  const nextPdfTitle = (label) => `${++pdfSecNo}. ${label}`;
+  let currentPhotosSecNo = null;
 
   const children = [];
+  // Dynamic sequential section numbering — never skips or leaves gaps
+  let docxSecNo = 0;
+  const nextDocxTitle = (label) => `${++docxSecNo}. ${label}`;
 
   // Header
   children.push(
@@ -817,8 +954,8 @@ export async function generateInstitutionalDocx(reportData) {
 
   // Trial Details
   const detailRows = buildTrialDetailRows(reportData);
-  if (detailRows.length > 0) {
-    children.push(dHeading('Trial Details'));
+  if (sec.includeTrialDetails && detailRows.length > 0) {
+    children.push(dHeading(nextDocxTitle('Trial Details')));
     const tableRows = [];
     for (let i = 0; i < detailRows.length; i += 2) {
       const left = detailRows[i];
@@ -845,9 +982,9 @@ export async function generateInstitutionalDocx(reportData) {
     ['Rainfall', isMeaningful(w.rain) ? `${w.rain} mm` : null],
   ].filter(([, val]) => val !== null);
 
-  if (weatherPairs.length > 0) {
+  if (sec.includeWeather && weatherPairs.length > 0) {
     children.push(
-      dHeading('Weather Conditions'),
+      dHeading(nextDocxTitle('Weather Conditions')),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
@@ -859,7 +996,8 @@ export async function generateInstitutionalDocx(reportData) {
   }
 
   // Summary & Key Results
-  children.push(dHeading('Summary & Key Results'));
+  if (sec.includeSummary) {
+  children.push(dHeading(nextDocxTitle('Summary & Key Results')));
   const summaryRows = [];
   if (timeline.length > 0) {
     summaryRows.push([isNut ? 'Peak Response' : 'Peak Control', `${p.peakControl.toFixed(1)}%`, p.peakDaa ? `Recorded at ${p.peakDaa} DAA` : '—']);
@@ -890,11 +1028,12 @@ export async function generateInstitutionalDocx(reportData) {
     }));
   }
   children.push(new Paragraph({ text: '' }), dPara(buildSummaryParagraph(reportData)));
+  }
 
   // Target Species (deduplicated)
-  if (reportData.hasRecordedFlora && reportData.weedFloraTable.length > 0) {
+  if (sec.includeSpecies && reportData.hasRecordedFlora && reportData.weedFloraTable.length > 0) {
     children.push(
-      dHeading(cat === 'herbicide' ? 'Observed Weed Species' : 'Recorded Targets'),
+      dHeading(nextDocxTitle(cat === 'herbicide' ? 'Observed Weed Species' : 'Recorded Targets')),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
@@ -923,10 +1062,10 @@ export async function generateInstitutionalDocx(reportData) {
 
   // Treatment Comparison (multi-treatment only)
   const tMetrics = reportData.treatmentMetrics || [];
-  if (tMetrics.length > 1) {
+  if (sec.includeComparison && tMetrics.length > 1) {
     const intervals = (reportData.assessmentIntervals || []).slice(0, 4);
     children.push(
-      dHeading('Treatment Comparison'),
+      dHeading(nextDocxTitle('Treatment Comparison')),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
@@ -953,7 +1092,7 @@ export async function generateInstitutionalDocx(reportData) {
     const anova = reportData.statistics?.anova;
     if (anova && !anova.error && (anova.fStatistic ?? anova.fVal) != null) {
       children.push(
-        dHeading('Statistical Summary (ANOVA)'),
+        dHeading(nextDocxTitle('Statistical Summary (ANOVA)')),
         new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
           rows: [
@@ -990,9 +1129,9 @@ export async function generateInstitutionalDocx(reportData) {
   }
 
   // Harvest Records (if recorded)
-  if (reportData.harvestPickings && reportData.harvestPickings.length > 0) {
+  if (sec.includeHarvest && reportData.harvestPickings && reportData.harvestPickings.length > 0) {
     children.push(
-      dHeading('Harvest Records'),
+      dHeading(nextDocxTitle('Harvest Records')),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
@@ -1018,9 +1157,9 @@ export async function generateInstitutionalDocx(reportData) {
   }
 
   // Observation Log
-  if (timeline.length > 0) {
+  if (sec.includeTimeline && timeline.length > 0) {
     children.push(
-      dHeading('Observation Log'),
+      dHeading(nextDocxTitle('Observation Log')),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
@@ -1049,38 +1188,93 @@ export async function generateInstitutionalDocx(reportData) {
     );
   }
 
-  // Photos list reference (if recorded)
+  // Photos (embedded images in clean 2-column grid when available)
   const photos = Array.isArray(reportData.photoUrls) ? reportData.photoUrls : [];
-  if (photos.length > 0) {
+  if (sec.includePhotos && photos.length > 0) {
     children.push(
       new Paragraph({ children: [new PageBreak()] }),
-      dHeading(`Field Photos (${photos.length})`),
-      new Table({
-        width: { size: 100, type: WidthType.PERCENTAGE },
-        rows: [
-          new TableRow({
-            children: [
-              dCell('#', { isHeader: true, align: AlignmentType.CENTER, width: 8 }),
-              dCell('Timing', { isHeader: true, align: AlignmentType.CENTER, width: 16 }),
-              dCell('Date', { isHeader: true, align: AlignmentType.CENTER, width: 20 }),
-              dCell('Description', { isHeader: true, width: 56 }),
-            ],
-          }),
-          ...photos.map((ph, idx) => new TableRow({
-            children: [
-              dCell(idx + 1, { align: AlignmentType.CENTER, isAlt: idx % 2 === 1 }),
-              dCell(ph.daa !== null && ph.daa !== undefined ? `${ph.daa} DAA` : '—', { align: AlignmentType.CENTER, isAlt: idx % 2 === 1 }),
-              dCell(ph.date || '—', { align: AlignmentType.CENTER, isAlt: idx % 2 === 1 }),
-              dCell(ph.label || `Field photo ${idx + 1}`, { isAlt: idx % 2 === 1 }),
-            ],
-          })),
-        ],
-      })
+      dHeading(nextDocxTitle(`Field Photos (${photos.length})`))
     );
+
+    const photoCards = [];
+    for (let i = 0; i < photos.length; i++) {
+      const phItem = photos[i];
+      const dataUrl = await loadReportImageAsDataUrl(phItem.url || phItem, 520);
+      const cellChildren = [];
+
+      if (dataUrl && dataUrl.startsWith('data:image/')) {
+        try {
+          const base64 = dataUrl.split(',')[1];
+          const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+          const isPng = dataUrl.startsWith('data:image/png');
+          cellChildren.push(new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 40 },
+            children: [
+              new ImageRun({
+                data: bytes,
+                transformation: { width: 255, height: 170 },
+                type: isPng ? 'png' : 'jpg',
+              }),
+            ],
+          }));
+        } catch {
+          cellChildren.push(dPara('Photo unavailable', { italic: true, size: 16, color: HEX_MUTED }));
+        }
+      } else {
+        cellChildren.push(dPara('Photo unavailable', { italic: true, size: 16, color: HEX_MUTED }));
+      }
+
+      const cap = [
+        phItem.daa !== null && phItem.daa !== undefined ? `${phItem.daa} DAA` : '',
+        phItem.date || '',
+      ].filter(Boolean).join('  •  ') || `Photo ${i + 1}`;
+      cellChildren.push(new Paragraph({
+        spacing: { after: 20 },
+        children: [new TextRun({ text: cap, bold: true, size: 16, color: HEX_TEXT, font: DOCX_FONT })],
+      }));
+      if (isMeaningful(phItem.label)) {
+        cellChildren.push(new Paragraph({
+          children: [new TextRun({ text: phItem.label, size: 15, color: HEX_MUTED, font: DOCX_FONT })],
+        }));
+      }
+
+      photoCards.push(new TableCell({
+        width: { size: 50, type: WidthType.PERCENTAGE },
+        borders: DOCX_CELL_BORDERS,
+        margins: { top: 80, bottom: 80, left: 80, right: 80 },
+        children: cellChildren,
+      }));
+    }
+
+    const gridRows = [];
+    for (let i = 0; i < photoCards.length; i += 2) {
+      const pair = [photoCards[i]];
+      if (photoCards[i + 1]) {
+        pair.push(photoCards[i + 1]);
+      } else {
+        pair.push(new TableCell({
+          width: { size: 50, type: WidthType.PERCENTAGE },
+          borders: {
+            top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+            right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+          },
+          children: [new Paragraph({ text: '' })],
+        }));
+      }
+      gridRows.push(new TableRow({ children: pair }));
+    }
+
+    children.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      rows: gridRows,
+    }));
   }
 
   // Sign-off (only real recorded names)
-  if (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy)) {
+  if (sec.includeSignOff && (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy))) {
     children.push(new Paragraph({ text: '' }));
     if (isMeaningful(dc.preparedBy)) {
       children.push(dPara(`Prepared by: ${dc.preparedBy}${isMeaningful(dc.reportDate) ? `  (${dc.reportDate})` : ''}`, { size: 18, color: HEX_MUTED, spaceAfter: 40 }));

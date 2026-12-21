@@ -165,17 +165,30 @@ async function renderStandard(reportData, options = {}) {
     }
   }
 
-  // Executive Trial Profile Card (autoTable for crisp alignment & borders)
+  // Executive Trial Profile Card (only show fields that actually have recorded values)
   let y = 66;
-  const appDates = Array.isArray(meta.applicationDates) ? meta.applicationDates.join(', ') : (meta.applicationDates || '—');
-  const metaGrid = [
-    ['Crop',           meta.crop || '—',           'Variety',        meta.variety || '—'],
-    ['Location',       meta.location || '—',       'Investigator',   meta.investigator || '—'],
-    ['Organisation',   meta.organisation || '—',   'Previous Crop',  meta.previousCrop || '—'],
-    ['Irrigation',     meta.irrigationMethod || '—','Plant Popul.',  meta.plantPopulation || '—'],
-    ['Trial Period',   appDates,                   'Report Date',    meta.reportDate || '—'],
-    ['GPS Coords',     gpsDisplay,                 'Target Species', meta.targetSpecies || '—'],
-  ];
+  const appDates = Array.isArray(meta.applicationDates) ? meta.applicationDates.join(', ') : (meta.applicationDates || '');
+  const rawMetaItems = [
+    ['Crop',           meta.crop],
+    ['Variety',        meta.variety],
+    ['Location',       meta.location],
+    ['Investigator',   meta.investigator],
+    ['Organisation',   meta.organisation],
+    ['Previous Crop',  meta.previousCrop],
+    ['Irrigation',     meta.irrigationMethod],
+    ['Plant Popul.',   meta.plantPopulation],
+    ['Trial Period',   appDates],
+    ['Report Date',    meta.reportDate],
+    ['GPS Coords',     gpsDisplay !== '—' ? gpsDisplay : ''],
+    ['Target Species', meta.targetSpecies],
+  ].filter(([, val]) => val !== null && val !== undefined && String(val).trim() !== '' && String(val).trim() !== '—');
+
+  const metaGrid = [];
+  for (let i = 0; i < rawMetaItems.length; i += 2) {
+    const left = rawMetaItems[i];
+    const right = rawMetaItems[i + 1] || ['', ''];
+    metaGrid.push([left[0], String(left[1]), right[0], String(right[1])]);
+  }
 
   autoTable(doc, {
     startY: y,

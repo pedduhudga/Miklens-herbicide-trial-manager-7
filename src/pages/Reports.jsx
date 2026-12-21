@@ -39,6 +39,42 @@ export default function Reports({ onMenuClick }) {
   const [progressSteps, setProgressSteps] = useState([]);
   const [progressPercent, setProgressPercent] = useState(0);
 
+  // Clean report section customizer state
+  const DEFAULT_CUSTOM_SECTIONS = {
+    includeTrialDetails: true,
+    includeWeather: true,
+    includeSummary: true,
+    includeSpecies: true,
+    includeSpeciesMatrix: true,
+    includeNutrition: true,
+    includeMicroclimate: true,
+    includeComparison: true,
+    includeHarvest: true,
+    includeChart: true,
+    includeTimeline: true,
+    includePhotos: true,
+    includeSignOff: true,
+  };
+  const [customizeModal, setCustomizeModal] = useState({ open: false, format: 'pdf', isProjectScope: false });
+  const [customSections, setCustomSections] = useState(DEFAULT_CUSTOM_SECTIONS);
+  const [customTitle, setCustomTitle] = useState('');
+
+  const CUSTOM_SECTION_OPTIONS = [
+    { key: 'includeTrialDetails', label: 'Trial Details', desc: 'Crop / site, product, dosage, location, date, design' },
+    { key: 'includeWeather', label: 'Weather Conditions', desc: 'Temperature, humidity, wind speed, rainfall' },
+    { key: 'includeSummary', label: 'Summary & Key Results', desc: 'Headline metrics and plain-language summary' },
+    { key: 'includeSpecies', label: 'Observed Species / Targets', desc: 'Deduplicated list of recorded targets' },
+    { key: 'includeSpeciesMatrix', label: 'Weed Cover by Species (%)', desc: 'Per-species cover across DAA dates (herbicide)' },
+    { key: 'includeNutrition', label: 'Nutrition & Vigor Metrics', desc: 'Vigor, canopy %, height, leaf color, deficiency' },
+    { key: 'includeMicroclimate', label: 'Soil & Microclimate Log', desc: 'Soil temp/moisture, cumulative rain, GDD' },
+    { key: 'includeComparison', label: 'Treatment Comparison & ANOVA', desc: 'Multi-treatment table and statistical summary' },
+    { key: 'includeHarvest', label: 'Harvest Records', desc: 'Sequential pickings and marketable yield' },
+    { key: 'includeChart', label: 'Progression Chart', desc: 'Line chart of control / response over DAA' },
+    { key: 'includeTimeline', label: 'Observation Log', desc: 'Chronological DAA, BBCH stage, and notes' },
+    { key: 'includePhotos', label: 'Field Photos', desc: 'Embedded 2×2 photo grid with dates' },
+    { key: 'includeSignOff', label: 'Prepared By / Reviewed By', desc: 'Simple investigator sign-off line' },
+  ];
+
   const updateStep = (index, status) => {
     setProgressSteps(prev => prev.map((s, i) => i === index ? { ...s, status } : s));
   };
@@ -163,46 +199,56 @@ export default function Reports({ onMenuClick }) {
     setSelectedTrialIds(projectTrials.map(t => t.ID));
   };
 
-  // ── Institutional Dossier handlers (Miklens Bio R&D Standards) ─────────────
-  const handleGenerateInstitutionalDossier = async (format = 'pdf', isProjectScope = false) => {
+  // ── Institutional Report handlers (opens section customizer first) ────────
+  const handleGenerateInstitutionalDossier = (format = 'pdf', isProjectScope = false) => {
     if (!canDownload) {
       toastService.show({ msg: 'Download permission is disabled for your account.', type: 'error' });
       return;
     }
 
-    let targetObj = null;
     if (isProjectScope) {
       if (!projectReportProjectId) {
         toastService.show({ msg: 'Please select a project first.', type: 'warning' });
         return;
       }
-      targetObj = (state.projects || []).find(p => p.ID === projectReportProjectId);
-    } else {
-      if (!selectedTrialId) {
-        toastService.show({ msg: 'Please select a trial first.', type: 'warning' });
-        return;
-      }
-      targetObj = (state.trials || []).find(t => t.ID === selectedTrialId);
+    } else if (!selectedTrialId) {
+      toastService.show({ msg: 'Please select a trial first.', type: 'warning' });
+      return;
     }
+
+    setCustomizeModal({ open: true, format, isProjectScope });
+  };
+
+  const handleConfirmGenerateInstitutional = async () => {
+    const { format, isProjectScope } = customizeModal;
+    setCustomizeModal(prev => ({ ...prev, open: false }));
+
+    const targetObj = isProjectScope
+      ? (state.projects || []).find(p => p.ID === projectReportProjectId)
+      : (state.trials || []).find(t => t.ID === selectedTrialId);
 
     if (!targetObj) {
       toastService.show({ msg: 'Target data not found.', type: 'error' });
       return;
     }
 
-    toastService.show({ msg: `Generating Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' });
+    toastService.show({ msg: `Generating Field Trial Report (${format.toUpperCase()})...`, type: 'info' });
 
     try {
       const dossierData = buildInstitutionalReportData(targetObj, state);
+      const renderOptions = {
+        sections: customSections,
+        customTitle: customTitle.trim(),
+      };
       if (format === 'pdf') {
-        await generateInstitutionalPDF(dossierData);
+        await generateInstitutionalPDF(dossierData, renderOptions);
       } else {
-        await generateInstitutionalDocx(dossierData);
+        await generateInstitutionalDocx(dossierData, renderOptions);
       }
-      toastService.show({ msg: `Miklens Bio Dossier (${format.toUpperCase()}) generated successfully!`, type: 'success' });
+      toastService.show({ msg: `Report (${format.toUpperCase()}) generated successfully!`, type: 'success' });
     } catch (err) {
-      console.error('Failed to generate institutional dossier:', err);
-      toastService.show({ msg: `Failed to generate dossier: ${err.message}`, type: 'error' });
+      console.error('Failed to generate report:', err);
+      toastService.show({ msg: `Failed to generate report: ${err.message}`, type: 'error' });
     }
   };
 
@@ -529,6 +575,114 @@ export default function Reports({ onMenuClick }) {
         percent={progressPercent}
         onCancel={() => setProgressOpen(false)}
       />
+
+      {/* Customize Report Sections Modal */}
+      {customizeModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Customize Report ({customizeModal.format.toUpperCase()})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Choose exactly which sections to include. Unrecorded sections are skipped automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCustomizeModal(prev => ({ ...prev, open: false }))}
+                className="text-slate-400 hover:text-slate-700 text-sm font-bold px-2 py-1 rounded-lg hover:bg-slate-200/70 transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                  Custom Report Title (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={e => setCustomTitle(e.target.value)}
+                  placeholder="Leave blank to use product & crop/site name"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:border-emerald-600 focus:outline-none text-slate-800"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+                    Sections to Include
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCustomSections(Object.fromEntries(CUSTOM_SECTION_OPTIONS.map(o => [o.key, true])))}
+                      className="text-xs font-semibold text-emerald-700 hover:underline"
+                    >
+                      Select All
+                    </button>
+                    <span className="text-slate-300">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setCustomSections(Object.fromEntries(CUSTOM_SECTION_OPTIONS.map(o => [o.key, false])))}
+                      className="text-xs font-semibold text-slate-500 hover:underline"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {CUSTOM_SECTION_OPTIONS.map(opt => (
+                    <label
+                      key={opt.key}
+                      className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition select-none ${
+                        customSections[opt.key]
+                          ? 'bg-emerald-50/60 border-emerald-300'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={Boolean(customSections[opt.key])}
+                        onChange={e => setCustomSections(prev => ({ ...prev, [opt.key]: e.target.checked }))}
+                        className="mt-0.5 w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span className="leading-tight">
+                        <span className="block text-sm font-semibold text-slate-800">{opt.label}</span>
+                        <span className="block text-[11px] text-slate-500 mt-0.5">{opt.desc}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setCustomizeModal(prev => ({ ...prev, open: false }))}
+                className="px-4 py-2 text-sm font-semibold text-slate-600 rounded-xl hover:bg-slate-200/70 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmGenerateInstitutional}
+                disabled={!Object.values(customSections).some(Boolean)}
+                className="px-5 py-2 text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 rounded-xl flex items-center gap-2 transition shadow-sm"
+              >
+                <Download className="w-4 h-4" />
+                Generate {customizeModal.format.toUpperCase()} Report
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-6 max-w-6xl mx-auto w-full">
 
