@@ -190,7 +190,7 @@ export default function Reports({ onMenuClick }) {
       return;
     }
 
-    toastService.show({ msg: `Generating 15-Page Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' });
+    toastService.show({ msg: `Generating Miklens Bio Institutional Dossier (${format.toUpperCase()})...`, type: 'info' });
 
     try {
       const dossierData = buildInstitutionalReportData(targetObj, state);
@@ -623,10 +623,16 @@ export default function Reports({ onMenuClick }) {
                       Miklens Bio Regulatory R&amp;D Standard
                     </span>
                     <h4 className="text-base font-bold text-white mt-0.5">
-                      15-Page Multi-Treatment Bio-Efficacy &amp; Phytotoxicity Dossier
+                      {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                        ? 'Multi-Treatment Bio-Stimulation, Vigor & Yield Dossier'
+                        : activeCategory === 'fungicide'
+                          ? 'Multi-Treatment Bio-Fungicide Efficacy & Crop Safety Dossier'
+                          : activeCategory === 'pesticide'
+                            ? 'Multi-Treatment Bio-Pesticide Efficacy & Crop Safety Dossier'
+                            : 'Multi-Treatment Bio-Efficacy & Phytotoxicity Dossier'}
                     </h4>
                     <p className="text-xs text-slate-300">
-                      Evaluates all treatments against commercial standard and untreated control with 5-quadrat counts, biomass &amp; 0–10 crop safety.
+                      Compiles only recorded project data: treatment progression, ANOVA when replicated, harvest records (if logged), 0–10 crop safety, and photo evidence.
                     </p>
                   </div>
                 </div>
@@ -806,12 +812,12 @@ export default function Reports({ onMenuClick }) {
                         </div>
                       </div>
                       <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/90 px-2.5 py-1 rounded-lg border border-emerald-500/30 shrink-0">
-                        15-Page Dossier
+                        Institutional Dossier
                       </span>
                     </div>
 
                     <p className="text-xs text-slate-300 mb-5 relative z-10 leading-relaxed">
-                      Complete corporate regulatory evaluation matching CIB&amp;RC protocol standards: Pre-treatment weed flora taxonomy (scientific, common &amp; botanical family), 5-quadrat sampling counts (Q1 to Q5), weed mortality % at 7 DAT, density progression, destructive dry biomass (g/m²), 0–10 crop phytotoxicity scale, and two-tier institutional sign-offs.
+                      Structured regulatory evaluation built strictly from recorded {config.name.toLowerCase()} trial data: study metadata, target profile, chronological timeline observations, progression analytics, 0–10 crop phytotoxicity scale (when recorded), harvest data (if logged), photographic evidence, and institutional sign-offs.
                     </p>
 
                     <div className="mt-auto pt-2 flex flex-col sm:flex-row items-center gap-3 relative z-10">
@@ -876,7 +882,7 @@ export default function Reports({ onMenuClick }) {
                       <FileBox className="w-7 h-7" />
                     </div>
                     <h3 className="font-bold text-lg text-slate-800 mb-3">Advanced Excel (11-Sheet)</h3>
-                    <p className="text-sm text-slate-500 mb-6 flex-grow">Generate a complete multi-sheet agricultural Excel workbook matching TOK2322C, including ANOVA, statistics, and embedded charts.</p>
+                    <p className="text-sm text-slate-500 mb-6 flex-grow">Generate a complete multi-sheet agricultural Excel workbook with treatment summaries, ANOVA statistics, raw observations, and embedded charts.</p>
                     <button
                       onClick={(e) => { e.stopPropagation(); if (canDownload) handleGenerateAdvancedExcel(); }}
                       className={`w-full py-3 font-semibold rounded-xl flex items-center justify-center gap-2 transition ${canDownload ? 'bg-amber-50 text-amber-700 hover:bg-amber-100' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}`}

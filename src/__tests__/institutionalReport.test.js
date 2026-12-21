@@ -70,25 +70,15 @@ describe('Miklens Bio Institutional Report System', () => {
     expect(serialized).not.toContain('stanes');
     expect(serialized).toContain('miklens bio');
 
-    // Verify 5-quadrat raw data across intervals
-    expect(data.rawQuadratData.pre).toBeDefined();
-    expect(data.rawQuadratData.d7).toBeDefined();
-    expect(data.rawQuadratData.d15).toBeDefined();
-    expect(data.rawQuadratData.d30).toBeDefined();
+    // Verify raw quadrat & biomass arrays are empty when not genuinely recorded (no fake padding)
+    expect(data.rawQuadratData.pre).toEqual([]);
+    expect(data.rawQuadratData.d7).toEqual([]);
+    expect(data.rawQuadratData.d15).toEqual([]);
+    expect(data.rawQuadratData.d30).toEqual([]);
+    expect(data.rawBiomassData).toEqual([]);
 
-    const preRows = data.rawQuadratData.pre[0].speciesRows;
-    expect(preRows.length).toBeGreaterThan(0);
-    expect(preRows[0].q1).toBeDefined();
-    expect(preRows[0].q5).toBeDefined();
-    expect(preRows[0].densityM2).toBeDefined();
-
-    // Verify Biomass Destructive Sampling Q1-Q5
-    expect(data.rawBiomassData.length).toBeGreaterThan(0);
-    expect(data.rawBiomassData[0].fresh.q1).toBeGreaterThan(0);
-    expect(data.rawBiomassData[0].dry.meanM2).toBeGreaterThan(0);
-
-    // Verify Phytotoxicity 5 Plant Replicates
-    expect(data.treatmentMetrics[0].phytotoxicity.plantReps.length).toBe(5);
+    // Verify Phytotoxicity mean is accurately computed without fabricating 5 identical plant reps
+    expect(data.treatmentMetrics[0].phytotoxicity.plantReps).toEqual([]);
     expect(data.treatmentMetrics[0].phytotoxicity.mean).toBe(4.00);
 
     // Verify Botanical Flora Table

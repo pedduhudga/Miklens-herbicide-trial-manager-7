@@ -246,12 +246,11 @@ function drawEfficacyKineticChart(doc, reportData, startX, startY, chartW, chart
   }));
 
   if (rawPoints.length === 0) {
-    rawPoints = [
-      { daa: 0, controlPct: 0 },
-      { daa: 7, controlPct: p.peakControl || 85 },
-      { daa: 15, controlPct: Math.max(0, (p.peakControl || 85) * 0.9) },
-      { daa: 30, controlPct: Math.max(0, (p.peakControl || 85) * 0.82) }
-    ];
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'italic');
+    doc.setTextColor(...MUTED_TEXT);
+    doc.text('No time-series observation data recorded for kinetic progression chart.', startX + chartW / 2, startY + chartH / 2 + 2, { align: 'center' });
+    return;
   }
 
   const pointsMap = new Map();
@@ -286,27 +285,33 @@ function drawEfficacyKineticChart(doc, reportData, startX, startY, chartW, chart
   doc.setLineWidth(0.4);
   doc.line(plotLeft, getY(0), plotRight, getY(0));
 
-  // Standard Check Curve (if present)
-  if (stdTrt) {
-    const stdPeak = stdTrt.mortality7 || 75;
-    const stdPoints = points.map(pt => ({
-      daa: pt.daa,
-      val: pt.daa === 0 ? 0 : pt.daa === 7 ? stdPeak : stdPeak * 0.92
-    }));
+  // Standard Check Curve (only from real recorded observations — never fabricated)
+  if (stdTrt && stdTrt.density?.byDaa && Object.keys(stdTrt.density.byDaa).length > 0 && Number.isFinite(stdTrt.mortality7)) {
+    const stdPoints = points
+      .filter(pt => pt.daa === 0 || (stdTrt.density.byDaa[pt.daa] !== undefined && stdTrt.density.byDaa[pt.daa] !== null))
+      .map(pt => {
+        if (pt.daa === 0) return { daa: 0, val: 0 };
+        const pre = stdTrt.density.pre;
+        const cur = stdTrt.density.byDaa[pt.daa];
+        const val = pre > 0 ? Math.max(0, Math.min(100, ((pre - cur) / pre) * 100)) : 0;
+        return { daa: pt.daa, val };
+      });
 
-    doc.setDrawColor(...SLATE_NAVY);
-    doc.setLineWidth(0.45);
-    for (let i = 0; i < stdPoints.length - 1; i++) {
-      const p1 = stdPoints[i];
-      const p2 = stdPoints[i + 1];
-      doc.line(getX(p1.daa), getY(p1.val), getX(p2.daa), getY(p2.val));
+    if (stdPoints.length > 1) {
+      doc.setDrawColor(...SLATE_NAVY);
+      doc.setLineWidth(0.45);
+      for (let i = 0; i < stdPoints.length - 1; i++) {
+        const p1 = stdPoints[i];
+        const p2 = stdPoints[i + 1];
+        doc.line(getX(p1.daa), getY(p1.val), getX(p2.daa), getY(p2.val));
+      }
+      stdPoints.forEach(pt => {
+        const x = getX(pt.daa);
+        const y = getY(pt.val);
+        doc.setFillColor(...SLATE_NAVY);
+        doc.rect(x - 0.8, y - 0.8, 1.6, 1.6, 'F');
+      });
     }
-    stdPoints.forEach(pt => {
-      const x = getX(pt.daa);
-      const y = getY(pt.val);
-      doc.setFillColor(...SLATE_NAVY);
-      doc.rect(x - 0.8, y - 0.8, 1.6, 1.6, 'F');
-    });
   }
 
   // Plot Tested Formulation Kinetic Curve
@@ -548,8 +553,8 @@ export async function generateInstitutionalPDF(reportData) {
     { label: 'DOMINANT TARGET', val: reportData.dominantFloraName, sub: 'Field Infestation' },
     { label: 'PROTOCOL REF', val: dc.protocolRefNo, sub: `Year ${year}` },
     { label: 'APPLICATION METHOD', val: dc.applicationMethod || 'Foliar Spray', sub: dc.applicationTiming || 'Post-emergence' },
-    { label: 'AGRO-CLIMATIC ZONE', val: dc.climateZone || 'Tropical monsoon', sub: `${dc.state || 'Trial Site'}, India` },
-    { label: 'EVALUATION STATUS', val: `${dc.status} • ${dc.result}`, sub: 'Clearance Granted' }
+    { label: 'AGRO-CLIMATIC ZONE', val: dc.climateZone || 'Not recorded', sub: [dc.state, dc.country].filter(Boolean).join(', ') || 'Not recorded' },
+    { label: 'EVALUATION STATUS', val: `${dc.status} • ${dc.result}`, sub: dc.status === 'Finalized' ? 'Finalized Record' : 'Draft / In Progress' }
   ];
 
   gridCells.forEach((cell, idx) => {
@@ -998,8 +1003,8 @@ export async function generateInstitutionalPDF(reportData) {
     body: [
       ['Target Growth Stage at Spray:', dc.weedGrowthStage || 'Vegetative (active growth)'],
       ['Application Timing & Equipment:', `${dc.applicationTiming || 'Post-emergence'} via ${dc.nozzleType || 'Flat fan spray nozzle'}`],
-      ['Carrier Volume (Water Volume):', dc.sprayVolume || 'Standard calibrated field volume (500 L/ha)'],
-      ['Calibrated Test Formulation Dose:', `${displayTrts[0]?.dosePerLitre || reportData.selectedCalibratedDose || 'Calibrated rate'} of ${dc.productName}`]
+      ['Carrier Volume (Water Volume):', dc.sprayVolume || 'Not recorded'],
+      ['Calibrated Test Formulation Dose:', `${displayTrts[0]?.dosePerLitre || reportData.selectedCalibratedDose || 'Not recorded'} of ${dc.productName}`]
     ],
     theme: 'grid',
     headStyles: { fillColor: SLATE_NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'center', cellPadding: 1.8 },
@@ -1022,9 +1027,9 @@ export async function generateInstitutionalPDF(reportData) {
     margin: { left: 14, right: 14 },
     tableWidth: 182,
     body: [
-      ['Tillage Practice:', dc.tillageType || 'Conventional', 'Replications:', dc.replications || 'Not applicable (3 Reps)'],
-      ['Total Treatments:', String(displayTrts.length), 'Treatment Plot Area:', dc.treatmentPlotArea || '5 cents/treatment'],
-      ['Trial Site Type:', dc.siteType || 'Field Crop', 'Study Experimental Design:', dc.studyDesign || 'Large Plot demo / RCBD']
+      ['Tillage Practice:', dc.tillageType || 'Not recorded', 'Replications:', dc.replications || 'Not recorded'],
+      ['Total Treatments:', String(displayTrts.length), 'Treatment Plot Area:', dc.treatmentPlotArea || 'Not recorded'],
+      ['Trial Site Type:', dc.siteType || 'Not recorded', 'Study Experimental Design:', dc.studyDesign || 'Not recorded']
     ],
     theme: 'plain',
     styles: { fontSize: 7.5, cellPadding: 1.4, textColor: DARK_TEXT },
@@ -1049,8 +1054,8 @@ export async function generateInstitutionalPDF(reportData) {
     tableWidth: 182,
     body: [
       ['Location Name:', dc.locationName, 'Postal Pincode:', dc.postalCode || '—'],
-      ['GPS Latitude:', String(dc.latitude), 'Agro-Climatic Zone:', dc.climateZone || 'Tropical agro-climatic zone'],
-      ['GPS Longitude:', String(dc.longitude), 'State / Country:', `${dc.state ? dc.state + ', ' : ''}${dc.country || 'India'}`]
+      ['GPS Latitude:', String(dc.latitude), 'Agro-Climatic Zone:', dc.climateZone || 'Not recorded'],
+      ['GPS Longitude:', String(dc.longitude), 'State / Country:', [dc.state, dc.country].filter(Boolean).join(', ') || 'Not recorded']
     ],
     theme: 'plain',
     styles: { fontSize: 7.5, cellPadding: 1.4, textColor: DARK_TEXT },
@@ -1207,25 +1212,25 @@ export async function generateInstitutionalPDF(reportData) {
       {
         title: 'EQUIPMENT CALIBRATION',
         bullets: [
-          'Sprayer: Calibrated Knapsack / Boom',
-          `Nozzle: ${dc.nozzleType || 'Flat fan 8002/11002'}`,
-          'Operating Pressure: 2.0-2.5 bar uniform'
+          `Method: ${dc.applicationMethod || 'Not recorded'}`,
+          `Nozzle: ${dc.nozzleType || 'Not recorded'}`,
+          `Carrier Volume: ${dc.sprayVolume || 'Not recorded'}`
         ]
       },
       {
         title: 'ATMOSPHERIC WINDOW',
         bullets: [
-          `Wind Speed: ${dc.weather.wind} km/h (Permissible < 12)`,
-          `Temp: ${dc.weather.temperature}C | RH: ${dc.weather.humidity}%`,
-          'Rainfastness: >= 4-6h dry period confirmed'
+          `Wind Speed: ${dc.weather.wind} km/h`,
+          `Temp: ${dc.weather.temperature}°C | RH: ${dc.weather.humidity}%`,
+          `Rainfall: ${dc.weather.rain} mm`
         ]
       },
       {
         title: 'PHENOLOGY & CANOPY TARGET',
         bullets: [
-          `Crop Stage: ${dc.cropStage || 'Vegetative (Active growth)'}`,
-          `Target Flora: ${dc.weedGrowthStage || '2-6 Leaf stage'}`,
-          'Foliar Moisture: No dew / dry leaf surface'
+          `Crop Stage: ${dc.cropStage || 'Not recorded'}`,
+          `Target Stage: ${dc.weedGrowthStage || 'Not recorded'}`,
+          `Application Timing: ${dc.applicationTiming || 'Not recorded'}`
         ]
       }
     ];
@@ -1658,44 +1663,75 @@ export async function generateInstitutionalPDF(reportData) {
       }
     });
   } else {
-    const anova = stats.anova || {};
-    autoTable(doc, {
-      startY: curY,
-      margin: { left: 14, right: 14 },
-      tableWidth: 182,
-      head: [['Source of Variation', 'DF', 'Sum of Squares (SS)', 'Mean Squares (MS)', 'F-Calculated', 'p-Value', 'Statistical Significance']],
-      body: [
-        ['Treatments', `${anova.dfBetween ?? (reportData.treatments.length - 1)}`, `${(anova.ssBetween ?? 0).toFixed(2)}`, `${(anova.msBetween ?? 0).toFixed(2)}`, `${(anova.F ?? 0).toFixed(2)}`, anova.pValue != null ? (anova.pValue < 0.0001 ? '< 0.0001' : anova.pValue.toExponential(3)) : '—', anova.pValue != null && anova.pValue < 0.05 ? 'Significant (p < 0.05) *' : 'Non-significant'],
-        ['Error (Within)', `${anova.dfWithin ?? (reportData.treatments.length * 2)}`, `${(anova.ssWithin ?? 0).toFixed(2)}`, `${(anova.msWithin ?? 0).toFixed(2)}`, '—', '—', '—'],
-        ['Total', `${(anova.dfBetween ?? 0) + (anova.dfWithin ?? 0)}`, `${((anova.ssBetween ?? 0) + (anova.ssWithin ?? 0)).toFixed(2)}`, '—', '—', '—', '—']
-      ],
-      theme: 'grid',
-      headStyles: { fillColor: SLATE_NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 6.8, halign: 'center', cellPadding: 1.8 },
-      styles: { fontSize: 6.8, cellPadding: 1.5, lineColor: BORDER_RULE, lineWidth: 0.2, textColor: DARK_TEXT, halign: 'center' },
-      alternateRowStyles: { fillColor: ROW_ALT_BG },
-      columnStyles: {
-        0: { cellWidth: 38, halign: 'left', fontStyle: 'bold' },
-        1: { cellWidth: 14 },
-        2: { cellWidth: 28 },
-        3: { cellWidth: 28 },
-        4: { cellWidth: 22 },
-        5: { cellWidth: 22 },
-        6: { cellWidth: 30, fontStyle: 'bold', textColor: MIKLENS_GREEN }
-      }
-    });
+    const anova = stats.anova;
+    if (!anova || anova.error) {
+      autoTable(doc, {
+        startY: curY,
+        margin: { left: 14, right: 14 },
+        tableWidth: 182,
+        head: [['One-Way ANOVA Status']],
+        body: [[anova?.error || 'Insufficient replicated observations for ANOVA (requires ≥ 2 treatments with ≥ 2 replicates per treatment).']],
+        theme: 'grid',
+        headStyles: { fillColor: SLATE_NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'left', cellPadding: 2 },
+        styles: { fontSize: 7, cellPadding: 2.2, lineColor: BORDER_RULE, lineWidth: 0.2, textColor: MUTED_TEXT, fontStyle: 'italic' }
+      });
+      curY = doc.lastAutoTable.finalY + 4;
+    } else {
+      const dfT = anova.dfTreat ?? anova.dfBetween;
+      const ssT = anova.ssTreat ?? anova.ssBetween;
+      const msT = anova.msTreat ?? anova.msBetween;
+      const dfB = anova.dfBlock;
+      const ssB = anova.ssBlock;
+      const msB = anova.msBlock;
+      const dfE = anova.dfError ?? anova.dfWithin;
+      const ssE = anova.ssError ?? anova.ssWithin;
+      const msE = anova.msError ?? anova.msWithin;
+      const fVal = anova.fStatistic ?? anova.fVal ?? anova.F;
+      const pVal = anova.pValue ?? anova.pVal;
+      const dfTot = anova.dfTotal ?? ((dfT || 0) + (dfB || 0) + (dfE || 0));
+      const ssTot = anova.ssTotal ?? ((ssT || 0) + (ssB || 0) + (ssE || 0));
 
-    curY = doc.lastAutoTable.finalY + 3;
-    // Precision banner
-    doc.setFillColor(...LIGHT_GREEN_TINT);
-    doc.roundedRect(14, curY, pw - 28, 8, 1.5, 1.5, 'F');
-    doc.setDrawColor(...BORDER_EMERALD);
-    doc.roundedRect(14, curY, pw - 28, 8, 1.5, 1.5, 'D');
+      const anovaRows = [
+        ['Treatments', dfT != null ? `${dfT}` : '—', ssT != null ? ssT.toFixed(2) : '—', msT != null ? msT.toFixed(2) : '—', fVal != null ? fVal.toFixed(2) : '—', pVal != null ? (pVal < 0.0001 ? '< 0.0001' : pVal.toExponential(3)) : '—', pVal != null ? (pVal < 0.05 ? 'Significant (p < 0.05) *' : 'Non-significant') : '—'],
+        ...(dfB > 0 ? [['Blocks (Reps)', `${dfB}`, ssB != null ? ssB.toFixed(2) : '—', msB != null ? msB.toFixed(2) : '—', anova.fBlock != null ? anova.fBlock.toFixed(2) : '—', anova.pBlock != null ? (anova.pBlock < 0.0001 ? '< 0.0001' : anova.pBlock.toExponential(3)) : '—', '—']] : []),
+        ['Error (Within)', dfE != null ? `${dfE}` : '—', ssE != null ? ssE.toFixed(2) : '—', msE != null ? msE.toFixed(2) : '—', '—', '—', '—'],
+        ['Total', `${dfTot}`, ssTot != null ? ssTot.toFixed(2) : '—', '—', '—', '—', '—']
+      ];
 
-    doc.setFontSize(7.2);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...MIKLENS_GREEN);
-    doc.text(`Precision Statistics:  SE(m) ± : ${stats.sem}    |    Critical Difference (CD at 5% / LSD) : ${stats.cd5}    |    CV (%) : ${stats.cv}%`, pw / 2, curY + 5.2, { align: 'center' });
-    curY += 11;
+      autoTable(doc, {
+        startY: curY,
+        margin: { left: 14, right: 14 },
+        tableWidth: 182,
+        head: [['Source of Variation', 'DF', 'Sum of Squares (SS)', 'Mean Squares (MS)', 'F-Calculated', 'p-Value', 'Statistical Significance']],
+        body: anovaRows,
+        theme: 'grid',
+        headStyles: { fillColor: SLATE_NAVY, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 6.8, halign: 'center', cellPadding: 1.8 },
+        styles: { fontSize: 6.8, cellPadding: 1.5, lineColor: BORDER_RULE, lineWidth: 0.2, textColor: DARK_TEXT, halign: 'center' },
+        alternateRowStyles: { fillColor: ROW_ALT_BG },
+        columnStyles: {
+          0: { cellWidth: 38, halign: 'left', fontStyle: 'bold' },
+          1: { cellWidth: 14 },
+          2: { cellWidth: 28 },
+          3: { cellWidth: 28 },
+          4: { cellWidth: 22 },
+          5: { cellWidth: 22 },
+          6: { cellWidth: 30, fontStyle: 'bold', textColor: MIKLENS_GREEN }
+        }
+      });
+
+      curY = doc.lastAutoTable.finalY + 3;
+      // Precision banner
+      doc.setFillColor(...LIGHT_GREEN_TINT);
+      doc.roundedRect(14, curY, pw - 28, 8, 1.5, 1.5, 'F');
+      doc.setDrawColor(...BORDER_EMERALD);
+      doc.roundedRect(14, curY, pw - 28, 8, 1.5, 1.5, 'D');
+
+      doc.setFontSize(7.2);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...MIKLENS_GREEN);
+      doc.text(`Precision Statistics:  SE(m) ± : ${stats.sem}    |    Critical Difference (CD at 5% / LSD) : ${stats.cd5}    |    CV (%) : ${stats.cv}%`, pw / 2, curY + 5.2, { align: 'center' });
+      curY += 11;
+    }
   }
 
   // Harvest Data Table (if present)
@@ -2377,9 +2413,9 @@ export async function generateInstitutionalDocx(reportData) {
         new TableRow({
           children: [
             createDocxCell({ text: 'Tillage Practice:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: dc.tillageType || 'Conventional', width: 25, bold: true }),
+            createDocxCell({ text: dc.tillageType || 'Not recorded', width: 25, bold: true }),
             createDocxCell({ text: 'Replications:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: dc.replications || '3 Replications', width: 25, bold: true })
+            createDocxCell({ text: dc.replications || 'Not recorded', width: 25, bold: true })
           ]
         }),
         new TableRow({
@@ -2387,15 +2423,15 @@ export async function generateInstitutionalDocx(reportData) {
             createDocxCell({ text: 'Total Treatments:', bold: true, width: 25, textColor: HEX_MUTED }),
             createDocxCell({ text: String(displayTrts.length), width: 25, bold: true }),
             createDocxCell({ text: 'Treatment Plot Area:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: dc.treatmentPlotArea || '5 cents/treatment', width: 25, bold: true })
+            createDocxCell({ text: dc.treatmentPlotArea || 'Not recorded', width: 25, bold: true })
           ]
         }),
         new TableRow({
           children: [
             createDocxCell({ text: 'Study Design:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: dc.studyDesign || 'Large Plot demo / RCBD', width: 25, bold: true }),
+            createDocxCell({ text: dc.studyDesign || 'Not recorded', width: 25, bold: true }),
             createDocxCell({ text: 'Application Timing:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: dc.applicationTiming || 'Post-emergence', width: 25, bold: true })
+            createDocxCell({ text: dc.applicationTiming || 'Not recorded', width: 25, bold: true })
           ]
         })
       ]
@@ -2422,7 +2458,7 @@ export async function generateInstitutionalDocx(reportData) {
             createDocxCell({ text: 'GPS Latitude:', bold: true, width: 25, textColor: HEX_MUTED }),
             createDocxCell({ text: String(dc.latitude), width: 25, bold: true }),
             createDocxCell({ text: 'Agro-Climatic Zone:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: dc.climateZone || 'Tropical agro-climatic zone', width: 25, bold: true })
+            createDocxCell({ text: dc.climateZone || 'Not recorded', width: 25, bold: true })
           ]
         }),
         new TableRow({
@@ -2430,7 +2466,7 @@ export async function generateInstitutionalDocx(reportData) {
             createDocxCell({ text: 'GPS Longitude:', bold: true, width: 25, textColor: HEX_MUTED }),
             createDocxCell({ text: String(dc.longitude), width: 25, bold: true }),
             createDocxCell({ text: 'State & Country:', bold: true, width: 25, textColor: HEX_MUTED }),
-            createDocxCell({ text: `${dc.state ? dc.state + ', ' : ''}${dc.country || 'India'}`, width: 25, bold: true })
+            createDocxCell({ text: [dc.state, dc.country].filter(Boolean).join(', ') || 'Not recorded', width: 25, bold: true })
           ]
         })
       ]
@@ -2591,17 +2627,17 @@ export async function generateInstitutionalDocx(reportData) {
         new TableRow({
           children: [
             createDocxCell({
-              text: `• Sprayer: Calibrated Knapsack / Boom\n• Nozzle: ${dc.nozzleType || 'Flat fan 8002/11002'}\n• Operating Pressure: 2.0-2.5 bar uniform`,
+              text: `• Method: ${dc.applicationMethod || 'Not recorded'}\n• Nozzle: ${dc.nozzleType || 'Not recorded'}\n• Carrier Volume: ${dc.sprayVolume || 'Not recorded'}`,
               width: 33,
               isAlt: true
             }),
             createDocxCell({
-              text: `• Wind Speed: ${dc.weather.wind} km/h (Permissible < 12)\n• Temp: ${dc.weather.temperature}°C | RH: ${dc.weather.humidity}%\n• Rainfastness: ≥ 4-6h dry period confirmed`,
+              text: `• Wind Speed: ${dc.weather.wind} km/h\n• Temp: ${dc.weather.temperature}°C | RH: ${dc.weather.humidity}%\n• Rainfall: ${dc.weather.rain} mm`,
               width: 34,
               isAlt: true
             }),
             createDocxCell({
-              text: `• Crop Stage: ${dc.cropStage || 'Vegetative (Active growth)'}\n• Target Flora: ${dc.weedGrowthStage || '2-6 Leaf stage'}\n• Foliar Moisture: No dew / dry leaf surface`,
+              text: `• Crop Stage: ${dc.cropStage || 'Not recorded'}\n• Target Stage: ${dc.weedGrowthStage || 'Not recorded'}\n• Application Timing: ${dc.applicationTiming || 'Not recorded'}`,
               width: 33,
               isAlt: true
             })
@@ -2955,6 +2991,11 @@ export async function generateInstitutionalDocx(reportData) {
           }))
         ]
       })
+    ] : (!stats.anova || stats.anova.error) ? [
+      new Paragraph({
+        text: stats.anova?.error || 'Insufficient replicated observations for ANOVA (requires ≥ 2 treatments with ≥ 2 replicates per treatment).',
+        style: 'Normal'
+      })
     ] : [
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
@@ -2972,19 +3013,31 @@ export async function generateInstitutionalDocx(reportData) {
           new TableRow({
             children: [
               createDocxCell({ text: 'Treatments', bold: true, width: 24 }),
-              createDocxCell({ text: String(stats.anova?.dfBetween ?? (reportData.treatments.length - 1)), align: AlignmentType.CENTER, width: 10 }),
-              createDocxCell({ text: (stats.anova?.ssBetween ?? 0).toFixed(2), align: AlignmentType.CENTER, width: 16 }),
-              createDocxCell({ text: (stats.anova?.msBetween ?? 0).toFixed(2), align: AlignmentType.CENTER, width: 16 }),
-              createDocxCell({ text: (stats.anova?.F ?? 0).toFixed(2), bold: true, align: AlignmentType.CENTER, width: 14 }),
-              createDocxCell({ text: stats.anova?.pValue ? stats.anova.pValue.toExponential(3) : '—', bold: true, highlight: true, align: AlignmentType.CENTER, width: 20 })
+              createDocxCell({ text: String(stats.anova.dfTreat ?? stats.anova.dfBetween ?? '—'), align: AlignmentType.CENTER, width: 10 }),
+              createDocxCell({ text: (stats.anova.ssTreat ?? stats.anova.ssBetween) != null ? (stats.anova.ssTreat ?? stats.anova.ssBetween).toFixed(2) : '—', align: AlignmentType.CENTER, width: 16 }),
+              createDocxCell({ text: (stats.anova.msTreat ?? stats.anova.msBetween) != null ? (stats.anova.msTreat ?? stats.anova.msBetween).toFixed(2) : '—', align: AlignmentType.CENTER, width: 16 }),
+              createDocxCell({ text: (stats.anova.fStatistic ?? stats.anova.fVal ?? stats.anova.F) != null ? (stats.anova.fStatistic ?? stats.anova.fVal ?? stats.anova.F).toFixed(2) : '—', bold: true, align: AlignmentType.CENTER, width: 14 }),
+              createDocxCell({ text: (stats.anova.pValue ?? stats.anova.pVal) != null ? (stats.anova.pValue ?? stats.anova.pVal).toExponential(3) : '—', bold: true, highlight: true, align: AlignmentType.CENTER, width: 20 })
             ]
           }),
+          ...(stats.anova.dfBlock > 0 ? [
+            new TableRow({
+              children: [
+                createDocxCell({ text: 'Blocks (Reps)', bold: true, isAlt: true, width: 24 }),
+                createDocxCell({ text: String(stats.anova.dfBlock), isAlt: true, align: AlignmentType.CENTER, width: 10 }),
+                createDocxCell({ text: stats.anova.ssBlock != null ? stats.anova.ssBlock.toFixed(2) : '—', isAlt: true, align: AlignmentType.CENTER, width: 16 }),
+                createDocxCell({ text: stats.anova.msBlock != null ? stats.anova.msBlock.toFixed(2) : '—', isAlt: true, align: AlignmentType.CENTER, width: 16 }),
+                createDocxCell({ text: stats.anova.fBlock != null ? stats.anova.fBlock.toFixed(2) : '—', isAlt: true, align: AlignmentType.CENTER, width: 14 }),
+                createDocxCell({ text: stats.anova.pBlock != null ? stats.anova.pBlock.toExponential(3) : '—', isAlt: true, align: AlignmentType.CENTER, width: 20 })
+              ]
+            })
+          ] : []),
           new TableRow({
             children: [
               createDocxCell({ text: 'Error (Within)', bold: true, isAlt: true, width: 24 }),
-              createDocxCell({ text: String(stats.anova?.dfWithin ?? (reportData.treatments.length * 2)), isAlt: true, align: AlignmentType.CENTER, width: 10 }),
-              createDocxCell({ text: (stats.anova?.ssWithin ?? 0).toFixed(2), isAlt: true, align: AlignmentType.CENTER, width: 16 }),
-              createDocxCell({ text: (stats.anova?.msWithin ?? 0).toFixed(2), isAlt: true, align: AlignmentType.CENTER, width: 16 }),
+              createDocxCell({ text: String(stats.anova.dfError ?? stats.anova.dfWithin ?? '—'), isAlt: true, align: AlignmentType.CENTER, width: 10 }),
+              createDocxCell({ text: (stats.anova.ssError ?? stats.anova.ssWithin) != null ? (stats.anova.ssError ?? stats.anova.ssWithin).toFixed(2) : '—', isAlt: true, align: AlignmentType.CENTER, width: 16 }),
+              createDocxCell({ text: (stats.anova.msError ?? stats.anova.msWithin) != null ? (stats.anova.msError ?? stats.anova.msWithin).toFixed(2) : '—', isAlt: true, align: AlignmentType.CENTER, width: 16 }),
               createDocxCell({ text: '—', isAlt: true, align: AlignmentType.CENTER, width: 14 }),
               createDocxCell({ text: '—', isAlt: true, align: AlignmentType.CENTER, width: 20 })
             ]
@@ -2992,8 +3045,8 @@ export async function generateInstitutionalDocx(reportData) {
           new TableRow({
             children: [
               createDocxCell({ text: 'Total', bold: true, width: 24 }),
-              createDocxCell({ text: String((stats.anova?.dfBetween ?? 0) + (stats.anova?.dfWithin ?? 0)), align: AlignmentType.CENTER, width: 10 }),
-              createDocxCell({ text: ((stats.anova?.ssBetween ?? 0) + (stats.anova?.ssWithin ?? 0)).toFixed(2), align: AlignmentType.CENTER, width: 16 }),
+              createDocxCell({ text: String(stats.anova.dfTotal ?? ((stats.anova.dfTreat ?? 0) + (stats.anova.dfBlock ?? 0) + (stats.anova.dfError ?? 0))), align: AlignmentType.CENTER, width: 10 }),
+              createDocxCell({ text: (stats.anova.ssTotal ?? ((stats.anova.ssTreat ?? 0) + (stats.anova.ssBlock ?? 0) + (stats.anova.ssError ?? 0))).toFixed(2), align: AlignmentType.CENTER, width: 16 }),
               createDocxCell({ text: '—', align: AlignmentType.CENTER, width: 16 }),
               createDocxCell({ text: '—', align: AlignmentType.CENTER, width: 14 }),
               createDocxCell({ text: '—', align: AlignmentType.CENTER, width: 20 })
@@ -3070,25 +3123,23 @@ export async function generateInstitutionalDocx(reportData) {
           ]
         }),
         ...(reportData.treatmentTimeline && reportData.treatmentTimeline.length > 0
-          ? reportData.treatmentTimeline.map(t => ({
-              daa: t.daa,
-              label: t.status || (t.daa === 0 ? 'Pre-Treatment' : `Post-Treatment ${t.daa} DAT`),
-              controlPct: t.controlPct
+          ? reportData.treatmentTimeline.map((t, idx) => new TableRow({
+              children: [
+                createDocxCell({ text: `${t.daa} DAT (${t.status || (t.daa === 0 ? 'Pre-Treatment' : `Post-Treatment ${t.daa} DAT`)})`, isAlt: idx % 2 === 1, bold: true, align: AlignmentType.CENTER, width: 22 }),
+                createDocxCell({ text: renderAsciiProgressBar(t.controlPct), isAlt: idx % 2 === 1, bold: true, width: 44 }),
+                createDocxCell({ text: `${t.controlPct.toFixed(1)}%`, isAlt: idx % 2 === 1, highlight: true, bold: true, align: AlignmentType.CENTER, width: 17 }),
+                createDocxCell({ text: t.controlPct >= 70 ? 'PASS (>= 70%)' : 'BELOW CUTOFF', isAlt: idx % 2 === 1, bold: true, align: AlignmentType.CENTER, width: 17 })
+              ]
             }))
-          : [
-              { daa: 0, label: 'Pre-Treatment', controlPct: 0 },
-              { daa: 7, label: 'Early Knockdown', controlPct: p.peakControl || 85 },
-              { daa: 15, label: 'Active Suppression', controlPct: Math.max(0, (p.peakControl || 85) * 0.9) },
-              { daa: 30, label: 'Residual Suppression', controlPct: Math.max(0, (p.peakControl || 85) * 0.82) }
-            ]
-        ).map((k, idx) => new TableRow({
-          children: [
-            createDocxCell({ text: `${k.daa} DAT (${k.label})`, isAlt: idx % 2 === 1, bold: true, align: AlignmentType.CENTER, width: 22 }),
-            createDocxCell({ text: renderAsciiProgressBar(k.controlPct), isAlt: idx % 2 === 1, bold: true, width: 44 }),
-            createDocxCell({ text: `${k.controlPct.toFixed(1)}%`, isAlt: idx % 2 === 1, highlight: true, bold: true, align: AlignmentType.CENTER, width: 17 }),
-            createDocxCell({ text: k.controlPct >= 70 ? 'PASS (>= 70%)' : 'BELOW CUTOFF', isAlt: idx % 2 === 1, bold: true, align: AlignmentType.CENTER, width: 17 })
-          ]
-        }))
+          : [new TableRow({
+              children: [
+                createDocxCell({ text: '—', align: AlignmentType.CENTER, width: 22 }),
+                createDocxCell({ text: 'No time-series observation data recorded.', width: 44 }),
+                createDocxCell({ text: '—', align: AlignmentType.CENTER, width: 17 }),
+                createDocxCell({ text: '—', align: AlignmentType.CENTER, width: 17 })
+              ]
+            })]
+        )
       ]
     }),
     new Paragraph({ text: '' }),

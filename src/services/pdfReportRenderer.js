@@ -114,33 +114,43 @@ async function renderStandard(reportData, options = {}) {
     } catch { /* best-effort metadata embedding */ }
   }
 
-  // Full-width colored header band
+  // Full-width colored header band with subtle accent rule
   doc.setFillColor(...color);
-  doc.rect(0, 0, pw, 50, 'F');
+  doc.rect(0, 0, pw, 54, 'F');
+  doc.setFillColor(255, 255, 255);
+  doc.rect(0, 54, pw, 1.5, 'F');
 
-  // Logo placeholder — grey 30×30mm rectangle in top-right corner of header band (Task 9.1)
-  doc.setFillColor(180, 180, 180);
-  doc.rect(pw - 44, 10, 30, 30, 'F');
-  doc.setFontSize(7);
-  doc.setTextColor(100, 100, 100);
-  doc.text('LOGO', pw - 29, 27, { align: 'center' });
+  // Top-left brand eyebrow badge
+  doc.setFontSize(8);
+  doc.setFont(undefined, 'bold');
+  doc.setTextColor(220, 245, 240);
+  const orgLabel = (meta.organisation || 'MIKLENS BIO R&D CENTRE').toUpperCase();
+  doc.text(orgLabel, 14, 13);
+
+  // Top-right category pill badge
+  const categoryLabel = (category.charAt(0).toUpperCase() + category.slice(1)) + ' Trial Report';
+  doc.setFontSize(7.5);
+  const badgeW = Math.max(38, doc.getTextWidth(categoryLabel.toUpperCase()) + 10);
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(pw - 14 - badgeW, 7.5, badgeW, 7.5, 1.5, 1.5, 'F');
+  doc.setTextColor(...color);
+  doc.text(categoryLabel.toUpperCase(), pw - 14 - badgeW / 2, 12.6, { align: 'center' });
 
   // Project name — large white centered
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(24);
+  doc.setFontSize(22);
   doc.setFont(undefined, 'bold');
   const projectName = meta.projectName || 'Untitled Project';
-  doc.text(projectName, (pw - 34) / 2, 24, { align: 'center', maxWidth: pw - 54 });
+  const titleLines = doc.splitTextToSize(projectName, pw - 32);
+  doc.text(titleLines.slice(0, 2), pw / 2, titleLines.length > 1 ? 25 : 30, { align: 'center' });
 
-  // Category badge + design label
-  doc.setFontSize(11);
+  // Design subtitle
+  doc.setFontSize(9.5);
   doc.setFont(undefined, 'normal');
-  const categoryLabel = (category.charAt(0).toUpperCase() + category.slice(1)) + ' Trial';
-  doc.text(categoryLabel, (pw - 34) / 2, 35, { align: 'center' });
-  doc.setFontSize(9);
-  const designLine = `Design: ${meta.designLabel || meta.design || 'RCBD'} — ${meta.treatments || '?'} Treatments × ${meta.replications || '?'} Replications`;
-  doc.text(designLine, (pw - 34) / 2, 42, { align: 'center' });
-  doc.setTextColor(0, 0, 0);
+  doc.setTextColor(235, 250, 248);
+  const designLine = `${meta.designLabel || meta.design || 'RCBD'}  •  ${meta.treatments || '—'} Treatments × ${meta.replications || '—'} Replications`;
+  doc.text(designLine, pw / 2, 46, { align: 'center' });
+  doc.setTextColor(15, 23, 42);
 
   // Format GPS to 6 decimal places if stored as "lat, lon" string (Task 9.1)
   let gpsDisplay = meta.gps || '—';
@@ -155,35 +165,83 @@ async function renderStandard(reportData, options = {}) {
     }
   }
 
-  // Metadata grid (2 columns, 10pt)
-  let y = 62;
-  doc.setFontSize(10);
+  // Executive Trial Profile Card (autoTable for crisp alignment & borders)
+  let y = 66;
   const appDates = Array.isArray(meta.applicationDates) ? meta.applicationDates.join(', ') : (meta.applicationDates || '—');
   const metaGrid = [
-    ['Crop',           meta.crop || '—',           'Variety',       meta.variety || '—'],
-    ['Location',       meta.location || '—',        'Investigator',  meta.investigator || '—'],
-    ['Organisation',   meta.organisation || '—',    'Prev. Crop',    meta.previousCrop || '—'],
+    ['Crop',           meta.crop || '—',           'Variety',        meta.variety || '—'],
+    ['Location',       meta.location || '—',       'Investigator',   meta.investigator || '—'],
+    ['Organisation',   meta.organisation || '—',   'Previous Crop',  meta.previousCrop || '—'],
     ['Irrigation',     meta.irrigationMethod || '—','Plant Popul.',  meta.plantPopulation || '—'],
-    ['Trial Period',   appDates,                    'Report Date',   meta.reportDate || '—'],
-    ['GPS',            gpsDisplay,                  'Target Species',meta.targetSpecies || '—'],
+    ['Trial Period',   appDates,                   'Report Date',    meta.reportDate || '—'],
+    ['GPS Coords',     gpsDisplay,                 'Target Species', meta.targetSpecies || '—'],
   ];
-  const col1x = 14, col2x = 65, col3x = 110, col4x = 155;
-  for (const row of metaGrid) {
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: 14, right: 14 },
+    tableWidth: pw - 28,
+    head: [['TRIAL PROFILE & STUDY METADATA', '', '', '']],
+    body: metaGrid,
+    theme: 'grid',
+    headStyles: {
+      fillColor: [30, 41, 59],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+      fontSize: 8.5,
+      cellPadding: 3.5,
+    },
+    styles: {
+      fontSize: 9,
+      cellPadding: 3.5,
+      lineColor: [203, 213, 225],
+      lineWidth: 0.25,
+      textColor: [15, 23, 42],
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: {
+      0: { cellWidth: 32, fontStyle: 'bold', textColor: [71, 85, 105] },
+      1: { cellWidth: 59 },
+      2: { cellWidth: 32, fontStyle: 'bold', textColor: [71, 85, 105] },
+      3: { cellWidth: 59 },
+    },
+  });
+  y = doc.lastAutoTable.finalY + 10;
+
+  // Quick KPI strip on cover page
+  const kpiBoxW = (pw - 28 - 8) / 3;
+  const kpiData = [
+    { label: 'TREATMENTS', value: String(meta.treatments || '—') },
+    { label: 'REPLICATIONS', value: String(meta.replications || '—') },
+    { label: 'PRIMARY METRIC', value: String(param.label || param.key || '—') },
+  ];
+  kpiData.forEach((kpi, idx) => {
+    const kx = 14 + idx * (kpiBoxW + 4);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(kx, y, kpiBoxW, 20, 2, 2, 'F');
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(kx, y, kpiBoxW, 20, 2, 2, 'D');
+    doc.setFillColor(...color);
+    doc.rect(kx, y, 2.5, 20, 'F');
+
+    doc.setFontSize(7);
     doc.setFont(undefined, 'bold');
-    doc.text(row[0] + ':', col1x, y);
-    doc.setFont(undefined, 'normal');
-    doc.text(String(row[1]), col2x, y, { maxWidth: 40 });
-    doc.setFont(undefined, 'bold');
-    doc.text(row[2] + ':', col3x, y);
-    doc.setFont(undefined, 'normal');
-    doc.text(String(row[3]), col4x, y, { maxWidth: 40 });
-    y += 9;
-  }
+    doc.setTextColor(100, 116, 139);
+    doc.text(kpi.label, kx + 6, y + 7);
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text(doc.splitTextToSize(kpi.value, kpiBoxW - 9)[0] || kpi.value, kx + 6, y + 14.5);
+  });
 
   // Confidential footer on cover page
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.3);
+  doc.line(14, ph - 20, pw - 14, ph - 20);
   doc.setFontSize(8);
-  doc.setTextColor(120, 120, 120);
-  doc.text('CONFIDENTIAL — For Research Purposes Only', pw / 2, ph - 14, { align: 'center' });
+  doc.setFont(undefined, 'normal');
+  doc.setTextColor(100, 116, 139);
+  doc.text('CONFIDENTIAL — For Research Purposes Only', pw / 2, ph - 13, { align: 'center' });
   doc.setTextColor(0, 0, 0);
 
   doc.addPage();

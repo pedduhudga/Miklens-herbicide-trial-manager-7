@@ -365,9 +365,9 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     postalCode: postalCode || 'N/A',
     climateZone: userOverrides.climateZone || primaryTrial.ClimateZone || (locationName !== 'Field Trial Site' ? `${locationName} Agro-Climatic Zone` : 'Agro-Climatic Zone'),
     state: userOverrides.state || primaryTrial.State || project?.State || '',
-    country: primaryTrial.Country || 'India',
-    tillageType: userOverrides.tillageType || primaryTrial.TillageType || 'Standard field cultivation',
-    treatmentPlotArea: userOverrides.plotArea || primaryTrial.PlotSize || primaryTrial.PlotArea || project?.PlotSize || 'Standard Plot Dimensions',
+    country: userOverrides.country || primaryTrial.Country || project?.Country || '',
+    tillageType: userOverrides.tillageType || primaryTrial.TillageType || project?.TillageType || 'Not recorded',
+    treatmentPlotArea: userOverrides.plotArea || primaryTrial.PlotSize || primaryTrial.PlotArea || project?.PlotSize || 'Not recorded',
     studyDesign: (() => {
       if (userOverrides.studyDesign) return userOverrides.studyDesign;
       const raw = primaryTrial.TrialDesign || primaryTrial.Design || primaryTrial.StudyDesign || primaryTrial.ExperimentalDesign || project?.Design || project?.TrialDesign || project?.StudyDesign || '';
@@ -386,10 +386,10 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
       const rawReps = primaryTrial.Replications || primaryTrial.Reps || primaryTrial.ReplicationCount || project?.Replications || project?.Reps;
       if (rawReps) return `${rawReps} Replications`;
       if (subTrials.length > 1) {
-        const repSet = new Set(subTrials.map(t => t.Replicate || t.Rep).filter(Boolean));
-        return repSet.size > 1 ? `${repSet.size} Replications` : '3 Replications (Standard Block Layout)';
+        const repSet = new Set(subTrials.map(t => t.Replicate || t.Rep || t.Replication).filter(Boolean));
+        return repSet.size > 1 ? `${repSet.size} Replications` : `${subTrials.length} Plots (Replications not tagged)`;
       }
-      return 'Observational Field Demonstration (Non-Replicated)';
+      return 'Single Plot (Non-Replicated)';
     })(),
     soilTexture: userOverrides.soilTexture || primaryTrial.SoilTexture || primaryTrial.SoilType || project?.SoilType || soilData.texture || '',
     soilDrainage: userOverrides.soilDrainage || primaryTrial.SoilDrainage || '',
@@ -406,12 +406,12 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
        'Post-emergence (Active weed growth)'),
     weedGrowthStage: primaryTrial.WeedGrowthStage || primaryTrial.CropStage || 
       (category === 'herbicide' ? 'Vegetative to active tillering' : 'Vegetative canopy development'),
-    sprayVolume: primaryTrial.WaterVolume ? `${primaryTrial.WaterVolume} L/ha` : (primaryTrial.SprayVolume || 'Recommended field water volume (500 L/ha)'),
-    nozzleType: primaryTrial.Nozzle || primaryTrial.NozzleType || 'Flat fan spray nozzle',
+    sprayVolume: primaryTrial.WaterVolume ? `${primaryTrial.WaterVolume} L/ha` : (primaryTrial.SprayVolume || 'Not recorded'),
+    nozzleType: primaryTrial.Nozzle || primaryTrial.NozzleType || 'Not recorded',
     weather,
     weatherContext,
-    status: (primaryTrial.IsCompleted === true || primaryTrial.IsCompleted === 'true') ? 'Finalized' : 'Completed',
-    result: primaryTrial.Result || 'Verified Efficacy',
+    status: (primaryTrial.IsCompleted === true || primaryTrial.IsCompleted === 'true') ? 'Finalized' : 'Active / In Progress',
+    result: primaryTrial.Result || 'Pending Evaluation',
     userNotes: primaryTrial.Notes || '',
     userConclusion: primaryTrial.Conclusion || '',
   };
@@ -548,7 +548,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
 
   const baselineObs = sortedObs.find(o => Number(o.daa || 0) <= 0) || null;
   const rawBase = baselineObs ? extractObsMetric(baselineObs) : null;
-  const baselineCover = rawBase !== null ? rawBase : (category === 'herbicide' ? 100 : (category === 'pesticide' ? 100 : (category === 'fungicide' ? 100 : 20)));
+  const baselineCover = rawBase !== null ? rawBase : (category === 'herbicide' ? 100 : 0);
 
   let prevCover = null;
   const treatmentTimeline = sortedObs.map(o => {
@@ -682,12 +682,14 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
 
   // 7. Crop Phytotoxicity & Safety Evaluation
   let phytoMean = 0;
-  let phytoReps = [0, 0, 0, 0, 0];
+  let phytoReps = [];
   sortedObs.forEach(o => {
     if (!o) return;
     if (Array.isArray(o.phytotoxicityPlantReps) && o.phytotoxicityPlantReps.length > 0) {
-      phytoReps = o.phytotoxicityPlantReps.map(Number);
-      phytoMean = phytoReps.reduce((a, b) => a + b, 0) / phytoReps.length;
+      phytoReps = o.phytotoxicityPlantReps.map(Number).filter(Number.isFinite);
+      if (phytoReps.length > 0) {
+        phytoMean = phytoReps.reduce((a, b) => a + b, 0) / phytoReps.length;
+      }
     } else if (o.phytotoxicityScore10 !== undefined && o.phytotoxicityScore10 !== '') {
       phytoMean = parseFloat(o.phytotoxicityScore10);
     } else if (o.phytotoxicityPct !== undefined && o.phytotoxicityPct !== '') {
@@ -696,9 +698,6 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
       phytoMean = parseFloat(o.cropPhytotoxicity);
     }
   });
-  if (phytoReps.every(v => v === 0) && phytoMean > 0) {
-    phytoReps = [phytoMean, phytoMean, phytoMean, phytoMean, phytoMean];
-  }
   const phytoDesc = getPhytotoxicityDescription(phytoMean);
 
   // 8. Real Statistical Analysis Engine
@@ -765,30 +764,32 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     cv = meanControl > 0 ? (sd / meanControl) * 100 : 0;
   }
 
-  // Multi-treatment ANOVA if applicable
+  // Multi-treatment ANOVA using REAL sub-trial records (never fabricated replicates)
   let anovaRes = null;
   let cd5 = 0;
   if (!isSingleTrial) {
     try {
-      const anovaGroups = treatments.map(trt => {
-        const tObs = safeJsonParse(trt.trialObj.EfficacyDataJSON || trt.trialObj.Observations, []);
-        const last = tObs[tObs.length - 1];
-        let val = 0;
-        if (last) {
-          if (category === 'nutrition' || category === 'biostimulant') {
-            val = Number(last.overallVigor ?? last.visualVigor ?? last.vigorRating ?? last.vigorScore ?? extractObsMetric(last) ?? 0);
-          } else {
-            val = Number(last.efficacy ?? last.controlPct ?? last.dce ?? last.weedMortalityPct ?? last.weedControlPct ?? extractObsMetric(last) ?? 0);
-          }
-        }
-        return [val, val * 0.98, val * 1.02];
+      const designRaw = String(primaryTrial.TrialDesign || primaryTrial.Design || project?.Design || project?.TrialDesign || '').toUpperCase();
+      const anovaDesign = designRaw.includes('CRD') || designRaw.includes('POT') ? 'CRD' : 'RCBD';
+      const anovaMetric = (category === 'nutrition' || category === 'biostimulant')
+        ? 'vigorRating'
+        : category === 'fungicide'
+          ? 'diseaseSeverity'
+          : category === 'pesticide'
+            ? 'pestCount'
+            : 'controlPct';
+      const result = performANOVA(subTrials, {
+        metric: anovaMetric,
+        design: anovaDesign,
+        activeCategory: category,
       });
-      anovaRes = performANOVA(anovaGroups);
-      if (anovaRes && anovaRes.msWithin) {
-        const errorMs = anovaRes.msWithin;
-        const r = 3;
-        sem = Math.sqrt(errorMs / r);
-        cd5 = sem * Math.sqrt(2) * 2.086; // approximate critical difference at 5%
+      if (result && !result.error) {
+        anovaRes = result;
+        sem = Number.isFinite(result.semGlobal) ? result.semGlobal : 0;
+        cd5 = Number.isFinite(result.cd5) ? result.cd5 : 0;
+        cv = Number.isFinite(result.cv) ? result.cv : 0;
+      } else {
+        anovaRes = result || null;
       }
     } catch {
       anovaRes = null;
@@ -856,8 +857,6 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
           mort7 = Number(d7Obs.vigorRating) * 10;
         } else if (d7Val !== null && preVal > 0) {
           mort7 = ((d7Val - preVal) / preVal) * 100;
-        } else {
-          mort7 = peakControl;
         }
       } else {
         if (d7Obs && d7Obs.efficacy !== undefined && d7Obs.efficacy !== '') {
@@ -872,8 +871,6 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
           mort7 = Number(d7Obs.weedControlPct);
         } else if (d7Val !== null && preVal > 0) {
           mort7 = ((preVal - d7Val) / preVal) * 100;
-        } else {
-          mort7 = peakControl;
         }
       }
     } else {
@@ -888,13 +885,15 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     const bio = extractRealBiomass(trt);
 
     let pScore = 0.0;
-    let pReps = [0, 0, 0, 0, 0];
+    let pReps = [];
     if (!isCtrl) {
       sortedTObs.forEach(o => {
         if (!o) return;
         if (Array.isArray(o.phytotoxicityPlantReps) && o.phytotoxicityPlantReps.length > 0) {
-          pReps = o.phytotoxicityPlantReps.map(Number);
-          pScore = pReps.reduce((a, b) => a + b, 0) / pReps.length;
+          pReps = o.phytotoxicityPlantReps.map(Number).filter(Number.isFinite);
+          if (pReps.length > 0) {
+            pScore = pReps.reduce((a, b) => a + b, 0) / pReps.length;
+          }
         } else if (o.phytotoxicityScore10 !== undefined && o.phytotoxicityScore10 !== '') {
           pScore = parseFloat(o.phytotoxicityScore10);
         } else if (o.phytotoxicityPct !== undefined && o.phytotoxicityPct !== '') {
@@ -903,9 +902,6 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
           pScore = parseFloat(o.cropPhytotoxicity);
         }
       });
-      if (pReps.every(v => v === 0) && pScore > 0) {
-        pReps = [pScore, pScore, pScore, pScore, pScore];
-      }
     }
 
     const byDaa = {};
@@ -958,10 +954,10 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
           treatmentName: app.appliedScope || 'Project Wide',
           plotNumber: 'All Plots',
           dosage: [app.dosage, app.dosageUnit].filter(Boolean).join(' ') || 'As recommended',
-          method: app.method || 'Foliar Spray',
+          method: app.method || '—',
           cropStage: app.cropStage || '—',
           targetPurpose: app.targetPurpose || '—',
-          weather: [app.temp ? `${app.temp}°C` : '', app.humidity ? `${app.humidity}% RH` : '', app.windspeed ? `${app.windspeed} km/h` : '', app.rain === 'Yes' ? 'Rain' : ''].filter(Boolean).join(', ') || 'Normal',
+          weather: [app.temp ? `${app.temp}°C` : '', app.humidity ? `${app.humidity}% RH` : '', app.windspeed ? `${app.windspeed} km/h` : '', app.rain === 'Yes' ? 'Rain' : ''].filter(Boolean).join(', ') || 'Not recorded',
           tankMix: [app.adjuvant, app.tankMix].filter(Boolean).join(' + ') || '—',
           notes: app.notes || '—',
         });
@@ -981,10 +977,10 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
           treatmentName: trial.FormulationName || 'Treated',
           plotNumber: trial.PlotNumber || '',
           dosage: [app.dosage, app.dosageUnit].filter(Boolean).join(' ') || trial.Dosage || 'As recommended',
-          method: app.method || trial.ApplicationMethod || 'Foliar Spray',
+          method: app.method || trial.ApplicationMethod || '—',
           cropStage: app.cropStage || trial.CropStage || '—',
           targetPurpose: app.targetPurpose || '—',
-          weather: [app.temp ? `${app.temp}°C` : '', app.humidity ? `${app.humidity}% RH` : '', app.windspeed ? `${app.windspeed} km/h` : '', app.rain === 'Yes' ? 'Rain' : ''].filter(Boolean).join(', ') || 'Normal',
+          weather: [app.temp ? `${app.temp}°C` : '', app.humidity ? `${app.humidity}% RH` : '', app.windspeed ? `${app.windspeed} km/h` : '', app.rain === 'Yes' ? 'Rain' : ''].filter(Boolean).join(', ') || 'Not recorded',
           tankMix: [app.adjuvant, app.tankMix].filter(Boolean).join(' + ') || '—',
           notes: app.notes || '—',
         });
@@ -1061,13 +1057,13 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     photoUrls,
     anovaRes,
     userOverrides,
-    // Safe empty objects for legacy tests:
+    // Raw quadrat/biomass data (empty unless genuinely recorded — never fabricated)
     rawQuadratData: {
-      pre: [{ speciesRows: weedFloraTable.map(w => ({ speciesName: w.scientificName, q1: 1, q5: 1, densityM2: 4 })) }],
-      d7: [{ speciesRows: [] }],
-      d15: [{ speciesRows: [] }],
-      d30: [{ speciesRows: [] }],
+      pre: [],
+      d7: [],
+      d15: [],
+      d30: [],
     },
-    rawBiomassData: [{ fresh: { q1: 1, meanM2: 4 }, dry: { meanM2: 1 } }],
+    rawBiomassData: [],
   };
 }

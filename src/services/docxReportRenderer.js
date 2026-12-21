@@ -23,10 +23,40 @@ import {
   ShadingType,
   WidthType,
   TableLayoutType,
+  Header,
+  Footer,
+  PageNumber,
+  VerticalAlign,
 } from 'docx';
 import { buildExecutiveSummary } from './reportDataBuilder.js';
 
-// ─── Local helpers ─────────────────────────────────────────────────────────────
+// ─── Local helpers & Design System ─────────────────────────────────────────────
+
+const DOCX_FONT = 'Arial';
+const BORDER_HEX = 'CBD5E1';
+const DARK_HEX = '0F172A';
+const MUTED_HEX = '475569';
+const ALT_ROW_HEX = 'F8FAFC';
+
+const TABLE_BORDER = { style: BorderStyle.SINGLE, size: 4, color: BORDER_HEX };
+const CELL_BORDERS = { top: TABLE_BORDER, bottom: TABLE_BORDER, left: TABLE_BORDER, right: TABLE_BORDER };
+const NO_BORDERS = {
+  top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+  bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+  left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+  right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+};
+
+function getCategoryHex(category) {
+  switch ((category || '').toLowerCase()) {
+    case 'fungicide':    return '4F46E5';
+    case 'pesticide':    return 'DC2626';
+    case 'nutrition':
+    case 'biostimulant': return 'D97706';
+    case 'herbicide':
+    default:             return '0D9488';
+  }
+}
 
 /** Sanitises a string for use in a filename. */
 function safeName(s) {
@@ -71,36 +101,42 @@ function sigStars(p) {
  * @param {string}     [opts.headerShading='2C3E50'] — header fill hex (no #)
  * @returns {Table}
  */
-function makeTable(headers, rows, { controlRowIndices = [], headerShading = '2C3E50' } = {}) {
-  const headerCells = headers.map(h =>
+function makeTable(headers, rows, { controlRowIndices = [], headerShading = '1E293B', alignments = [] } = {}) {
+  const headerCells = headers.map((h, ci) =>
     new TableCell({
+      verticalAlign: VerticalAlign.CENTER,
+      borders: CELL_BORDERS,
       children: [
         new Paragraph({
+          alignment: alignments[ci] || (ci === 0 ? AlignmentType.LEFT : AlignmentType.CENTER),
           children: [
-            new TextRun({ text: h, bold: true, color: 'FFFFFF', size: 18 }),
+            new TextRun({ text: h, bold: true, color: 'FFFFFF', size: 17, font: DOCX_FONT }),
           ],
         }),
       ],
       shading: { type: ShadingType.CLEAR, fill: headerShading },
-      margins: { top: 60, bottom: 60, left: 80, right: 80 },
+      margins: { top: 80, bottom: 80, left: 100, right: 100 },
     })
   );
 
   const dataRows = rows.map((row, rowIdx) => {
     const isControl = controlRowIndices.includes(rowIdx);
-    const isAlt = rowIdx % 2 === 0;
-    const fillColor = isControl ? 'FFFDE7' : isAlt ? 'F8F9FA' : 'FFFFFF';
+    const isAlt = rowIdx % 2 === 1;
+    const fillColor = isControl ? 'FEF9C3' : isAlt ? ALT_ROW_HEX : 'FFFFFF';
 
     return new TableRow({
-      children: row.map(cell =>
+      children: row.map((cell, ci) =>
         new TableCell({
+          verticalAlign: VerticalAlign.CENTER,
+          borders: CELL_BORDERS,
           children: [
             new Paragraph({
-              children: [new TextRun({ text: String(cell ?? '—'), size: 18 })],
+              alignment: alignments[ci] || (ci === 0 ? AlignmentType.LEFT : AlignmentType.CENTER),
+              children: [new TextRun({ text: String(cell ?? '—'), size: 17, font: DOCX_FONT, color: DARK_HEX })],
             }),
           ],
           shading: { type: ShadingType.CLEAR, fill: fillColor },
-          margins: { top: 40, bottom: 40, left: 80, right: 80 },
+          margins: { top: 60, bottom: 60, left: 100, right: 100 },
         })
       ),
     });
@@ -116,20 +152,60 @@ function makeTable(headers, rows, { controlRowIndices = [], headerShading = '2C3
   });
 }
 
-/** Creates a heading Paragraph for a given HeadingLevel. */
-function heading(text, level) {
+/** Creates a heading Paragraph with accent underline and clean spacing. */
+function heading(text, level, accentHex = '0D9488') {
+  const isH2 = level === HeadingLevel.HEADING_2;
   return new Paragraph({
     heading: level,
-    children: [new TextRun({ text, bold: true })],
+    spacing: { before: isH2 ? 260 : 180, after: 100 },
+    border: isH2 ? {
+      bottom: { style: BorderStyle.SINGLE, size: 8, space: 4, color: accentHex },
+    } : undefined,
+    children: [new TextRun({
+      text,
+      bold: true,
+      font: DOCX_FONT,
+      color: isH2 ? '1E293B' : accentHex,
+      size: isH2 ? 26 : 22,
+    })],
   });
 }
 
 /** Creates a standard body text Paragraph. */
-function bodyPara(text, { italic = false, size = 22, color, alignment } = {}) {
-  const run = new TextRun({ text: String(text), italic, size, color });
-  const paraOpts = { children: [run] };
+function bodyPara(text, { italic = false, size = 20, color = DARK_HEX, alignment, spaceAfter = 80 } = {}) {
+  const run = new TextRun({ text: String(text), italic, size, color, font: DOCX_FONT });
+  const paraOpts = { children: [run], spacing: { after: spaceAfter, line: 276 } };
   if (alignment) paraOpts.alignment = alignment;
   return new Paragraph(paraOpts);
+}
+
+/** Creates a styled callout box table (left accent stripe + light background). */
+function calloutBox(text, accentHex = '0D9488', fillHex = 'F0FDFA') {
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            shading: { type: ShadingType.CLEAR, fill: fillHex },
+            borders: {
+              top: { style: BorderStyle.SINGLE, size: 4, color: BORDER_HEX },
+              bottom: { style: BorderStyle.SINGLE, size: 4, color: BORDER_HEX },
+              right: { style: BorderStyle.SINGLE, size: 4, color: BORDER_HEX },
+              left: { style: BorderStyle.SINGLE, size: 24, color: accentHex },
+            },
+            margins: { top: 120, bottom: 120, left: 160, right: 160 },
+            children: [
+              new Paragraph({
+                spacing: { line: 280 },
+                children: [new TextRun({ text: String(text), size: 20, font: DOCX_FONT, color: DARK_HEX })],
+              }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
 }
 
 /** Creates an empty spacer Paragraph. */
@@ -319,50 +395,133 @@ export async function generateProjectDocx(reportData, options = {}) {
     ? meta.applicationDates.join(', ')
     : (meta.applicationDates || '—');
 
-  // ─── Title Page ─────────────────────────────────────────────────────────────
+  // ─── Branded Executive Title Page ──────────────────────────────────────────
+  const accentHex = getCategoryHex(category);
+  const categoryTitle = `${category.charAt(0).toUpperCase() + category.slice(1)} Trial Report`;
+  const orgText = (meta.organisation || 'MIKLENS BIO R&D CENTRE').toUpperCase();
+
+  const coverBanner = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            shading: { type: ShadingType.CLEAR, fill: accentHex },
+            borders: NO_BORDERS,
+            margins: { top: 320, bottom: 320, left: 260, right: 260 },
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 80 },
+                children: [new TextRun({ text: `${orgText}  •  ${categoryTitle.toUpperCase()}`, color: 'E2E8F0', bold: true, size: 16, font: DOCX_FONT })],
+              }),
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { after: 100 },
+                children: [new TextRun({ text: meta.projectName || 'Untitled Project', bold: true, color: 'FFFFFF', size: 44, font: DOCX_FONT })],
+              }),
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                children: [new TextRun({
+                  text: `${meta.designLabel || meta.design || 'RCBD'}  •  ${meta.treatments || '—'} Treatments × ${meta.replications || '—'} Replications`,
+                  color: 'F1F5F9',
+                  size: 20,
+                  font: DOCX_FONT,
+                })],
+              }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+
+  const metaPairs = [
+    ['Crop', meta.crop || '—', 'Variety', meta.variety || '—'],
+    ['Location', meta.location || '—', 'Investigator', meta.investigator || '—'],
+    ['Organisation', meta.organisation || '—', 'Previous Crop', meta.previousCrop || '—'],
+    ['Irrigation Method', meta.irrigationMethod || '—', 'Plant Population', meta.plantPopulation || '—'],
+    ['Trial Period', appDates, 'Report Date', meta.reportDate || new Date().toISOString().slice(0, 10)],
+    ['Target Species', meta.targetSpecies || '—', 'GPS Coordinates', meta.gps || '—'],
+  ];
+
+  const metaTable = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            columnSpan: 4,
+            shading: { type: ShadingType.CLEAR, fill: '1E293B' },
+            borders: CELL_BORDERS,
+            margins: { top: 90, bottom: 90, left: 120, right: 120 },
+            children: [new Paragraph({ children: [new TextRun({ text: 'TRIAL PROFILE & STUDY METADATA', bold: true, color: 'FFFFFF', size: 17, font: DOCX_FONT })] })],
+          }),
+        ],
+      }),
+      ...metaPairs.map((pair, idx) => new TableRow({
+        children: pair.map((val, ci) => new TableCell({
+          borders: CELL_BORDERS,
+          shading: { type: ShadingType.CLEAR, fill: idx % 2 === 1 ? ALT_ROW_HEX : 'FFFFFF' },
+          margins: { top: 80, bottom: 80, left: 110, right: 110 },
+          children: [new Paragraph({
+            children: [new TextRun({
+              text: String(val),
+              bold: ci === 0 || ci === 2,
+              color: (ci === 0 || ci === 2) ? MUTED_HEX : DARK_HEX,
+              size: 18,
+              font: DOCX_FONT,
+            })],
+          })],
+        })),
+      })),
+    ],
+  });
+
+  const kpiRowTable = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          { label: 'TREATMENTS', val: String(meta.treatments || '—') },
+          { label: 'REPLICATIONS', val: String(meta.replications || '—') },
+          { label: 'PRIMARY METRIC', val: String(paramLabel) },
+        ].map(k => new TableCell({
+          shading: { type: ShadingType.CLEAR, fill: ALT_ROW_HEX },
+          borders: {
+            top: { style: BorderStyle.SINGLE, size: 16, color: accentHex },
+            bottom: TABLE_BORDER,
+            left: TABLE_BORDER,
+            right: TABLE_BORDER,
+          },
+          margins: { top: 120, bottom: 120, left: 120, right: 120 },
+          children: [
+            new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: k.label, bold: true, color: MUTED_HEX, size: 14, font: DOCX_FONT })] }),
+            new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 40 }, children: [new TextRun({ text: k.val, bold: true, color: DARK_HEX, size: 24, font: DOCX_FONT })] }),
+          ],
+        })),
+      }),
+    ],
+  });
 
   const titleElements = [
-    new Paragraph({
-      heading: HeadingLevel.HEADING_1,
-      alignment: AlignmentType.CENTER,
-      children: [
-        new TextRun({
-          text: meta.projectName || 'Untitled Project',
-          bold: true,
-          size: 64, // 32pt in half-points
-        }),
-      ],
-    }),
+    coverBanner,
+    spacer(),
+    metaTable,
+    spacer(),
+    kpiRowTable,
+    spacer(),
     spacer(),
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      children: [
-        new TextRun({
-          text: `${(category.charAt(0).toUpperCase() + category.slice(1))} Trial — ${meta.designLabel || meta.design || 'RCBD'}`,
-          size: 28, // 14pt
-        }),
-      ],
-    }),
-    spacer(),
-    bodyPara(`Crop: ${meta.crop || '—'}`, { size: 22 }),
-    bodyPara(`Variety: ${meta.variety || '—'}`, { size: 22 }),
-    bodyPara(`Location: ${meta.location || '—'}`, { size: 22 }),
-    bodyPara(`Investigator: ${meta.investigator || '—'}`, { size: 22 }),
-    bodyPara(`Organisation: ${meta.organisation || '—'}`, { size: 22 }),
-    bodyPara(`Previous Crop: ${meta.previousCrop || '—'}`, { size: 22 }),
-    bodyPara(`Irrigation Method: ${meta.irrigationMethod || '—'}`, { size: 22 }),
-    bodyPara(`Plant Population: ${meta.plantPopulation || '—'}`, { size: 22 }),
-    bodyPara(`Trial Period: ${appDates}`, { size: 22 }),
-    bodyPara(`Report Date: ${meta.reportDate || new Date().toISOString().slice(0, 10)}`, { size: 22 }),
-    spacer(),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
+      border: { top: { style: BorderStyle.SINGLE, size: 4, space: 8, color: BORDER_HEX } },
       children: [
         new TextRun({
           text: 'CONFIDENTIAL — For Research Purposes Only',
           italic: true,
-          color: '888888',
-          size: 20,
+          color: MUTED_HEX,
+          size: 16,
+          font: DOCX_FONT,
         }),
       ],
     }),
@@ -370,18 +529,15 @@ export async function generateProjectDocx(reportData, options = {}) {
   ];
 
   // ─── Task 7.1: Executive Summary ────────────────────────────────────────────
-  // Always read from reportData.executiveSummary (populated by buildExecutiveSummary()
-  // inside buildReportData()). If somehow absent, call buildExecutiveSummary() directly
-  // as a fallback. No placeholder paragraph — if the string is empty, omit the section.
   const execSummaryText =
     (typeof reportData.executiveSummary === 'string' && reportData.executiveSummary.trim())
       ? reportData.executiveSummary
       : buildExecutiveSummary(reportData, options.template || 'standard');
 
   const execSummaryElements = execSummaryText ? [
-    heading('1. Executive Summary', HeadingLevel.HEADING_2),
+    heading('1. Executive Summary', HeadingLevel.HEADING_2, accentHex),
     spacer(),
-    bodyPara(execSummaryText),
+    calloutBox(execSummaryText, accentHex, 'F8FAFC'),
     spacer(),
   ] : [];
 
@@ -1021,11 +1177,11 @@ export async function generateProjectDocx(reportData, options = {}) {
     `Statistical analysis: ${(postHoc || 'LSD').toUpperCase()} at α = ${alpha}.`;
 
   const section9Elements = [
-    heading('9. Conclusions & Recommendations', HeadingLevel.HEADING_2),
+    heading('9. Conclusions & Recommendations', HeadingLevel.HEADING_2, accentHex),
     spacer(),
-    bodyPara(conclusionText),
+    calloutBox(conclusionText, accentHex, 'F8FAFC'),
     spacer(),
-    bodyPara(footNote, { italic: true, size: 16 }),
+    bodyPara(footNote, { italic: true, size: 16, color: MUTED_HEX }),
     spacer(),
   ];
 
@@ -1035,12 +1191,46 @@ export async function generateProjectDocx(reportData, options = {}) {
   // ─── Task 7.3: Audit Trail Section ──────────────────────────────────────────
   const auditTrailElements = renderAuditTrailSection(reportData.auditTrail);
 
-  // ─── Assemble document ───────────────────────────────────────────────────────
+  // ─── Assemble document with running headers & footers ────────────────────────
 
   const doc = new Document({
     sections: [
       {
-        properties: {},
+        properties: {
+          titlePage: true,
+          page: {
+            margin: { top: 900, bottom: 900, left: 900, right: 900 },
+          },
+        },
+        headers: {
+          default: new Header({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                border: { bottom: { style: BorderStyle.SINGLE, size: 6, space: 4, color: accentHex } },
+                children: [
+                  new TextRun({ text: `${meta.projectName || 'Trial Report'}  |  ${categoryTitle}`, size: 15, color: MUTED_HEX, font: DOCX_FONT }),
+                ],
+              }),
+            ],
+          }),
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                border: { top: { style: BorderStyle.SINGLE, size: 4, space: 4, color: BORDER_HEX } },
+                children: [
+                  new TextRun({ text: 'Confidential — Research Report   |   Page ', size: 15, color: MUTED_HEX, font: DOCX_FONT }),
+                  new TextRun({ children: [PageNumber.CURRENT], size: 15, bold: true, color: DARK_HEX, font: DOCX_FONT }),
+                  new TextRun({ text: ' of ', size: 15, color: MUTED_HEX, font: DOCX_FONT }),
+                  new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 15, bold: true, color: DARK_HEX, font: DOCX_FONT }),
+                ],
+              }),
+            ],
+          }),
+        },
         children: [
           ...titleElements,
           ...execSummaryElements,

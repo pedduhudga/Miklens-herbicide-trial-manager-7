@@ -195,26 +195,43 @@ export async function generateProjectPPTX(reportData, options = {}) {
   const SLIDE_H = 5.625;
   const ACCENT   = accentHex;
   const WHITE    = 'FFFFFF';
-  const DARK     = '1E293B';
+  const DARK     = '0F172A';
   const GRAY     = '64748B';
   const LIGHT_BG = 'F8FAFC';
+  const BORDER   = 'CBD5E1';
+  const FONT     = 'Calibri';
+  let slideCounter = 1;
 
   // Shared header band helper
   function addHeaderBand(slide, title, subtitle = '') {
+    slideCounter++;
     slide.addShape(prs.ShapeType.rect, {
-      x: 0, y: 0, w: SLIDE_W, h: 0.85,
+      x: 0, y: 0, w: SLIDE_W, h: 0.82,
       fill: { color: ACCENT },
     });
     slide.addText(title, {
-      x: 0.25, y: 0.05, w: SLIDE_W - 0.5, h: 0.55,
-      fontSize: 20, bold: true, color: WHITE, align: 'left',
+      x: 0.4, y: 0.08, w: SLIDE_W - 0.8, h: 0.45,
+      fontSize: 19, bold: true, color: WHITE, align: 'left', fontFace: FONT,
     });
     if (subtitle) {
       slide.addText(subtitle, {
-        x: 0.25, y: 0.55, w: SLIDE_W - 0.5, h: 0.28,
-        fontSize: 10, color: 'DDFFFD', align: 'left',
+        x: 0.4, y: 0.50, w: SLIDE_W - 0.8, h: 0.25,
+        fontSize: 10, color: 'E2E8F0', align: 'left', fontFace: FONT,
       });
     }
+    // Subtle footer rule & slide number
+    slide.addShape(prs.ShapeType.rect, {
+      x: 0.4, y: SLIDE_H - 0.34, w: SLIDE_W - 0.8, h: 0.015,
+      fill: { color: BORDER },
+    });
+    slide.addText(`${meta.projectName || 'Trial Report'}  |  Confidential Research Summary`, {
+      x: 0.4, y: SLIDE_H - 0.29, w: 6.5, h: 0.22,
+      fontSize: 7.5, color: GRAY, align: 'left', fontFace: FONT,
+    });
+    slide.addText(`Slide ${slideCounter}`, {
+      x: SLIDE_W - 1.4, y: SLIDE_H - 0.29, w: 1.0, h: 0.22,
+      fontSize: 7.5, bold: true, color: GRAY, align: 'right', fontFace: FONT,
+    });
   }
 
   // ─── SLIDE 1: Title ─────────────────────────────────────────────────────────
@@ -316,8 +333,9 @@ export async function generateProjectPPTX(reportData, options = {}) {
               valAxisNumFmt: '0.0',
               catAxisLabelFontSize: 9,
               valAxisLabelFontSize: 9,
-              dataLabelFontSize: 8,
-              dataLabelColor: WHITE,
+              dataLabelFontSize: 9,
+              dataLabelColor: DARK,
+              dataLabelPosition: 'outEnd',
               titleFontSize: 0,
               showTitle: false,
               showLegend: false,
@@ -341,52 +359,65 @@ export async function generateProjectPPTX(reportData, options = {}) {
     addHeaderBand(slide, 'ANOVA Results', isSig ? `Significant at p = ${fmt(pVal0, 4)}` : (pVal0 !== null ? `Not significant (p = ${fmt(pVal0, 4)})` : ''));
 
     if (anova && !anova.error && Array.isArray(anova.source)) {
-      const colW = [2.5, 1.4, 0.8, 1.4, 1.2, 1.2];
-      const headers = ['Source', 'SS', 'df', 'MS', 'F-value', 'p-value'];
+      const tableRows = [
+        ['Source', 'SS', 'df', 'MS', 'F-value', 'p-value'].map(h => ({
+          text: h,
+          options: { bold: true, color: WHITE, fill: { color: '1E293B' }, align: 'center', fontSize: 10, fontFace: FONT },
+        })),
+        ...anova.source.map((src, ri) => {
+          const pV = anova.p?.[ri];
+          const fV = anova.f?.[ri];
+          const rowBg = (src === 'Treatments' && isSig) ? 'DCFCE7' : (ri % 2 === 0 ? 'F1F5F9' : WHITE);
+          const vals = [
+            src,
+            fmt(anova.ss?.[ri]),
+            String(anova.df?.[ri] ?? '—'),
+            anova.ms?.[ri] != null ? fmt(anova.ms[ri]) : '—',
+            fV != null ? fmt(fV, 3) : '—',
+            pV != null ? fmt(pV, 4) : '—',
+          ];
+          return vals.map((val, ci) => ({
+            text: String(val),
+            options: {
+              fill: { color: rowBg },
+              color: DARK,
+              bold: ci === 0 || (src === 'Treatments' && isSig && ci >= 4),
+              align: ci === 0 ? 'left' : 'center',
+              fontSize: 10,
+              fontFace: FONT,
+            },
+          }));
+        }),
+      ];
 
-      // Header row
-      headers.forEach((h, ci) => {
-        let x = 0.25; for (let i = 0; i < ci; i++) x += colW[i];
-        slide.addShape(prs.ShapeType.rect, { x, y: 1.0, w: colW[ci], h: 0.35, fill: { color: '2C3E50' } });
-        slide.addText(h, { x, y: 1.0, w: colW[ci], h: 0.35, fontSize: 9, bold: true, color: WHITE, align: 'center' });
+      slide.addTable(tableRows, {
+        x: 0.4, y: 1.1, w: 9.2,
+        colW: [2.7, 1.4, 0.8, 1.5, 1.4, 1.4],
+        rowH: 0.44,
+        border: { pt: 0.75, color: BORDER },
+        valign: 'middle',
       });
 
-      // Data rows
-      anova.source.forEach((src, ri) => {
-        const pV = anova.p?.[ri];
-        const fV = anova.f?.[ri];
-        const rowBg = (src === 'Treatments' && isSig) ? 'D4EDDA' : (ri % 2 === 0 ? 'F0F9F7' : WHITE);
-        const rowVals = [
-          src,
-          fmt(anova.ss?.[ri]),
-          String(anova.df?.[ri] ?? '—'),
-          anova.ms?.[ri] != null ? fmt(anova.ms[ri]) : '—',
-          fV != null ? fmt(fV, 3) : '—',
-          pV != null ? fmt(pV, 4) : '—',
-        ];
-        rowVals.forEach((val, ci) => {
-          let x = 0.25; for (let i = 0; i < ci; i++) x += colW[i];
-          const y = 1.35 + ri * 0.35;
-          slide.addShape(prs.ShapeType.rect, { x, y, w: colW[ci], h: 0.33, fill: { color: rowBg } });
-          slide.addText(String(val), { x, y, w: colW[ci], h: 0.33, fontSize: 9, color: DARK, align: 'center' });
-        });
+      // Stats summary card strip
+      const statsY = 1.1 + (anova.source.length + 1) * 0.44 + 0.35;
+      slide.addShape(prs.ShapeType.rect, {
+        x: 0.4, y: statsY, w: 9.2, h: 0.52,
+        fill: { color: WHITE },
+        line: { color: ACCENT, width: 1 },
       });
-
-      // Stats strip
-      const statsY = 1.35 + anova.source.length * 0.35 + 0.15;
       const statsItems = [
         `Grand Mean: ${fmt(anova.grandMean)}`,
         `CV%: ${anova.cv != null ? fmt(anova.cv, 1) + '%' : '—'}`,
         `SEm±: ${fmt(anova.sem)}`,
         `LSD 5%: ${fmt(anova.lsd5)}`,
       ];
-      slide.addText(statsItems.join('   |   '), {
-        x: 0.25, y: statsY, w: SLIDE_W - 0.5, h: 0.3,
-        fontSize: 9, color: GRAY, align: 'center',
+      slide.addText(statsItems.join('     |     '), {
+        x: 0.4, y: statsY, w: 9.2, h: 0.52,
+        fontSize: 10.5, bold: true, color: DARK, align: 'center', valign: 'middle', fontFace: FONT,
       });
     } else {
-      slide.addText('Insufficient data for ANOVA.', {
-        x: 0.5, y: 2.5, w: SLIDE_W - 1, h: 0.4, fontSize: 12, color: GRAY, align: 'center',
+      slide.addText('Insufficient replicated data for ANOVA.', {
+        x: 0.5, y: 2.5, w: SLIDE_W - 1, h: 0.4, fontSize: 12, color: GRAY, align: 'center', fontFace: FONT,
       });
     }
   }
@@ -408,7 +439,7 @@ export async function generateProjectPPTX(reportData, options = {}) {
     const panels = [
       {
         title: 'Histogram of Residuals',
-        icon: '📊',
+        icon: '1.',
         lines: (() => {
           const res = Array.isArray(residDiag.residuals) ? residDiag.residuals : [];
           if (res.length === 0) return ['No residual data'];
@@ -426,11 +457,11 @@ export async function generateProjectPPTX(reportData, options = {}) {
         })(),
       },
       {
-        title: 'Q-Q Plot',
-        icon: '📈',
+        title: 'Q-Q Plot (Normality)',
+        icon: '2.',
         lines: (() => {
-          const normLabel = residDiag.normality === 'pass' ? '✓ PASS' : '✗ FAIL';
-          const normColor = residDiag.normality === 'pass' ? '1E8C3A' : 'C0392B';
+          const normLabel = residDiag.normality === 'pass' ? 'PASS' : 'FAIL';
+          const normColor = residDiag.normality === 'pass' ? '15803D' : 'B91C1C';
           return [
             `Shapiro-Wilk W: ${fmt(residDiag.shapiroW, 4)}`,
             `p-value: ${fmt(residDiag.shapiroP, 4)}`,
@@ -444,10 +475,10 @@ export async function generateProjectPPTX(reportData, options = {}) {
       },
       {
         title: 'Fitted vs. Residuals',
-        icon: '🔬',
+        icon: '3.',
         lines: (() => {
-          const homoLabel = residDiag.homogeneity === 'pass' ? '✓ PASS' : '✗ FAIL';
-          const homoColor = residDiag.homogeneity === 'pass' ? '1E8C3A' : 'C0392B';
+          const homoLabel = residDiag.homogeneity === 'pass' ? 'PASS' : 'FAIL';
+          const homoColor = residDiag.homogeneity === 'pass' ? '15803D' : 'B91C1C';
           return [
             `Levene F: ${fmt(residDiag.leveneF, 4)}`,
             `p-value: ${fmt(residDiag.leveneP, 4)}`,
@@ -540,38 +571,39 @@ export async function generateProjectPPTX(reportData, options = {}) {
       .filter(t => !controlNames.includes(t));
     const allRanked = [...ranked, ...controlNames];
 
-    const rowH = 0.38;
     const maxRows = Math.min(allRanked.length, 9);
-    const colWR = [0.4, 3.2, 1.3, 1.2, 1.0, 1.6];
-    const headers = ['#', 'Treatment', 'Mean', 'SE', 'CLD', 'Tier'];
+    const rankTableRows = [
+      ['#', 'Treatment', 'Mean', 'SE', 'CLD', 'Tier'].map(h => ({
+        text: h,
+        options: { bold: true, color: WHITE, fill: { color: '1E293B' }, align: 'center', fontSize: 9.5, fontFace: FONT },
+      })),
+      ...allRanked.slice(0, maxRows).map((trt, idx) => {
+        const m = paramMeansObj[trt] || {};
+        const isCtrl = controlNames.includes(trt);
+        const tier = getTier(m.mean ?? 0, isCtrl);
+        const rank = isCtrl ? 'UTC' : String(idx + 1);
+        const rowBg = idx % 2 === 0 ? 'F1F5F9' : WHITE;
+        const vals = [rank, trt, fmt(m.mean), fmt(m.se), m.cldLetter || '—', tier.label];
+        return vals.map((val, ci) => ({
+          text: String(val),
+          options: {
+            fill: { color: ci === 5 ? tier.hex : rowBg },
+            bold: ci === 0 || ci === 5,
+            color: DARK,
+            align: ci === 1 ? 'left' : 'center',
+            fontSize: ci === 1 ? 9 : 9.5,
+            fontFace: FONT,
+          },
+        }));
+      }),
+    ];
 
-    headers.forEach((h, ci) => {
-      let x = 0.2; for (let i = 0; i < ci; i++) x += colWR[i];
-      slide.addShape(prs.ShapeType.rect, { x, y: 0.95, w: colWR[ci], h: 0.32, fill: { color: '2C3E50' } });
-      slide.addText(h, { x, y: 0.95, w: colWR[ci], h: 0.32, fontSize: 8, bold: true, color: WHITE, align: 'center' });
-    });
-
-    allRanked.slice(0, maxRows).forEach((trt, idx) => {
-      const m = paramMeansObj[trt] || {};
-      const isCtrl = controlNames.includes(trt);
-      const tier = getTier(m.mean ?? 0, isCtrl);
-      const rank = isCtrl ? 'UTC' : String(idx + 1);
-      const y = 1.27 + idx * rowH;
-      const rowBg = idx % 2 === 0 ? 'F0F9F7' : WHITE;
-
-      const rowVals = [rank, trt, fmt(m.mean), fmt(m.se), m.cldLetter || '—', tier.label];
-      rowVals.forEach((val, ci) => {
-        let x = 0.2; for (let i = 0; i < ci; i++) x += colWR[i];
-        const bg = ci === 5 ? tier.hex : rowBg;
-        slide.addShape(prs.ShapeType.rect, { x, y, w: colWR[ci], h: rowH - 0.03, fill: { color: bg } });
-        slide.addText(String(val), {
-          x, y, w: colWR[ci], h: rowH - 0.03,
-          fontSize: ci === 1 ? 8 : 9,
-          bold: ci === 5,
-          color: DARK, align: 'center',
-          wrap: true,
-        });
-      });
+    slide.addTable(rankTableRows, {
+      x: 0.4, y: 1.0, w: 9.2,
+      colW: [0.6, 3.6, 1.3, 1.2, 0.9, 1.6],
+      rowH: 0.39,
+      border: { pt: 0.75, color: BORDER },
+      valign: 'middle',
     });
   }
 
@@ -594,27 +626,41 @@ export async function generateProjectPPTX(reportData, options = {}) {
 
     if (isSig) {
       const topStr = top3.length > 0 ? top3.join(', ') : 'top-ranked treatments';
-      bullets.push(`✓ Treatments differed significantly (F = ${fmt(anova?.f?.[0], 3)}, p = ${fmt(pVal0, 4)}) — ${topStr} showed highest performance.`);
+      bullets.push({ label: 'STATISTICAL SIGNIFICANCE', text: `Treatments differed significantly (F = ${fmt(anova?.f?.[0], 3)}, p = ${fmt(pVal0, 4)}) — ${topStr} showed highest performance.` });
     } else {
-      bullets.push(`— No statistically significant differences detected (p = ${pVal0 !== null ? fmt(pVal0, 4) : '?'}, NS). Further replication is recommended.`);
+      bullets.push({ label: 'STATISTICAL SIGNIFICANCE', text: `No statistically significant differences detected (p = ${pVal0 !== null ? fmt(pVal0, 4) : '—'}, NS). Further replication is recommended.` });
     }
 
     if (anova?.cv != null) {
       const cvQuality = anova.cv < 10 ? 'excellent' : anova.cv <= 20 ? 'good' : 'fair/poor';
-      bullets.push(`📊 Experimental precision was ${cvQuality} (CV = ${fmt(anova.cv, 1)}%).`);
+      bullets.push({ label: 'EXPERIMENTAL PRECISION', text: `Precision was ${cvQuality} (CV = ${fmt(anova.cv, 1)}%).` });
     }
 
     if (top3.length > 0) {
-      const topMeans = top3.map(t => `${t}: ${fmt(paramMeansObj[t]?.mean)}`).join(' | ');
-      bullets.push(`🏆 Top performers: ${topMeans}`);
+      const topMeans = top3.map(t => `${t}: ${fmt(paramMeansObj[t]?.mean)}`).join('  |  ');
+      bullets.push({ label: 'TOP PERFORMERS', text: topMeans });
     }
 
-    bullets.push(`📅 Report generated: ${meta.reportDate || new Date().toISOString().slice(0, 10)}`);
+    bullets.push({ label: 'REPORT METADATA', text: `Generated on ${meta.reportDate || new Date().toISOString().slice(0, 10)}` });
 
-    bullets.forEach((text, i) => {
-      slide.addText(text, {
-        x: 0.5, y: 1.1 + i * 0.85, w: SLIDE_W - 1, h: 0.7,
-        fontSize: 13, color: DARK, align: 'left', wrap: true,
+    bullets.forEach((item, i) => {
+      const by = 1.08 + i * 0.96;
+      slide.addShape(prs.ShapeType.rect, {
+        x: 0.4, y: by, w: 9.2, h: 0.78,
+        fill: { color: WHITE },
+        line: { color: BORDER, width: 0.75 },
+      });
+      slide.addShape(prs.ShapeType.rect, {
+        x: 0.4, y: by, w: 0.08, h: 0.78,
+        fill: { color: ACCENT },
+      });
+      slide.addText(item.label, {
+        x: 0.62, y: by + 0.08, w: 8.8, h: 0.22,
+        fontSize: 8, bold: true, color: ACCENT, align: 'left', fontFace: FONT,
+      });
+      slide.addText(item.text, {
+        x: 0.62, y: by + 0.30, w: 8.8, h: 0.42,
+        fontSize: 12, color: DARK, align: 'left', wrap: true, fontFace: FONT,
       });
     });
   }
@@ -645,44 +691,29 @@ export async function generateProjectPPTX(reportData, options = {}) {
       ['Project ID',             auditTrail.projectId             || '—'],
     ];
 
-    const colWA  = [3.8, 5.8]; // Field | Value
-    const startX = 0.5;
-    const rowH   = 0.38;
-    const headerY = 1.0;
+    const auditTableRows = [
+      ['Field', 'Value'].map(h => ({
+        text: h,
+        options: { bold: true, color: WHITE, fill: { color: '1E293B' }, align: 'left', fontSize: 9.5, fontFace: FONT },
+      })),
+      ...auditRows.map(([field, value], ri) => [
+        {
+          text: String(field),
+          options: { bold: true, color: DARK, fill: { color: ri % 2 === 0 ? 'F1F5F9' : WHITE }, align: 'left', fontSize: 9, fontFace: FONT },
+        },
+        {
+          text: String(value),
+          options: { color: DARK, fill: { color: ri % 2 === 0 ? 'F1F5F9' : WHITE }, align: 'left', fontSize: 9, fontFace: FONT },
+        },
+      ]),
+    ];
 
-    // Header row
-    const colHeaders = ['Field', 'Value'];
-    colHeaders.forEach((h, ci) => {
-      const x = startX + (ci === 0 ? 0 : colWA[0]);
-      slide.addShape(prs.ShapeType.rect, {
-        x, y: headerY, w: colWA[ci], h: 0.34,
-        fill: { color: ACCENT },
-      });
-      slide.addText(h, {
-        x, y: headerY, w: colWA[ci], h: 0.34,
-        fontSize: 9, bold: true, color: WHITE, align: 'center',
-      });
-    });
-
-    // Data rows — alternating fill
-    auditRows.forEach(([field, value], ri) => {
-      const y = headerY + 0.34 + ri * rowH;
-      const rowBg = ri % 2 === 0 ? 'F0F9F7' : WHITE;
-
-      [field, value].forEach((cell, ci) => {
-        const x = startX + (ci === 0 ? 0 : colWA[0]);
-        slide.addShape(prs.ShapeType.rect, {
-          x, y, w: colWA[ci], h: rowH - 0.02,
-          fill: { color: rowBg },
-          line: { color: 'E2E8F0', width: 0.5 },
-        });
-        slide.addText(String(cell), {
-          x: x + 0.1, y, w: colWA[ci] - 0.2, h: rowH - 0.02,
-          fontSize: 8, color: DARK, align: ci === 0 ? 'left' : 'left',
-          bold: ci === 0,
-          wrap: true,
-        });
-      });
+    slide.addTable(auditTableRows, {
+      x: 0.4, y: 1.0, w: 9.2,
+      colW: [3.2, 6.0],
+      rowH: 0.37,
+      border: { pt: 0.75, color: BORDER },
+      valign: 'middle',
     });
   }
 
