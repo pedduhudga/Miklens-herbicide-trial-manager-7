@@ -268,6 +268,8 @@ export default function Trials({ onMenuClick }) {
   const [filterFormulation, setFilterFormulation] = useState('');
   const [filterResult, setFilterResult] = useState('');
   const [filterProject, setFilterProject] = useState('');
+  const [filterSpecies, setFilterSpecies] = useState('');
+  const [filterDesign, setFilterDesign] = useState('');
   const [sortBy, setSortBy] = useState('date-desc');
   const [filterOwner, setFilterOwner] = useState('all');
   const [performanceFilter, setPerformanceFilter] = useState('all');
@@ -937,6 +939,8 @@ export default function Trials({ onMenuClick }) {
     setFilterFormulation('');
     setFilterProject('');
     setFilterResult('');
+    setFilterSpecies('');
+    setFilterDesign('');
     setPerformanceFilter('all');
     setFocusedProjectId(null);
   }, [activeCategory]);
@@ -949,6 +953,8 @@ export default function Trials({ onMenuClick }) {
     filterFormulation,
     filterResult,
     filterProject,
+    filterSpecies,
+    filterDesign,
     filterDateStart,
     filterDateEnd,
     sortBy,
@@ -961,7 +967,7 @@ export default function Trials({ onMenuClick }) {
 
   useEffect(() => {
     queueMicrotask(() => setDisplayLimit(36));
-  }, [activeTab, deferredSearch, filterFormulation, filterResult, filterProject, filterDateStart, filterDateEnd, sortBy, filterOwner, activeCategory, performanceFilter]);
+  }, [activeTab, deferredSearch, filterFormulation, filterResult, filterProject, filterSpecies, filterDesign, filterDateStart, filterDateEnd, sortBy, filterOwner, activeCategory, performanceFilter]);
 
   const visibleGridTrials = useMemo(() => {
     return filteredTrials.slice(0, displayLimit);
@@ -991,6 +997,16 @@ export default function Trials({ onMenuClick }) {
       if (filteredTrials.length === 0) return [];
       return [{
         key: `Search Results for "${deferredSearch.trim()}" (${filteredTrials.length} ${filteredTrials.length === 1 ? 'match' : 'matches'})`,
+        isSearchGroup: true,
+        trials: filteredTrials
+      }];
+    }
+
+    // When sorting by Most Overdue Observation, show a single prioritized list instead of scattering by start date
+    if (sortBy === 'overdue') {
+      if (filteredTrials.length === 0) return [];
+      return [{
+        key: `⚠️ Prioritized by Most Overdue Observation (${filteredTrials.length} ${filteredTrials.length === 1 ? 'trial' : 'trials'})`,
         isSearchGroup: true,
         trials: filteredTrials
       }];
@@ -5725,6 +5741,27 @@ export default function Trials({ onMenuClick }) {
     return Array.from(emailSet).sort();
   }, [trials, state.users]);
 
+  const speciesOptions = useMemo(() => {
+    const spSet = new Set();
+    trials.forEach(t => {
+      const raw = t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.CropTarget || t.Target || '';
+      String(raw).split(/[,;]+/).forEach(part => {
+        const cleaned = part.trim();
+        if (cleaned && cleaned.length >= 2) spSet.add(cleaned);
+      });
+    });
+    return Array.from(spSet).sort((a, b) => a.localeCompare(b));
+  }, [trials]);
+
+  const designOptions = useMemo(() => {
+    const dSet = new Set();
+    trials.forEach(t => {
+      const d = String(t.TrialDesign || 'Standard').trim();
+      if (d) dSet.add(d);
+    });
+    return Array.from(dSet).sort((a, b) => a.localeCompare(b));
+  }, [trials]);
+
   // DAA coverage analysis for photos/observations
   const daaCoverage = useMemo(() => {
     if (!activeTrial) return { allDAAs: [], obsDAAs: [], photoDAAs: [], hasGaps: false, missingMilestones: [] };
@@ -6744,6 +6781,12 @@ If none are present, write "None".`;
           projects={projects}
           filterResult={filterResult}
           setFilterResult={setFilterResult}
+          filterSpecies={filterSpecies}
+          setFilterSpecies={setFilterSpecies}
+          speciesOptions={speciesOptions}
+          filterDesign={filterDesign}
+          setFilterDesign={setFilterDesign}
+          designOptions={designOptions}
           sortBy={sortBy}
           setSortBy={setSortBy}
           filterDateStart={filterDateStart}
@@ -6755,6 +6798,8 @@ If none are present, write "None".`;
             setFilterFormulation('');
             setFilterResult('');
             setFilterProject('');
+            setFilterSpecies('');
+            setFilterDesign('');
             setFilterDateStart('');
             setFilterDateEnd('');
             setSortBy('date-desc');

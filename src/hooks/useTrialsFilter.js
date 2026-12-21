@@ -245,6 +245,8 @@ export function useTrialsFilter(trials, {
   filterFormulation,
   filterResult,
   filterProject,
+  filterSpecies = '',
+  filterDesign = '',
   filterDateStart,
   filterDateEnd,
   sortBy,
@@ -289,6 +291,17 @@ export function useTrialsFilter(trials, {
     if (filterFormulation) list = list.filter(t => t.FormulationID === filterFormulation || t.FormulationName === filterFormulation);
     if (filterResult) list = list.filter(t => (t.Result || '') === filterResult);
     if (filterProject) list = list.filter(t => t.ProjectID === filterProject);
+    if (filterSpecies) {
+      const spLower = filterSpecies.toLowerCase().trim();
+      list = list.filter(t => {
+        const target = String(t.WeedSpecies || t.DiseaseTarget || t.PestTarget || t.CropTarget || t.Target || '').toLowerCase();
+        return target.includes(spLower);
+      });
+    }
+    if (filterDesign) {
+      const designLower = filterDesign.toLowerCase().trim();
+      list = list.filter(t => String(t.TrialDesign || 'Standard').toLowerCase().trim() === designLower);
+    }
 
     // Date range filters
     if (filterDateStart) list = list.filter(t => t.Date && t.Date >= filterDateStart);
@@ -314,6 +327,24 @@ export function useTrialsFilter(trials, {
       return 0;
     };
 
+    // Helper to get timestamp of the most recent observation (0 if no observations)
+    const getLastObsTime = (t) => {
+      const rawObs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
+      const obs = Array.isArray(rawObs) ? rawObs : [];
+      if (obs.length === 0) return 0;
+      let lastTime = 0;
+      obs.forEach(o => {
+        const d = o.date || o.ObservationDate || o.timestamp;
+        if (d) {
+          const parsed = parseCustomDate(d) || new Date(d);
+          if (!isNaN(parsed.getTime()) && parsed.getTime() > lastTime) {
+            lastTime = parsed.getTime();
+          }
+        }
+      });
+      return lastTime;
+    };
+
     // Quick Performance Filter Chips
     if (performanceFilter === 'high-kill') {
       const minThreshold = (activeCategory === 'nutrition' || activeCategory === 'biostimulant') ? 15 : 70;
@@ -329,19 +360,7 @@ export function useTrialsFilter(trials, {
       list = list.filter(t => {
         const isFinalized = t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true';
         if (isFinalized) return false;
-        const rawObs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
-        const obs = Array.isArray(rawObs) ? rawObs : [];
-        if (obs.length === 0) return true;
-        let lastTime = 0;
-        obs.forEach(o => {
-          const d = o.date || o.ObservationDate || o.timestamp;
-          if (d) {
-            const parsed = parseCustomDate(d) || new Date(d);
-            if (!isNaN(parsed.getTime()) && parsed.getTime() > lastTime) {
-              lastTime = parsed.getTime();
-            }
-          }
-        });
+        const lastTime = getLastObsTime(t);
         if (lastTime === 0) return true;
         return (now - lastTime) >= SEVEN_DAYS_MS;
       });
@@ -420,6 +439,12 @@ export function useTrialsFilter(trials, {
         if (effB !== effA) return effB - effA;
         return getTimeFromDate(b.Date) - getTimeFromDate(a.Date);
       }
+      if (sortBy === 'overdue') {
+        const lastA = getLastObsTime(a);
+        const lastB = getLastObsTime(b);
+        if (lastA !== lastB) return lastA - lastB; // 0 (no obs) and oldest obs first
+        return getTimeFromDate(a.Date) - getTimeFromDate(b.Date);
+      }
       if (sortBy === 'date-desc') {
         const dateDiff = getTimeFromDate(b.Date) - getTimeFromDate(a.Date);
         if (dateDiff !== 0) return dateDiff;
@@ -465,6 +490,8 @@ export function useTrialsFilter(trials, {
     filterFormulation,
     filterResult,
     filterProject,
+    filterSpecies,
+    filterDesign,
     filterDateStart,
     filterDateEnd,
     sortBy,

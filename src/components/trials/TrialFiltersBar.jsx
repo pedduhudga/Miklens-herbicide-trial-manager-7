@@ -1,7 +1,7 @@
 import safeStorage from '../../utils/safeStorage.js';
 import {
   Search, X, SlidersHorizontal, Grid, Calendar, FileDown,
-  RefreshCw, FolderPlus, Plus, Columns3, Mic, Sparkles, Download
+  RefreshCw, FolderPlus, Plus, Columns3, Mic, Sparkles, Download, ArrowUpDown
 } from 'lucide-react';
 
 export default function TrialFiltersBar({
@@ -37,6 +37,12 @@ export default function TrialFiltersBar({
   projects = [],
   filterResult,
   setFilterResult,
+  filterSpecies = '',
+  setFilterSpecies,
+  speciesOptions = [],
+  filterDesign = '',
+  setFilterDesign,
+  designOptions = [],
   sortBy,
   setSortBy,
   filterDateStart,
@@ -125,6 +131,144 @@ export default function TrialFiltersBar({
     );
   };
 
+  const sortOptions = [
+    {
+      value: 'date-desc',
+      label: 'Newest First',
+      shortLabel: 'Newest First',
+    },
+    {
+      value: 'best',
+      label: activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+        ? '🏆 Best (Top Vigor & Monitoring)'
+        : activeCategory === 'fungicide'
+        ? '🏆 Best (High Control & Protection)'
+        : activeCategory === 'pesticide'
+        ? '🏆 Best (High Mortality & Suppression)'
+        : '🏆 Best Overall (Kill + Residual)',
+      shortLabel: '🏆 Best Overall',
+    },
+    {
+      value: 'kill-rate',
+      label: activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+        ? '⚡ Highest Vigor / Response'
+        : activeCategory === 'fungicide'
+        ? '⚡ Highest Disease Control'
+        : activeCategory === 'pesticide'
+        ? '⚡ Highest Mortality Rate'
+        : '⚡ Highest Kill Rate',
+      shortLabel: activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '⚡ Top Vigor' : '⚡ Top Kill Rate',
+    },
+    {
+      value: 'control-days',
+      label: activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+        ? '⏳ Longest Monitored Period'
+        : activeCategory === 'fungicide'
+        ? '⏳ Longest Protection Period'
+        : '⏳ Longest Control Days',
+      shortLabel: '⏳ Longest Control',
+    },
+    {
+      value: 'overdue',
+      label: '⚠️ Most Overdue Obs',
+      shortLabel: '⚠️ Most Overdue',
+    },
+    {
+      value: 'date-asc',
+      label: 'Oldest First',
+      shortLabel: 'Oldest First',
+    },
+    {
+      value: 'name',
+      label: 'By Formulation (A–Z)',
+      shortLabel: 'By Formulation',
+    },
+    {
+      value: 'obs',
+      label: 'Most Observations',
+      shortLabel: 'Most Obs',
+    },
+    {
+      value: 'shared',
+      label: 'Shared Status',
+      shortLabel: 'Shared Status',
+    },
+  ];
+
+  const handleFocusChip = (chipKey) => {
+    if (!setPerformanceFilter) return;
+    if (chipKey === 'best') {
+      setPerformanceFilter('all');
+      if (setSortBy) setSortBy('best');
+      return;
+    }
+    if (chipKey === 'all') {
+      setPerformanceFilter('all');
+      if (setSortBy) setSortBy('date-desc');
+      return;
+    }
+    setPerformanceFilter(chipKey);
+    if (setSortBy) {
+      if (chipKey === 'high-kill') setSortBy('kill-rate');
+      else if (chipKey === 'long-control') setSortBy('control-days');
+      else if (chipKey === 'needs-obs') setSortBy('overdue');
+      else if (chipKey === 'regrowth') setSortBy('control-days');
+      else if (chipKey === 'has-photos' && sortBy === 'overdue') setSortBy('date-desc');
+    }
+  };
+
+  const drawerFilterCount = [
+    filterFormulation,
+    filterProject,
+    filterResult,
+    filterSpecies,
+    filterDesign,
+    filterDateStart,
+    filterDateEnd,
+  ].filter(Boolean).length;
+
+  const activeChips = [];
+  if (sortBy && sortBy !== 'date-desc') {
+    const found = sortOptions.find(o => o.value === sortBy);
+    activeChips.push({
+      id: 'sort',
+      label: `Sort: ${found?.shortLabel || sortBy}`,
+      onClear: () => setSortBy && setSortBy('date-desc'),
+    });
+  }
+  if (performanceFilter && performanceFilter !== 'all') {
+    const perfLabels = {
+      'high-kill': activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'High Vigor (≥15%)' : 'High Kill (≥70%)',
+      'long-control': activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 'Extended Monitoring (≥15d)' : 'Long Residual (≥15d)',
+      'needs-obs': 'Needs Obs (>7d)',
+      'regrowth': 'Regrowth',
+      'has-photos': 'With Photos',
+    };
+    activeChips.push({
+      id: 'perf',
+      label: `Focus: ${perfLabels[performanceFilter] || performanceFilter}`,
+      onClear: () => setPerformanceFilter && setPerformanceFilter('all'),
+    });
+  }
+  if (filterFormulation) activeChips.push({ id: 'form', label: `Formulation: ${filterFormulation}`, onClear: () => setFilterFormulation && setFilterFormulation('') });
+  if (filterProject) {
+    const pName = projects.find(p => String(p.ID) === String(filterProject))?.Name || filterProject;
+    activeChips.push({ id: 'proj', label: `Project: ${pName}`, onClear: () => setFilterProject && setFilterProject('') });
+  }
+  if (filterResult) activeChips.push({ id: 'res', label: `Result: ${filterResult}`, onClear: () => setFilterResult && setFilterResult('') });
+  if (filterSpecies) activeChips.push({ id: 'sp', label: `Target: ${filterSpecies}`, onClear: () => setFilterSpecies && setFilterSpecies('') });
+  if (filterDesign) activeChips.push({ id: 'des', label: `Design: ${filterDesign}`, onClear: () => setFilterDesign && setFilterDesign('') });
+  if (filterDateStart || filterDateEnd) {
+    activeChips.push({
+      id: 'date',
+      label: `Date: ${filterDateStart || '…'} to ${filterDateEnd || '…'}`,
+      onClear: () => {
+        if (setFilterDateStart) setFilterDateStart('');
+        if (setFilterDateEnd) setFilterDateEnd('');
+      },
+    });
+  }
+
   return (
     <div className="sticky top-0 z-20 bg-white/98 backdrop-blur border-b border-slate-200/90 shadow-2xs px-3 sm:px-4 py-2.5 sm:py-3 space-y-2 sm:space-y-2.5 w-full max-w-full overflow-hidden">
       {/* ── ROW 1: Search, Filter Toggle, Voice Scout & New Trial ── */}
@@ -150,11 +294,12 @@ export default function TrialFiltersBar({
         </div>
 
         {/* Owner dropdown (visible in Row 1 on large screens) */}
-        <div className="hidden lg:block w-48 xl:w-56 shrink-0">
+        <div className="hidden lg:block w-40 xl:w-44 shrink-0">
           <select
             value={filterOwner}
             onChange={e => setFilterOwner(e.target.value)}
-            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white font-medium text-slate-700 cursor-pointer shadow-xs truncate"
+            aria-label="Filter by Scientist"
+            className="w-full px-2.5 py-2 text-xs xl:text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white font-medium text-slate-700 cursor-pointer shadow-xs truncate"
           >
             <option value="all">All Trials</option>
             <option value="mine">My Trials Only</option>
@@ -168,6 +313,26 @@ export default function TrialFiltersBar({
                 ))}
               </optgroup>
             )}
+          </select>
+        </div>
+
+        {/* Always-visible Sort dropdown (desktop lg+) */}
+        <div className="hidden lg:flex items-center relative w-44 xl:w-52 shrink-0">
+          <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+          <select
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value)}
+            aria-label="Sort trials"
+            title="Sort trials by performance, duration, date, or formulation"
+            className={`w-full pl-8 pr-2.5 py-2 text-xs xl:text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 cursor-pointer shadow-xs truncate font-medium transition ${
+              sortBy !== 'date-desc'
+                ? 'border-emerald-300 bg-emerald-50/70 text-[#154734]'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            {sortOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
           </select>
         </div>
 
@@ -215,10 +380,15 @@ export default function TrialFiltersBar({
         <button
           type="button"
           onClick={() => setShowFilters(v => !v)}
-          className={`p-1.5 sm:p-2 rounded-lg border transition shrink-0 ${showFilters ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+          className={`relative p-1.5 sm:p-2 rounded-lg border transition shrink-0 ${showFilters || drawerFilterCount > 0 ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
           title="Toggle Filter Options"
         >
           <SlidersHorizontal className="w-4 h-4" />
+          {drawerFilterCount > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[#154734] text-white text-[10px] font-bold flex items-center justify-center leading-none shadow-xs">
+              {drawerFilterCount}
+            </span>
+          )}
         </button>
 
         {/* Voice Scout (Mike Icon) */}
@@ -254,10 +424,11 @@ export default function TrialFiltersBar({
       {/* ── ROW 2: Mobile / Tablet Owner dropdown, View Switcher, and Tablet Utility Actions ── */}
       <div className="flex lg:hidden items-center justify-between gap-1.5 sm:gap-2 w-full min-w-0">
         {/* Owner dropdown (on mobile and screens < lg) */}
-        <div className="flex-1 min-w-[110px] max-w-[190px]">
+        <div className="flex-1 min-w-[100px] max-w-[170px]">
           <select
             value={filterOwner}
             onChange={e => setFilterOwner(e.target.value)}
+            aria-label="Filter by Scientist"
             className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white font-medium text-slate-700 cursor-pointer shadow-xs truncate"
           >
             <option value="all">All Trials</option>
@@ -272,6 +443,25 @@ export default function TrialFiltersBar({
                 ))}
               </optgroup>
             )}
+          </select>
+        </div>
+
+        {/* Always-visible Sort dropdown (mobile / tablet < lg) */}
+        <div className="flex-1 min-w-[115px] max-w-[185px] relative flex items-center">
+          <ArrowUpDown className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+          <select
+            value={sortBy}
+            onChange={e => setSortBy(e.target.value)}
+            aria-label="Sort trials"
+            className={`w-full pl-6 pr-2 py-1.5 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 font-medium cursor-pointer shadow-xs truncate ${
+              sortBy !== 'date-desc'
+                ? 'border-emerald-300 bg-emerald-50/70 text-[#154734]'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            {sortOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.shortLabel}</option>
+            ))}
           </select>
         </div>
 
@@ -355,41 +545,48 @@ export default function TrialFiltersBar({
             ))}
           </select>
 
+          {setFilterSpecies && (
+            <select
+              value={filterSpecies}
+              onChange={e => setFilterSpecies(e.target.value)}
+              className="text-xs sm:text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[#154734]/30"
+            >
+              <option value="">
+                {activeCategory === 'fungicide'
+                  ? 'All Diseases'
+                  : activeCategory === 'pesticide'
+                  ? 'All Pests'
+                  : activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                  ? 'All Targets'
+                  : 'All Weed Species'}
+              </option>
+              {speciesOptions.map(sp => (
+                <option key={sp} value={sp}>{sp}</option>
+              ))}
+            </select>
+          )}
+
+          {setFilterDesign && (
+            <select
+              value={filterDesign}
+              onChange={e => setFilterDesign(e.target.value)}
+              className="text-xs sm:text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[#154734]/30"
+            >
+              <option value="">All Trial Designs</option>
+              {designOptions.map(d => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </select>
+          )}
+
           <select
             value={sortBy}
             onChange={e => setSortBy(e.target.value)}
             className="text-xs sm:text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-[#154734]/30 font-medium"
           >
-            <option value="best">
-              {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
-                ? '🏆 Best (Top Vigor & Yield)'
-                : activeCategory === 'fungicide'
-                ? '🏆 Best (Highest Suppression & Protection)'
-                : activeCategory === 'pesticide'
-                ? '🏆 Best (Highest Mortality & Suppression)'
-                : '🏆 Best (High Kill & Long Residual)'}
-            </option>
-            <option value="kill-rate">
-              {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
-                ? '⚡ Highest Vigor / Response'
-                : activeCategory === 'fungicide'
-                ? '⚡ Highest Disease Control'
-                : activeCategory === 'pesticide'
-                ? '⚡ Highest Mortality Rate'
-                : '⚡ Highest Kill Rate / Efficacy'}
-            </option>
-            <option value="control-days">
-              {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
-                ? '⏳ Longest Monitored Period'
-                : activeCategory === 'fungicide'
-                ? '⏳ Longest Protection Period'
-                : '⏳ Longest Control Days'}
-            </option>
-            <option value="date-desc">Newest First</option>
-            <option value="date-asc">Oldest First</option>
-            <option value="name">By Formulation</option>
-            <option value="obs">Most Observations</option>
-            <option value="shared">Shared Status</option>
+            {sortOptions.map(opt => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
           </select>
 
           <div className="col-span-2 flex gap-1.5 items-center">
@@ -499,9 +696,9 @@ export default function TrialFiltersBar({
           </span>
           <button
             type="button"
-            onClick={() => setPerformanceFilter('all')}
+            onClick={() => handleFocusChip('all')}
             className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
-              performanceFilter === 'all'
+              performanceFilter === 'all' && sortBy !== 'best'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
@@ -510,7 +707,20 @@ export default function TrialFiltersBar({
           </button>
           <button
             type="button"
-            onClick={() => setPerformanceFilter('high-kill')}
+            onClick={() => handleFocusChip('best')}
+            title="Rank all trials by combined efficacy & residual control days"
+            className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
+              performanceFilter === 'all' && sortBy === 'best'
+                ? 'bg-gradient-to-r from-amber-500 to-emerald-600 text-white shadow-xs'
+                : 'bg-white border border-amber-200 text-amber-800 hover:bg-amber-50'
+            }`}
+          >
+            <span>🏆 Best Overall</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleFocusChip('high-kill')}
+            title="Filter high efficacy and sort highest first"
             className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
               performanceFilter === 'high-kill'
                 ? 'bg-[#154734] text-white shadow-xs'
@@ -536,7 +746,8 @@ export default function TrialFiltersBar({
           </button>
           <button
             type="button"
-            onClick={() => setPerformanceFilter('long-control')}
+            onClick={() => handleFocusChip('long-control')}
+            title="Filter ≥15 days residual control and sort longest first"
             className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
               performanceFilter === 'long-control'
                 ? 'bg-amber-600 text-white shadow-xs'
@@ -562,7 +773,8 @@ export default function TrialFiltersBar({
           </button>
           <button
             type="button"
-            onClick={() => setPerformanceFilter('needs-obs')}
+            onClick={() => handleFocusChip('needs-obs')}
+            title="Show active trials needing observation, most overdue first"
             className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
               performanceFilter === 'needs-obs'
                 ? 'bg-rose-600 text-white shadow-xs'
@@ -581,7 +793,8 @@ export default function TrialFiltersBar({
           {activeCategory === 'herbicide' && (
             <button
               type="button"
-              onClick={() => setPerformanceFilter('regrowth')}
+              onClick={() => handleFocusChip('regrowth')}
+              title="Show trials with detected regrowth, longest control held first"
               className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
                 performanceFilter === 'regrowth'
                   ? 'bg-orange-600 text-white shadow-xs'
@@ -600,7 +813,7 @@ export default function TrialFiltersBar({
           )}
           <button
             type="button"
-            onClick={() => setPerformanceFilter('has-photos')}
+            onClick={() => handleFocusChip('has-photos')}
             className={`px-2.5 py-1 rounded-lg font-semibold transition shrink-0 flex items-center gap-1.5 text-xs active:scale-95 touch-manipulation ${
               performanceFilter === 'has-photos'
                 ? 'bg-blue-600 text-white shadow-xs'
@@ -615,6 +828,31 @@ export default function TrialFiltersBar({
                 {performanceCounts.hasPhotos}
               </span>
             )}
+          </button>
+        </div>
+      )}
+
+      {/* Active Filter / Sort Summary Strip */}
+      {activeChips.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+          {activeChips.map(chip => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={chip.onClear}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-[#154734] border border-emerald-200 hover:bg-emerald-100 transition"
+              title="Click to remove filter"
+            >
+              <span>{chip.label}</span>
+              <X className="w-3 h-3" />
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onResetFilters}
+            className="text-[11px] font-semibold text-red-600 hover:text-red-700 hover:underline px-1.5"
+          >
+            Clear all
           </button>
         </div>
       )}

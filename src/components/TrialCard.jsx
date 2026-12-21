@@ -1359,25 +1359,25 @@ const TrialCard = memo(function TrialCard({
         </div>
       </div>
 
-      <div className="border-t px-3 py-2 flex items-center justify-between gap-2" onClick={stopPropagation}>
+      <div className="border-t px-2.5 py-1.5 flex items-center justify-between gap-1.5" onClick={stopPropagation}>
         {isEditable && (
-          <div className="flex gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1 flex-nowrap min-w-0">
             {onQuickObservation && (
-              <button type="button" onClick={(e) => { stopPropagation(e); onQuickObservation(trial); }} title="Log field observation" className="flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-emerald-200 transition active:scale-95 touch-manipulation">
-                <Plus className="w-3.5 h-3.5" /> Obs
+              <button type="button" onClick={(e) => { stopPropagation(e); onQuickObservation(trial); }} title="Log field observation" className="flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 px-2 py-1 h-[30px] rounded-md border border-emerald-200 transition active:scale-95 touch-manipulation whitespace-nowrap shrink-0">
+                <Plus className="w-3 h-3 shrink-0" /> Obs
               </button>
             )}
-            <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation">
-              <Camera className="w-3.5 h-3.5" /> Photo
+            <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="flex items-center gap-0.5 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 px-2 py-1 h-[30px] rounded-md border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap shrink-0">
+              <Camera className="w-3 h-3 shrink-0" /> Photo
             </button>
-            <button type="button" onClick={handleQuickGalleryUpload} title="Upload photo from gallery" className="flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 px-2.5 py-1.5 min-h-[34px] rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation">
-              <ImageIcon className="w-3.5 h-3.5" /> Gallery
+            <button type="button" onClick={handleQuickGalleryUpload} title="Upload photo from gallery" className="flex items-center gap-0.5 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 px-2 py-1 h-[30px] rounded-md border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap shrink-0">
+              <ImageIcon className="w-3 h-3 shrink-0" /> Gallery
             </button>
           </div>
         )}
-        <button type="button" onClick={() => onViewDetails(trial)} className={`text-xs font-bold text-[#154734] hover:text-[#0e3525] flex items-center gap-0.5 py-1.5 px-2 rounded-lg hover:bg-emerald-50/50 active:scale-95 transition touch-manipulation ${isViewer || isShared ? 'w-full justify-center' : ''}`}>
-          <span>View Details</span>
-          <ChevronRight className="w-3.5 h-3.5 stroke-[2.5]" />
+        <button type="button" onClick={() => onViewDetails(trial)} title="View Details" className={`text-[11px] font-bold text-[#154734] hover:text-[#0e3525] flex items-center gap-0.5 py-1 px-1.5 h-[30px] rounded-md hover:bg-emerald-50/50 active:scale-95 transition touch-manipulation whitespace-nowrap shrink-0 ${isViewer || isShared ? 'w-full justify-center' : 'ml-auto'}`}>
+          <span>{isViewer || isShared ? 'View Details' : 'Details'}</span>
+          <ChevronRight className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
         </button>
       </div>
 

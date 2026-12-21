@@ -79,4 +79,43 @@ describe('useTrialsFilter - Control Days and Best Performance Sorting', () => {
     expect(sortedIds[1]).toBe('TR-27DAYS');
     expect(sortedIds[2]).toBe('TR-1DAY');
   });
+
+  it('filters by target weed species and trial design accurately', () => {
+    const richTrials = [
+      { ID: 'T1', WeedSpecies: 'Cynodon dactylon, Amaranthus viridis', TrialDesign: 'RCBD', Category: 'herbicide' },
+      { ID: 'T2', WeedSpecies: 'Cyperus rotundus', TrialDesign: 'PotTrial', Category: 'herbicide' },
+      { ID: 'T3', WeedSpecies: 'Cynodon dactylon', TrialDesign: 'Standard', Category: 'herbicide' },
+    ];
+
+    const bySpecies = useTrialsFilter(richTrials, {
+      activeTab: 'all',
+      filterSpecies: 'cynodon dactylon',
+      sortBy: 'date-desc',
+      activeCategory: 'herbicide',
+    });
+    expect(bySpecies.map(t => t.ID)).toEqual(['T1', 'T3']);
+
+    const byDesign = useTrialsFilter(richTrials, {
+      activeTab: 'all',
+      filterDesign: 'PotTrial',
+      sortBy: 'date-desc',
+      activeCategory: 'herbicide',
+    });
+    expect(byDesign.map(t => t.ID)).toEqual(['T2']);
+  });
+
+  it('sorts most overdue observations first (no obs, then oldest obs date)', () => {
+    const obsTrials = [
+      { ID: 'RECENT', Date: '2026-10-01', EfficacyDataJSON: JSON.stringify([{ date: '2026-12-10' }]) },
+      { ID: 'NO-OBS', Date: '2026-10-05', EfficacyDataJSON: JSON.stringify([]) },
+      { ID: 'OLDEST', Date: '2026-09-01', EfficacyDataJSON: JSON.stringify([{ date: '2026-10-15' }]) },
+    ];
+
+    const sorted = useTrialsFilter(obsTrials, {
+      activeTab: 'all',
+      sortBy: 'overdue',
+      activeCategory: 'herbicide',
+    });
+    expect(sorted.map(t => t.ID)).toEqual(['NO-OBS', 'OLDEST', 'RECENT']);
+  });
 });
