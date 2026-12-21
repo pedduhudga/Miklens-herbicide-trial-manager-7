@@ -1359,22 +1359,22 @@ const TrialCard = memo(function TrialCard({
         </div>
       </div>
 
-      <div className="border-t px-2 py-1.5 flex items-center justify-between gap-1 overflow-hidden" onClick={stopPropagation}>
+      <div className="border-t px-2.5 py-2 space-y-1.5" onClick={stopPropagation}>
         {isEditable && (
-          <div className="flex items-center gap-1 flex-1 min-w-0">
+          <div className={`grid ${onQuickObservation ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
             {onQuickObservation && (
-              <button type="button" onClick={(e) => { stopPropagation(e); onQuickObservation(trial); }} title="Log field observation" className="flex-1 min-w-0 flex items-center justify-center gap-0.5 text-[10.5px] font-semibold text-emerald-700 hover:bg-emerald-50 px-1.5 py-1 h-[28px] rounded-md border border-emerald-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
-                <Plus className="w-3 h-3 shrink-0" />
-                <span className="truncate">Obs</span>
+              <button type="button" onClick={(e) => { stopPropagation(e); onQuickObservation(trial); }} title="Log field observation" className="w-full h-[34px] flex items-center justify-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50/40 hover:bg-emerald-50 px-1.5 rounded-lg border border-emerald-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Obs</span>
               </button>
             )}
-            <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="flex-1 min-w-0 flex items-center justify-center gap-0.5 text-[10.5px] font-semibold text-blue-600 hover:bg-blue-50 px-1.5 py-1 h-[28px] rounded-md border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
-              <Camera className="w-3 h-3 shrink-0" />
-              <span className="truncate">Photo</span>
+            <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="w-full h-[34px] flex items-center justify-center gap-1 text-[11px] font-semibold text-blue-600 bg-blue-50/30 hover:bg-blue-50 px-1.5 rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span>Photo</span>
             </button>
-            <button type="button" onClick={handleQuickGalleryUpload} title="Upload photo from gallery" className="flex-1 min-w-0 flex items-center justify-center gap-0.5 text-[10.5px] font-semibold text-indigo-600 hover:bg-indigo-50 px-1.5 py-1 h-[28px] rounded-md border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
-              <ImageIcon className="w-3 h-3 shrink-0" />
-              <span className="truncate">Gallery</span>
+            <button type="button" onClick={handleQuickGalleryUpload} title="Upload photo from gallery" className="w-full h-[34px] flex items-center justify-center gap-1 text-[11px] font-semibold text-indigo-600 bg-indigo-50/30 hover:bg-indigo-50 px-1.5 rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
+              <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Gallery</span>
             </button>
           </div>
         )}
@@ -1382,13 +1382,10 @@ const TrialCard = memo(function TrialCard({
           type="button"
           onClick={() => onViewDetails(trial)}
           title="View Details"
-          aria-label="View Details"
-          className={`text-[11px] font-bold text-[#154734] hover:text-[#0e3525] flex items-center justify-center gap-0.5 h-[28px] rounded-md hover:bg-emerald-50 border border-transparent hover:border-emerald-200 active:scale-95 transition touch-manipulation whitespace-nowrap shrink-0 ${isViewer || isShared ? 'w-full px-2' : 'w-7 2xl:w-auto 2xl:px-2'}`}
+          className="w-full h-[30px] text-xs font-bold text-[#154734] hover:text-[#0e3525] flex items-center justify-center gap-1 rounded-lg bg-slate-50/80 hover:bg-emerald-50 border border-slate-200/80 hover:border-emerald-200 active:scale-95 transition touch-manipulation whitespace-nowrap"
         >
-          <span className={isViewer || isShared ? 'inline' : 'hidden 2xl:inline'}>
-            {isViewer || isShared ? 'View Details' : 'Details'}
-          </span>
-          <ChevronRight className="w-4 h-4 stroke-[2.5] shrink-0" />
+          <span>View Details</span>
+          <ChevronRight className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
         </button>
       </div>
 
