@@ -1,5 +1,5 @@
 import { saveAs } from 'file-saver';
-import { safeJsonParse } from './helpers.js';
+import { safeJsonParse, formatInvestigatorName } from './helpers.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from './categoryConfig.js';
 import { formatDate, formatDateTime } from './dateUtils.js';
 import { resolveProjectAnalysisContext } from './analysisUtils.js';
@@ -90,7 +90,7 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
             <p class="center"><strong>Trial Protocol: ${trial.FormulationName}</strong></p>
 
             <table class="meta-table">
-                <tr><td><strong>Investigator:</strong> ${trial.InvestigatorName || 'N/A'}</td><td><strong>Date:</strong> ${safeFormatDate(trial.Date)}</td></tr>
+                <tr><td><strong>Investigator:</strong> ${formatInvestigatorName(trial.InvestigatorName) || 'N/A'}</td><td><strong>Date:</strong> ${safeFormatDate(trial.Date)}</td></tr>
                 <tr><td><strong>Location:</strong> ${trial.Location || 'N/A'}</td><td><strong>Dosage:</strong> ${trial.Dosage || 'N/A'}</td></tr>
                 <tr><td><strong>Status:</strong> ${trial.IsCompleted ? 'Finalized' : 'Ongoing'}</td><td><strong>${targetLabel}:</strong> ${targetVal}</td></tr>
             </table><hr/>
@@ -129,8 +129,16 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
                         </table>`;
                         break;
                     }
-                    case 'block-env-suitability':
-                        contentHtml += "<h2>Environmental Suitability</h2><p>Weather conditions during application were optimal with no critical alerts flagged.</p>"; break;
+                    case 'block-env-suitability': {
+                        const wParts = [
+                            trial.Temperature ? `Temperature: ${trial.Temperature}°C` : '',
+                            trial.Humidity ? `Humidity: ${trial.Humidity}%` : '',
+                            trial.Windspeed ? `Wind: ${trial.Windspeed} km/h` : '',
+                            trial.Rain ? `Rainfall: ${trial.Rain} mm` : '',
+                        ].filter(Boolean);
+                        contentHtml += `<h2>Environmental Conditions (Trial Setup)</h2><p>${wParts.length ? wParts.join(' · ') : 'Weather conditions were not recorded for this trial.'}</p>`;
+                        break;
+                    }
                     case 'block-chart-wce': {
                         const efficacyList = safeJsonParse(trial.EfficacyDataJSON, []);
                         const metricUnit = catConfig.primaryMetric.unit;
@@ -157,7 +165,7 @@ export async function exportScientificReportAsDOC(scope, state, options = {}) {
                     case 'block-chart-dose': {
                         contentHtml += `
                             <h2>Dose-Response Profile</h2>
-                            <p>Application concentration: <strong>${trial.Dosage || 'N/A'}</strong>. Efficacy parameters correspond within standard confidence intervals for the crop/weed configuration.</p>
+                            <p>Recorded application rate: <strong>${trial.Dosage || 'Not recorded'}</strong>.</p>
                         `;
                         break;
                     }
@@ -569,7 +577,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
     const pptx = typeof PptxGenClass === 'function' ? new PptxGenClass() : new PptxGenClass.default();
     pptx.title = `Trial Report: ${trial.FormulationName || 'Unknown'}`;
     pptx.subject = `${catConfig.name} Trial Analysis`;
-    pptx.author = trial.InvestigatorName || 'Trial Manager';
+    pptx.author = formatInvestigatorName(trial.InvestigatorName) || 'Trial Manager';
 
     // Color scheme
     const colors = {
@@ -596,7 +604,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
         x: 0.5, y: 3.5, w: '90%', h: 0.5,
         fontSize: 14, color: '6B7280', align: 'center'
     });
-    titleSlide.addText(`Investigator: ${trial.InvestigatorName || 'N/A'}`, {
+    titleSlide.addText(`Investigator: ${formatInvestigatorName(trial.InvestigatorName) || 'N/A'}`, {
         x: 0.5, y: 4.1, w: '90%', h: 0.5,
         fontSize: 12, color: '9CA3AF', align: 'center'
     });
@@ -614,7 +622,7 @@ export async function exportTrialToPPTX(trial, options = {}) {
         [targetLabel, targetVal],
         ['Location', trial.Location || 'N/A'],
         ['Date', trial.Date || 'N/A'],
-        ['Investigator', trial.InvestigatorName || 'N/A'],
+        ['Investigator', formatInvestigatorName(trial.InvestigatorName) || 'N/A'],
         ['Status', trial.IsCompleted ? 'Completed' : 'Ongoing'],
         ['Result', trial.Result || 'N/A'],
     ];

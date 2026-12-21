@@ -971,7 +971,7 @@ async function renderStandard(reportData, options = {}) {
   const weather = Array.isArray(reportData.weather) ? reportData.weather : [];
   if (options.includeWeather !== false && weather.length > 0) {
     y = checkPageBreak(doc, y, ph, 30);
-    y = addSectionHeading(doc, 'Weather Conditions During Trial', y, ph, color);
+    y = addSectionHeading(doc, 'Weather Conditions (Per Observation)', y, ph, color);
 
     const wHead = [['Date', 'DAA', 'Temp (°C)', 'Humidity (%)', 'Wind (km/h)', 'Rain (mm)']];
     const wBody = weather.map(w => [
@@ -1833,7 +1833,7 @@ async function renderScientificJournal(reportData, options = {}) {
     d.setFontSize(9); d.setFont(undefined, 'bold'); d.setTextColor(...color);
     d.text('1.2 Materials & Methods', colX, yL); yL += 4;
     d.setFont(undefined, 'normal'); d.setTextColor(0, 0, 0);
-    const mmText = `${meta.treatments || '?'} treatments × ${meta.replications || '?'} replications (${meta.designLabel || meta.design || 'RCBD'}). Crop: ${meta.crop || '—'} (${meta.variety || '—'}). Applications: ${appDates}. Investigator: ${meta.investigator || '—'}.`;
+    const mmText = `${meta.treatments || '?'} treatments × ${meta.replications || '?'} replications (${meta.designLabel || meta.design || 'RCBD'}). Crop: ${meta.crop || '—'}${meta.variety ? ` (${meta.variety})` : ''}. Applications: ${appDates}. Investigator: ${meta.investigator || '—'}.`;
     yL = colText(d, mmText, yL);
 
     // 1.3 Key Results

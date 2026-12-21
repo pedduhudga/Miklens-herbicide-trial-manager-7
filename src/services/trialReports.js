@@ -7,6 +7,7 @@ import { formatDate, calculateDAA } from '../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { parseNonDeletedJson as safeJsonParse } from './reportDataBuilder.js';
+import { formatInvestigatorName } from '../utils/helpers.js';
 import {
   performANOVA,
   performTukeyHSD,
@@ -644,7 +645,7 @@ export async function generateComprehensivePdf(trial, options = {}) {
     }
   };
 
-  addMeta('Investigator', trial.InvestigatorName, true);
+  addMeta('Investigator', formatInvestigatorName(trial.InvestigatorName), true);
   addMeta('Date', trialDate, true);
   addMeta('Location', trial.Location, true);
   addMeta('Dosage', trial.Dosage, true);
@@ -1182,7 +1183,7 @@ export async function generateScientificReport(trial, options = {}) {
     }
   };
 
-  addMeta('Investigator', trial.InvestigatorName, true);
+  addMeta('Investigator', formatInvestigatorName(trial.InvestigatorName), true);
   addMeta('Date', trialDate, true);
   addMeta('Location', trial.Location, true);
   addMeta('Dosage', trial.Dosage, true);
@@ -1516,7 +1517,7 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
   doc.text(`Crop: ${project.Crop || 'N/A'}`, lx, y);
   doc.text(`Location: ${project.Location || 'N/A'}`, rx, y);
   y += 6;
-  doc.text(`Investigator: ${project.Investigator || 'N/A'}`, lx, y);
+  doc.text(`Investigator: ${formatInvestigatorName(project.Investigator) || 'N/A'}`, lx, y);
   doc.text(`Created: ${project.CreatedAt ? formatDate(project.CreatedAt) : 'N/A'}`, rx, y);
   y += 6;
 
@@ -1862,7 +1863,7 @@ export async function generateMasterScientificReport(project, subTrials, options
   // Summary metadata
   const metaRows = [
     ['Project / Study Name', project.Name, 'Target Crop', project.Crop || 'N/A'],
-    ['Investigator', project.Investigator || 'N/A', 'Location / Bounds', project.Location || 'N/A'],
+    ['Investigator', formatInvestigatorName(project.Investigator) || 'N/A', 'Location / Bounds', project.Location || 'N/A'],
     ['Spray Volume', project.SprayVolume ? `${project.SprayVolume} L/ha` : 'N/A', 'Sub-Trials Count', String(subTrials.length)],
     ['Created Date', project.CreatedAt ? formatDate(project.CreatedAt) : 'N/A', '', '']
   ];

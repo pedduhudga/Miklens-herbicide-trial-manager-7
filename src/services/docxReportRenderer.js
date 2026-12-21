@@ -1148,7 +1148,7 @@ export async function generateProjectDocx(reportData, options = {}) {
     ]);
 
     section8Elements.push(
-      heading(nextDocxSec('Weather Conditions'), HeadingLevel.HEADING_2),
+      heading(nextDocxSec('Weather Conditions (Per Observation)'), HeadingLevel.HEADING_2),
       spacer(),
       makeTable(
         ['Date', 'DAA', 'Temp (°C)', 'Humidity (%)', 'Wind (km/h)', 'Rain (mm)'],

@@ -331,9 +331,9 @@ function drawCleanProgressChart(doc, reportData, x, y, w, h) {
   });
 }
 
-function pdfSectionTitle(doc, text, y, ph) {
+function pdfSectionTitle(doc, text, y, ph, minSpace = 44) {
   let cy = y;
-  if (cy > ph - 32) {
+  if (cy > ph - minSpace) {
     doc.addPage();
     cy = 20;
   }
@@ -345,6 +345,54 @@ function pdfSectionTitle(doc, text, y, ph) {
   doc.setLineWidth(0.35);
   doc.line(14, cy + 1.8, doc.internal.pageSize.getWidth() - 14, cy + 1.8);
   return cy + 6;
+}
+
+function computeDerivedMetrics(timeline = []) {
+  const pts = timeline
+    .filter(t => t && Number.isFinite(Number(t.daa)) && Number.isFinite(Number(t.controlPct)))
+    .map(t => ({ daa: Number(t.daa), controlPct: Number(t.controlPct) }))
+    .sort((a, b) => a.daa - b.daa);
+
+  if (pts.length < 2) {
+    return { twaControl: null, peakToFinalDelta: null, regrowthRatePerDay: null, peakDaa: null, peakControl: null, finalDaa: null, finalControl: null, durationDays: null };
+  }
+
+  let peak = pts[0];
+  for (const pt of pts) {
+    if (pt.controlPct >= peak.controlPct) peak = pt;
+  }
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const durationDays = last.daa - first.daa;
+
+  let twaControl = null;
+  if (durationDays > 0) {
+    let auc = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const dt = pts[i + 1].daa - pts[i].daa;
+      if (dt > 0) {
+        auc += ((pts[i].controlPct + pts[i + 1].controlPct) / 2) * dt;
+      }
+    }
+    twaControl = auc / durationDays;
+  }
+
+  const postPeakDays = last.daa - peak.daa;
+  const peakToFinalDelta = last.controlPct - peak.controlPct;
+  const regrowthRatePerDay = postPeakDays > 0 && peakToFinalDelta < 0
+    ? Math.abs(peakToFinalDelta) / postPeakDays
+    : null;
+
+  return {
+    twaControl,
+    peakToFinalDelta,
+    regrowthRatePerDay,
+    peakDaa: peak.daa,
+    peakControl: peak.controlPct,
+    finalDaa: last.daa,
+    finalControl: last.controlPct,
+    durationDays,
+  };
 }
 
 function applyCleanPdfFooters(doc, titleText) {
@@ -509,6 +557,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
   if (sec.includeSummary) {
   y = pdfSectionTitle(doc, nextPdfTitle('Summary & Key Results'), y, ph);
   const summaryRows = [];
+  const derived = computeDerivedMetrics(timeline);
   if (timeline.length > 0) {
     summaryRows.push([
       isNut ? 'Peak Response' : 'Peak Control',
@@ -520,6 +569,24 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
       `${p.baselineCover.toFixed(1)}${u} to ${p.finalCover.toFixed(1)}${u}`,
       `Net ${isNut ? 'change' : 'reduction'}: ${p.netReduction.toFixed(1)}%`,
     ]);
+    if (!isNut && derived.peakToFinalDelta !== null && derived.finalDaa > derived.peakDaa) {
+      const deltaStr = `${derived.peakToFinalDelta >= 0 ? '+' : ''}${derived.peakToFinalDelta.toFixed(1)} pp`;
+      const rateStr = derived.regrowthRatePerDay !== null
+        ? `; ~${derived.regrowthRatePerDay.toFixed(1)} pp/day regrowth`
+        : '';
+      summaryRows.push([
+        'Peak to Final Shift',
+        `${derived.peakControl.toFixed(1)}% to ${derived.finalControl.toFixed(1)}%`,
+        `${derived.peakDaa} to ${derived.finalDaa} DAA (${deltaStr}${rateStr})`,
+      ]);
+    }
+    if (!isNut && derived.twaControl !== null && derived.durationDays > 0) {
+      summaryRows.push([
+        'Time-Weighted Control',
+        `${derived.twaControl.toFixed(1)}%`,
+        `Trapezoidal AUC / ${derived.durationDays} days`,
+      ]);
+    }
   }
   if (reportData.hasPhytotoxicityData) {
     summaryRows.push([
@@ -625,19 +692,29 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
   const spMatrix = reportData.speciesByDaa || [];
   const spDaas = reportData.speciesMatrixDaas || [];
   if (sec.includeSpeciesMatrix && spMatrix.length > 0 && spDaas.length > 0 && cat === 'herbicide') {
-    y = pdfSectionTitle(doc, nextPdfTitle('Weed Cover by Species (%)'), y, ph);
+    y = pdfSectionTitle(doc, nextPdfTitle('Weed Cover by Species (%)'), y, ph, Math.min(72, 34 + Math.min(spMatrix.length, 4) * 9));
     const shownDaas = spDaas.slice(0, 6);
+    const baseDaa = spDaas[0];
+    const lastSpDaa = spDaas[spDaas.length - 1];
     autoTable(doc, {
       startY: y,
-      margin: { left: 14, right: 14 },
+      margin: { left: 14, right: 14, bottom: 18 },
       tableWidth: contentW,
-      head: [['Species', ...shownDaas.map(d => `${d} DAA`), 'Status']],
-      body: spMatrix.map(row => [
-        row.species,
-        ...shownDaas.map(d => row.byDaa[d] !== undefined ? `${Number(row.byDaa[d]).toFixed(1)}%` : '—'),
-        row.latestStatus || '—',
-      ]),
+      head: [['Species', ...shownDaas.map(d => `${d} DAA`), 'Reduction', 'Status']],
+      body: spMatrix.map(row => {
+        const initVal = row.byDaa[baseDaa];
+        const endVal = row.byDaa[lastSpDaa];
+        const hasReduction = initVal !== undefined && endVal !== undefined && Number(initVal) > 0 && lastSpDaa !== baseDaa;
+        const redPct = hasReduction ? `${(((Number(initVal) - Number(endVal)) / Number(initVal)) * 100).toFixed(1)}%` : '—';
+        return [
+          row.species,
+          ...shownDaas.map(d => row.byDaa[d] !== undefined ? `${Number(row.byDaa[d]).toFixed(1)}%` : '—'),
+          redPct,
+          row.latestStatus || '—',
+        ];
+      }),
       theme: 'grid',
+      rowPageBreak: 'avoid',
       headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 7.8, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
       styles: { fontSize: 7.6, cellPadding: 2, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2, textColor: TEXT_RGB },
       alternateRowStyles: { fillColor: ALT_ROW_RGB },
@@ -1050,9 +1127,20 @@ export async function generateInstitutionalDocx(reportData, options = {}) {
   if (sec.includeSummary) {
   children.push(dHeading(nextDocxTitle('Summary & Key Results')));
   const summaryRows = [];
+  const derivedDocx = computeDerivedMetrics(timeline);
   if (timeline.length > 0) {
     summaryRows.push([isNut ? 'Peak Response' : 'Peak Control', `${p.peakControl.toFixed(1)}%`, p.peakDaa ? `Recorded at ${p.peakDaa} DAA` : '—']);
-    summaryRows.push([isNut ? 'Baseline to Final' : 'Overall Change', `${p.baselineCover.toFixed(1)}${u} → ${p.finalCover.toFixed(1)}${u}`, `Net ${isNut ? 'change' : 'reduction'}: ${p.netReduction.toFixed(1)}%`]);
+    summaryRows.push([isNut ? 'Baseline to Final' : 'Overall Change', `${p.baselineCover.toFixed(1)}${u} to ${p.finalCover.toFixed(1)}${u}`, `Net ${isNut ? 'change' : 'reduction'}: ${p.netReduction.toFixed(1)}%`]);
+    if (!isNut && derivedDocx.peakToFinalDelta !== null && derivedDocx.finalDaa > derivedDocx.peakDaa) {
+      const deltaStr = `${derivedDocx.peakToFinalDelta >= 0 ? '+' : ''}${derivedDocx.peakToFinalDelta.toFixed(1)} pp`;
+      const rateStr = derivedDocx.regrowthRatePerDay !== null
+        ? `; ~${derivedDocx.regrowthRatePerDay.toFixed(1)} pp/day regrowth`
+        : '';
+      summaryRows.push(['Peak to Final Shift', `${derivedDocx.peakControl.toFixed(1)}% to ${derivedDocx.finalControl.toFixed(1)}%`, `${derivedDocx.peakDaa} to ${derivedDocx.finalDaa} DAA (${deltaStr}${rateStr})`]);
+    }
+    if (!isNut && derivedDocx.twaControl !== null && derivedDocx.durationDays > 0) {
+      summaryRows.push(['Time-Weighted Control', `${derivedDocx.twaControl.toFixed(1)}%`, `Trapezoidal AUC / ${derivedDocx.durationDays} days`]);
+    }
   }
   if (reportData.hasPhytotoxicityData) {
     summaryRows.push(['Crop Phytotoxicity', `${p.phytoScore.toFixed(1)} / 10`, p.phytoDesc?.injuryLevel || 'Recorded']);

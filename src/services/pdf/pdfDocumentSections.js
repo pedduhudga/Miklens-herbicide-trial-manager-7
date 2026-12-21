@@ -22,7 +22,7 @@ function checkPageBreak(doc, y, _ph, needed = 30) {
  * Returns the new y position after the heading.
  */
 export function addSectionHeading(doc, text, y, ph, color) {
-  y = checkPageBreak(doc, y, ph, 20);
+  y = checkPageBreak(doc, y, ph, 42);
   const pw = doc.internal.pageSize.getWidth();
   // Colored left accent bar
   doc.setFillColor(...color);
