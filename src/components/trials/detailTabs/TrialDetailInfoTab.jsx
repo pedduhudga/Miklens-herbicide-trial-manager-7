@@ -5,6 +5,7 @@ import {
   Unlock, User, Zap,
 } from 'lucide-react';
 import { formatDateTime } from '../../../utils/dateUtils.js';
+import { formatInvestigatorName } from '../../../utils/helpers.js';
 import { getDetailedControlDaysInfo } from '../../../utils/trialLifecycle.js';
 
 export default function TrialDetailInfoTab({
@@ -29,7 +30,7 @@ export default function TrialDetailInfoTab({
                   <div className="grid grid-cols-2 gap-3">
                     {(() => {
                       const infoFields = [
-                        ['Investigator', detailTrial.InvestigatorName, User],
+                        ['Investigator', formatInvestigatorName(detailTrial.InvestigatorName), User],
                         ['Dosage', detailTrial.Dosage, FlaskConical],
                       ];
                       

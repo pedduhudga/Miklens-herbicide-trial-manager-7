@@ -1,7 +1,7 @@
 import React, { memo, useMemo, useCallback, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, MapPin, FlaskConical, Activity, Image as ImageIcon, ChevronLeft, ChevronRight, Edit, MoreVertical, Eye, Copy, FolderOpen, FileDown, ScanLine, MonitorPlay, Archive, FileCode, FileSpreadsheet, Share2, BrainCircuit, Trash2, Camera, CheckCircle, Clock, Pencil, Sparkles, Maximize2, Minimize2, X, ShieldCheck, FileText, AlertTriangle, ArrowLeftRight, RotateCcw, Plus } from 'lucide-react';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, formatInvestigatorName } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
 import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, getEWRSScale, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
@@ -720,7 +720,7 @@ const TrialCard = memo(function TrialCard({
       {/* Shared Badge */}
       {isShared && (
         <div className="absolute top-3 left-3 bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-          <Share2 className="w-3 h-3" /> Shared by {trial.InvestigatorName || 'Scientist'}{isSharedEdit ? ' (Edit Access)' : ''}
+          <Share2 className="w-3 h-3" /> Shared by {formatInvestigatorName(trial.InvestigatorName) || 'Scientist'}{isSharedEdit ? ' (Edit Access)' : ''}
         </div>
       )}
 

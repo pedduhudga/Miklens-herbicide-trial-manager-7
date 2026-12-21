@@ -21,7 +21,7 @@ import {
   getPrimaryObservationField,
   calculateEfficacy,
 } from '../utils/categoryConfig.js';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, formatInvestigatorName } from '../utils/helpers.js';
 import { performDoseResponseAnalysis } from '../utils/doseResponseUtils.js';
 import {
   calculateResidualsDiagnostics,
@@ -1179,7 +1179,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
         dosage: trial.Dosage || '',
         unit: trial.DosageUnit || trial.YieldUnit || '',
         date: trial.Date || trial.ObservationDate || trial.ApplicationDate || '',
-        investigatorName: trial.InvestigatorName || trial.Investigator || '',
+        investigatorName: formatInvestigatorName(trial.InvestigatorName || trial.Investigator || ''),
         location: trial.Location || '',
         bbch: trial.BBCHCode || '',
         lat: trial.GPSLatitude || trial.Lat || '',
@@ -1726,7 +1726,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     irrigationMethod: project?.IrrigationMethod || subTrials[0]?.IrrigationMethod || '',
     plantPopulation: project?.PlantPopulation || subTrials[0]?.PlantPopulation || '',
     location:     project?.Location || project?.Farm    || subTrials[0]?.Location || '',
-    investigator: project?.Investigator || project?.InvestigatorName || '',
+    investigator: formatInvestigatorName(project?.Investigator || project?.InvestigatorName || ''),
     organisation: project?.Organisation || project?.Organization    || '',
     gps:          project?.GPS || project?.Coordinates || null,
     targetSpecies:

@@ -22,7 +22,7 @@
  */
 
 import { getBotanicalTaxonomy, PHYTOTOXICITY_10_SCALE, getPhytotoxicityDescription } from '../utils/botanicalTaxonomy.js';
-import { safeJsonParse } from '../utils/helpers.js';
+import { safeJsonParse, formatInvestigatorName } from '../utils/helpers.js';
 import { performANOVA } from '../utils/statsUtils.js';
 import { calculateDAA, formatDate, parseCustomDate } from '../utils/dateUtils.js';
 import { deduplicatePhotoList } from '../utils/photoUtils.js';
@@ -286,9 +286,9 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
 
   // Scientist and approver strictly from authenticated user, trial, or project (no fake review board)
   const currentUserName = globalState.user?.displayName || globalState.user?.name || globalState.user?.email;
-  const preparedBy = userOverrides.preparedBy || primaryTrial.InvestigatorName || project?.Investigator || primaryTrial.CreatedByName || primaryTrial.ScientistName || currentUserName || '';
+  const preparedBy = formatInvestigatorName(userOverrides.preparedBy || primaryTrial.InvestigatorName || project?.Investigator || primaryTrial.CreatedByName || primaryTrial.ScientistName || currentUserName || '');
   const preparedByTitle = userOverrides.preparedByTitle || (globalState.user?.role ? `${globalState.user.role.charAt(0).toUpperCase() + globalState.user.role.slice(1)}` : '');
-  const approvedBy = userOverrides.approvedBy || project?.ApprovedBy || primaryTrial.ApprovedBy || '';
+  const approvedBy = formatInvestigatorName(userOverrides.approvedBy || project?.ApprovedBy || primaryTrial.ApprovedBy || '');
   const approvedByTitle = userOverrides.approvedByTitle || '';
 
   const rawDate = primaryTrial.Date || project?.StartDate || new Date().toISOString();

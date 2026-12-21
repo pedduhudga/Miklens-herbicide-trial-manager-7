@@ -113,7 +113,12 @@ function buildTrialDetailRows(reportData) {
   }
   add('Location', dc.locationName);
   if (isMeaningful(dc.latitude) && isMeaningful(dc.longitude)) {
-    add('GPS Coordinates', `${dc.latitude}, ${dc.longitude}`);
+    const latNum = Number(String(dc.latitude).replace(/[^0-9.\-]/g, ''));
+    const lonNum = Number(String(dc.longitude).replace(/[^0-9.\-]/g, ''));
+    const gpsFmt = (Number.isFinite(latNum) && Number.isFinite(lonNum))
+      ? `${latNum.toFixed(6)}, ${lonNum.toFixed(6)}`
+      : `${dc.latitude}, ${dc.longitude}`;
+    add('GPS Coordinates', gpsFmt);
   }
   add('Trial Date', dc.reportDate);
   add('Design', dc.studyDesign);
@@ -177,9 +182,19 @@ function buildSummaryParagraph(reportData) {
         `The peak recorded change was ${p.peakControl.toFixed(1)}% at ${p.peakDaa} DAA.`
       );
     } else {
+      const metricNoun = cat === 'fungicide'
+        ? 'disease severity'
+        : cat === 'pesticide'
+          ? 'pest count'
+          : 'total weed cover';
+      const directionVerb = p.finalCover < p.baselineCover
+        ? 'decreased'
+        : p.finalCover > p.baselineCover
+          ? 'increased'
+          : 'changed';
       parts.push(
         `Across ${timeline.length} observation${timeline.length === 1 ? '' : 's'} ` +
-        `(${firstObs.daa} to ${lastObs.daa} DAA), the recorded metric moved from ` +
+        `(${firstObs.daa} to ${lastObs.daa} DAA), ${metricNoun} ${directionVerb} from ` +
         `${p.baselineCover.toFixed(1)}${u} to ${p.finalCover.toFixed(1)}${u} ` +
         `(net change: ${p.netReduction.toFixed(1)}%). ` +
         `Peak recorded control was ${p.peakControl.toFixed(1)}% at ${p.peakDaa} DAA.`
@@ -474,7 +489,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
     ]);
     summaryRows.push([
       isNut ? 'Baseline to Final' : 'Overall Change',
-      `${p.baselineCover.toFixed(1)}${u} → ${p.finalCover.toFixed(1)}${u}`,
+      `${p.baselineCover.toFixed(1)}${u} to ${p.finalCover.toFixed(1)}${u}`,
       `Net ${isNut ? 'change' : 'reduction'}: ${p.netReduction.toFixed(1)}%`,
     ]);
   }

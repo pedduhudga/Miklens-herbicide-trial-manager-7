@@ -1,5 +1,30 @@
 import { canonicalizeWeedSpecies } from './weedUtils.js';
 
+export function formatInvestigatorName(raw) {
+    if (!raw) return '';
+    const str = String(raw).trim();
+    if (!str) return '';
+
+    const formatOne = (part) => {
+        const clean = String(part || '').trim();
+        if (!clean) return '';
+        if (!clean.includes('@')) return clean;
+
+        const local = clean.split('@')[0].trim();
+        const firstToken = local.split(/[._\-+\d]+/).find(Boolean) || local;
+        if (!firstToken) return clean;
+        const lower = firstToken.toLowerCase();
+        if (lower.startsWith('bindu')) return 'Bindu';
+        return lower.charAt(0).toUpperCase() + lower.slice(1);
+    };
+
+    return str
+        .split(',')
+        .map(formatOne)
+        .filter(Boolean)
+        .join(', ');
+}
+
 export function safeDecodeURIComponent(str) {
     if (str == null) return '';
     const s = String(str);
