@@ -1012,6 +1012,21 @@ export default function Trials({ onMenuClick }) {
       }];
     }
 
+    // When sorting by Most Observations, Formulation A–Z, or Shared Status, preserve exact sort order
+    if (sortBy === 'obs' || sortBy === 'name' || sortBy === 'shared') {
+      if (filteredTrials.length === 0) return [];
+      const groupTitle = sortBy === 'obs'
+        ? `📊 Sorted by Most Observations (${filteredTrials.length})`
+        : sortBy === 'name'
+        ? `🧪 Sorted by Formulation A–Z (${filteredTrials.length})`
+        : `👥 Sorted by Shared Status (${filteredTrials.length})`;
+      return [{
+        key: groupTitle,
+        isSearchGroup: true,
+        trials: filteredTrials
+      }];
+    }
+
     // When sorting by Longest Control Days / Duration, group by Duration Tiers
     if (sortBy === 'control-days') {
       const isNutrition = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
@@ -1028,7 +1043,8 @@ export default function Trials({ onMenuClick }) {
       filteredTrials.forEach(t => {
         let days = 0;
         if (isNutrition) {
-          days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000)) : 0);
+          const parsedD = t.Date ? (parseCustomDate(t.Date) || new Date(t.Date)) : null;
+          days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (parsedD && !isNaN(parsedD.getTime()) ? Math.max(0, Math.round((new Date() - parsedD) / 86400000)) : 0);
         } else {
           days = calculateEffectiveControlDays(t) || (parseInt(t.FinalControlDuration, 10) || 0);
         }
@@ -1083,7 +1099,8 @@ export default function Trials({ onMenuClick }) {
         const eff = getTrialCalculatedEfficacy(t, activeCategory) ?? 0;
         let days;
         if (isNutrition) {
-          days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (t.Date ? Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000)) : 0);
+          const parsedD = t.Date ? (parseCustomDate(t.Date) || new Date(t.Date)) : null;
+          days = t.FinalControlDuration ? (parseInt(t.FinalControlDuration, 10) || 0) : (parsedD && !isNaN(parsedD.getTime()) ? Math.max(0, Math.round((new Date() - parsedD) / 86400000)) : 0);
         } else {
           days = calculateEffectiveControlDays(t) || (parseInt(t.FinalControlDuration, 10) || 0);
         }
@@ -5762,6 +5779,19 @@ export default function Trials({ onMenuClick }) {
     return Array.from(dSet).sort((a, b) => a.localeCompare(b));
   }, [trials]);
 
+  const formulationFilterOptions = useMemo(() => {
+    const names = new Set();
+    (formulations || []).forEach(f => {
+      const n = String(f?.Name || '').trim();
+      if (n) names.add(n);
+    });
+    trials.forEach(t => {
+      const n = String(t?.FormulationName || '').trim();
+      if (n) names.add(n);
+    });
+    return Array.from(names).sort((a, b) => a.localeCompare(b)).map(name => ({ ID: name, Name: name }));
+  }, [formulations, trials]);
+
   // DAA coverage analysis for photos/observations
   const daaCoverage = useMemo(() => {
     if (!activeTrial) return { allDAAs: [], obsDAAs: [], photoDAAs: [], hasGaps: false, missingMilestones: [] };
@@ -6775,7 +6805,7 @@ If none are present, write "None".`;
           handleOpenModal={handleOpenModal}
           filterFormulation={filterFormulation}
           setFilterFormulation={setFilterFormulation}
-          formulations={formulations}
+          formulations={formulationFilterOptions}
           filterProject={filterProject}
           setFilterProject={setFilterProject}
           projects={projects}

@@ -118,4 +118,36 @@ describe('useTrialsFilter - Control Days and Best Performance Sorting', () => {
     });
     expect(sorted.map(t => t.ID)).toEqual(['NO-OBS', 'OLDEST', 'RECENT']);
   });
+
+  it('filters date ranges accurately across DD-MM-YYYY and YYYY-MM-DD formats', () => {
+    const datedTrials = [
+      { ID: 'NOV', Date: '27-11-2025', Category: 'herbicide' },
+      { ID: 'OCT', Date: '2026-10-16', Category: 'herbicide' },
+      { ID: 'DEC', Date: '19-12-2026', Category: 'herbicide' },
+    ];
+
+    const filtered = useTrialsFilter(datedTrials, {
+      activeTab: 'all',
+      filterDateStart: '2026-10-01',
+      filterDateEnd: '2026-12-31',
+      sortBy: 'date-desc',
+      activeCategory: 'herbicide',
+    });
+    expect(filtered.map(t => t.ID)).toEqual(['DEC', 'OCT']);
+  });
+
+  it('sorts safely by observation count even when EfficacyDataJSON is invalid or empty', () => {
+    const mixed = [
+      { ID: 'BAD', Date: '2026-10-01', EfficacyDataJSON: '{not-json' },
+      { ID: 'THREE', Date: '2026-10-02', EfficacyDataJSON: JSON.stringify([{ daa: 0 }, { daa: 3 }, { daa: 7 }]) },
+      { ID: 'ONE', Date: '2026-10-03', EfficacyDataJSON: JSON.stringify([{ daa: 0 }]) },
+    ];
+
+    const sorted = useTrialsFilter(mixed, {
+      activeTab: 'all',
+      sortBy: 'obs',
+      activeCategory: 'herbicide',
+    });
+    expect(sorted.map(t => t.ID)).toEqual(['THREE', 'ONE', 'BAD']);
+  });
 });

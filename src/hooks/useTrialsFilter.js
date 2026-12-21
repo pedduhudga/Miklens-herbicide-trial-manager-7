@@ -303,9 +303,36 @@ export function useTrialsFilter(trials, {
       list = list.filter(t => String(t.TrialDesign || 'Standard').toLowerCase().trim() === designLower);
     }
 
-    // Date range filters
-    if (filterDateStart) list = list.filter(t => t.Date && t.Date >= filterDateStart);
-    if (filterDateEnd)   list = list.filter(t => t.Date && t.Date <= filterDateEnd);
+    // Helper to safely extract timestamp from any date string
+    const getTimeFromDate = (d) => {
+      if (!d) return 0;
+      const parsed = parseCustomDate(d);
+      if (parsed && !isNaN(parsed.getTime())) return parsed.getTime();
+      const std = new Date(d);
+      return isNaN(std.getTime()) ? 0 : std.getTime();
+    };
+
+    // Date range filters (handles both DD-MM-YYYY and YYYY-MM-DD formats accurately)
+    if (filterDateStart) {
+      const startDate = new Date(`${filterDateStart}T00:00:00`);
+      const startMs = isNaN(startDate.getTime()) ? 0 : startDate.getTime();
+      if (startMs > 0) {
+        list = list.filter(t => {
+          const tMs = getTimeFromDate(t.Date);
+          return tMs > 0 && tMs >= startMs;
+        });
+      }
+    }
+    if (filterDateEnd) {
+      const endDate = new Date(`${filterDateEnd}T23:59:59.999`);
+      const endMs = isNaN(endDate.getTime()) ? 0 : endDate.getTime();
+      if (endMs > 0) {
+        list = list.filter(t => {
+          const tMs = getTimeFromDate(t.Date);
+          return tMs > 0 && tMs <= endMs;
+        });
+      }
+    }
 
     // Helper to extract control days / monitoring duration from trial (strictly matching TrialCard logic)
     const getTrialControlDays = (t) => {
@@ -313,8 +340,9 @@ export function useTrialsFilter(trials, {
         if (t.FinalControlDuration && !isNaN(parseInt(t.FinalControlDuration, 10))) {
           return parseInt(t.FinalControlDuration, 10);
         }
-        if (t.Date) {
-          return Math.max(0, Math.round((new Date() - new Date(t.Date)) / 86400000));
+        const tMs = getTimeFromDate(t.Date);
+        if (tMs > 0) {
+          return Math.max(0, Math.round((nowMs - tMs) / 86400000));
         }
         return 0;
       }
@@ -395,13 +423,10 @@ export function useTrialsFilter(trials, {
       return 0;
     };
 
-    // Helper to safely extract timestamp from any date string
-    const getTimeFromDate = (d) => {
-      if (!d) return 0;
-      const parsed = parseCustomDate(d);
-      if (parsed && !isNaN(parsed.getTime())) return parsed.getTime();
-      const std = new Date(d);
-      return isNaN(std.getTime()) ? 0 : std.getTime();
+    // Helper to safely count observations
+    const getObsCount = (t) => {
+      const parsed = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
+      return Array.isArray(parsed) ? parsed.length : 0;
     };
 
     // Sort order mapping
@@ -469,8 +494,16 @@ export function useTrialsFilter(trials, {
         if (aTime !== bTime) return aTime - bTime;
         return new Date(a.CreatedAt || 0) - new Date(b.CreatedAt || 0);
       }
-      if (sortBy === 'name') return (a.FormulationName || '').localeCompare(b.FormulationName || '');
-      if (sortBy === 'obs') return (safeJsonParse(b.EfficacyDataJSON, []).length) - (safeJsonParse(a.EfficacyDataJSON, []).length);
+      if (sortBy === 'name') {
+        const nameDiff = String(a.FormulationName || '').localeCompare(String(b.FormulationName || ''));
+        if (nameDiff !== 0) return nameDiff;
+        return getTimeFromDate(b.Date) - getTimeFromDate(a.Date);
+      }
+      if (sortBy === 'obs') {
+        const obsDiff = getObsCount(b) - getObsCount(a);
+        if (obsDiff !== 0) return obsDiff;
+        return getTimeFromDate(b.Date) - getTimeFromDate(a.Date);
+      }
       if (sortBy === 'shared') {
         const ownUid = user?.uid || user?.ID || user?.id;
         const aShared = a.AuthorID && a.AuthorID !== ownUid;
