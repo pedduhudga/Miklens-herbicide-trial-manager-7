@@ -818,34 +818,6 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
     y = doc.lastAutoTable.finalY + 8;
   }
 
-  // ── 8. Simple Sign-off (only genuine investigator/approver if recorded) ────
-  if (sec.includeSignOff && (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy))) {
-    if (y + 22 > ph - 16) { doc.addPage(); y = 22; }
-    doc.setDrawColor(...BORDER_RGB);
-    doc.setLineWidth(0.3);
-    doc.line(14, y, 86, y);
-    doc.setFontSize(8.5);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...TEXT_RGB);
-    if (isMeaningful(dc.preparedBy)) {
-      doc.text(`Prepared by: ${dc.preparedBy}`, 14, y + 5);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(...MUTED_RGB);
-      doc.setFontSize(7.5);
-      const signOffDate = isMeaningful(dc.finalizationDate) ? dc.finalizationDate : dc.reportDate;
-      const dateLabel = isMeaningful(dc.finalizationDate) ? 'Finalized' : 'Date';
-      if (isMeaningful(signOffDate)) doc.text(`${dateLabel}: ${signOffDate}`, 14, y + 9.5);
-    }
-    if (isMeaningful(dc.approvedBy)) {
-      doc.setDrawColor(...BORDER_RGB);
-      doc.line(pw / 2 + 10, y, pw - 14, y);
-      doc.setFontSize(8.5);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(...TEXT_RGB);
-      doc.text(`Reviewed by: ${dc.approvedBy}`, pw / 2 + 10, y + 5);
-    }
-  }
-
   // ── 9. Field Photos (ONLY if photos exist — clean 2x2 grid) ────────────────
   const photos = Array.isArray(reportData.photoUrls) ? reportData.photoUrls : [];
   if (sec.includePhotos && photos.length > 0) {
@@ -1350,19 +1322,6 @@ export async function generateInstitutionalDocx(reportData, options = {}) {
       width: { size: 100, type: WidthType.PERCENTAGE },
       rows: gridRows,
     }));
-  }
-
-  // Sign-off (only real recorded names)
-  if (sec.includeSignOff && (isMeaningful(dc.preparedBy) || isMeaningful(dc.approvedBy))) {
-    children.push(new Paragraph({ text: '' }));
-    if (isMeaningful(dc.preparedBy)) {
-      const signOffDate = isMeaningful(dc.finalizationDate) ? dc.finalizationDate : dc.reportDate;
-      const dateLabel = isMeaningful(dc.finalizationDate) ? 'Finalized' : 'Date';
-      children.push(dPara(`Prepared by: ${dc.preparedBy}${isMeaningful(signOffDate) ? `  (${dateLabel}: ${signOffDate})` : ''}`, { size: 18, color: HEX_MUTED, spaceAfter: 40 }));
-    }
-    if (isMeaningful(dc.approvedBy)) {
-      children.push(dPara(`Reviewed by: ${dc.approvedBy}`, { size: 18, color: HEX_MUTED, spaceAfter: 40 }));
-    }
   }
 
   const docxDoc = new Document({

@@ -53,7 +53,6 @@ export default function Reports({ onMenuClick }) {
     includeChart: true,
     includeTimeline: true,
     includePhotos: true,
-    includeSignOff: true,
   };
   const [customizeModal, setCustomizeModal] = useState({ open: false, format: 'pdf', isProjectScope: false });
   const [customSections, setCustomSections] = useState(DEFAULT_CUSTOM_SECTIONS);
@@ -72,7 +71,6 @@ export default function Reports({ onMenuClick }) {
     { key: 'includeChart', label: 'Progression Chart', desc: 'Line chart of control / response over DAA' },
     { key: 'includeTimeline', label: 'Observation Log', desc: 'Chronological DAA, BBCH stage, and notes' },
     { key: 'includePhotos', label: 'Field Photos', desc: 'Embedded 2×2 photo grid with dates' },
-    { key: 'includeSignOff', label: 'Prepared By / Reviewed By', desc: 'Simple investigator sign-off line' },
   ];
 
   const updateStep = (index, status) => {
