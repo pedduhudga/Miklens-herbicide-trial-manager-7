@@ -484,7 +484,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
   ].filter(([, val]) => val !== null);
 
   if (sec.includeWeather && weatherPairs.length > 0) {
-    y = pdfSectionTitle(doc, nextPdfTitle('Weather Conditions'), y, ph);
+    y = pdfSectionTitle(doc, nextPdfTitle('Weather Conditions (Trial Setup)'), y, ph);
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
@@ -634,7 +634,7 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
   // ── 3d. Observation Weather & Soil Microclimate (only if recorded) ─────────
   const microRows = reportData.microclimateTimeline || [];
   if (sec.includeMicroclimate && microRows.length > 0) {
-    y = pdfSectionTitle(doc, nextPdfTitle('Weather & Soil Microclimate by Observation'), y, ph);
+    y = pdfSectionTitle(doc, nextPdfTitle('Weather & Soil Microclimate (Per Observation)'), y, ph);
     autoTable(doc, {
       startY: y,
       margin: { left: 14, right: 14 },
@@ -1022,7 +1022,7 @@ export async function generateInstitutionalDocx(reportData, options = {}) {
 
   if (sec.includeWeather && weatherPairs.length > 0) {
     children.push(
-      dHeading(nextDocxTitle('Weather Conditions')),
+      dHeading(nextDocxTitle('Weather Conditions (Trial Setup)')),
       new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
         rows: [
