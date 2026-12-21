@@ -1,6 +1,6 @@
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { resolvePhotoSrc } from '../utils/photoUtils.js';
-import { DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_MODELS } from '../utils/aiConstants.js';
+import { DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_MODELS, VISION_GEMINI_MODELS } from '../utils/aiConstants.js';
 import { validateAIAnalysisCategory } from '../utils/aiCategoryIsolation.js';
 import { apiCall } from './db.js';
 import { getBridgedAppState } from './appStateBridge.js';
@@ -117,16 +117,37 @@ function blockKey(providerId, apiKey, ki, durationMs = 60000) {
 // Track active/working key cursor per provider for smooth round-robin / persistent key selection
 const activeKeyIndex = {};
 
-function getOrderedProviders() {
+function getOrderedProviders(options = {}) {
+  const { preferAccurateVision = false } = options;
   const settings = getSettings();
   let selectedModelId = settings.selectedModel || settings.apiModel || DEFAULT_GEMINI_MODEL;
+
+  // For multi-species photo/weed identification, prioritize full vision models
+  // (gemini-3.5-flash) over flash-lite when the user is on the default lite model.
+  if (preferAccurateVision && (selectedModelId === 'gemini-3.5-flash-lite' || selectedModelId === 'gemini-3.1-flash-lite')) {
+    selectedModelId = VISION_GEMINI_MODELS[0];
+  }
   
-  // If the selected model is blocked/exhausted across all keys, automatically fall back to DEFAULT_GEMINI_MODEL
+  // If the selected model is blocked/exhausted across all keys, automatically fall back
   if (providerBlockedUntil[selectedModelId] && Date.now() < providerBlockedUntil[selectedModelId]) {
-    selectedModelId = DEFAULT_GEMINI_MODEL;
+    selectedModelId = preferAccurateVision ? VISION_GEMINI_MODELS[0] : DEFAULT_GEMINI_MODEL;
   }
 
   const providers = [...PROVIDERS];
+  if (preferAccurateVision) {
+    // Sort Gemini models by VISION_GEMINI_MODELS accuracy priority
+    const visionRank = (id) => {
+      const i = VISION_GEMINI_MODELS.indexOf(id);
+      return i >= 0 ? i : 99;
+    };
+    providers.sort((a, b) => {
+      const aGem = a.id.startsWith('gemini');
+      const bGem = b.id.startsWith('gemini');
+      if (aGem && bGem) return visionRank(a.id) - visionRank(b.id);
+      return 0;
+    });
+  }
+
   const idx = providers.findIndex(p => p.id === selectedModelId);
   if (idx > 0) {
     const [selected] = providers.splice(idx, 1);
@@ -641,12 +662,12 @@ STEP 5 — SPECIES IDENTIFICATION
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Write each species as: "Common Name (Scientific name)" — Genus capitalised, species lowercase.
 Examples: "Bermuda Grass (Cynodon dactylon)", "Barnyard Grass (Echinochloa crus-galli)", "Horse Purslane (Trianthema portulacastrum)"
-Rules (MULTI-SPECIES FULL-FRAME INVENTORY — CRITICAL):
-  - Scan ALL 9 grid zones (edges, corners, foreground, background, and under/between canopies) and identify EVERY distinct weed species visible in the photo (grasses, broadleaves, sedges, and creeping vines) — NEVER stop at just 1 dominant weed!
+Rules (MULTI-SPECIES FULL-FRAME INVENTORY & HIGH-CONFIDENCE PRECISION — CRITICAL):
+  - Scan ALL 9 grid zones (top/middle/bottom × left/center/right, corners, foreground, background, and under/between canopies) and identify EVERY distinct weed species you can confidently recognize (grasses, broadleaves, sedges, and creeping vines) — NEVER stop at just 1–2 dominant weeds!
   - Include secondary and minor co-occurring species (>= 1% cover, or distinct desiccated/injured weeds) as separate entries in "weeds" so the trial's full weed spectrum is accurately recorded.
-  - When multiple distinct morphotypes are visible (e.g., narrow grass blades alongside broadleaf leaves or triangular sedges), list each as a separate species entry.
-  - Only identify species you are confident about from visual diagnostic features (leaf shape, venation, stem, habit).
-  - If a distinct weed morphotype cannot be named to species level, STILL include it as "Unknown Grass Species (Poaceae spp.)", "Unknown Sedge (Cyperaceae spp.)", or "Unknown Broadleaf (Unknown spp.)" with its own cover and status.
+  - When multiple distinct morphotypes are visible (e.g., narrow grass blades alongside broadleaf leaves, triangular sedges, or vines), list each distinct confident species as a separate entry.
+  - STRICT PRECISION RULE: Rate EACH species with "confidence": "HIGH" (clear diagnostic features visible: leaf shape, venation, margin, stem, habit), "MEDIUM" (probable match from clear morphotype), or "LOW" (uncertain/blurry guess). NEVER fabricate or guess a specific species name if you are unsure — omit uncertain/LOW guesses completely.
+  - Only use generic placeholders ("Unknown Grass Species (Poaceae spp.)", "Unknown Sedge (Cyperaceae spp.)", "Broadleaf weed (unidentified)") when a distinct living morphotype genuinely covers >= 5% of the plot and cannot be named to species level.
   - Rank species by their cover, listing dominant species first.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -669,8 +690,10 @@ OUTPUT FORMAT — JSON ONLY (no markdown, no text before or after the JSON):
   "isValidPlotPhoto": true,
   "invalidationReason": null,
   "weeds": [
-    {"species": "Bermuda Grass (Cynodon dactylon)", "cover": 5, "status": "Controlled", "growthStage": "Tillering", "notes": "Predominantly brown/tan desiccated thatch with only trace (~5%) green shoots."},
-    {"species": "Parthenium Weed (Parthenium hysterophorus)", "cover": 0, "status": "Dead/Desiccated", "growthStage": "Dead thatch", "notes": "Completely brown and necrosed; 0% living green tissue."}
+    {"species": "Bermuda Grass (Cynodon dactylon)", "cover": 5, "status": "Controlled", "confidence": "HIGH", "growthStage": "Tillering", "notes": "Predominantly brown/tan desiccated thatch with only trace (~5%) green shoots."},
+    {"species": "Parthenium Weed (Parthenium hysterophorus)", "cover": 0, "status": "Dead/Desiccated", "confidence": "HIGH", "growthStage": "Dead thatch", "notes": "Completely brown and necrosed; 0% living green tissue."},
+    {"species": "Purple Nutsedge (Cyperus rotundus)", "cover": 3, "status": "Suppressed", "confidence": "HIGH", "growthStage": "Vegetative", "notes": "Triangular stems with pale green blades along left edge."},
+    {"species": "Pigweed (Amaranthus viridis)", "cover": 2, "status": "Severe Injury", "confidence": "MEDIUM", "growthStage": "2-4 leaf stage", "notes": "Small broadleaf seedlings with marginal chlorosis in foreground."}
   ],
   "totalWeedCover": 5,
   "infestationLevel": "Low",
@@ -732,6 +755,48 @@ export function sanitizeAIPlotResult(parsed) {
 }
 
 /**
+ * Filters out low-confidence or uncertain weed species guesses so only reliable
+ * detections are recorded on trial cards and observations.
+ * - Drops explicit LOW confidence strings or numeric confidence < 0.7
+ * - Drops generic "Unknown ..." placeholders below 5% cover when other species exist
+ */
+export function filterHighConfidenceWeeds(list) {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const UNKNOWN_RE = /^(?:unknown\b|unidentified\b)/i;
+
+  const isLowConfidence = (item) => {
+    if (!item || typeof item !== 'object') return true;
+    const c = item.confidence;
+    if (c === undefined || c === null || c === '') return false; // Legacy/unannotated model output
+    if (typeof c === 'number') return c < 0.7;
+    const str = String(c).trim().toLowerCase();
+    if (str === 'low') return true;
+    const num = parseFloat(str);
+    if (!isNaN(num) && num <= 1) return num < 0.7;
+    if (!isNaN(num) && num > 1) return num < 70;
+    return false;
+  };
+
+  const kept = list.filter(item => !isLowConfidence(item));
+
+  // If named high-confidence species exist, drop trivial <5% "Unknown ..." noise
+  const named = kept.filter(item => {
+    const label = String(item?.species || item?.name || item?.commonName || '').trim();
+    return label && !UNKNOWN_RE.test(label);
+  });
+  if (named.length > 0) {
+    return kept.filter(item => {
+      const label = String(item?.species || item?.name || item?.commonName || '').trim();
+      if (!UNKNOWN_RE.test(label)) return true;
+      const cov = typeof item.cover === 'number' ? item.cover : (parseFloat(item.cover ?? 0) || 0);
+      return cov >= 5;
+    });
+  }
+
+  return kept;
+}
+
+/**
  * Reconcile & cross-validate herbicide AI photo analysis against status semantics,
  * textual assessment, and objective pixel sensor data (analyzeWeedCover).
  * Prevents completely burned/desiccated plots from being flagged as high cover / Poor.
@@ -747,6 +812,7 @@ export function reconcileHerbicidePhotoResult(parsed, pixelData = null) {
   const rawWeeds = Array.isArray(parsed.weeds)
     ? parsed.weeds
     : (Array.isArray(parsed.weedDetails) ? parsed.weedDetails : []);
+  const confidentWeeds = filterHighConfidenceWeeds(rawWeeds);
 
   const pixelGreenPct = (pixelData && typeof pixelData.greenRatio === 'number')
     ? Math.round(pixelData.greenRatio * 100)
@@ -757,7 +823,7 @@ export function reconcileHerbicidePhotoResult(parsed, pixelData = null) {
   const pixelDeadDominant = pixelDeadPct !== null && pixelDeadPct > 50;
 
   // 1. Enforce status vs living-cover consistency per species
-  let weeds = rawWeeds.map(w => {
+  let weeds = confidentWeeds.map(w => {
     const status = String(w.status || '').trim();
     let cover = typeof w.cover === 'number' ? w.cover : (parseFloat(w.cover ?? 0) || 0);
     let notes = String(w.notes || '');
@@ -1354,7 +1420,9 @@ export async function analyzePhoto(imageData, context = {}, onProgress = null) {
   let imageErrorCount = 0; // track how many providers say the image itself is bad
   let providersAttempted = 0;
 
-  const orderedProviders = getOrderedProviders();
+  // Prioritize full vision models (gemini-3.5-flash) for accurate multi-species weed ID,
+  // automatically falling back to flash-lite / Groq / Mistral if rate-limited or unavailable.
+  const orderedProviders = getOrderedProviders({ preferAccurateVision: true });
 
   for (const provider of orderedProviders) {
     if (providerBlockedUntil[provider.id] && Date.now() < providerBlockedUntil[provider.id]) {
@@ -1568,7 +1636,8 @@ SPECIAL FOCUS: Identify weed species (broadleaves, grasses, sedges), assesses ph
   }
 
   const promptText = `Analyze this agricultural herbicide plot photo scientifically like a Senior Weed Scientist.
-You MUST search ALL quadrants and edges of the entire image frame thoroughly. Detect, identify, and draw bounding boxes around EVERY distinct weed species visible (grasses, broadleaves, sedges, and minor/secondary species alongside the dominant weed — never stop at only 1 weed), plus symptomatic crop leaves if present.
+You MUST search ALL 9 grid zones, quadrants, edges, and corners of the entire image frame thoroughly. Detect, identify, and draw bounding boxes around EVERY distinct weed species you can confidently recognize (grasses, broadleaves, sedges, creeping vines, and minor/secondary species alongside the dominant weed — never stop at only 1–2 weeds), plus symptomatic crop leaves if present.
+STRICT CONFIDENCE RULE: Only include species you can genuinely verify from clear visual diagnostic features (leaf shape, margin, venation, stem, habit) with calibrated confidence >= 0.70. NEVER guess or fabricate a species name when blurry or uncertain.
 ${categoryInstructions}
 
 Coordinates MUST be in normalized 0-1000 format [ymin, xmin, ymax, xmax].
@@ -1599,7 +1668,7 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
   const base64 = await imageToBase64(imageDataUrl);
   const imagePart = { inlineData: { mimeType: 'image/jpeg', data: base64 } };
 
-  const models = GEMINI_FALLBACK_MODELS;
+  const models = VISION_GEMINI_MODELS;
   let lastError = null;
 
   for (const model of models) {
@@ -1657,10 +1726,10 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
             if (parsed && (parsed.isValidPlotPhoto === false || parsed.isPlotPhoto === false)) {
               return [];
             }
-            if (Array.isArray(parsed)) return parsed;
-            if (parsed && Array.isArray(parsed.identifications)) return parsed.identifications;
-            if (parsed && Array.isArray(parsed.weeds)) return parsed.weeds;
-            if (parsed && Array.isArray(parsed.targets)) return parsed.targets;
+            if (Array.isArray(parsed)) return filterHighConfidenceWeeds(parsed);
+            if (parsed && Array.isArray(parsed.identifications)) return filterHighConfidenceWeeds(parsed.identifications);
+            if (parsed && Array.isArray(parsed.weeds)) return filterHighConfidenceWeeds(parsed.weeds);
+            if (parsed && Array.isArray(parsed.targets)) return filterHighConfidenceWeeds(parsed.targets);
           } catch { /* ignore */ }
         }
         
@@ -1735,10 +1804,10 @@ JSON ONLY. Do not write any conversational text or explanation. Only output the 
         if (parsed && (parsed.isValidPlotPhoto === false || parsed.isPlotPhoto === false)) {
           return [];
         }
-        if (Array.isArray(parsed)) return parsed;
-        if (parsed && Array.isArray(parsed.identifications)) return parsed.identifications;
-        if (parsed && Array.isArray(parsed.weeds)) return parsed.weeds;
-        if (parsed && Array.isArray(parsed.targets)) return parsed.targets;
+        if (Array.isArray(parsed)) return filterHighConfidenceWeeds(parsed);
+        if (parsed && Array.isArray(parsed.identifications)) return filterHighConfidenceWeeds(parsed.identifications);
+        if (parsed && Array.isArray(parsed.weeds)) return filterHighConfidenceWeeds(parsed.weeds);
+        if (parsed && Array.isArray(parsed.targets)) return filterHighConfidenceWeeds(parsed.targets);
       }
     } catch (err) {
       console.warn(`[identifyWeedFromPhoto] Fallback ${spec.name} failed:`, err.message);

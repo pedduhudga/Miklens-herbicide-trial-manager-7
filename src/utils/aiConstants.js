@@ -57,3 +57,14 @@ export const GEMINI_FALLBACK_MODELS = [
   "gemini-3.6-flash",
   "gemini-3.8-flash"
 ];
+
+// Full vision models prioritized for botanical multi-species weed identification.
+// Flash-Lite models remain in the fallback tail for high-volume quota resilience.
+export const VISION_GEMINI_MODELS = [
+  "gemini-3.5-flash",
+  "gemini-flash-latest",
+  "gemini-3.6-flash",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite"
+];
