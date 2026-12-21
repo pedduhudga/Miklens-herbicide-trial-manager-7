@@ -1361,18 +1361,12 @@ const TrialCard = memo(function TrialCard({
 
       <div className="border-t px-2.5 py-2 space-y-1.5" onClick={stopPropagation}>
         {isEditable && (
-          <div className={`grid ${onQuickObservation ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
-            {onQuickObservation && (
-              <button type="button" onClick={(e) => { stopPropagation(e); onQuickObservation(trial); }} title="Log field observation" className="w-full h-[34px] flex items-center justify-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50/40 hover:bg-emerald-50 px-1.5 rounded-lg border border-emerald-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Obs</span>
-              </button>
-            )}
-            <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="w-full h-[34px] flex items-center justify-center gap-1 text-[11px] font-semibold text-blue-600 bg-blue-50/30 hover:bg-blue-50 px-1.5 rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" onClick={handleQuickPhoto} title="Capture field photo" className="w-full h-[34px] flex items-center justify-center gap-1.5 text-[11px] font-semibold text-blue-600 bg-blue-50/30 hover:bg-blue-50 px-2 rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
               <Camera className="w-3.5 h-3.5 shrink-0" />
               <span>Photo</span>
             </button>
-            <button type="button" onClick={handleQuickGalleryUpload} title="Upload photo from gallery" className="w-full h-[34px] flex items-center justify-center gap-1 text-[11px] font-semibold text-indigo-600 bg-indigo-50/30 hover:bg-indigo-50 px-1.5 rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
+            <button type="button" onClick={handleQuickGalleryUpload} title="Upload photo from gallery" className="w-full h-[34px] flex items-center justify-center gap-1.5 text-[11px] font-semibold text-indigo-600 bg-indigo-50/30 hover:bg-indigo-50 px-2 rounded-lg border border-slate-200 transition active:scale-95 touch-manipulation whitespace-nowrap">
               <ImageIcon className="w-3.5 h-3.5 shrink-0" />
               <span>Gallery</span>
             </button>
