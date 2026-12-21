@@ -47,7 +47,7 @@ export function sanitizeProductName(rawName, fallback = 'Miklens Bio Bio-Herbici
   // Strip trailing volume/dose mixtures attached to name like " 20ml" or " 3ml"
   clean = clean.replace(/\s+\d+(\.\d+)?\s*(ml|g|kg|l|%|ppm)(\/.*)?$/i, '').trim();
 
-  if (!clean || clean.length < 2) return fallback;
+  if (!clean) return fallback;
   return clean;
 }
 
@@ -284,12 +284,12 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
   const longitude = userOverrides.longitude || primaryTrial.GPSLongitude || primaryTrial.Lon || project?.Lon || 'Not recorded';
   const postalCode = userOverrides.postalCode || primaryTrial.PostalCode || project?.PostalCode || '';
 
-  // Scientist and approver from authenticated user, trial, or project
+  // Scientist and approver strictly from authenticated user, trial, or project (no fake review board)
   const currentUserName = globalState.user?.displayName || globalState.user?.name || globalState.user?.email;
-  const preparedBy = userOverrides.preparedBy || primaryTrial.InvestigatorName || project?.Investigator || primaryTrial.CreatedByName || primaryTrial.ScientistName || currentUserName || 'Authorized R&D Investigator';
-  const preparedByTitle = userOverrides.preparedByTitle || (globalState.user?.role ? `${globalState.user.role.charAt(0).toUpperCase() + globalState.user.role.slice(1)} - R&D` : 'Field Trial Investigator');
-  const approvedBy = userOverrides.approvedBy || project?.ApprovedBy || primaryTrial.ApprovedBy || 'Miklens Bio R&D Scientific Review Board';
-  const approvedByTitle = userOverrides.approvedByTitle || 'Scientific Review & Approval';
+  const preparedBy = userOverrides.preparedBy || primaryTrial.InvestigatorName || project?.Investigator || primaryTrial.CreatedByName || primaryTrial.ScientistName || currentUserName || '';
+  const preparedByTitle = userOverrides.preparedByTitle || (globalState.user?.role ? `${globalState.user.role.charAt(0).toUpperCase() + globalState.user.role.slice(1)}` : '');
+  const approvedBy = userOverrides.approvedBy || project?.ApprovedBy || primaryTrial.ApprovedBy || '';
+  const approvedByTitle = userOverrides.approvedByTitle || '';
 
   const rawDate = primaryTrial.Date || project?.StartDate || new Date().toISOString();
   const reportDate = userOverrides.reportDate || (rawDate
@@ -363,7 +363,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     latitude,
     longitude,
     postalCode: postalCode || 'N/A',
-    climateZone: userOverrides.climateZone || primaryTrial.ClimateZone || (locationName !== 'Field Trial Site' ? `${locationName} Agro-Climatic Zone` : 'Agro-Climatic Zone'),
+    climateZone: userOverrides.climateZone || primaryTrial.ClimateZone || project?.ClimateZone || '',
     state: userOverrides.state || primaryTrial.State || project?.State || '',
     country: userOverrides.country || primaryTrial.Country || project?.Country || '',
     tillageType: userOverrides.tillageType || primaryTrial.TillageType || project?.TillageType || 'Not recorded',
@@ -398,14 +398,9 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     soilOC: userOverrides.soilOC || primaryTrial.SoilOC || soilData.organicCarbon || soilData.oc || '',
     soilClay: userOverrides.soilClay || primaryTrial.SoilClay || soilData.clay || '',
     soilSand: userOverrides.soilSand || primaryTrial.SoilSand || soilData.sand || '',
-    applicationMethod: userOverrides.applicationMethod || primaryTrial.ApplicationMethod || 'Post-emergence foliar application',
-    applicationTiming: primaryTrial.ApplicationTiming || 
-      (category === 'fungicide' ? 'Preventive / Early curative foliar application' :
-       category === 'pesticide' ? 'At pest economic threshold level (ETL)' :
-       (category === 'nutrition' || category === 'biostimulant') ? 'Active vegetative growth foliar spray' :
-       'Post-emergence (Active weed growth)'),
-    weedGrowthStage: primaryTrial.WeedGrowthStage || primaryTrial.CropStage || 
-      (category === 'herbicide' ? 'Vegetative to active tillering' : 'Vegetative canopy development'),
+    applicationMethod: userOverrides.applicationMethod || primaryTrial.ApplicationMethod || '',
+    applicationTiming: primaryTrial.ApplicationTiming || '',
+    weedGrowthStage: primaryTrial.WeedGrowthStage || primaryTrial.CropStage || '',
     sprayVolume: primaryTrial.WaterVolume ? `${primaryTrial.WaterVolume} L/ha` : (primaryTrial.SprayVolume || 'Not recorded'),
     nozzleType: primaryTrial.Nozzle || primaryTrial.NozzleType || 'Not recorded',
     weather,
@@ -462,26 +457,30 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     { heightRange: observedWeedHeight, dose: selectedCalibratedDose }
   ];
 
-  // 4. Botanical Weed Flora / Target Pest / Pathogen Identification (Table 1) - ONLY from real logged data
+  // 4. Botanical Weed Flora / Target Pest / Pathogen Identification (Table 1) - deduplicated & real data only
+  const PLACEHOLDER_TARGET_RE = /^(no weeds detected|healthy crop.*|n\/a|none detected|none|nil|-|—)$/i;
   const targetSpeciesSet = new Map();
+  const addSpecies = (raw) => {
+    if (!raw || typeof raw !== 'string') return;
+    const trimmed = raw.trim();
+    if (!trimmed || PLACEHOLDER_TARGET_RE.test(trimmed)) return;
+    const key = trimmed.toLowerCase();
+    if (!targetSpeciesSet.has(key)) {
+      targetSpeciesSet.set(key, trimmed);
+    }
+  };
   subTrials.forEach(t => {
     const obsList = safeJsonParse(t.EfficacyDataJSON || t.Observations, []);
     obsList.forEach(o => {
-      if (Array.isArray(o.weedDetails)) {
-        o.weedDetails.forEach(wd => {
-          if (wd && wd.species && wd.species.trim()) {
-            targetSpeciesSet.set(wd.species.trim(), true);
-          }
-        });
+      if (o && (o.isInvalid || o.isPrecluded)) return;
+      if (Array.isArray(o?.weedDetails)) {
+        o.weedDetails.forEach(wd => addSpecies(wd?.species));
       }
     });
     const speciesFields = [t.WeedSpecies, t.TargetWeed, t.PestSpecies, t.PestTarget, t.DiseaseTarget, t.PathogenName, t.TargetSpecies];
     speciesFields.forEach(sf => {
       if (sf && typeof sf === 'string') {
-        sf.split(/[,;\n]/).forEach(s => {
-          const trimmed = s.trim();
-          if (trimmed) targetSpeciesSet.set(trimmed, true);
-        });
+        sf.split(/[,;\n]/).forEach(addSpecies);
       }
     });
   });
@@ -489,34 +488,28 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
   const projSpecies = [project?.TargetWeed, project?.WeedSpecies, project?.PestTarget, project?.DiseaseTarget, project?.TargetSpecies];
   projSpecies.forEach(ps => {
     if (ps && typeof ps === 'string') {
-      ps.split(/[,;\n]/).forEach(s => {
-        const trimmed = s.trim();
-        if (trimmed) targetSpeciesSet.set(trimmed, true);
-      });
+      ps.split(/[,;\n]/).forEach(addSpecies);
     }
   });
 
-  let rawFloraList = Array.from(targetSpeciesSet.keys());
-  if (rawFloraList.length === 0) {
-    const fallbackTarget = category === 'pesticide' ? 'Target Sucking & Foliar Insect Pests'
-      : category === 'fungicide' ? 'Target Fungal Foliar Pathogens'
-      : (category === 'nutrition' || category === 'biostimulant') ? 'Crop Vegetative & Canopy Growth Profile'
-      : 'Target Mixed Weed Flora';
-    rawFloraList = [fallbackTarget];
-  }
-
-  const weedFloraTable = rawFloraList.map((speciesStr, idx) => {
+  const seenScientific = new Set();
+  const weedFloraTable = [];
+  for (const speciesStr of targetSpeciesSet.values()) {
     const tax = getBotanicalTaxonomy(speciesStr);
-    return {
-      sNo: idx + 1,
+    const sciKey = String(tax.scientificName || speciesStr).trim().toLowerCase();
+    if (seenScientific.has(sciKey)) continue;
+    seenScientific.add(sciKey);
+    weedFloraTable.push({
+      sNo: weedFloraTable.length + 1,
       scientificName: tax.scientificName,
       commonName: tax.commonName,
       botanicalFamily: tax.botanicalFamily,
       habit: tax.habit,
-      isDominant: idx === 0,
-    };
-  });
-  const dominantFloraName = weedFloraTable[0]?.scientificName || 'Target Flora / Pathogen Specimen';
+      isDominant: weedFloraTable.length === 0,
+    });
+  }
+  const hasRecordedFlora = weedFloraTable.length > 0;
+  const dominantFloraName = weedFloraTable[0]?.scientificName || 'Not specified';
 
   // Extract primary value from observation based on category
   const extractObsMetric = (o) => {
@@ -680,22 +673,28 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     }];
   }
 
-  // 7. Crop Phytotoxicity & Safety Evaluation
+  // 7. Crop Phytotoxicity & Safety Evaluation (strictly track whether actually recorded)
   let phytoMean = 0;
   let phytoReps = [];
+  let hasPhytotoxicityData = false;
   sortedObs.forEach(o => {
     if (!o) return;
     if (Array.isArray(o.phytotoxicityPlantReps) && o.phytotoxicityPlantReps.length > 0) {
-      phytoReps = o.phytotoxicityPlantReps.map(Number).filter(Number.isFinite);
-      if (phytoReps.length > 0) {
+      const validReps = o.phytotoxicityPlantReps.map(Number).filter(Number.isFinite);
+      if (validReps.length > 0) {
+        phytoReps = validReps;
         phytoMean = phytoReps.reduce((a, b) => a + b, 0) / phytoReps.length;
+        hasPhytotoxicityData = true;
       }
-    } else if (o.phytotoxicityScore10 !== undefined && o.phytotoxicityScore10 !== '') {
-      phytoMean = parseFloat(o.phytotoxicityScore10);
-    } else if (o.phytotoxicityPct !== undefined && o.phytotoxicityPct !== '') {
-      phytoMean = parseFloat((parseFloat(o.phytotoxicityPct) / 10).toFixed(1));
-    } else if (o.cropPhytotoxicity !== undefined && o.cropPhytotoxicity !== '') {
-      phytoMean = parseFloat(o.cropPhytotoxicity);
+    } else if (o.phytotoxicityScore10 !== undefined && o.phytotoxicityScore10 !== null && o.phytotoxicityScore10 !== '') {
+      const v = parseFloat(o.phytotoxicityScore10);
+      if (Number.isFinite(v)) { phytoMean = v; hasPhytotoxicityData = true; }
+    } else if (o.phytotoxicityPct !== undefined && o.phytotoxicityPct !== null && o.phytotoxicityPct !== '') {
+      const v = parseFloat(o.phytotoxicityPct);
+      if (Number.isFinite(v)) { phytoMean = parseFloat((v / 10).toFixed(1)); hasPhytotoxicityData = true; }
+    } else if (o.cropPhytotoxicity !== undefined && o.cropPhytotoxicity !== null && o.cropPhytotoxicity !== '') {
+      const v = parseFloat(o.cropPhytotoxicity);
+      if (Number.isFinite(v)) { phytoMean = v; hasPhytotoxicityData = true; }
     }
   });
   const phytoDesc = getPhytotoxicityDescription(phytoMean);
@@ -1046,7 +1045,9 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     observedWeedHeight,
     selectedCalibratedDose,
     weedFloraTable,
+    hasRecordedFlora,
     dominantFloraName,
+    hasPhytotoxicityData,
     efficacyAnalysis,
     treatmentTimeline,
     statistics,

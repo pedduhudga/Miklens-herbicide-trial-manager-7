@@ -81,9 +81,9 @@ describe('Miklens Bio Institutional Report System', () => {
     expect(data.treatmentMetrics[0].phytotoxicity.plantReps).toEqual([]);
     expect(data.treatmentMetrics[0].phytotoxicity.mean).toBe(4.00);
 
-    // Verify Botanical Flora Table
-    expect(data.weedFloraTable.length).toBeGreaterThan(0);
-    expect(data.weedFloraTable[0].botanicalFamily).toBeDefined();
+    // Verify Botanical Flora Table is empty when no weed species are recorded (no fabricated fallback row)
+    expect(data.weedFloraTable).toEqual([]);
+    expect(data.hasRecordedFlora).toBe(false);
   });
 
   it('generates institutional PDF and DOCX documents without throwing exceptions', async () => {
