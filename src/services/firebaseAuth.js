@@ -78,12 +78,12 @@ async function createUserProfile(uid, profileData) {
   };
   await setDoc(doc(db, COLLECTIONS.users, uid), record);
 
-  // Trigger background data recovery/re-linking for this user
-  try {
-    await fbReclaimOrphanedUserData(profileData.email, uid, previousUids);
-  } catch (reclaimErr) {
+  // Run data recovery/re-linking in the background so account creation never hangs
+  Promise.resolve().then(() =>
+    fbReclaimOrphanedUserData(profileData.email, uid, previousUids)
+  ).catch(reclaimErr => {
     console.warn('[Firebase] Data auto-reclaim warning:', reclaimErr);
-  }
+  });
 
   return record;
 }
@@ -96,13 +96,21 @@ async function createUserProfile(uid, profileData) {
  */
 export async function fbLogin(email, password) {
   try {
+    const cleanEmail = String(email || '').trim();
     const auth = getFirebaseAuth();
-    const cred = await signInWithEmailAndPassword(auth, email, password);
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
     const token = await cred.user.getIdToken();
-    let profile = await getUserProfile(cred.user.uid);
+
+    // Timeout guard on profile fetch so poor connectivity never hangs "Signing In..."
+    const profilePromise = getUserProfile(cred.user.uid);
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Login timed out while loading your profile. Please check your connection and try again.')), 15000)
+    );
+    let profile = await Promise.race([profilePromise, timeoutPromise]);
+
     if (!profile) {
       try {
-        profile = await createUserProfile(cred.user.uid, { email });
+        profile = await createUserProfile(cred.user.uid, { email: cleanEmail });
       } catch (profileErr) {
         console.error('[Firebase] Failed to create user profile in Firestore:', profileErr);
         await signOut(auth).catch(() => {});
@@ -114,12 +122,13 @@ export async function fbLogin(email, password) {
       throw new Error('Account is disabled. Contact administrator.');
     }
 
-    // Auto-reclaim any orphaned data for this user upon login
-    try {
-      await fbReclaimOrphanedUserData(email, cred.user.uid, profile.previousUids || []);
-    } catch (recErr) {
-      console.warn('[Firebase] Login auto-reclaim warning:', recErr);
-    }
+    // Run orphaned-data check in the background so it NEVER blocks or hangs sign-in
+    const prevUids = profile.previousUids || [];
+    Promise.resolve().then(() =>
+      fbReclaimOrphanedUserData(cleanEmail, cred.user.uid, prevUids)
+    ).catch(recErr => {
+      console.warn('[Firebase] Background login auto-reclaim warning:', recErr);
+    });
 
     return { success: true, user: { ...profile, uid: cred.user.uid }, uid: cred.user.uid, token };
   } catch (err) {

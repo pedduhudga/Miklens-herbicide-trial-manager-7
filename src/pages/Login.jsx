@@ -109,13 +109,23 @@ export default function Login() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
     setError('');
     setIsLoading(true);
 
-    const result = await login(username, password);
+    try {
+      const loginPromise = login(username.trim(), password);
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Sign-in is taking too long. Please check your internet connection and try again.')), 20000)
+      );
+      const result = await Promise.race([loginPromise, timeoutPromise]);
 
-    if (!result.success) {
-      setError(result.message || 'Login failed. Please check your credentials.');
+      if (!result?.success) {
+        setError(result?.message || 'Login failed. Please check your credentials.');
+        setIsLoading(false);
+      }
+    } catch (err) {
+      setError(err?.message || 'Login failed. Please try again.');
       setIsLoading(false);
     }
   };
