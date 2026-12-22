@@ -90,6 +90,7 @@ const loadTrialReports = () => import('../services/trialReports.js').catch((err)
 
 import ReportConfigPanel from '../components/ReportConfigPanel.jsx';
 import ReportProgressModal from '../components/ReportProgressModal.jsx';
+import MoveToProjectModal from '../components/MoveToProjectModal.jsx';
 import { buildReportData } from '../services/reportDataBuilder.js';
 
 
@@ -732,31 +733,38 @@ export default function LargeScaleTrials({ onMenuClick }) {
     setOpenCardMenu(null);
   }, [isViewer]);
 
-  const onMoveToProject = useCallback(async (trial) => {
+  const [moveTargetSubTrial, setMoveTargetSubTrial] = useState(null);
+
+  const largeScaleMoveProjects = useMemo(
+    () => (state.projects || []).filter(p => p.Design === 'LargeScale' && ((p.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase())),
+    [state.projects, activeCategory]
+  );
+
+  const onMoveToProject = useCallback((trial) => {
     if (isViewer) {
       toast('Viewer role cannot move sub-trials.', 'error');
       return;
     }
-    const activeProjects = (state.projects || []).filter(p => p.Design === 'LargeScale' && ((p.Category || 'herbicide').toLowerCase() === (activeCategory || 'herbicide').toLowerCase()));
-    if (activeProjects.length <= 1) {
+    if (largeScaleMoveProjects.length <= 1) {
       toastService.show({ msg: 'No other large field workspaces to move to.', type: 'info' });
       return;
     }
-    const projectList = activeProjects.map((p, i) => `${i + 1}. ${p.Name}`).join('\n');
-    const choice = await prompt(`Move sub-trial to workspace:\n\n${projectList}\n\nEnter number:`, { title: 'Move Sub-Trial to Workspace', placeholder: '1', inputType: 'number' });
-    if (!choice) return;
-    const idx = parseInt(choice) - 1;
-    if (idx < 0 || idx >= activeProjects.length) return;
-    const updated = { ...trial, ProjectID: activeProjects[idx].ID };
+    setMoveTargetSubTrial(trial);
+  }, [isViewer, largeScaleMoveProjects.length]);
+
+  const confirmMoveSubTrialToProject = useCallback(async (targetProject) => {
+    const trial = moveTargetSubTrial;
+    if (!trial || !targetProject) return;
+    const updated = { ...trial, ProjectID: targetProject.ID };
     try {
       await updateTrial(updated, getAppState);
       updateState({ trials: state.trials.map(t => t.ID === trial.ID ? updated : t) });
       if (selectedSubTrialId === trial.ID) setSelectedSubTrialId('');
-      toastService.show({ msg: `Moved to workspace "${activeProjects[idx].Name}"`, type: 'success' });
+      toastService.show({ msg: `Moved to workspace "${targetProject.Name}"`, type: 'success' });
     } catch {
       toastService.show({ msg: 'Failed to move sub-trial.', type: 'error' });
     }
-  }, [state.projects, state.trials, selectedSubTrialId, getAppState, updateState, isViewer, prompt]);
+  }, [moveTargetSubTrial, state.trials, selectedSubTrialId, getAppState, updateState]);
 
   const onActivateToggle = useCallback(async (trial) => {
     const allProjects = getAppState()?.projects || [];
@@ -3540,6 +3548,16 @@ export default function LargeScaleTrials({ onMenuClick }) {
         harvestForm={harvestForm}
         pickingForm={pickingForm}
         setPickingForm={setPickingForm}
+      />
+      <MoveToProjectModal
+        isOpen={!!moveTargetSubTrial}
+        onClose={() => setMoveTargetSubTrial(null)}
+        projects={largeScaleMoveProjects}
+        currentProjectId={moveTargetSubTrial?.ProjectID || moveTargetSubTrial?.ProjectId || ''}
+        title="Move Sub-Trial to Workspace"
+        subtitle="Search and select the destination large field workspace."
+        emptyMessage="No matching workspaces found."
+        onSelect={confirmMoveSubTrialToProject}
       />
     </div>
   );

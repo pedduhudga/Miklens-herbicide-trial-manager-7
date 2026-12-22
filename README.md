@@ -1,37 +1,53 @@
-# Herbicide Trial Manager
+# Miklens Agronomic Trial Manager
 
-A professional, mobile-first agricultural research platform for tracking, evaluating, and reporting on herbicide efficacy trials.
+A mobile-first, offline-capable agricultural research platform for tracking, analyzing, and reporting efficacy trials across herbicides, fungicides, pesticides, nutrition, and biostimulants.
 
-## Architecture
-This project is built using:
-- **React 18 + Vite** for the frontend UI.
-- **Tailwind CSS v4** for styling.
-- **Capacitor** for native Android APK generation.
-- **Google Apps Script** for backend database integrations (Abstracted via `src/services/db.js`).
+## Tech Stack
 
-## Multi-Platform Deployment
-This codebase is designed to run perfectly as a standard web application, an installable Progressive Web App (PWA), and a native Android application.
-
-### 1. GitHub Pages (Web Deployment)
-The application automatically builds and deploys to GitHub Pages upon pushing to the `main` branch using GitHub Actions.
-
-- The routing uses `HashRouter` to ensure deep links do not break on static hosts.
-- Assets are configured using relative paths (`base: './'`) to ensure they resolve correctly inside GitHub Pages subdirectories.
-
-### 2. Android APK (Capacitor)
-To build the native Android app:
-
-1. Build the web project:
-   `npm run build`
-2. Sync the built assets (`/dist`) into the Capacitor Android container:
-   `npx cap sync android`
-3. Open Android Studio to build the final APK or AAB:
-   `npx cap open android`
-
-*For detailed Android build steps, see [MOBILE_BUILD_INSTRUCTIONS.md](./MOBILE_BUILD_INSTRUCTIONS.md).*
+- **Frontend:** React 19 + Vite 8 + React Router 7
+- **Styling:** Tailwind CSS v4
+- **Data & Offline Sync:** Firebase Firestore & Auth + Dexie (IndexedDB), with optional Google Sheets mirror
+- **Mobile / PWA:** Progressive Web App (Service Worker with offline asset caching) + Capacitor 8 (Android)
+- **Reporting & Analytics:** `jstat`, Chart.js, Leaflet, and on-demand lazy-loaded exporters (`jspdf`, `exceljs`, `docx`, `pptxgenjs`)
+- **AI & Field Tools:** Multi-provider AI assistant (Gemini / Groq / Mistral), RAG engine, camera capture, QR code generation/scanning, voice scouting
 
 ## Development
-To start the local development server:
 
-`npm install`
-`npm run dev`
+Requires **Node.js `>=20.19.0`**.
+
+```bash
+npm install
+npm run dev
+```
+
+Copy `.env.example` to `.env` and fill in your `VITE_FIREBASE_*` values for Firebase Auth / Firestore and public Live QR pages.
+
+## Quality Checks & Scripts
+
+```bash
+npm test         # Run Vitest unit & regression suite
+npm run lint     # Full ESLint check
+npm run lint:ci  # CI lint gate (global no-undef + strict zero-error modules)
+npm run build    # Production build + service worker asset injection
+npm run preview  # Preview built dist/ bundle locally
+```
+
+CI (`.github/workflows/ci.yml`) runs `npm test`, `npm run lint:ci`, and `npm run build` on pushes and pull requests to `main`.
+
+## Deployment
+
+### Web / PWA (Vercel)
+- Routing uses `HashRouter` and relative asset paths (`base: './'`) for compatibility across static hosts and Capacitor.
+- Security headers, CSP, and cache policies are configured in `vercel.json`.
+- Set `VITE_FIREBASE_*` environment variables in your Vercel project settings.
+
+### Android App (Capacitor)
+```bash
+npm run build
+npx cap sync android
+npx cap open android
+```
+
+## Documentation
+
+Project guides, specifications, phase reports, and sample PDF dossiers live in [`docs/`](./docs/) and [`docs/samples/`](./docs/samples/).

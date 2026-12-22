@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { initFirebase, getCategoryCollection } from "../services/firebase.js";
-import { getObservationPrimaryValue, getCategoryConfig } from '../utils/categoryConfig.js';
+import { getObservationPrimaryValue, getCategoryConfig, calculateEfficacy } from '../utils/categoryConfig.js';
 import { fbGetById, fbGetGlobalQRSettings } from "../services/firebaseDB.js";
 import safeStorage from "../utils/safeStorage.js";
 
@@ -34,10 +34,10 @@ function calcCategoryEfficacy(categoryId, baseline, current) {
   if (isNaN(c)) return null;
   if (cat === 'nutrition' || cat === 'biostimulant') {
     if (isNaN(b) || b <= 0) return c > 0 ? 100 : null;
-    return Math.max(-100, Math.min(200, ((c - b) / b) * 100));
+    return Math.max(-100, Math.min(200, calculateEfficacy(cat, c, b)));
   }
   if (isNaN(b) || b <= 0) return null;
-  return Math.max(0, Math.min(100, ((b - c) / b) * 100));
+  return Math.max(0, Math.min(100, calculateEfficacy(cat, c, b)));
 }
 
 const LEGACY_ONLINE_QR_DEFAULTS = {

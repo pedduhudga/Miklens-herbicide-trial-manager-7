@@ -17,7 +17,7 @@ export default function Security({ onMenuClick }) {
             <div>
               <h2 className="text-lg font-bold text-slate-800">Account Security &amp; 2FA</h2>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Manage Authenticator App 2FA (TOTP), single-use backup recovery codes, Email OTP alerts for new devices, and trusted device sessions. Sessions automatically lock after 15 minutes of inactivity.
+                Manage Authenticator App 2FA (TOTP), single-use backup recovery codes, Email OTP alerts for new devices, trusted device sessions, and your session inactivity lock timeout.
               </p>
             </div>
           </div>

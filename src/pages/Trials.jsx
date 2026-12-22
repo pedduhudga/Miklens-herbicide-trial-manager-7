@@ -108,6 +108,7 @@ import TrialBulkActionToolbar from '../components/trials/TrialBulkActionToolbar.
 import TrialAutoHealProgressHud from '../components/trials/TrialAutoHealProgressHud.jsx';
 import TrialAiBatchHud from '../components/trials/TrialAiBatchHud.jsx';
 import TrialHeroStatsBanner from '../components/trials/TrialHeroStatsBanner.jsx';
+import MoveToProjectModal from '../components/MoveToProjectModal.jsx';
 import { findPhotosNeedingObservation as findPhotosNeedingObservationUtil } from '../utils/trialPhotoHealerUtils.js';
 
 
@@ -1556,7 +1557,9 @@ export default function Trials({ onMenuClick }) {
     );
   }, []);
 
-  const handleMoveToProject = async (trial) => {
+  const [moveTargetTrial, setMoveTargetTrial] = useState(null);
+
+  const handleMoveToProject = (trial) => {
     if (isViewer) {
       toastService.show({ msg: 'Viewer role cannot move trials.', type: 'error' });
       return;
@@ -1565,16 +1568,17 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'This trial belongs to another scientist and cannot be modified.', type: 'error' });
       return;
     }
-    const projectList = projects.map((p, i) => `${i + 1}. ${p.Name}`).join('\n');
-    const choice = await prompt(`Move trial to project:\n\n${projectList}\n\nEnter number:`, { title: 'Move Trial to Project', placeholder: '1', inputType: 'number' });
-    if (!choice) return;
-    const idx = parseInt(choice) - 1;
-    if (idx < 0 || idx >= projects.length) return;
-    const updated = { ...trial, ProjectID: projects[idx].ID };
+    setMoveTargetTrial(trial);
+  };
+
+  const confirmMoveTrialToProject = async (targetProject) => {
+    const trial = moveTargetTrial;
+    if (!trial || !targetProject) return;
+    const updated = { ...trial, ProjectID: targetProject.ID };
     updateState({ trials: (getAppState().trials || state.trials || []).map(t => t.ID === updated.ID ? updated : t) });
     try {
       await updateTrial({ ID: updated.ID, ProjectID: updated.ProjectID }, getAppState);
-      toastService.show({ msg: `Moved to "${projects[idx].Name}"`, type: 'success' });
+      toastService.show({ msg: `Moved to "${targetProject.Name}"`, type: 'success' });
     } catch (e) {
       console.error('[Trials] Failed to move trial:', e);
       toastService.show({ msg: 'Failed to update project association.', type: 'error' });
@@ -7632,6 +7636,16 @@ onQuickObservation={handleQuickObservation}
           onCropComplete={handleCropComplete}
         />
       )}
+
+      <MoveToProjectModal
+        isOpen={!!moveTargetTrial}
+        onClose={() => setMoveTargetTrial(null)}
+        projects={projects}
+        currentProjectId={moveTargetTrial?.ProjectID || moveTargetTrial?.ProjectId || ''}
+        title="Move Trial to Project"
+        subtitle="Search and select the destination project."
+        onSelect={confirmMoveTrialToProject}
+      />
 
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
       <input ref={harvestFileRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />

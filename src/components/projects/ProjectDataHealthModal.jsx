@@ -7,6 +7,7 @@ import {
   TrendingDown, Sprout, CornerDownRight, CheckCheck, Loader2
 } from 'lucide-react';
 import { scanProjectDataHealth } from '../../utils/dataQualityDoctor.js';
+import { toastService } from '../../services/toastService.js';
 
 export default function ProjectDataHealthModal({
   isOpen,
@@ -110,7 +111,7 @@ export default function ProjectDataHealthModal({
       setScanTick(t => t + 1);
     } catch (err) {
       console.error('Failed to apply data correction:', err);
-      alert('Error saving correction: ' + (err.message || 'Unknown error'));
+      toastService.show({ msg: 'Error saving correction: ' + (err.message || 'Unknown error'), type: 'error' });
     } finally {
       setSavingIssueId(null);
     }

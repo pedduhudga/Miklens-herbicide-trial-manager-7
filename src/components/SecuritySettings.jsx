@@ -27,6 +27,7 @@ import {
   getOrCreateDeviceIdentity,
 } from '../utils/totp.js';
 import { toastService } from '../services/toastService.js';
+import safeStorage from '../utils/safeStorage.js';
 
 export default function SecuritySettings() {
   const settings = useSettings();
@@ -58,6 +59,20 @@ export default function SecuritySettings() {
   // Passkey / Biometric state
   const [addingPasskey, setAddingPasskey] = useState(false);
   const webAuthnReady = isWebAuthnSupported();
+
+  // Configurable inactivity auto-lock timeout (minutes)
+  const [idleTimeoutMinutes, setIdleTimeoutMinutes] = useState(() => {
+    const saved = parseInt(safeStorage.getItem('security_idle_timeout_minutes') || '15', 10);
+    return [15, 30, 60, 120, 240].includes(saved) ? saved : 15;
+  });
+
+  const handleIdleTimeoutChange = (minutes) => {
+    setIdleTimeoutMinutes(minutes);
+    safeStorage.setItem('security_idle_timeout_minutes', String(minutes));
+    window.dispatchEvent(new CustomEvent('security:idle-timeout-changed', { detail: { minutes } }));
+    const label = minutes >= 60 ? `${minutes / 60} hour${minutes > 60 ? 's' : ''}` : `${minutes} minutes`;
+    notify(`Session inactivity lock set to ${label}.`, 'success');
+  };
 
   const uid = authUid || user?.uid || user?.ID || '';
   const userEmail = user?.Username || user?.email || '';
@@ -631,7 +646,34 @@ export default function SecuritySettings() {
         )}
       </div>
 
-      {/* 4. Recent Security Activity */}
+      {/* 4. Session Inactivity Auto-Lock */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Lock className="w-4 h-4 text-emerald-600" />
+            <div>
+              <h4 className="font-bold text-slate-800 text-sm">Session Inactivity Auto-Lock</h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Automatically lock and sign out after being idle. Choose a longer window for outdoor field work.
+              </p>
+            </div>
+          </div>
+          <select
+            aria-label="Session inactivity timeout"
+            value={idleTimeoutMinutes}
+            onChange={(e) => handleIdleTimeoutChange(Number(e.target.value))}
+            className="text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 shrink-0"
+          >
+            <option value={15}>15 minutes (Default)</option>
+            <option value={30}>30 minutes</option>
+            <option value={60}>1 hour</option>
+            <option value={120}>2 hours (Field mode)</option>
+            <option value={240}>4 hours (Extended field)</option>
+          </select>
+        </div>
+      </div>
+
+      {/* 5. Recent Security Activity */}
       {logs.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2">

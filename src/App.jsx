@@ -153,24 +153,36 @@ function AppLayout() {
   const handleMfaVerified = React.useCallback(() => setMfaVerifiedIdentity(currentAuthIdentity), [currentAuthIdentity]);
   const loadSeqRef = React.useRef(0);
 
-  // 15-minute inactivity auto-logout & cache purge
+  // Configurable inactivity auto-logout & cache purge (default: 15 minutes)
   useEffect(() => {
     if (!isAuthenticated) return;
-    const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+    const VALID_MINUTES = [15, 30, 60, 120, 240];
+    const readIdleMinutes = () => {
+      const saved = parseInt(safeStorage.getItem('security_idle_timeout_minutes') || '15', 10);
+      return VALID_MINUTES.includes(saved) ? saved : 15;
+    };
+    let idleMinutes = readIdleMinutes();
     let timerId = null;
     const resetTimer = () => {
       if (timerId) clearTimeout(timerId);
       timerId = setTimeout(() => {
-        toastService.show({ msg: 'Session locked after 15 minutes of inactivity.', type: 'warn' });
+        const label = idleMinutes >= 60 ? `${idleMinutes / 60} hour${idleMinutes > 60 ? 's' : ''}` : `${idleMinutes} minutes`;
+        toastService.show({ msg: `Session locked after ${label} of inactivity.`, type: 'warn' });
         logout();
-      }, IDLE_TIMEOUT_MS);
+      }, idleMinutes * 60 * 1000);
+    };
+    const handleTimeoutChange = () => {
+      idleMinutes = readIdleMinutes();
+      resetTimer();
     };
     const events = ['mousedown', 'keydown', 'touchstart', 'scroll'];
     events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    window.addEventListener('security:idle-timeout-changed', handleTimeoutChange);
     resetTimer();
     return () => {
       if (timerId) clearTimeout(timerId);
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+      window.removeEventListener('security:idle-timeout-changed', handleTimeoutChange);
     };
   }, [isAuthenticated, logout]);
 
