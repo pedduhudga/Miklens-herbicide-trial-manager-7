@@ -62,6 +62,12 @@ import { toastService } from '../services/toastService.js';
 
 // ── helpers ────────────────────────────────────────────────────────────────
 import { getThemeClasses } from '../utils/projectTheme.js';
+import {
+  downloadTextFile,
+  buildProjectRCsvData,
+  buildProjectSasScript,
+  buildProjectAnalysisBundle,
+} from '../utils/projectExportUtils.js';
 import { MiniBar, InlineBarChart, BlockCard } from '../components/projects/ProjectWorkspaceWidgets.jsx';
 const ProjectDiagnosticsReport = lazy(() => import('../components/projects/ProjectDiagnosticsReport.jsx'));
 const toast = (msg, type = 'success') => toastService.show({ msg, type });
@@ -3968,30 +3974,14 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
   };
 
   // ── Export helpers ──────────────────────────────────────────────────────
-  const exportCSV = (filename, rows, headers) => {
-    const csv = [headers.join(','), ...rows.map(r => headers.map(h => JSON.stringify(r[h] ?? '')).join(','))].join('\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    const a = document.createElement('a'); a.href = url;
-    a.download = filename; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
   const handleExportR = () => {
     if (!activeProject) return;
     const projectCategory = activeProject?.Category || activeCategory;
     const trials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
     const blocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID));
     const ctx = resolveProjectAnalysisContext(activeProject, trials, blocks, projectCategory, analysisResults);
-    const key = ctx.analyzedMetricKey;
-    exportCSV(`${activeProject.Name}_R.csv`, trials.map(t => {
-      const val = getTrialMetricValue(t, key);
-      return {
-        Treatment: t.FormulationName,
-        Block: t.Replication || t.BlockID || '1',
-        [key]: val !== null && Number.isFinite(val) ? val : 'NA',
-        Result: t.Result || (val !== null && Number.isFinite(val) ? val : 'NA')
-      };
-    }), ['Treatment', 'Block', key, 'Result']);
+    const { csv } = buildProjectRCsvData(trials, ctx.analyzedMetricKey, getTrialMetricValue);
+    downloadTextFile(`${activeProject.Name}_R.csv`, csv, 'text/csv');
     toast(`Exported ${ctx.analyzedMetricLabel} for R`);
   };
 
@@ -4001,19 +3991,8 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const trials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
     const blocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID));
     const ctx = resolveProjectAnalysisContext(activeProject, trials, blocks, projectCategory, analysisResults);
-    const key = ctx.analyzedMetricKey;
-    const keyLower = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const lines = ['data rcbd;', `input trt $ block ${keyLower};`, 'datalines;',
-      ...trials.map(t => {
-        const val = getTrialMetricValue(t, key);
-        return `${(t.FormulationName || 'T').replace(/\s/g, '_')} ${t.Replication || t.BlockID || 1} ${val !== null && Number.isFinite(val) ? val : '.'}`;
-      }),
-      ';', 'run;', '', 'proc glm data=rcbd;', '  class trt block;', `  model ${keyLower}=block trt;`, '  lsmeans trt / pdiff adjust=tukey;', 'run;'
-    ];
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' }));
-    const a = document.createElement('a'); a.href = url;
-    a.download = `${activeProject.Name}_SAS.sas`; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const sas = buildProjectSasScript(trials, ctx.analyzedMetricKey, getTrialMetricValue);
+    downloadTextFile(`${activeProject.Name}_SAS.sas`, sas, 'text/plain');
     toast(`Exported ${ctx.analyzedMetricLabel} for SAS`);
   };
 
@@ -4027,20 +4006,18 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     }
     const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
     const pBlocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID));
-    const bundle = {
+    const bundle = buildProjectAnalysisBundle({
       project: activeProject,
       blocks: pBlocks,
       trials: pTrials,
       analysis: currentAnalysis,
       narrative: narrative || '',
-      exportedAt: new Date().toISOString(),
-      version: '7.0'
-    };
-    const json = JSON.stringify(bundle, null, 2);
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url;
-    a.download = `${(activeProject.Name || 'project').replace(/\s+/g, '_')}_analysis_bundle.json`; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    downloadTextFile(
+      `${(activeProject.Name || 'project').replace(/\s+/g, '_')}_analysis_bundle.json`,
+      JSON.stringify(bundle, null, 2),
+      'application/json'
+    );
     toast('Analysis bundle exported');
   };
 

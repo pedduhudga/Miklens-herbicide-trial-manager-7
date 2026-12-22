@@ -9,6 +9,7 @@ import { designExperimentProtocol } from './experimentDesigner.js';
 import { analyzeCrossTrialPatterns } from './crossTrialIntelligence.js';
 import { _callGeminiApiWithRetries, getActiveApiModel } from '../ai.js';
 import { DEFAULT_GEMINI_MODEL } from '../../utils/aiConstants.js';
+import * as aiTools from '../aiTools.js';
 import { logger } from '../../utils/logger.js';
 
 export const VALID_CATEGORIES = new Set([
@@ -293,9 +294,6 @@ export async function executeValidatedToolCall(validatedCall, context = {}, rawQ
   const isolatedContext = { ...context, activeCategory: safeCat };
   const args = validatedCall?.args || {};
 
-  // Dynamic import avoids circular dependency with aiTools.js
-  const aiTools = await import('../aiTools.js');
-
   switch (validatedCall.name) {
     case 'analyze_formulation_portfolio':
       return {
@@ -566,7 +564,6 @@ export async function routeWithHybridEngine({
   let executedTool = null;
 
   try {
-    const aiTools = await import('../aiTools.js');
     executedTool = await aiTools.detectAndExecuteAgronomicTool(q, toolContext);
   } catch (tier1Err) {
     logger.warn('[HybridRouter] Tier 1 tool execution warning:', tier1Err?.message || tier1Err);
