@@ -465,7 +465,15 @@ export default function TrialDetailObservationsTab({
                                     )}
                                     {obs.gddSinceApp != null && (
                                       <span className="bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded border border-emerald-200 font-semibold" title="Growing Degree Days accumulated since spray (Base 10°C)">
-                                        📈 {obs.gddSinceApp} GDD
+                                        📈 {obs.gddSinceApp} GDD (base 10°C)
+                                      </span>
+                                    )}
+                                    {obs.weatherFetchedForDate && (obs.date || obs.ObservationDate) && String(obs.weatherFetchedForDate).slice(0, 10) !== String(obs.date || obs.ObservationDate).slice(0, 10) && (
+                                      <span
+                                        className="bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded border border-amber-300 font-bold"
+                                        title={`Weather snapshot was fetched for ${obs.weatherFetchedForDate}, which differs from observation date ${String(obs.date || obs.ObservationDate).slice(0, 10)}`}
+                                      >
+                                        ⚠ Snapshot date mismatch ({String(obs.weatherFetchedForDate).slice(0, 10)})
                                       </span>
                                     )}
                                     {obs.soilMoisture != null && (

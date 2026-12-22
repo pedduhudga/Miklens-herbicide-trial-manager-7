@@ -7,6 +7,7 @@ import { Users, ShieldAlert, CheckCircle, XCircle, Plus, Pencil, Trash2, X, User
 import { CATEGORIES, DEFAULT_CATEGORY_ACCESS, ADMIN_CATEGORY_ACCESS } from '../utils/categoryConfig.js';
 import { fbGetAllUsers, fbUpdateUserProfile, fbRegisterUser, fbAdminUpdateUserPassword, fbResetPassword, fbReclaimOrphanedUserData } from '../services/firebaseAuth.js';
 import { toastService } from '../services/toastService.js';
+import { formatInvestigatorName } from '../utils/helpers.js';
 
 const ICON_MAP = { Leaf, Shield, Bug, Beaker, Sprout };
 
@@ -136,6 +137,15 @@ export default function UserManagement({ onMenuClick }) {
   const filtered = useMemo(() =>
     users.filter(u => !search || u.username?.toLowerCase().includes(search.toLowerCase()))
   , [users, search]);
+
+  const duplicateEmailCounts = useMemo(() => {
+    const counts = {};
+    users.forEach(u => {
+      const key = String(u.username || '').trim().toLowerCase();
+      if (key) counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+  }, [users]);
 
   const openModal = (u = null) => {
     setEditingUser(u);
@@ -407,7 +417,8 @@ export default function UserManagement({ onMenuClick }) {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-slate-500 text-sm">Manage access, roles, and credentials for all application users.</p>
           <div className="flex gap-2 items-center">
-            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search users..."
+            <input id="user-management-search" name="userSearch" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search users..."
+              aria-label="Search users"
               className="text-sm border rounded-lg px-3 py-1.5 w-44 focus:outline-none focus:ring-2 focus:ring-emerald-400" />
             <button onClick={() => openModal()} className="btn-primary px-4 py-2 rounded-xl shadow flex items-center gap-2 text-sm font-semibold whitespace-nowrap">
               <Plus className="w-4 h-4" /> Add User
@@ -432,11 +443,18 @@ export default function UserManagement({ onMenuClick }) {
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
                       <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm shrink-0">
-                        {(u.username || '?')[0].toUpperCase()}
+                        {(formatInvestigatorName(u.username) || '?')[0].toUpperCase()}
                       </div>
-                      <div>
-                        <p className="font-bold text-slate-800">{u.username}</p>
-                        <p className="text-xs text-slate-400 font-mono">{u.id}</p>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <p className="font-bold text-slate-800 truncate">{formatInvestigatorName(u.username) || u.username}</p>
+                          {(duplicateEmailCounts[String(u.username || '').trim().toLowerCase()] || 0) > 1 && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 shrink-0" title="Another profile shares this email address">
+                              Duplicate
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 truncate">{u.username}</p>
                       </div>
                     </div>
                   </td>

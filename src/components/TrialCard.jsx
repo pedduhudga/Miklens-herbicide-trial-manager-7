@@ -99,7 +99,6 @@ const TrialCard = memo(function TrialCard({
   onQuickRate,
   onQuickPhoto,
   onQuickGalleryUpload,
-  onQuickObservation,
   onMarkComplete,
   onEditControlDays,
   onQuickPeekFormulation,
@@ -1163,11 +1162,7 @@ const TrialCard = memo(function TrialCard({
                 let resolvedSrc = isPhotoMarkedBroken(driveId || primarySrc || p.rawItem) ? null : primarySrc;
                 if (resolvedSrc && step === 1 && driveId) {
                   resolvedSrc = `https://drive.google.com/thumbnail?id=${driveId}&sz=w400`;
-                } else if (resolvedSrc && step === 2 && driveId) {
-                  resolvedSrc = `https://drive.google.com/uc?export=view&id=${driveId}`;
-                } else if (resolvedSrc && step === 3 && driveId) {
-                  resolvedSrc = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/thumbnail?id=${driveId}&sz=w400`)}&output=webp`;
-                } else if (step >= 4 || (step >= 1 && !driveId)) {
+                } else if (step >= 2 || (step >= 1 && !driveId)) {
                   resolvedSrc = null;
                 }
 
@@ -1185,9 +1180,9 @@ const TrialCard = memo(function TrialCard({
                         onError={() => {
                           setPhotoFallbackSteps(prev => {
                             const cur = prev[photoKey] || 0;
-                            const next = driveId ? Math.min(cur + 1, 4) : 4;
-                            if (next >= 4) {
-                              markPhotoUrlBroken(driveId || primarySrc, 'Photo unreachable on Google Drive (HTTP 400/404)');
+                            const next = driveId ? Math.min(cur + 1, 2) : 2;
+                            if (next >= 2) {
+                              markPhotoUrlBroken(driveId || primarySrc, 'Photo unreachable or restricted on Google Drive');
                             }
                             if (cur === next) return prev;
                             return { ...prev, [photoKey]: next };
@@ -1195,9 +1190,10 @@ const TrialCard = memo(function TrialCard({
                         }}
                       />
                     ) : !resolvedSrc ? (
-                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-100">
+                      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-slate-100 px-3 text-center">
                         <ImageIcon className="w-5 h-5 mb-1 opacity-50" />
-                        <span className="text-[10px]">Tap to open photo</span>
+                        <span className="text-[10px] font-medium text-slate-500">Photo unavailable</span>
+                        <span className="text-[9px] text-slate-400 mt-0.5">Drive permission or deleted</span>
                       </div>
                     ) : null}
                   </div>

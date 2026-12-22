@@ -335,12 +335,14 @@ export default function Login() {
 
             {/* Email/Username field */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
+              <label htmlFor="login-email" className="text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
               <div className="relative">
                 <span className="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-500">
                   <User className="w-5 h-5" />
                 </span>
                 <input
+                  id="login-email"
+                  name="email"
                   type="text"
                   inputMode="email"
                   autoComplete="username"
@@ -356,7 +358,7 @@ export default function Login() {
             {/* Password field */}
             <div className="space-y-1.5">
               <div className="flex justify-between items-center px-1">
-                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Password</label>
+                <label htmlFor="login-password" className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Password</label>
                 {firebaseEnabled && (
                   <button
                     type="button"
@@ -376,6 +378,8 @@ export default function Login() {
                   <Lock className="w-5 h-5" />
                 </span>
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   required
@@ -463,9 +467,12 @@ export default function Login() {
               )}
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
+                <label htmlFor="forgot-password-email" className="block text-xs font-semibold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
                 <input
+                  id="forgot-password-email"
+                  name="forgotEmail"
                   type="email"
+                  autoComplete="email"
                   required
                   value={forgotEmail}
                   onChange={e => setForgotEmail(e.target.value)}

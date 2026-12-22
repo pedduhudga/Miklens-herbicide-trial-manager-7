@@ -171,7 +171,6 @@ export default function TrialsByProjectView({
       onQuickRate={handleQuickRate}
       onQuickPhoto={handleQuickPhoto}
       onQuickGalleryUpload={handleQuickGalleryUpload}
-      onQuickObservation={handleQuickObservation}
       onMarkComplete={handleMarkComplete}
       onEditControlDays={handleEditControlDays}
       onRecordWeather={handleRecordWeather}

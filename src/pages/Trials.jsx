@@ -6937,7 +6937,6 @@ If none are present, write "None".`;
                   handleDelete={handleDelete}
                   handleActivateToggle={handleActivateToggle}
                   handleQuickGalleryUpload={handleQuickGalleryUpload}
-                  handleQuickObservation={handleQuickObservation}
                   handleMarkComplete={handleMarkComplete}
                   handleEditControlDays={handleEditControlDays}
                   handleRecordWeather={handleRecordWeather}
@@ -6989,7 +6988,6 @@ If none are present, write "None".`;
                 onQuickRate={handleQuickRate}
                 onQuickPhoto={handleQuickPhoto}
                 onQuickGalleryUpload={handleQuickGalleryUpload}
-onQuickObservation={handleQuickObservation}
                 onMarkComplete={handleMarkComplete}
                 onEditControlDays={handleEditControlDays}
                 onRecordWeather={handleRecordWeather}
@@ -7059,7 +7057,6 @@ onQuickObservation={handleQuickObservation}
                           onQuickRate={handleQuickRate}
                           onQuickPhoto={handleQuickPhoto}
                           onQuickGalleryUpload={handleQuickGalleryUpload}
-                          onQuickObservation={handleQuickObservation}
                           onMarkComplete={handleMarkComplete}
                           onEditControlDays={handleEditControlDays}
                           onRecordWeather={handleRecordWeather}

@@ -356,6 +356,8 @@ export default function TrialFiltersBar({
         <div className="relative flex-1 min-w-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input
+            id="trials-search-input"
+            name="trialsSearch"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search trial, formulation, weed, plot..."
