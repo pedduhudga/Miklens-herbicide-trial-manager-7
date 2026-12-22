@@ -39,7 +39,7 @@ import { buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { canonicalizeWeedSpecies } from '../utils/weedUtils.js';
 const CameraCapture = lazy(() => import('../components/CameraCapture.jsx'));
-const CropperModal = lazy(() => import('../components/CropperModal.jsx'));
+import CropperModal from '../components/CropperModal.jsx';
 import { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
 const PhotoAnalyzerView = lazy(() => import('../components/PhotoAnalyzerView.jsx'));
 const GridWeedCoverTool = lazy(() => import('../components/GridWeedCoverTool.jsx'));
@@ -7775,18 +7775,16 @@ onQuickObservation={handleQuickObservation}
       />
 
       {cropperOpen && (
-        <Suspense fallback={null}>
-          <CropperModal
-            isOpen={cropperOpen}
-            imageSrc={cropSource}
-            onClose={() => {
-              setCropperOpen(false);
-              setCropSource(null);
-              cropCallbackRef.current = null;
-            }}
-            onCropComplete={handleCropComplete}
-          />
-        </Suspense>
+        <CropperModal
+          isOpen={cropperOpen}
+          imageSrc={cropSource}
+          onClose={() => {
+            setCropperOpen(false);
+            setCropSource(null);
+            cropCallbackRef.current = null;
+          }}
+          onCropComplete={handleCropComplete}
+        />
       )}
 
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
