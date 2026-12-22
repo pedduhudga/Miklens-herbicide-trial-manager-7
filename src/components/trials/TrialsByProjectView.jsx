@@ -116,7 +116,6 @@ export default function TrialsByProjectView({
   handleDelete,
   handleActivateToggle,
   handleQuickGalleryUpload,
-  handleQuickObservation,
   handleMarkComplete,
   handleEditControlDays,
   handleRecordWeather,
