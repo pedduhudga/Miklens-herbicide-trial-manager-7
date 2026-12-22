@@ -614,6 +614,8 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
       soilMoisture: o.soilMoisture ?? null,
       cumulativeRainSinceApp: o.cumulativeRainSinceApp ?? null,
       gddSinceApp: o.gddSinceApp ?? null,
+      weatherFetchedForDate: o.weatherFetchedForDate || null,
+      obsDate: o.date || o.ObservationDate || null,
       rainfastnessRisk: o.rainfastnessRisk || '',
       visualVigor: o.visualVigor ?? o.vigorRating ?? null,
       deficiencySign: o.deficiencySign || '',

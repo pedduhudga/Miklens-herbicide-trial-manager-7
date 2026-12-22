@@ -90,6 +90,52 @@ export default function UserManagement({ onMenuClick }) {
     }
   };
 
+  const handleMergeDuplicate = async (dupUser) => {
+    const emailKey = String(dupUser.username || '').trim().toLowerCase();
+    const candidates = users.filter(u =>
+      u.id !== dupUser.id && String(u.username || '').trim().toLowerCase() === emailKey
+    );
+    if (candidates.length === 0) {
+      toast('No matching duplicate account found to merge into.', 'info');
+      return;
+    }
+    const primary = candidates.find(u => !u.disabled) || candidates[0];
+    const ok = await confirm(
+      `Merge duplicate profile "${dupUser.username}" into the primary account and deactivate this duplicate?\n\nLinked trials and records will be re-assigned to the primary account.`,
+      { title: 'Merge Duplicate Account', confirmLabel: 'Merge & Deactivate', variant: 'danger' }
+    );
+    if (!ok) return;
+
+    if (firebaseEnabled) {
+      setLoading(true);
+      try {
+        const mergedPrevUids = Array.from(new Set([
+          ...(primary.previousUids || primary.PreviousUids || []),
+          ...(dupUser.previousUids || dupUser.PreviousUids || []),
+          dupUser.id,
+        ].filter(Boolean)));
+
+        await fbReclaimOrphanedUserData(dupUser.username, primary.id, mergedPrevUids);
+        await fbUpdateUserProfile(primary.id, { previousUids: mergedPrevUids });
+        await fbUpdateUserProfile(dupUser.id, {
+          IsActive: false,
+          MergedInto: primary.id,
+          MergedAt: new Date().toISOString(),
+        });
+        toast(`Merged duplicate into primary account for ${formatInvestigatorName(dupUser.username)}.`, 'success');
+        loadFbUsers();
+      } catch (err) {
+        toast('Merge failed: ' + (err?.message || err), 'error');
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      const updated = users.filter(u => u.id !== dupUser.id);
+      updateState({ users: updated });
+      toast(`Removed duplicate account for ${formatInvestigatorName(dupUser.username)}.`, 'success');
+    }
+  };
+
   const toast = (msg, type = 'success') =>
     toastService.show({ msg, type });
 
@@ -483,6 +529,13 @@ export default function UserManagement({ onMenuClick }) {
                         className={`text-xs font-semibold px-2.5 py-1 rounded-lg border transition ${u.disabled ? 'border-emerald-200 text-emerald-600 hover:bg-emerald-50' : 'border-amber-200 text-amber-600 hover:bg-amber-50'}`}>
                         {u.disabled ? 'Enable' : 'Disable'}
                       </button>
+                      {(duplicateEmailCounts[String(u.username || '').trim().toLowerCase()] || 0) > 1 && (
+                        <button onClick={() => handleMergeDuplicate(u)}
+                          title="Merge this duplicate account into the primary account and deactivate it"
+                          className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 transition whitespace-nowrap">
+                          Merge
+                        </button>
+                      )}
                       {firebaseEnabled && (
                         <button onClick={() => handleReclaimData(u)}
                           title="Re-link & Recover User Account Data"

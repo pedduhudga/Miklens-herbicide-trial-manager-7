@@ -774,6 +774,18 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
       alternateRowStyles: { fillColor: ALT_ROW_RGB },
     });
     y = doc.lastAutoTable.finalY + 7;
+    const mismatchedDaas = microRows
+      .filter(r => r.weatherFetchedForDate && r.obsDate && String(r.weatherFetchedForDate).slice(0, 10) !== String(r.obsDate).slice(0, 10))
+      .map(r => `${r.daa} DAA (fetched ${String(r.weatherFetchedForDate).slice(0, 10)})`);
+    if (mismatchedDaas.length > 0) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.5);
+      doc.setTextColor(...MUTED_RGB);
+      const note = `Note: Stored weather snapshot date differs from observation date for ${mismatchedDaas.join(', ')}.`;
+      const lines = doc.splitTextToSize(note, contentW);
+      doc.text(lines, 14, y - 3);
+      y += lines.length * 3.5 + 2;
+    }
   }
 
   // ── 4. Treatment Comparison (ONLY if multiple treatments exist) ────────────
