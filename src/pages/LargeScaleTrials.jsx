@@ -113,7 +113,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }),
     [rawTrials, rawProjects, rawFormulations, rawSettings, rawActiveCategory, authSlice]
   );
-  const { confirm, prompt } = useConfirm();
+  const { confirm } = useConfirm();
   const { isViewer, user } = useAuth();
   const canDownload = !isViewer && user?.tabPermissions?.['Allow Downloads'] !== false;
 

@@ -62,6 +62,7 @@ export function renderPhytotoxicity(doc, reportData, y, template) {
     return y;
   }
 
+  const pw    = doc.internal.pageSize.getWidth();
   const ph    = doc.internal.pageSize.getHeight();
   const meta  = reportData.meta || {};
   const color = getPrimaryColor(meta.category);
@@ -288,6 +289,7 @@ export function renderYieldAnalysis(doc, reportData, y) {
   const treatmentKeys = Object.keys(yieldData.means);
   if (treatmentKeys.length === 0) return y;
 
+  const pw    = doc.internal.pageSize.getWidth();
   const ph    = doc.internal.pageSize.getHeight();
   const meta  = reportData.meta || {};
   const color = getPrimaryColor(meta.category);
@@ -475,6 +477,7 @@ export function renderWeatherLog(doc, reportData, y) {
  * @returns {number} new y position after the section
  */
 export function renderConclusions(doc, reportData, y) {
+  const pw    = doc.internal.pageSize.getWidth();
   const ph    = doc.internal.pageSize.getHeight();
   const meta  = reportData.meta || {};
   const color = getPrimaryColor(meta.category);
