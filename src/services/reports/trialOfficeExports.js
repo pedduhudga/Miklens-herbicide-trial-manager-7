@@ -1,4 +1,3 @@
-import pptxgen from 'pptxgenjs';
 import { getPrimaryObservationField, getObservationPrimaryValue } from '../../utils/categoryConfig.js';
 import { parseNonDeletedJson as safeJsonParse } from '../reportDataBuilder.js';
 import { performANOVA, performTukeyHSD, performDuncanMRT, performDunnettTest } from '../../utils/statsUtils.js';
@@ -26,6 +25,7 @@ export async function generatePpt(trial) {
   const primaryHex = repConfig.config.color?.hex?.replace('#', '') || '0D9488';
   
   toast(`Generating ${repConfig.config.name} PowerPoint…`, 'info');
+  const { default: pptxgen } = await import('pptxgenjs');
   const pptx     = new pptxgen();
   const efficacy = validateEfficacy(safeJsonParse(trial.EfficacyDataJSON, []));
   const photos   = safeJsonParse(trial.PhotoURLs, []);
@@ -769,6 +769,7 @@ export async function generateMasterPpt(project, subTrials) {
   const repConfig = getReportConfig({ Category: categoryId });
   const themeHex = repConfig.config.color?.hex?.replace('#', '') || '0D9488';
   
+  const { default: pptxgen } = await import('pptxgenjs');
   const pptx = new pptxgen();
   pptx.layout = 'LAYOUT_16x9';
 

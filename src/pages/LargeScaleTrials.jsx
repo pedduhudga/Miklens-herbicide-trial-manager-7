@@ -92,8 +92,6 @@ import ReportConfigPanel from '../components/ReportConfigPanel.jsx';
 import ReportProgressModal from '../components/ReportProgressModal.jsx';
 import { buildReportData } from '../services/reportDataBuilder.js';
 
-import L from 'leaflet';
-
 
 export default function LargeScaleTrials({ onMenuClick }) {
   const rawTrials = useTrials();
@@ -1812,44 +1810,62 @@ export default function LargeScaleTrials({ onMenuClick }) {
   };
 
   // Initialise Leaflet Map
+  const leafletRef = useRef(null);
+  const [leafletVersion, setLeafletVersion] = useState(0);
+
   useEffect(() => {
-    if (dashboardTab !== 'map' || !L || !mapContainerRef.current) return;
+    if (dashboardTab !== 'map' || !mapContainerRef.current) return;
+    let cancelled = false;
 
-    // If a map instance already exists, but the container was unmounted/re-created in DOM,
-    // we must clean up the old instance to prevent holding onto a detached DOM element.
-    if (mapRef.current) {
-      try {
-        mapRef.current.remove();
-      } catch (err) {
-        console.warn('[LargeScaleTrials] Error removing old map instance:', err);
+    const initMap = async () => {
+      if (!leafletRef.current) {
+        const mod = await import('leaflet');
+        if (cancelled) return;
+        leafletRef.current = mod.default || mod;
       }
-      mapRef.current = null;
-    }
+      const L = leafletRef.current;
+      if (cancelled || !mapContainerRef.current) return;
 
-    try {
-      mapRef.current = L.map(mapContainerRef.current, { maxZoom: 22 }).setView([20.5937, 78.9629], 5);
-      L.tileLayer('https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
-        maxZoom: 22,
-        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
-        attribution: '&copy; Google Maps'
-      }).addTo(mapRef.current);
-
-      markersGroupRef.current = L.layerGroup().addTo(mapRef.current);
-
-      setTimeout(() => {
-        if (mapRef.current) {
-          try {
-            mapRef.current.invalidateSize();
-          } catch (err) {
-            console.warn('[LargeScaleTrials] Error invalidating map size:', err);
-          }
+      // If a map instance already exists, but the container was unmounted/re-created in DOM,
+      // we must clean up the old instance to prevent holding onto a detached DOM element.
+      if (mapRef.current) {
+        try {
+          mapRef.current.remove();
+        } catch (err) {
+          console.warn('[LargeScaleTrials] Error removing old map instance:', err);
         }
-      }, 400);
-    } catch (err) {
-      console.error('[LargeScaleTrials] Error initializing map:', err);
-    }
+        mapRef.current = null;
+      }
+
+      try {
+        mapRef.current = L.map(mapContainerRef.current, { maxZoom: 22 }).setView([20.5937, 78.9629], 5);
+        L.tileLayer('https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+          maxZoom: 22,
+          subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+          attribution: '&copy; Google Maps'
+        }).addTo(mapRef.current);
+
+        markersGroupRef.current = L.layerGroup().addTo(mapRef.current);
+        setLeafletVersion(v => v + 1);
+
+        setTimeout(() => {
+          if (mapRef.current) {
+            try {
+              mapRef.current.invalidateSize();
+            } catch (err) {
+              console.warn('[LargeScaleTrials] Error invalidating map size:', err);
+            }
+          }
+        }, 400);
+      } catch (err) {
+        console.error('[LargeScaleTrials] Error initializing map:', err);
+      }
+    };
+
+    initMap();
 
     return () => {
+      cancelled = true;
       if (mapRef.current) {
         try {
           mapRef.current.remove();
@@ -1863,7 +1879,8 @@ export default function LargeScaleTrials({ onMenuClick }) {
 
   // Draw sub-trial markers on Map
   useEffect(() => {
-    if (dashboardTab !== 'map' || !mapRef.current || !markersGroupRef.current) return;
+    const L = leafletRef.current;
+    if (dashboardTab !== 'map' || !L || !mapRef.current || !markersGroupRef.current) return;
 
     try {
       markersGroupRef.current.clearLayers();
@@ -1903,7 +1920,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     } catch (err) {
       console.warn('[LargeScaleTrials] Error updating map markers:', err);
     }
-  }, [subTrials, dashboardTab, activeProjectId, selectedSubTrialId, viewMode, theme.bg, theme.bgSecondary, theme.hoverBg]);
+  }, [subTrials, dashboardTab, activeProjectId, selectedSubTrialId, viewMode, theme.bg, theme.bgSecondary, theme.hoverBg, leafletVersion]);
 
   // Listen for popup select event
   useEffect(() => {

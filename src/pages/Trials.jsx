@@ -109,7 +109,6 @@ import TrialAutoHealProgressHud from '../components/trials/TrialAutoHealProgress
 import TrialAiBatchHud from '../components/trials/TrialAiBatchHud.jsx';
 import TrialHeroStatsBanner from '../components/trials/TrialHeroStatsBanner.jsx';
 import { findPhotosNeedingObservation as findPhotosNeedingObservationUtil } from '../utils/trialPhotoHealerUtils.js';
-import QRCodeLib from 'qrcode';
 
 
 
@@ -5750,6 +5749,7 @@ export default function Trials({ onMenuClick }) {
     const resolvedMode = mode || qrMode;
     const qrText = buildQrText(trial, resolvedMode);
     try {
+      const { default: QRCodeLib } = await import('qrcode');
       await QRCodeLib.toCanvas(qrCanvasRef.current, qrText, {
         width: 220,
         margin: 2,

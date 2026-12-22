@@ -66,6 +66,13 @@ const STRICT_ZERO_ERROR_FILES = new Set([
   'src/utils/formulationOptimizer.js',
   'src/pages/Projects.jsx',
   'src/pages/Trials.jsx',
+  'src/utils/statsUtils.js',
+  'src/utils/stats/statsDistributions.js',
+  'src/utils/stats/statsAdvancedModels.js',
+  'src/pages/Reports.jsx',
+  'src/components/SecuritySettings.jsx',
+  'src/services/reports/reportStatsHelpers.js',
+  'src/components/formulations/FormulationViewCards.jsx',
 ]);
 
 async function main() {

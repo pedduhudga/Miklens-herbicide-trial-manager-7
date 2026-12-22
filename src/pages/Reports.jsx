@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useTrials, useProjects, useActiveCategory } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import TopBar from '../components/TopBar.jsx';
@@ -11,7 +11,6 @@ import ReportProgressModal from '../components/ReportProgressModal.jsx';
 import { buildReportData } from '../services/reportDataBuilder.js';
 import { exportTidyCSV } from '../services/reportDataBuilder.js';
 import { buildInstitutionalReportData } from '../services/institutionalReportBridge.js';
-import { generateInstitutionalPDF, generateInstitutionalDocx } from '../services/institutionalReportRenderer.js';
 import { toastService } from '../services/toastService.js';
 
 export default function Reports({ onMenuClick }) {
@@ -73,10 +72,6 @@ export default function Reports({ onMenuClick }) {
     { key: 'includePhotos', label: 'Field Photos', desc: 'Embedded 2×2 photo grid with dates' },
   ];
 
-  const updateStep = (index, status) => {
-    setProgressSteps(prev => prev.map((s, i) => i === index ? { ...s, status } : s));
-  };
-
   useEffect(() => {
     if (progressPercent === 100) {
       const t = setTimeout(() => setProgressOpen(false), 1500);
@@ -91,14 +86,12 @@ export default function Reports({ onMenuClick }) {
   const [selectedTrialId, setSelectedTrialId] = useState('');
 
   // Custom Template Builder State
-  const [availableBlocks, setAvailableBlocks] = useState([]);
-
   const [templateBlocks, setTemplateBlocks] = useState([
     { id: 'block-exec-summary', label: 'Executive Summary (AI Narrative)', type: 'text' },
     { id: 'block-table-means', label: 'Treatment Means & ANOVA Table', type: 'table' },
   ]);
 
-  useEffect(() => {
+  const availableBlocks = useMemo(() => {
     const allBlocks = [
       { id: 'block-exec-summary', label: 'Executive Summary (AI Narrative)', type: 'text' },
       { id: 'block-trial-design', label: 'Trial Design & Methodology', type: 'text' },
@@ -110,8 +103,8 @@ export default function Reports({ onMenuClick }) {
       { id: 'block-photos', label: 'Trial Photo Grid', type: 'image' },
     ];
     const usedIds = new Set(templateBlocks.map(b => b.id));
-    setAvailableBlocks(allBlocks.filter(b => !usedIds.has(b.id)));
-  }, [activeCategory, config.primaryMetric.label, config.primaryMetric.key, templateBlocks]);
+    return allBlocks.filter(b => !usedIds.has(b.id));
+  }, [config.primaryMetric.label, config.primaryMetric.key, templateBlocks]);
 
   const [draggedBlock, setDraggedBlock] = useState(null);
   const [dragSource, setDragSource] = useState(null);
@@ -132,21 +125,17 @@ export default function Reports({ onMenuClick }) {
     if (!draggedBlock) return;
 
     if (dragSource === 'available' && targetSource === 'template') {
-      const newAvailable = availableBlocks.filter(b => b.id !== draggedBlock.id);
       const newTemplate = [...templateBlocks];
       if (targetIndex !== null) {
         newTemplate.splice(targetIndex, 0, draggedBlock);
       } else {
         newTemplate.push(draggedBlock);
       }
-      setAvailableBlocks(newAvailable);
       setTemplateBlocks(newTemplate);
     }
     else if (dragSource === 'template' && targetSource === 'available') {
       const newTemplate = templateBlocks.filter(b => b.id !== draggedBlock.id);
-      const newAvailable = [...availableBlocks, draggedBlock];
       setTemplateBlocks(newTemplate);
-      setAvailableBlocks(newAvailable);
     }
     else if (dragSource === 'template' && targetSource === 'template' && targetIndex !== null) {
       const draggedIndex = templateBlocks.findIndex(b => b.id === draggedBlock.id);
@@ -163,11 +152,9 @@ export default function Reports({ onMenuClick }) {
 
   const moveBlock = (block, from, to) => {
     if (from === 'available' && to === 'template') {
-      setAvailableBlocks(availableBlocks.filter(b => b.id !== block.id));
       setTemplateBlocks([...templateBlocks, block]);
     } else if (from === 'template' && to === 'available') {
       setTemplateBlocks(templateBlocks.filter(b => b.id !== block.id));
-      setAvailableBlocks([...availableBlocks, block]);
     }
   };
 
@@ -238,6 +225,7 @@ export default function Reports({ onMenuClick }) {
         sections: customSections,
         customTitle: customTitle.trim(),
       };
+      const { generateInstitutionalPDF, generateInstitutionalDocx } = await import('../services/institutionalReportRenderer.js');
       if (format === 'pdf') {
         await generateInstitutionalPDF(dossierData, renderOptions);
       } else {

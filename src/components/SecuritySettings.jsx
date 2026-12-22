@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
-  Shield, ShieldCheck, Smartphone, Mail, Laptop, Trash2,
+  Shield, Smartphone, Mail, Laptop, Trash2,
   KeyRound, Copy, RefreshCw, CheckCircle, AlertTriangle, Lock, Fingerprint,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import { useSettings } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
@@ -71,10 +70,8 @@ export default function SecuritySettings() {
   useEffect(() => {
     let cancelled = false;
     if (!fbEnabled || !uid) {
-      setLoading(false);
       return;
     }
-    setLoading(true);
     fsGetMfaConfig(uid)
       .then((cfg) => {
         if (cancelled) return;
@@ -89,6 +86,7 @@ export default function SecuritySettings() {
   const startTotpSetup = async () => {
     const secret = generateTotpSecret();
     const uri = getOtpAuthUri(secret, userEmail || 'researcher', 'Miklens Trial Manager');
+    const { default: QRCode } = await import('qrcode');
     const dataUrl = await QRCode.toDataURL(uri, { width: 180, margin: 2 });
     setSetupSecret(secret);
     setQrDataUrl(dataUrl);

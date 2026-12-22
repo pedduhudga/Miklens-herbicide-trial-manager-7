@@ -2,7 +2,20 @@
  * trialReports.js — Full-fidelity port of all export/report functions.
  * Matches exact PDF structure, colors, fonts, table layouts from legacy HTML app.
  */
-import autoTable from 'jspdf-autotable';
+let _autoTable = null;
+async function ensureAutoTable() {
+  if (!_autoTable) {
+    const mod = await import('jspdf-autotable');
+    _autoTable = mod.default || mod;
+  }
+  return _autoTable;
+}
+function autoTable(doc, options) {
+  if (!_autoTable) {
+    throw new Error('jspdf-autotable not initialized — call ensureAutoTable() first.');
+  }
+  return _autoTable(doc, options);
+}
 import { formatDate, calculateDAA } from '../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { validateEfficacyData } from '../utils/analysisUtils.js';
@@ -615,7 +628,7 @@ export async function generateComprehensivePdf(trial, options = {}) {
   const primaryColor = repConfig.primaryColor;
   
   toast(`Generating Comprehensive ${repConfig.config.name} PDF…`, 'info');
-  const doc      = createDoc();
+  const [doc] = await Promise.all([createDoc(), ensureAutoTable()]);
   const pw       = doc.internal.pageSize.getWidth();
   const ph       = doc.internal.pageSize.getHeight();
   const efficacy = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), categoryId, true);
@@ -1142,7 +1155,7 @@ export async function generateScientificReport(trial, options = {}) {
   const categoryId = repConfig.cat;
 
   toast(`Generating Scientific ${repConfig.config.name} Report…`, 'info');
-  const doc      = createDoc();
+  const [doc] = await Promise.all([createDoc(), ensureAutoTable()]);
   const pw       = doc.internal.pageSize.getWidth();
   const ph       = doc.internal.pageSize.getHeight();
   const efficacy = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), categoryId, true);
@@ -1504,7 +1517,7 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
   const repConfig = getReportConfig({ Category: categoryId });
   const primaryColor = repConfig.primaryColor;
 
-  const doc = createDoc();
+  const [doc] = await Promise.all([createDoc(), ensureAutoTable()]);
   const pw = doc.internal.pageSize.getWidth();
   const ph = doc.internal.pageSize.getHeight();
 
@@ -1847,7 +1860,7 @@ export async function generateMasterScientificReport(project, subTrials, options
   const repConfig = getReportConfig({ Category: categoryId });
   const primaryColor = repConfig.primaryColor;
 
-  const doc = createDoc();
+  const [doc] = await Promise.all([createDoc(), ensureAutoTable()]);
   const pw = doc.internal.pageSize.getWidth();
   const ph = doc.internal.pageSize.getHeight();
 

@@ -1,4 +1,3 @@
-import jsPDF from 'jspdf';
 import { formatPhotoDate, formatDateTime, calculateDAA, parseCustomDate } from '../../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from '../../utils/categoryConfig.js';
 import { getBackupProjects, parseNonDeletedJson as safeJsonParse, filterValidObservations } from '../reportDataBuilder.js';
@@ -512,7 +511,8 @@ export function addImgSafe(doc, data, x, y, w, h) {
   try { doc.addImage(data, data.startsWith('data:image/png') ? 'PNG' : 'JPEG', x, y, w, h); return true; }
   catch { try { doc.addImage(data, 'JPEG', x, y, w, h); return true; } catch { return false; } }
 }
-export function createDoc() {
+export async function createDoc() {
+  const { default: jsPDF } = await import('jspdf');
   return new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
 }
 export function calcWCE(efficacy, categoryId = 'herbicide', trial = null) {
