@@ -43,9 +43,9 @@ const ProjectFormModal = lazy(() => import('../components/projects/ProjectFormMo
 const ProjectRandomizeModal = lazy(() => import('../components/projects/ProjectRandomizeModal.jsx'));
 const ProjectProtocolModal = lazy(() => import('../components/projects/ProjectProtocolModal.jsx'));
 import ProjectListView from '../components/projects/ProjectListView.jsx';
-import ProjectSideBySideView from '../components/projects/ProjectSideBySideView.jsx';
+const ProjectSideBySideView = lazy(() => import('../components/projects/ProjectSideBySideView.jsx'));
 const ProjectReportColumnsModal = lazy(() => import('../components/projects/ProjectReportColumnsModal.jsx'));
-import ProjectGreenhousePotGrid from '../components/projects/ProjectGreenhousePotGrid.jsx';
+const ProjectGreenhousePotGrid = lazy(() => import('../components/projects/ProjectGreenhousePotGrid.jsx'));
 import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQualityDoctor.js';
 import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
 import {
@@ -63,7 +63,7 @@ import { toastService } from '../services/toastService.js';
 // ── helpers ────────────────────────────────────────────────────────────────
 import { getThemeClasses } from '../utils/projectTheme.js';
 import { MiniBar, InlineBarChart, BlockCard } from '../components/projects/ProjectWorkspaceWidgets.jsx';
-import ProjectDiagnosticsReport from '../components/projects/ProjectDiagnosticsReport.jsx';
+const ProjectDiagnosticsReport = lazy(() => import('../components/projects/ProjectDiagnosticsReport.jsx'));
 const toast = (msg, type = 'success') => toastService.show({ msg, type });
 const ProjectSecondaryTabsView = lazy(() => import('../components/projects/ProjectSecondaryTabsView.jsx'));
 
@@ -4171,6 +4171,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
 
     if (viewMode === 'split-viewer') {
       return (
+        <Suspense fallback={null}>
         <ProjectSideBySideView
           activeProject={activeProject}
           projectTrials={projectTrials}
@@ -4185,6 +4186,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
           setSelectedDaa={setSelectedDaa}
           renderModals={renderModals}
         />
+        </Suspense>
       );
     }
 
@@ -4557,6 +4559,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
 
                   {activeProject.Design === 'PotTrial' ? (
                     <div className="space-y-6">
+                      <Suspense fallback={null}>
                       <ProjectGreenhousePotGrid
                         activeProject={activeProject}
                         activeCategory={activeCategory}
@@ -4571,6 +4574,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                         onDownloadPdf={handleDownloadGreenhousePDF}
                         onNavigateToTrial={(trialId) => navigate(`/trials?focus=${trialId}`)}
                       />
+                      </Suspense>
                     </div>
                   ) : projectBlocks.length > 0 ? (
                     <div className={blocksViewMode === 'grid' ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6" : "space-y-4"}>
@@ -4799,11 +4803,13 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                     </div>
 
                     {/* ── Agronomic Diagnostics & Quality Report ── */}
+                    <Suspense fallback={null}>
                     <ProjectDiagnosticsReport
                       analysisResults={analysisResults}
                       config={config}
                       activeCategory={activeProject?.Category}
                     />
+                    </Suspense>
 
                     {/* Charts */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

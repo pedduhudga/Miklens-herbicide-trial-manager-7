@@ -39,7 +39,7 @@ import { buildAndMergeAiObservation } from '../utils/categoryObservationUtils.js
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { canonicalizeWeedSpecies } from '../utils/weedUtils.js';
 const CameraCapture = lazy(() => import('../components/CameraCapture.jsx'));
-import CropperModal from '../components/CropperModal.jsx';
+const CropperModal = lazy(() => import('../components/CropperModal.jsx'));
 import { showCategoryValidationToast } from '../components/CategoryValidationAlert.jsx';
 const PhotoAnalyzerView = lazy(() => import('../components/PhotoAnalyzerView.jsx'));
 const GridWeedCoverTool = lazy(() => import('../components/GridWeedCoverTool.jsx'));
@@ -97,12 +97,12 @@ import {
   createEmptyTrialForm as emptyForm,
 } from '../utils/trialHelpers.js';
 
-import AppSharingModal from '../components/AppSharingModal.jsx';
-import TrialFormModal from '../components/trials/TrialFormModal.jsx';
-import TrialBatchPhotoReviewModal from '../components/trials/TrialBatchPhotoReviewModal.jsx';
-import TrialDetailModal from '../components/trials/TrialDetailModal.jsx';
+const AppSharingModal = lazy(() => import('../components/AppSharingModal.jsx'));
+const TrialFormModal = lazy(() => import('../components/trials/TrialFormModal.jsx'));
+const TrialBatchPhotoReviewModal = lazy(() => import('../components/trials/TrialBatchPhotoReviewModal.jsx'));
+const TrialDetailModal = lazy(() => import('../components/trials/TrialDetailModal.jsx'));
 import { VirtualizedList } from '../components/VirtualizedList.jsx';
-import HarvestAiResultModal from '../components/HarvestAiResultModal.jsx';
+const HarvestAiResultModal = lazy(() => import('../components/HarvestAiResultModal.jsx'));
 import TrialBulkActionToolbar from '../components/trials/TrialBulkActionToolbar.jsx';
 import TrialAutoHealProgressHud from '../components/trials/TrialAutoHealProgressHud.jsx';
 import TrialAiBatchHud from '../components/trials/TrialAiBatchHud.jsx';
@@ -7195,32 +7195,37 @@ onQuickObservation={handleQuickObservation}
       )}
 
       {/* ── ADD/EDIT MODAL ── */}
-      <TrialFormModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        isDesignGuideOpen={isDesignGuideOpen}
-        setIsDesignGuideOpen={setIsDesignGuideOpen}
-        isSprayCalcOpen={isSprayCalcOpen}
-        setIsSprayCalcOpen={setIsSprayCalcOpen}
-        editingTrial={editingTrial}
-        formData={formData}
-        setFormData={setFormData}
-        handleSave={handleSave}
-        formDropdownRef={formDropdownRef}
-        isFormDropdownOpen={isFormDropdownOpen}
-        setIsFormDropdownOpen={setIsFormDropdownOpen}
-        formulations={formulations}
-        eligibleFormulations={eligibleFormulations}
-        catConfig={catConfig}
-        projects={projects}
-        activeCategory={activeCategory}
-        fetchGpsWeather={fetchGpsWeather}
-        gpsFetching={gpsFetching}
-        state={state}
-      />
+      {isModalOpen && (
+        <Suspense fallback={null}>
+          <TrialFormModal
+            isOpen={isModalOpen}
+            onClose={() => setIsModalOpen(false)}
+            isDesignGuideOpen={isDesignGuideOpen}
+            setIsDesignGuideOpen={setIsDesignGuideOpen}
+            isSprayCalcOpen={isSprayCalcOpen}
+            setIsSprayCalcOpen={setIsSprayCalcOpen}
+            editingTrial={editingTrial}
+            formData={formData}
+            setFormData={setFormData}
+            handleSave={handleSave}
+            formDropdownRef={formDropdownRef}
+            isFormDropdownOpen={isFormDropdownOpen}
+            setIsFormDropdownOpen={setIsFormDropdownOpen}
+            formulations={formulations}
+            eligibleFormulations={eligibleFormulations}
+            catConfig={catConfig}
+            projects={projects}
+            activeCategory={activeCategory}
+            fetchGpsWeather={fetchGpsWeather}
+            gpsFetching={gpsFetching}
+            state={state}
+          />
+        </Suspense>
+      )}
 
       {/* ── DETAIL PANEL ── */}
       {detailTrial && (
+        <Suspense fallback={null}>
         <TrialDetailModal
           detailTrial={detailTrial}
           detailIsCompleted={detailIsCompleted}
@@ -7342,6 +7347,7 @@ onQuickObservation={handleQuickObservation}
           syncTrialToQrScript={syncTrialToQrScript}
           getClimateRisks={getClimateRisks}
         />
+        </Suspense>
       )}
 
       {/* ── AI BATCH ANALYSIS MODAL & PROGRESS HUD (Extracted) ── */}
@@ -7409,6 +7415,7 @@ onQuickObservation={handleQuickObservation}
         />
       {/* ── BATCH PHOTO REVIEW & SETUP MODAL (Multi-Pot Continuous Camera Captures) ── */}
       {pendingBatchPhotos && pendingBatchPhotos.length > 0 && (
+        <Suspense fallback={null}>
         <TrialBatchPhotoReviewModal
           pendingBatchPhotos={pendingBatchPhotos}
           setPendingBatchPhotos={setPendingBatchPhotos}
@@ -7427,6 +7434,7 @@ onQuickObservation={handleQuickObservation}
           SCIENTIFIC_FOCUS_TAGS={SCIENTIFIC_FOCUS_TAGS}
           FOCUS_PREFIX_REGEX={FOCUS_PREFIX_REGEX}
         />
+        </Suspense>
       )}
 
       {/* ── BULK QR CARD PRINT MODAL ── */}
@@ -7637,31 +7645,39 @@ onQuickObservation={handleQuickObservation}
         activeCategory={activeCategory}
       />
 
-      <AppSharingModal
-        isOpen={isShareModalOpen}
-        onClose={() => setIsShareModalOpen(false)}
-        initialSharedWith={sharingTrial?.SharedWith || []}
-        initialSharedWithEdit={sharingTrial?.SharedWithEdit || []}
-        onSave={handleSaveSharing}
-      />
+      {isShareModalOpen && (
+        <Suspense fallback={null}>
+          <AppSharingModal
+            isOpen={isShareModalOpen}
+            onClose={() => setIsShareModalOpen(false)}
+            initialSharedWith={sharingTrial?.SharedWith || []}
+            initialSharedWithEdit={sharingTrial?.SharedWithEdit || []}
+            onSave={handleSaveSharing}
+          />
+        </Suspense>
+      )}
 
-      <HarvestAiResultModal
-        result={pendingHarvestAiResult}
-        onClose={() => setPendingHarvestAiResult(null)}
-        acceptLabel="Accept Suggestions & Apply"
-        onAccept={(res) => {
-          setHarvestForm(prev => ({
-            ...prev,
-            harvestDate: res.harvestDate || prev.harvestDate || new Date().toISOString().split('T')[0],
-            actualFruitCount: res.fruitCount ?? prev.actualFruitCount,
-            actualMarketableWeight: res.marketableWeight ?? prev.actualMarketableWeight,
-            actualUnmarketableWeight: res.unmarketableWeight ?? prev.actualUnmarketableWeight,
-            notes: res.defects ? `${prev.notes ? prev.notes + ' | ' : ''}AI: ${res.defects}` : prev.notes
-          }));
-          setPendingHarvestAiResult(null);
-          toastService.show({ msg: 'AI values applied successfully!', type: 'success' });
-        }}
-      />
+      {pendingHarvestAiResult && (
+        <Suspense fallback={null}>
+          <HarvestAiResultModal
+            result={pendingHarvestAiResult}
+            onClose={() => setPendingHarvestAiResult(null)}
+            acceptLabel="Accept Suggestions & Apply"
+            onAccept={(res) => {
+              setHarvestForm(prev => ({
+                ...prev,
+                harvestDate: res.harvestDate || prev.harvestDate || new Date().toISOString().split('T')[0],
+                actualFruitCount: res.fruitCount ?? prev.actualFruitCount,
+                actualMarketableWeight: res.marketableWeight ?? prev.actualMarketableWeight,
+                actualUnmarketableWeight: res.unmarketableWeight ?? prev.actualUnmarketableWeight,
+                notes: res.defects ? `${prev.notes ? prev.notes + ' | ' : ''}AI: ${res.defects}` : prev.notes
+              }));
+              setPendingHarvestAiResult(null);
+              toastService.show({ msg: 'AI values applied successfully!', type: 'success' });
+            }}
+          />
+        </Suspense>
+      )}
 
       {quickPeekForm && (
         <FormulationQuickPeekModal
@@ -7759,16 +7775,18 @@ onQuickObservation={handleQuickObservation}
       />
 
       {cropperOpen && (
-        <CropperModal
-          isOpen={cropperOpen}
-          imageSrc={cropSource}
-          onClose={() => {
-            setCropperOpen(false);
-            setCropSource(null);
-            cropCallbackRef.current = null;
-          }}
-          onCropComplete={handleCropComplete}
-        />
+        <Suspense fallback={null}>
+          <CropperModal
+            isOpen={cropperOpen}
+            imageSrc={cropSource}
+            onClose={() => {
+              setCropperOpen(false);
+              setCropSource(null);
+              cropCallbackRef.current = null;
+            }}
+            onCropComplete={handleCropComplete}
+          />
+        </Suspense>
       )}
 
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />

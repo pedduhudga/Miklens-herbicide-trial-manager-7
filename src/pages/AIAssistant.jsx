@@ -77,8 +77,8 @@ import { runFormulationIntelligenceWorkflow } from '../services/ai/formulationIn
 import { buildComprehensiveSimulationContext } from '../services/ai/outcomeSimulator.js';
 import { toolParseVoiceScout } from '../services/aiTools.js';
 import { analyzeWeedCover } from '../utils/imageAnalysis.js';
-import ChatArtifactRenderer from '../components/ChatArtifactRenderer.jsx';
-import TrialQuickPeekModal from '../components/TrialQuickPeekModal.jsx';
+const ChatArtifactRenderer = lazy(() => import('../components/ChatArtifactRenderer.jsx'));
+const TrialQuickPeekModal = lazy(() => import('../components/TrialQuickPeekModal.jsx'));
 import { logger } from '../utils/logger.js';
 import { toastService } from '../services/toastService.js';
 
@@ -2802,16 +2802,17 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
                                   }
                                   if (part.type === 'artifact') {
                                     return (
-                                      <ChatArtifactRenderer
-                                        key={pIdx}
-                                        artifactType={part.artifactType}
-                                        data={part.data}
-                                        onPromptClick={(p) => sendMessage(p)}
-                                        onSaveObservation={handleSaveVoiceObservation}
-                                        onApplyDataFix={handleApplyDataFix}
-                                        onApproveProtocol={handleApproveProtocol}
-                                        availableTrials={(state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase())}
-                                      />
+                                      <Suspense key={pIdx} fallback={null}>
+                                        <ChatArtifactRenderer
+                                          artifactType={part.artifactType}
+                                          data={part.data}
+                                          onPromptClick={(p) => sendMessage(p)}
+                                          onSaveObservation={handleSaveVoiceObservation}
+                                          onApplyDataFix={handleApplyDataFix}
+                                          onApproveProtocol={handleApproveProtocol}
+                                          availableTrials={(state.trials || []).filter(t => (t.Category || 'herbicide').toLowerCase() === activeCategory.toLowerCase())}
+                                        />
+                                      </Suspense>
                                     );
                                   }
                                   return (
@@ -3476,6 +3477,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
 
       {/* Instant In-Chat Trial Quick-Peek Modal */}
       {quickPeekTrial && (
+        <Suspense fallback={null}>
         <TrialQuickPeekModal
           isOpen={!!quickPeekTrial}
           onClose={() => setQuickPeekTrial(null)}
@@ -3495,6 +3497,7 @@ Simulate the outcome and return ONLY a valid JSON object in \`\`\`json ... \`\`\
             });
           }}
         />
+        </Suspense>
       )}
     </div>
   );
