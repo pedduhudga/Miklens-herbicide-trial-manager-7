@@ -114,7 +114,7 @@ export default function LegacyDataMigrationModal({
 
   const handleApplyMigration = async () => {
     if (selectedSuggestions.size === 0) {
-      alert('No suggestions selected for migration.');
+      toastService.show({ msg: 'No suggestions selected for migration.', type: 'warning' });
       return;
     }
 
@@ -139,7 +139,7 @@ export default function LegacyDataMigrationModal({
     // Validate before applying
     const validation = validateMigrationSuggestions(finalSuggestions);
     if (validation.errors.length > 0) {
-      alert(`Cannot apply migration: ${validation.errors[0].error}`);
+      toastService.show({ msg: `Cannot apply migration: ${validation.errors[0].error}`, type: 'error' });
       return;
     }
 

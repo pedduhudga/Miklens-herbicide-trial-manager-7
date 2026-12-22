@@ -1482,17 +1482,17 @@ const TrialCard = memo(function TrialCard({
               className="max-w-full max-h-[80vh] w-auto h-auto object-contain rounded-xl shadow-2xl allow-pinch-zoom"
               onError={(e) => {
                 const driveId = getDriveFileId(lightboxPhoto?.src) || getDriveFileId(lightboxPhoto?.rawItem);
-                if (!driveId) return;
+                if (!driveId) {
+                  e.currentTarget.onerror = null;
+                  return;
+                }
                 const step = e.currentTarget.dataset.fallbackStep || '0';
                 if (step === '0') {
                   e.currentTarget.dataset.fallbackStep = '1';
                   e.currentTarget.src = `https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`;
-                } else if (step === '1') {
-                  e.currentTarget.dataset.fallbackStep = '2';
-                  e.currentTarget.src = `https://images.weserv.nl/?url=${encodeURIComponent(`https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`)}&output=webp`;
-                } else if (step === '2') {
-                  e.currentTarget.dataset.fallbackStep = '3';
-                  e.currentTarget.src = `https://lh3.googleusercontent.com/d/${driveId}`;
+                } else {
+                  e.currentTarget.onerror = null;
+                  markPhotoUrlBroken(driveId, 'Photo unreachable or restricted on Google Drive');
                 }
               }}
             />
