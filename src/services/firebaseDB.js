@@ -276,8 +276,8 @@ function snapsToArray(snapshot) {
 
 // ─── Firestore Quota Saver: Session Cache + Incremental Delta Sync ───────────
 
-const SHORT_COLLECTION_TTL_MS = 3 * 60 * 1000;
-const REFERENCE_COLLECTION_TTL_MS = 15 * 60 * 1000;
+const SHORT_COLLECTION_TTL_MS = 30 * 1000;
+const REFERENCE_COLLECTION_TTL_MS = 10 * 60 * 1000;
 const DELTA_FULL_RESYNC_MS = 6 * 60 * 60 * 1000;
 const DELTA_OVERLAP_MS = 2 * 60 * 1000;
 const WATERMARK_PREFIX = 'fb_delta_wm_v1_';
