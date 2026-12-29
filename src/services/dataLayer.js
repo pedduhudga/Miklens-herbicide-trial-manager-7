@@ -417,7 +417,9 @@ export async function getAllData(payload, getAppState) {
     const canSeeLibrary = isAdmin(getAppState) || hasAccess(user, category, 'read') || hasAccess(user, 'herbicide', 'read');
     logger.log(`[DataLayer] Loading all data for category: ${category} (canSeeIngredients: ${canSeeLibrary})`);
     try {
-      const fbData = await fbDB.fbGetAllData(allowedUids, category, sharedWithUid, canSeeLibrary);
+      const fbData = await fbDB.fbGetAllData(allowedUids, category, sharedWithUid, canSeeLibrary, {
+        forceRefresh: Boolean(payload?.forceRefresh),
+      });
       const fbEmpty = !fbData?.trials?.length && !fbData?.projects?.length && !fbData?.formulations?.length;
       if (isOffline && fbEmpty) {
         const dexieFallback = await loadCategoryDataFromDexie(category);
@@ -1263,10 +1265,13 @@ export async function deleteAiChatSession(payload, getAppState) {
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    // Additional validation: ensure the session being deleted belongs to active category
-    const uid = getUserId(getAppState);
-    const sessions = await fbDB.fbGetAiChatSessions(uid);
-    const sessionToDelete = sessions.find(s => (s.id || s.ID) === (payload.id || payload.ID));
+    // Additional validation: look up in local state first (0 reads), falling back to a single doc read (1 read)
+    const sessionId = payload.id || payload.ID;
+    const localSessions = getAppState ? (getAppState()?.aiChatSessions || []) : [];
+    let sessionToDelete = localSessions.find(s => (s.id || s.ID) === sessionId);
+    if (!sessionToDelete && sessionId) {
+      sessionToDelete = await fbDB.fbGetById('aiChatSessions', String(sessionId));
+    }
     
     if (sessionToDelete) {
       const sessionCategory = sessionToDelete?.Category || sessionToDelete?.category || 'herbicide';

@@ -596,7 +596,7 @@ function AppLayout() {
       return;
     }
     try {
-      const result = await getAllData({}, getAppState);
+      const result = await getAllData({ forceRefresh: true }, getAppState);
       if (result && !result._errType) {
         const currentAppState = getAppState();
         const mergedTrials = mergeTrialsWithPendingSync(

@@ -1013,9 +1013,9 @@ export default function AIAssistant({ onMenuClick }) {
             projects: state.projects || [],
             ingredients: state.ingredients || [],
             activeCategory,
-            topK: hasToolGroundTruth ? 6 : 14,
+            topK: hasToolGroundTruth ? 4 : 14,
             includeFullScan: !hasToolGroundTruth,
-            maxContextChars: hasToolGroundTruth ? 5500 : 11000,
+            maxContextChars: hasToolGroundTruth ? 3500 : 11000,
             embeddingConfig,
             rerankerFn
           });
@@ -1078,7 +1078,7 @@ export default function AIAssistant({ onMenuClick }) {
       }
       const topRankedForms = Object.entries(formStats)
         .sort((a, b) => b[1].bestComposite - a[1].bestComposite || b[1].maxDays - a[1].maxDays || b[1].maxEff - a[1].maxEff)
-        .slice(0, 20)
+        .slice(0, isFollowUp ? 8 : 20)
         .map(([name, s]) => `${name} (${s.count} plots, peak ${activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? '+' : ''}${s.maxEff}%, max ${s.maxDays > 0 ? `${s.maxDays}d sustained` : '0d single-day only'})`);
 
       const liveDbTelemetry = `
@@ -1207,8 +1207,8 @@ CRITICAL RULES:
    CRITICAL: NEVER output "@ N/A" in a trial link. If dosage is unspecified or missing, write "@ Standard Dose" or extract it from trial notes/details.
 4. FOR EVERY FORMULATION YOU MENTION: You MUST wrap its name in a clickable markdown link using this EXACT format:
    [🧪 Formula: {Name}](#/formulations?focus={FORM_ID_OR_NAME})
-5. IN INITIAL BENCHMARK TABLES (WHEN FIRST REQUESTED):
-   | Trial Link | Formulation | ${config.targetLabel || 'Target'} | Max ${config.primaryMetric?.key || 'Efficacy'} | Duration | Status |
+${isFollowUp ? '' : `5. IN INITIAL BENCHMARK TABLES (WHEN FIRST REQUESTED):
+   | Trial Link | Formulation | ${config.targetLabel || 'Target'} | Max ${config.primaryMetric?.key || 'Efficacy'} | Duration | Status |`}
 
 CONTROL DURATION & TRIAL STATUS — SCIENTIFIC LOGIC:
 - SCIENTIFIC BASIS: ${activeCategory === 'herbicide'
@@ -1250,10 +1250,11 @@ ${compressedContext}`;
             .replace(/```(?:artifact(?::[a-z_]+)?|suggestions?|followups?)[\s\S]*?```/gi, '')
             .replace(/\n{3,}/g, '\n\n')
             .trim();
-          let cleanHistoryText = stripped.slice(0, 2200);
+          const historyCharLimit = isFollowUp ? 1400 : 2200;
+          let cleanHistoryText = stripped.slice(0, historyCharLimit);
           // Preserve Trial/Formula references from truncated tail so follow-ups still resolve exact IDs
-          if (stripped.length > 2200) {
-            const tail = stripped.slice(2200);
+          if (stripped.length > historyCharLimit) {
+            const tail = stripped.slice(historyCharLimit);
             const tailLinks = [...tail.matchAll(/\[(?:🔬 Trial|🧪 Formula):[^\]]+\]\([^)]+\)/g)].map(m => m[0]).slice(0, 6);
             if (tailLinks.length > 0) {
               cleanHistoryText += `\n[Additional cited records: ${tailLinks.join(', ')}]`;

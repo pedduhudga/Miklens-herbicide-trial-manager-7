@@ -7,6 +7,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromCache,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -14,9 +15,11 @@ import {
   where,
   writeBatch,
   serverTimestamp,
+  Timestamp,
 } from "firebase/firestore";
 import { getFirebaseDB, getFirebaseAuth, COLLECTIONS, getCategoryCollection } from "./firebase.js";
 import { logger } from '../utils/logger.js';
+import safeStorage from '../utils/safeStorage.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -271,51 +274,177 @@ function snapsToArray(snapshot) {
 
 // ─── generic CRUD ───────────────────────────────────────────────────────────
 
-export async function fbGetAll(collectionName, userId = null, sharedWithUid = null) {
-  const db = getFirebaseDB();
-  const baseCol = collection(db, collectionName);
+// ─── Firestore Quota Saver: Session Cache + Incremental Delta Sync ───────────
 
-  if (!userId) {
-    const snap = await getDocs(baseCol);
-    return snapsToArray(snap);
+const SHORT_COLLECTION_TTL_MS = 3 * 60 * 1000;
+const REFERENCE_COLLECTION_TTL_MS = 15 * 60 * 1000;
+const DELTA_FULL_RESYNC_MS = 6 * 60 * 60 * 1000;
+const DELTA_OVERLAP_MS = 2 * 60 * 1000;
+const WATERMARK_PREFIX = 'fb_delta_wm_v1_';
+
+const _collectionReadCache = new Map();
+const _inFlightCollectionReads = new Map();
+const _deltaWatermarks = new Map();
+
+function getCollectionTtlMs(collectionName) {
+  const lower = String(collectionName || '').toLowerCase();
+  if (lower.includes('ingredients') || lower === 'organisations' || lower === 'users') {
+    return REFERENCE_COLLECTION_TTL_MS;
+  }
+  return SHORT_COLLECTION_TTL_MS;
+}
+
+function getDeltaWatermarkKey(db, collectionName) {
+  const projectId = db?.app?.options?.projectId || 'default';
+  return `${WATERMARK_PREFIX}${projectId}_${collectionName}`;
+}
+
+function readDeltaWatermark(wmKey) {
+  const stored = Number(safeStorage.getItem(wmKey) || '0');
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  return Number(_deltaWatermarks.get(wmKey) || 0);
+}
+
+function writeDeltaWatermark(wmKey, ts) {
+  _deltaWatermarks.set(wmKey, ts);
+  safeStorage.setItem(wmKey, String(ts));
+}
+
+export function invalidateCollectionCache(collectionName = null, { clearDeltaWatermark = false } = {}) {
+  if (!collectionName) {
+    _collectionReadCache.clear();
+    if (clearDeltaWatermark) {
+      _deltaWatermarks.clear();
+      safeStorage.keys(WATERMARK_PREFIX).forEach((k) => safeStorage.removeItem(k));
+    }
+    return;
   }
 
-  const rawAllowed = Array.isArray(userId) ? userId : [userId];
-  const allowedUids = Array.from(new Set(rawAllowed.filter(u => typeof u === 'string' && u.trim() !== '')));
-
-  // Chunk allowedUids into arrays of maximum 30 elements (Firestore limits 'in' queries to 30)
-  const chunks = [];
-  for (let i = 0; i < allowedUids.length; i += 30) {
-    chunks.push(allowedUids.slice(i, i + 30));
+  const prefix = `${collectionName}::`;
+  for (const key of Array.from(_collectionReadCache.keys())) {
+    if (key.startsWith(prefix)) _collectionReadCache.delete(key);
   }
-
-  const promises = chunks.map(async (chunk) => {
-    const q = query(baseCol, where("CreatedBy", "in", chunk));
-    const snap = await getDocs(q);
-    return snapsToArray(snap);
-  });
-
-  if (sharedWithUid) {
-    const qShared = query(baseCol, where("SharedWith", "array-contains", sharedWithUid));
-    promises.push((async () => {
-      const snap = await getDocs(qShared);
-      return snapsToArray(snap);
-    })());
-  }
-
-  const results = await Promise.all(promises);
-  // Flatten and deduplicate by ID
-  const merged = [];
-  const seen = new Set();
-  for (const arr of results) {
-    for (const item of arr) {
-      if (!seen.has(item.ID)) {
-        seen.add(item.ID);
-        merged.push(item);
-      }
+  if (clearDeltaWatermark) {
+    try {
+      const db = getFirebaseDB();
+      const wmKey = getDeltaWatermarkKey(db, collectionName);
+      _deltaWatermarks.delete(wmKey);
+      safeStorage.removeItem(wmKey);
+    } catch {
+      // Ignore if DB not initialized yet
     }
   }
-  return merged;
+}
+
+export async function fbGetAll(collectionName, userId = null, sharedWithUid = null, options = {}) {
+  const db = getFirebaseDB();
+  const baseCol = collection(db, collectionName);
+  const forceRefresh = Boolean(options?.forceRefresh);
+
+  const rawAllowed = userId ? (Array.isArray(userId) ? userId : [userId]) : [];
+  const allowedUids = Array.from(new Set(rawAllowed.filter(u => typeof u === 'string' && u.trim() !== ''))).sort();
+  const scopeKey = userId ? `${allowedUids.join(',')}::${sharedWithUid || ''}` : '__all__';
+  const cacheKey = `${collectionName}::${scopeKey}`;
+  const ttlMs = getCollectionTtlMs(collectionName);
+
+  if (!forceRefresh) {
+    const cached = _collectionReadCache.get(cacheKey);
+    if (cached && (Date.now() - cached.ts) < ttlMs) {
+      logger.log(`[Firestore Quota Saver] Memory cache hit for ${collectionName} (0 reads)`);
+      return cached.data;
+    }
+    if (_inFlightCollectionReads.has(cacheKey)) {
+      return _inFlightCollectionReads.get(cacheKey);
+    }
+  }
+
+  const fetchPromise = (async () => {
+    if (!userId) {
+      const wmKey = getDeltaWatermarkKey(db, collectionName);
+      const lastSyncMs = readDeltaWatermark(wmKey);
+      const canTryDelta =
+        !forceRefresh &&
+        Number.isFinite(lastSyncMs) &&
+        lastSyncMs > 0 &&
+        (Date.now() - lastSyncMs) < DELTA_FULL_RESYNC_MS &&
+        typeof getDocsFromCache === 'function' &&
+        typeof Timestamp?.fromMillis === 'function';
+
+      if (canTryDelta) {
+        try {
+          const cachedSnap = await getDocsFromCache(baseCol);
+          if (cachedSnap && Array.isArray(cachedSnap.docs) && cachedSnap.docs.length > 0) {
+            const sinceMs = Math.max(0, lastSyncMs - DELTA_OVERLAP_MS);
+            const qDelta = query(baseCol, where('_updatedAt', '>', Timestamp.fromMillis(sinceMs)));
+            const deltaSnap = await getDocs(qDelta);
+            const byId = new Map();
+            snapsToArray(cachedSnap).forEach(docItem => byId.set(docItem.ID, docItem));
+            const deltaItems = snapsToArray(deltaSnap);
+            deltaItems.forEach(docItem => byId.set(docItem.ID, docItem));
+            const mergedAll = Array.from(byId.values());
+            writeDeltaWatermark(wmKey, Date.now());
+            _collectionReadCache.set(cacheKey, { data: mergedAll, ts: Date.now() });
+            logger.log(`[Firestore Delta Sync] ${collectionName}: 0 base reads (cache=${cachedSnap.docs.length}) + ${deltaItems.length} delta reads`);
+            return mergedAll;
+          }
+        } catch (deltaErr) {
+          logger.log(`[Firestore Delta Sync] Fallback to full read for ${collectionName}:`, deltaErr?.message || deltaErr);
+        }
+      }
+
+      const snap = await getDocs(baseCol);
+      const fullRows = snapsToArray(snap);
+      if (typeof Timestamp?.fromMillis === 'function') {
+        writeDeltaWatermark(wmKey, Date.now());
+      }
+      _collectionReadCache.set(cacheKey, { data: fullRows, ts: Date.now() });
+      return fullRows;
+    }
+
+    // Chunk allowedUids into arrays of maximum 30 elements (Firestore limits 'in' queries to 30)
+    const chunks = [];
+    for (let i = 0; i < allowedUids.length; i += 30) {
+      chunks.push(allowedUids.slice(i, i + 30));
+    }
+
+    const promises = chunks.map(async (chunk) => {
+      const q = query(baseCol, where("CreatedBy", "in", chunk));
+      const snap = await getDocs(q);
+      return snapsToArray(snap);
+    });
+
+    if (sharedWithUid) {
+      const qShared = query(baseCol, where("SharedWith", "array-contains", sharedWithUid));
+      promises.push((async () => {
+        const snap = await getDocs(qShared);
+        return snapsToArray(snap);
+      })());
+    }
+
+    const results = await Promise.all(promises);
+    // Flatten and deduplicate by ID
+    const merged = [];
+    const seen = new Set();
+    for (const arr of results) {
+      for (const item of arr) {
+        if (!seen.has(item.ID)) {
+          seen.add(item.ID);
+          merged.push(item);
+        }
+      }
+    }
+    _collectionReadCache.set(cacheKey, { data: merged, ts: Date.now() });
+    return merged;
+  })();
+
+  if (!forceRefresh) {
+    _inFlightCollectionReads.set(cacheKey, fetchPromise);
+  }
+  try {
+    return await fetchPromise;
+  } finally {
+    _inFlightCollectionReads.delete(cacheKey);
+  }
 }
 
 export async function fbGetById(collectionName, id) {
@@ -336,6 +465,7 @@ export async function fbAdd(collectionName, data, userId) {
     _updatedAt: serverTimestamp(),
   });
   await setDoc(doc(db, collectionName, id), record);
+  invalidateCollectionCache(collectionName);
   return { success: true, ID: id, ...record };
 }
 
@@ -351,6 +481,7 @@ export async function fbUpdate(collectionName, data) {
   // preventing FirebaseError: No document to update
   try {
     await setDoc(doc(db, collectionName, id), record, { merge: true });
+    invalidateCollectionCache(collectionName);
     return { success: true, ID: id };
   } catch (err) {
     const code = String(err?.code || '').toLowerCase();
@@ -414,6 +545,7 @@ export async function fbDelete(collectionName, id) {
   const db = getFirebaseDB();
   if (!id) throw new Error(`fbDelete: ID required for ${collectionName}`);
   await deleteDoc(doc(db, collectionName, id));
+  invalidateCollectionCache(collectionName, { clearDeltaWatermark: true });
   return { success: true, ID: id };
 }
 
@@ -441,6 +573,7 @@ export async function fbBatchWrite(collectionName, records, userId) {
     await batch.commit();
   }
 
+  invalidateCollectionCache(collectionName, { clearDeltaWatermark: true });
   return { success: true, count: ids.length, ids };
 }
 
@@ -528,8 +661,8 @@ export async function fbAddBlock(data, userId) {
 
 // ─── Organisations ───────────────────────────────────────────────────────────
 
-export async function fbGetOrganisations(userId) {
-  return fbGetAll(COLLECTIONS.organisations, userId);
+export async function fbGetOrganisations(userId, options = {}) {
+  return fbGetAll(COLLECTIONS.organisations, userId, null, options);
 }
 
 export async function fbAddOrganisation(data, userId) {
@@ -799,7 +932,7 @@ export async function fbImportAll(dataMap, userId) {
 
 // ─── Category-aware data loading ─────────────────────────────────────────────
 
-export async function fbGetAllData(allowedUids, category = 'herbicide', sharedWithUid = null, loadAllIngredients = true) {
+export async function fbGetAllData(allowedUids, category = 'herbicide', sharedWithUid = null, loadAllIngredients = true, options = {}) {
   const trialsCol = getCategoryCollection(category, 'trials');
   const formulationsCol = getCategoryCollection(category, 'formulations');
   const ingredientsCol = getCategoryCollection(category, 'ingredients');
@@ -831,12 +964,12 @@ export async function fbGetAllData(allowedUids, category = 'herbicide', sharedWi
 
   const [trials, formulations, ingredients, organisations, projects, blocks] =
     await Promise.all([
-      wrapPromise(trialsCol, fbGetAll(trialsCol, allowedUids, sharedWithUid)),
-      wrapPromise(formulationsCol, fbGetAll(formulationsCol, allowedUids, sharedWithUid)),
-      wrapSettled(ingredientsCol, fbGetAll(ingredientsCol, loadAllIngredients ? null : allowedUids, loadAllIngredients ? null : sharedWithUid)),
-      wrapSettled('organisations', fbGetOrganisations(allowedUids)),
-      wrapPromise(projectsCol, fbGetAll(projectsCol, allowedUids, sharedWithUid)),
-      wrapSettled(blocksCol, fbGetAll(blocksCol, allowedUids, sharedWithUid))
+      wrapPromise(trialsCol, fbGetAll(trialsCol, allowedUids, sharedWithUid, options)),
+      wrapPromise(formulationsCol, fbGetAll(formulationsCol, allowedUids, sharedWithUid, options)),
+      wrapSettled(ingredientsCol, fbGetAll(ingredientsCol, loadAllIngredients ? null : allowedUids, loadAllIngredients ? null : sharedWithUid, options)),
+      wrapSettled('organisations', fbGetOrganisations(allowedUids, options)),
+      wrapPromise(projectsCol, fbGetAll(projectsCol, allowedUids, sharedWithUid, options)),
+      wrapSettled(blocksCol, fbGetAll(blocksCol, allowedUids, sharedWithUid, options))
     ]);
   return {
     trials: stampCategory(trials),
@@ -1049,6 +1182,7 @@ export async function fbSaveAiChatSession(data, userId) {
   }
   try {
     await setDoc(doc(db, COLLECTIONS.aiChatSessions, id), record, { merge: true });
+    invalidateCollectionCache(COLLECTIONS.aiChatSessions);
   } catch (setErr) {
     // Final ultra-safe cloud write fallback: strip heavy artifacts so conversation text still syncs cleanly
     if (setErr?.code === 'invalid-argument' && Array.isArray(record.messages)) {

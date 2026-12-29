@@ -144,7 +144,7 @@ export default function UserManagement({ onMenuClick }) {
     setLoading(true);
     try {
       // fbGetAllUsers is statically imported at the top
-      const list = await fbGetAllUsers();
+      const list = await fbGetAllUsers({ forceRefresh: true });
       const mapped = list.map(u => ({
         id: u.uid || u.ID,
         username: u.Username || u.username,

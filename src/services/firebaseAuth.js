@@ -15,8 +15,19 @@ import { doc, getDoc, setDoc, updateDoc, serverTimestamp, collection, getDocs, q
 import { initializeApp, getApps } from 'firebase/app';
 import { getFirebaseAuth, getFirebaseDB, COLLECTIONS } from './firebase.js';
 import { DEFAULT_CATEGORY_ACCESS } from '../utils/categoryConfig.js';
-import { fbReclaimOrphanedUserData } from './firebaseDB.js';
+import { fbReclaimOrphanedUserData, invalidateCollectionCache } from './firebaseDB.js';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
+
+const USERS_CACHE_TTL_MS = 15 * 60 * 1000;
+let _usersCache = null;
+let _usersCacheTs = 0;
+let _usersInFlight = null;
+
+export function invalidateUsersCache() {
+  _usersCache = null;
+  _usersCacheTs = 0;
+  _usersInFlight = null;
+}
 
 const SIGN_IN_IDB_TIMEOUT_MS = 9000;
 const USER_PROFILE_SDK_TIMEOUT_MS = 4000;
@@ -180,6 +191,7 @@ async function createUserProfile(uid, profileData) {
     _createdAt: serverTimestamp(),
   };
   await setDoc(doc(db, COLLECTIONS.users, uid), record);
+  invalidateUsersCache();
 
   // Run data recovery/re-linking in the background so account creation never hangs
   Promise.resolve().then(() =>
@@ -313,6 +325,8 @@ export async function fbRegisterUser(email, password, profileData = {}) {
 }
 
 export async function fbLogout() {
+  invalidateUsersCache();
+  invalidateCollectionCache(null, { clearDeltaWatermark: true });
   const auth = getFirebaseAuth();
   await signOut(auth);
   return { success: true };
@@ -384,13 +398,32 @@ export function fbOnAuthStateChanged(callback) {
 
 // ─── User management (admin) ─────────────────────────────────────────────────
 
-export async function fbGetAllUsers() {
-  const db = getFirebaseDB();
-  const snap = await getDocs(collection(db, COLLECTIONS.users));
-  return snap.docs.map(d => {
-    const data = d.data();
-    return { uid: d.id, ...data };
-  });
+export async function fbGetAllUsers(options = {}) {
+  const forceRefresh = Boolean(options?.forceRefresh);
+  if (!forceRefresh && _usersCache && (Date.now() - _usersCacheTs) < USERS_CACHE_TTL_MS) {
+    return _usersCache;
+  }
+  if (!forceRefresh && _usersInFlight) {
+    return _usersInFlight;
+  }
+
+  _usersInFlight = (async () => {
+    const db = getFirebaseDB();
+    const snap = await getDocs(collection(db, COLLECTIONS.users));
+    const rows = snap.docs.map(d => {
+      const data = d.data();
+      return { uid: d.id, ...data };
+    });
+    _usersCache = rows;
+    _usersCacheTs = Date.now();
+    return rows;
+  })();
+
+  try {
+    return await _usersInFlight;
+  } finally {
+    _usersInFlight = null;
+  }
 }
 
 export async function fbUpdateUserProfile(uid, updates) {
@@ -400,6 +433,7 @@ export async function fbUpdateUserProfile(uid, updates) {
     UpdatedAt: new Date().toISOString(),
     _updatedAt: serverTimestamp(),
   });
+  invalidateUsersCache();
   return { success: true, uid };
 }
 
