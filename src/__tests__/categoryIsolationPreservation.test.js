@@ -69,7 +69,7 @@ function simulateSingleCategoryCRUD(activeCategory, operation, recordId = null) 
       return recordId ? 
         categoryTrials.find(t => t.ID === recordId) : 
         categoryTrials;
-    case 'create':
+    case 'create': {
       const newTrial = { 
         ID: `new-${Date.now()}`, 
         Category: activeCategory, 
@@ -77,10 +77,12 @@ function simulateSingleCategoryCRUD(activeCategory, operation, recordId = null) 
         Date: new Date().toISOString().split('T')[0]
       };
       return newTrial;
-    case 'update':
+    }
+    case 'update': {
       if (!recordId) return null;
       const trial = categoryTrials.find(t => t.ID === recordId);
       return trial ? { ...trial, lastModified: new Date().toISOString() } : null;
+    }
     case 'delete':
       return categoryTrials.filter(t => t.ID !== recordId);
     default:

@@ -10,6 +10,7 @@ import { generateTextWithAI } from '../services/multiProviderAI.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
+import { isTrialFinalized } from '../utils/trialLifecycle.js';
 import { updateTrial } from '../services/dataLayer.js';
 
 import { toastService } from '../services/toastService.js';
@@ -833,7 +834,7 @@ ${contextData}`;
                   ['Application Date', t => t.Date ? new Date(t.Date).toLocaleDateString() : '—', Table],
                   ['Investigator', t => t.InvestigatorName || '—', Table],
                   ['Overall Assessment', t => t.Result || '—', Table],
-                  ['Final Status', t => (t.IsCompleted === true || t.IsCompleted === 'true') ? 'Finalized' : 'Active', Table],
+                  ['Final Status', t => isTrialFinalized(t) ? 'Finalized' : 'Active', Table],
                 ].filter(([label, getter]) => {
                   if (label.startsWith('Soil')) {
                     return trialSeries.some(({ trial }) => {

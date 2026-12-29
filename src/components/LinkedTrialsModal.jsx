@@ -8,6 +8,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { calculateDAA } from '../utils/dateUtils.js';
 import { calculateFormulationCost } from '../utils/costUtils.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
+import { isTrialFinalized } from '../utils/trialLifecycle.js';
 import { exportFormulationDossier } from '../services/formulationDossier.js';
 import { 
   getFormulationTrialStats, 
@@ -301,7 +302,7 @@ export default function LinkedTrialsModal({ isOpen, onClose, formulation, allTri
               <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                 {displayedTrials.map((t) => {
                   const isLarge = t._isLargeScale;
-                  const isCompleted = t.IsCompleted === true || t.IsCompleted === 'true';
+                  const isCompleted = isTrialFinalized(t);
                   const eff = getTrialCalculatedEfficacy(t, activeCategory);
                   const targetSpecies = getTrialTargetSpecies(t, activeCategory);
 

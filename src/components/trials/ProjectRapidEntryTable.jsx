@@ -192,7 +192,6 @@ export default function ProjectRapidEntryTable({
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-slate-700 dark:text-slate-300">
             {(() => {
-              let lastCol = null;
               return filteredTrials.map((trial, idx) => {
                 const isSelected = selectedForBulk.has(trial.ID);
                 const isControl = trial.IsControl === true || trial.IsControl === 'true';
@@ -209,8 +208,9 @@ export default function ProjectRapidEntryTable({
                 const repLabel = trial.Replication && parseInt(trial.Replication, 10) <= 50 ? `Rep ${trial.Replication}` : (trial.PotRow ? `Rep ${trial.PotRow}` : '');
 
                 const currentCol = trial.PotCol != null ? String(trial.PotCol) : null;
-                const showColHeader = isPotTrial && currentCol != null && currentCol !== lastCol;
-                if (showColHeader) lastCol = currentCol;
+                const prevTrial = idx > 0 ? filteredTrials[idx - 1] : null;
+                const prevCol = prevTrial && prevTrial.PotCol != null ? String(prevTrial.PotCol) : null;
+                const showColHeader = isPotTrial && currentCol != null && currentCol !== prevCol;
 
                 return (
                   <React.Fragment key={trial.ID}>

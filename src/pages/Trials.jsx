@@ -1673,6 +1673,8 @@ export default function Trials({ onMenuClick }) {
       notes: finalFormData.YieldNotes || undefined,
     } : undefined;
 
+    const currentUid = user?.uid || user?.ID || user?.id || getAppState()?.auth?.uid || undefined;
+    const currentEmail = user?.Username || user?.username || user?.email || undefined;
     const payload = {
       ...(isEdit ? editingTrial : {}),
       ...finalFormData,
@@ -1685,6 +1687,8 @@ export default function Trials({ onMenuClick }) {
         ID: Date.now().toString(),
         EfficacyDataJSON: baseEfficacyJSON, PhotoURLs: '[]', WeedPhotosJSON: '[]',
         CreatedAt: new Date().toISOString(),
+        ...(currentUid ? { CreatedBy: currentUid } : {}),
+        ...(currentEmail ? { AuthorEmail: currentEmail } : {}),
       }),
     };
 
@@ -5253,6 +5257,9 @@ export default function Trials({ onMenuClick }) {
 
     setDuplicateModal(null);
     const finalFormName = formMatch ? formMatch.Name : duplicateFormulation;
+    const currentUid = user?.uid || user?.ID || user?.id || getAppState()?.auth?.uid || undefined;
+    const currentEmail = user?.Username || user?.username || user?.email || undefined;
+    const currentDisplay = user?.Name || user?.displayName || currentEmail || trial.InvestigatorName || '';
     const payload = {
       ...trial,
       ID: undefined,
@@ -5261,12 +5268,18 @@ export default function Trials({ onMenuClick }) {
       Date: duplicateDate || toDatetimeLocal(new Date()),
       Dosage: proposedDosage,
       IsCompleted: false, ControlFinalized: false,
+      AutoFinalized: false, AutoFinalizedReason: '', AutoFinalizedAt: '',
       FinalizationDate: '', FinalControlDuration: '',
       PhotoURLs: '[]', WeedPhotosJSON: '[]',
       EfficacyDataJSON: '[]', StatisticsJSON: '',
       Result: '', Conclusion: '', IsLive: true,
+      InvestigatorName: currentDisplay,
+      ...(currentUid ? { CreatedBy: currentUid, AuthorID: currentUid } : {}),
+      ...(currentEmail ? { AuthorEmail: currentEmail, OwnerEmail: currentEmail } : {}),
     };
     delete payload.ID;
+    delete payload.id;
+    delete payload._docId;
     try {
       const result = await addTrial(payload, getAppState);
       const newTrial = { ...payload, ID: result.ID || result.id || Date.now().toString() };
@@ -5275,7 +5288,7 @@ export default function Trials({ onMenuClick }) {
     } catch {
       toastService.show({ msg: 'Duplicate failed', type: 'error' });
     }
-  }, [duplicateModal, duplicateFormulation, duplicateDate, duplicateDosage, formulations, eligibleFormulations, state.trials, activeCategory, getAppState, updateState, confirm, trials]);
+  }, [duplicateModal, duplicateFormulation, duplicateDate, duplicateDosage, formulations, eligibleFormulations, state.trials, activeCategory, getAppState, updateState, confirm, trials, user]);
 
   const handleQuickRate = useCallback((trial, rating) => {
     if (isViewer || !canEditTrial(trial)) {

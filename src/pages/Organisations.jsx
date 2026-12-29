@@ -8,6 +8,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { addOrganisation, deleteOrganisation } from '../services/dataLayer.js';
 import { Trash2, Plus, Edit, Search, Building2, Activity, X, ChevronDown, ChevronUp, Share2 } from 'lucide-react';
 import { formatDateTime } from '../utils/dateUtils.js';
+import { isTrialFinalized } from '../utils/trialLifecycle.js';
 import { toastService } from '../services/toastService.js';
 
 export default function Organisations({ onMenuClick }) {
@@ -162,7 +163,7 @@ export default function Organisations({ onMenuClick }) {
                     {orgTrials.length > 0 ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                         {orgTrials.map(t => {
-                          const isCompleted = t.IsCompleted === true || t.IsCompleted === 'true';
+                          const isCompleted = isTrialFinalized(t);
                           return (
                             <div key={t.ID} className="border rounded-lg p-3 bg-slate-50 flex items-center gap-3">
                               <div className={`p-1.5 rounded-lg shrink-0 ${isCompleted ? 'bg-emerald-100 text-emerald-600' : 'bg-blue-100 text-blue-600'}`}>

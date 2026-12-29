@@ -1,5 +1,6 @@
 import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
+import { isTrialFinalized } from '../utils/trialLifecycle.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
 import { performANOVA, performTukeyHSD } from '../utils/statsUtils.js';
 
@@ -31,7 +32,7 @@ export function exportComparisonCsv(trialSeries, allDaa, activeCategory = 'herbi
     [config.targetLabel, t => t[config.targetField] || '—'],
     ['Investigator', t => t.InvestigatorName || '—'],
     ['Overall Result', t => t.Result || '—'],
-    ['Status', t => (t.IsCompleted === true || t.IsCompleted === 'true') ? 'Finalized' : 'Active'],
+    ['Status', t => isTrialFinalized(t) ? 'Finalized' : 'Active'],
     ['Temperature', t => t.Temperature ? `${t.Temperature}°C` : '—'],
     ['Humidity', t => t.Humidity ? `${t.Humidity}%` : '—'],
     ['Windspeed', t => t.Windspeed ? `${t.Windspeed} km/h` : '—'],
@@ -562,7 +563,7 @@ export async function exportComparisonPdf(trialSeries, allDaa, aiSummaryText, ac
     ['Application Date', t => t.Date ? new Date(t.Date).toLocaleDateString() : '—'],
     ['Investigator', t => t.InvestigatorName || '—'],
     ['Overall Assessment', t => t.Result || '—'],
-    ['Final Status', t => (t.IsCompleted === true || t.IsCompleted === 'true') ? 'Finalized' : 'Active'],
+    ['Final Status', t => isTrialFinalized(t) ? 'Finalized' : 'Active'],
   ];
 
   const specHeaders = ['Parameter', ...trialSeries.map(s => s.trial.FormulationName)];

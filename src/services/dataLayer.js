@@ -520,6 +520,7 @@ export async function addTrial(payload, getAppState) {
   const trialData = {
     ...payload,
     Category: category,
+    ...(payload?.CreatedBy || !uid ? {} : { CreatedBy: uid }),
     ...(inheritedSharedWith.length > 0 ? { SharedWith: inheritedSharedWith } : {}),
     ...(inheritedSharedWithEdit.length > 0 ? { SharedWithEdit: inheritedSharedWithEdit } : {}),
   };
@@ -598,13 +599,17 @@ export async function deleteTrial(payload, getAppState, showOverlay = true) {
 
 export async function addBatchTrials(payload, getAppState, showOverlay = true) {
   const category = enforceActiveCategory(payload, getAppState, 'addBatchTrials');
-  // Ensure all trials in batch have the correct category
-  const trials = (payload.trials || []).map(trial => ({ ...trial, Category: category }));
+  const uid = getUserId(getAppState);
+  // Ensure all trials in batch have the correct category and creator metadata
+  const trials = (payload.trials || []).map(trial => ({
+    ...trial,
+    Category: category,
+    ...(trial?.CreatedBy || !uid ? {} : { CreatedBy: uid }),
+  }));
   const batchPayload = { ...payload, trials };
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    const uid = getUserId(getAppState);
     const result = await fbDB.fbCatBatchWrite(category, 'trials', trials, uid);
     mirror('addBatchTrials', batchPayload, getAppState);
     triggerIncrementalRAGSync({ action: 'bulk', entityType: null, record: null, category, getAppState });
@@ -792,12 +797,16 @@ export async function getIngredients(payload, getAppState) {
 
 export async function addIngredient(payload, getAppState) {
   const category = enforceActiveCategory(payload, getAppState, 'addIngredient');
-  // Ensure payload has the correct category
-  const ingredientData = { ...payload, Category: category };
+  const uid = getUserId(getAppState);
+  // Ensure payload has the correct category and creator metadata
+  const ingredientData = {
+    ...payload,
+    Category: category,
+    ...(payload?.CreatedBy || !uid ? {} : { CreatedBy: uid }),
+  };
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    const uid = getUserId(getAppState);
     // Use category-aware function if available, otherwise use shared collection
     const result = await runTrackedFirebaseWrite(() => (fbDB.fbCatAddIngredient 
       ? fbDB.fbCatAddIngredient(category, ingredientData, uid)
@@ -877,11 +886,15 @@ export async function addProject(payload, getAppState) {
   if (payload?.Category && payload.Category !== category) {
     throw new Error(`Category mismatch: Cannot add ${payload.Category} project when active category is ${category}`);
   }
-  const projectData = { ...payload, Category: category };
+  const uid = getUserId(getAppState);
+  const projectData = {
+    ...payload,
+    Category: category,
+    ...(payload?.CreatedBy || !uid ? {} : { CreatedBy: uid }),
+  };
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    const uid = getUserId(getAppState);
     logger.log(`[DataLayer] Adding project to category-specific collection: ${category}`);
     const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddProject(category, projectData, uid));
     mirror('addProject', projectData, getAppState);
@@ -951,12 +964,16 @@ export async function getBlocks(payload, getAppState) {
 export async function addBlock(payload, getAppState, showOverlay = true) {
   const category = enforceActiveCategory(payload, getAppState, 'addBlock');
   validateCategory(category);
-  // Ensure payload has the correct category
-  const blockData = { ...payload, Category: category };
+  const uid = getUserId(getAppState);
+  // Ensure payload has the correct category and creator metadata
+  const blockData = {
+    ...payload,
+    Category: category,
+    ...(payload?.CreatedBy || !uid ? {} : { CreatedBy: uid }),
+  };
   
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    const uid = getUserId(getAppState);
     const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddBlock(category, blockData, uid));
     mirror('addBlock', blockData, getAppState);
     return result;
