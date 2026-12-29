@@ -320,6 +320,7 @@ CRITICAL RULES:
 
     const nowISO = new Date().toISOString();
     const formId = Date.now().toString();
+    const currentUid = auth?.uid || auth?.user?.uid || auth?.user?.ID || auth?.user?.id || getAppState()?.auth?.uid || undefined;
     const payload = {
       ID: formId,
       Category: activeCategory,
@@ -328,7 +329,9 @@ CRITICAL RULES:
       Notes: `[AI Generator Wizard] Strategy: ${selectedStrategy}. Target: ${candidate.TargetSpecs}. Predicted: ${candidate.PredictedEfficacy}. Rationale: ${candidate.Rationale}`,
       IngredientsJSON: JSON.stringify(candidate.Ingredients),
       EstimatedCost: candidate.cost,
-      CreatedAt: nowISO
+      CreatedAt: nowISO,
+      UpdatedAt: nowISO,
+      ...(currentUid ? { CreatedBy: currentUid } : {})
     };
 
     try {

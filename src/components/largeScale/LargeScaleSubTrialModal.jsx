@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { useFormulations, useAppActions } from '../../hooks/useAppState.jsx';
+import { useState, useMemo } from 'react';
+import { useFormulations, useAppActions, useAuth as useAuthSlice } from '../../hooks/useAppState.jsx';
+import { useAuth } from '../../hooks/useAuth.js';
 import Modal from '../Modal.jsx';
 import { EPPO_CODES, BBCH_STAGES } from '../../utils/eppoBBCHData.js';
-import { isFormulationEligibleForTrial } from '../../utils/formulationTrialUtils.js';
+import { getCategoryFormulationsForTrial } from '../../utils/formulationTrialUtils.js';
 import { fetchWeather } from '../../services/weather.js';
 import { toastService } from '../../services/toastService.js';
 
@@ -25,8 +26,15 @@ export default function LargeScaleSubTrialModal({
   theme,
 }) {
   const formulations = useFormulations();
+  const authSlice = useAuthSlice();
+  const { user } = useAuth();
   const { getAppState } = useAppActions();
   const [weatherLoading, setWeatherLoading] = useState(false);
+
+  const sortedFormulations = useMemo(
+    () => getCategoryFormulationsForTrial(formulations || [], activeCategory, Boolean(editingSubTrial), { user, auth: authSlice }),
+    [formulations, activeCategory, editingSubTrial, user, authSlice]
+  );
 
   const handleSyncWeather = async () => {
     const lat = parseFloat(subTrialForm.Lat);
@@ -80,7 +88,7 @@ export default function LargeScaleSubTrialModal({
                 <option value="">-- Choose Formulation --</option>
                 <option value="Untreated Check">Untreated Check (Control)</option>
                 <option value="Commercial Standard Check">Commercial Standard Check</option>
-                {(editingSubTrial ? formulations : formulations?.filter(isFormulationEligibleForTrial))?.map(f => <option key={f.ID} value={f.Name}>{f.Name}</option>)}
+                {sortedFormulations.map(f => <option key={f.ID} value={f.Name}>{f.Name}</option>)}
               </select>
             </div>
             <div>

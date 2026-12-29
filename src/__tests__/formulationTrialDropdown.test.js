@@ -46,4 +46,65 @@ describe('formulationTrialUtils - New Trial Formulation Dropdown', () => {
     expect(filterFormulationsForDropdown(pool, 'npk-9', '')).toEqual([pool[1]]);
     expect(filterFormulationsForDropdown(pool, 'bioroot', '')).toEqual([pool[2]]);
   });
+
+  it('places the signed-in scientist newly saved formulations at the top ahead of older and other-user formulas', () => {
+    const ing = JSON.stringify([{ name: 'Quizalofop', quantity: '10', unit: '%' }]);
+    const formulations = [
+      { ID: 'legacy-1', Name: 'E4', Category: 'herbicide', IngredientsJSON: ing, CreatedBy: 'other-uid', CreatedAt: '2026-12-28T10:00:00.000Z' },
+      { ID: 'other-new', Name: 'Other Recent', Category: 'herbicide', IngredientsJSON: ing, CreatedBy: 'other-uid', CreatedAt: '2026-12-29T12:00:00.000Z' },
+      { ID: 'own-old', Name: 'My Old Blend', Category: 'herbicide', IngredientsJSON: ing, CreatedBy: 'sci-uid-1', CreatedAt: '2026-12-20T09:00:00.000Z' },
+      { ID: 'own-newest', Name: 'My Newly Saved Formula', Category: 'herbicide', IngredientsJSON: ing, CreatedBy: 'sci-uid-1', CreatedAt: '2026-12-29T12:45:00.000Z' },
+      { ID: 'unclaimed-old', Name: 'Shared Legacy', Category: 'herbicide', IngredientsJSON: ing },
+    ];
+
+    const pool = getCategoryFormulationsForTrial(formulations, 'herbicide', false, {
+      user: { uid: 'sci-uid-1', Role: 'User', Username: 'scientist@miklens.com' },
+      auth: { uid: 'sci-uid-1' },
+    });
+
+    expect(pool.map(f => f.ID)).toEqual([
+      'own-newest',
+      'own-old',
+      'other-new',
+      'legacy-1',
+      'unclaimed-old',
+    ]);
+  });
+
+  it('keeps an admin own newly saved formulation above newer formulas created by other scientists', () => {
+    const ing = JSON.stringify([{ name: 'NPK', quantity: '19', unit: '%' }]);
+    const formulations = [
+      { ID: 'sci-latest', Name: 'Colleague Formula', Category: 'nutrition', IngredientsJSON: ing, CreatedBy: 'colleague-uid', CreatedAt: '2026-12-29T13:00:00.000Z' },
+      { ID: 'admin-saved', Name: 'Admin Newly Saved', Category: 'nutrition', IngredientsJSON: ing, CreatedBy: 'admin-uid', UpdatedAt: '2026-12-29T11:30:00.000Z', CreatedAt: '2026-12-10T08:00:00.000Z' },
+      { ID: 'admin-older', Name: 'Admin Earlier Formula', Category: 'nutrition', IngredientsJSON: ing, CreatedBy: 'admin-uid', _createdAt: { seconds: 1798000000, nanoseconds: 0 } },
+    ];
+
+    const pool = getCategoryFormulationsForTrial(formulations, 'nutrition', false, {
+      user: { uid: 'admin-uid', Role: 'Admin', Username: 'admin@miklens.com' },
+      auth: { uid: 'admin-uid' },
+    });
+
+    expect(pool.map(f => f.ID)).toEqual(['admin-saved', 'admin-older', 'sci-latest']);
+  });
+
+  it('supports numeric epoch IDs, previousUids, and legacy Username CreatedBy matching', () => {
+    const ing = JSON.stringify([{ name: 'BioExtract', quantity: '5', unit: '%' }]);
+    const formulations = [
+      { ID: '1798000000000', Name: 'Numeric ID Older', Category: 'biostimulant', IngredientsJSON: ing, CreatedBy: 'legacy-uid-9' },
+      { ID: 'OPT_1798528788319', Name: 'Optimizer Draft Newest', Category: 'biostimulant', IngredientsJSON: ing, CreatedBy: 'Scientist@Miklens.com' },
+      { ID: 'other-1', Name: 'Other Scientist', Category: 'biostimulant', IngredientsJSON: ing, CreatedBy: 'someone-else', CreatedAt: '2026-12-30T00:00:00.000Z' },
+    ];
+
+    const pool = getCategoryFormulationsForTrial(formulations, 'biostimulant', false, {
+      user: {
+        uid: 'new-firebase-uid',
+        Role: 'User',
+        Username: 'scientist@miklens.com',
+        previousUids: ['legacy-uid-9'],
+      },
+      auth: { uid: 'new-firebase-uid' },
+    });
+
+    expect(pool.map(f => f.ID)).toEqual(['OPT_1798528788319', '1798000000000', 'other-1']);
+  });
 });

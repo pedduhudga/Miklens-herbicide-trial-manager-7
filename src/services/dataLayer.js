@@ -702,12 +702,16 @@ export async function getFormulations(payload, getAppState) {
 
 export async function addFormulation(payload, getAppState) {
   const category = enforceActiveCategory(payload, getAppState, 'addFormulation');
-  // Ensure payload has the correct category
-  const formulationData = { ...payload, Category: category };
-  
+  const uid = getUserId(getAppState);
+  // Ensure payload has the correct category and creator metadata
+  const formulationData = {
+    ...payload,
+    Category: category,
+    ...(payload?.CreatedBy || !uid ? {} : { CreatedBy: uid }),
+  };
+
   const { useFirebase } = getConfig(getAppState);
   if (useFirebase) {
-    const uid = getUserId(getAppState);
     const result = await runTrackedFirebaseWrite(() => fbDB.fbCatAddFormulation(category, formulationData, uid));
     mirror('addFormulation', formulationData, getAppState);
     triggerIncrementalRAGSync({ action: 'upsert', entityType: 'formulation', record: formulationData, category, getAppState });

@@ -2,6 +2,7 @@ import { safeJsonParse } from './helpers.js';
 import { getCategoryConfig, getObservationPrimaryValue, calculateEfficacy } from './categoryConfig.js';
 import { validateEfficacyData } from './analysisUtils.js';
 import { calculateEffectiveControlDays } from './trialLifecycle.js';
+import { getUserIdentifiers } from './permissions.js';
 
 /**
  * Accurately extracts or calculates efficacy % for a trial in any category.
@@ -474,22 +475,139 @@ export function isFormulationEligibleForTrial(formulation) {
 }
 
 /**
- * Filters formulations for the active category (case-insensitive) and optional eligibility.
+ * Parses a timestamp value (ISO string, epoch ms/s number, or Firestore Timestamp) into epoch ms.
+ *
+ * @param {*} value - Candidate timestamp field value
+ * @returns {number} Epoch milliseconds, or 0 if invalid/absent
+ */
+function parseFormulationTimestampMs(value) {
+  if (!value) return 0;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === 'object') {
+    if (typeof value.toMillis === 'function') {
+      const ms = value.toMillis();
+      return Number.isFinite(ms) && ms > 0 ? ms : 0;
+    }
+    if (typeof value.seconds === 'number') {
+      return value.seconds * 1000 + Math.round((value.nanoseconds || 0) / 1e6);
+    }
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    if (/^\d{10,15}$/.test(trimmed)) {
+      const num = Number(trimmed);
+      if (Number.isFinite(num) && num > 0) {
+        return num < 1e12 ? num * 1000 : num;
+      }
+    }
+    const ms = Date.parse(trimmed);
+    return Number.isFinite(ms) && ms > 0 ? ms : 0;
+  }
+  return 0;
+}
+
+/**
+ * Resolves the latest saved timestamp (epoch ms) for a formulation record,
+ * checking UpdatedAt / CreatedAt / Firestore metadata and epoch-based IDs.
+ *
+ * @param {Object} formulation - Formulation record
+ * @returns {number} Epoch milliseconds, or 0 when no timestamp is present
+ */
+export function getFormulationSavedTimestamp(formulation) {
+  if (!formulation || typeof formulation !== 'object') return 0;
+  const latestFieldMs = Math.max(
+    parseFormulationTimestampMs(formulation.UpdatedAt),
+    parseFormulationTimestampMs(formulation._updatedAt),
+    parseFormulationTimestampMs(formulation.ModifiedAt),
+    parseFormulationTimestampMs(formulation.CreatedAt),
+    parseFormulationTimestampMs(formulation._createdAt)
+  );
+  if (latestFieldMs > 0) return latestFieldMs;
+
+  const rawId = String(formulation.ID || formulation.id || '').trim();
+  const idMatch = rawId.match(/^(?:OPT_)?(\d{12,15})(?:[_-]|$)/i);
+  if (idMatch) {
+    const idMs = Number(idMatch[1]);
+    if (Number.isFinite(idMs) && idMs >= 1e12) return idMs;
+  }
+  return 0;
+}
+
+/**
+ * Returns true strictly when a formulation's CreatedBy explicitly matches one of the
+ * signed-in user's identifiers (UID, legacy username/email, or previousUids).
+ * Unlike admin ownership checks, this does not treat admins as creators of other users' formulas.
+ *
+ * @param {Object} formulation - Formulation record
+ * @param {Object|null} user - Signed-in user profile
+ * @param {Object|null} [auth=null] - Auth state slice
+ * @returns {boolean} True when created by the signed-in user
+ */
+export function isFormulationCreatedByUser(formulation, user = null, auth = null) {
+  if (!formulation || (!user && !auth)) return false;
+  const creator = String(formulation.CreatedBy || '').trim();
+  if (!creator) return false;
+  const { identifiers } = getUserIdentifiers(user, auth);
+  if (!identifiers.length) return false;
+  const creatorLower = creator.toLowerCase();
+  return identifiers.some(id => String(id).trim().toLowerCase() === creatorLower);
+}
+
+/**
+ * Orders formulations so the signed-in scientist's own formulations appear first (newest saved first),
+ * followed by shared/other formulations (newest saved first). Preserves original relative order
+ * when ownership tier and timestamps tie.
+ *
+ * @param {Array<Object>} formulations - Candidate formulations
+ * @param {Object} [options={}] - User/auth context
+ * @param {Object|null} [options.user=null] - Current user object
+ * @param {Object|null} [options.auth=null] - Current auth state slice
+ * @returns {Array<Object>} Sorted formulations copy
+ */
+export function sortFormulationsForTrialSelection(formulations = [], options = {}) {
+  if (!Array.isArray(formulations)) return [];
+  const { user = null, auth = null } = options || {};
+  const hasUserContext = Boolean(user || auth);
+
+  return formulations
+    .map((item, idx) => ({
+      item,
+      idx,
+      isOwn: hasUserContext && isFormulationCreatedByUser(item, user, auth) ? 1 : 0,
+      savedMs: getFormulationSavedTimestamp(item),
+    }))
+    .sort((a, b) => {
+      if (a.isOwn !== b.isOwn) return b.isOwn - a.isOwn;
+      if (a.savedMs !== b.savedMs) return b.savedMs - a.savedMs;
+      return a.idx - b.idx;
+    })
+    .map(entry => entry.item);
+}
+
+/**
+ * Filters formulations for the active category (case-insensitive) and optional eligibility,
+ * prioritizing the signed-in scientist's newly saved formulations at the top.
  *
  * @param {Array<Object>} formulations - All formulation records
  * @param {string} activeCategory - Current category id
  * @param {boolean} [includeIneligible=false] - When true, returns all category formulations
- * @returns {Array<Object>} Matching formulations in their original order
+ * @param {Object} [options={}] - Optional user/auth context for creator + recency prioritization
+ * @returns {Array<Object>} Matching formulations ordered with logged-in scientist's newest saved first
  */
-export function getCategoryFormulationsForTrial(formulations = [], activeCategory = 'herbicide', includeIneligible = false) {
+export function getCategoryFormulationsForTrial(formulations = [], activeCategory = 'herbicide', includeIneligible = false, options = {}) {
   if (!Array.isArray(formulations)) return [];
   const normActiveCat = String(activeCategory || 'herbicide').trim().toLowerCase();
-  return formulations.filter(f => {
+  const filtered = formulations.filter(f => {
     if (!f) return false;
     const cat = String(f.Category || 'herbicide').trim().toLowerCase();
     if (cat !== normActiveCat) return false;
     return includeIneligible ? true : isFormulationEligibleForTrial(f);
   });
+  return sortFormulationsForTrialSelection(filtered, options);
 }
 
 /**

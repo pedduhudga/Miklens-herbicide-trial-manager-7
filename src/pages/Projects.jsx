@@ -31,6 +31,7 @@ const PlotMap = lazy(() => import('../components/PlotMap.jsx'));
 import { toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { isRecordOwnedByUser } from '../utils/permissions.js';
+import { getCategoryFormulationsForTrial } from '../utils/formulationTrialUtils.js';
 const TrialDesignGuideModal = lazy(() => import('../components/TrialDesignGuideModal.jsx'));
 import { generateTextWithAI } from '../services/multiProviderAI.js';
 const AppSharingModal = lazy(() => import('../components/AppSharingModal.jsx'));
@@ -433,8 +434,8 @@ export default function Projects({ onMenuClick }) {
   const [pendingReportExport, setPendingReportExport] = useState(null);
 
   const activeFormulations = useMemo(() => {
-    return (state.formulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide'));
-  }, [state.formulations, activeCategory]);
+    return getCategoryFormulationsForTrial(state.formulations || [], activeCategory, true, { user, auth: authSlice });
+  }, [state.formulations, activeCategory, user, authSlice]);
 
   const formatRowRanges = (rows) => {
     if (!rows || !rows.length) return '';

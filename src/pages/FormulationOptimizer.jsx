@@ -71,7 +71,7 @@ export default function FormulationOptimizer({ onMenuClick }) {
   const ingredientsList = useMemo(() => rawIngredientsList || [], [rawIngredientsList]);
   const activeCategory = useActiveCategory() || 'herbicide';
   const { updateState, getAppState } = useAppActions();
-  const { isViewer } = useAuth();
+  const { isViewer, user } = useAuth();
 
   const catConfig = getCategoryConfig(activeCategory);
   const isGrowthCat = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
@@ -298,6 +298,7 @@ export default function FormulationOptimizer({ onMenuClick }) {
     }
 
     const nowISO = new Date().toISOString();
+    const currentUid = user?.uid || user?.ID || user?.id || getAppState()?.auth?.uid || undefined;
     const payload = {
       ID: `OPT_${Date.now()}`,
       Category: activeCategory,
@@ -307,7 +308,9 @@ export default function FormulationOptimizer({ onMenuClick }) {
       IngredientsJSON: JSON.stringify(draftIngredients),
       EstimatedCost: livePrediction.costPerLiter || 0,
       ModeOfAction: (livePrediction.moaGroups || []).join(', '),
-      CreatedAt: nowISO
+      CreatedAt: nowISO,
+      UpdatedAt: nowISO,
+      ...(currentUid ? { CreatedBy: currentUid } : {})
     };
 
     try {

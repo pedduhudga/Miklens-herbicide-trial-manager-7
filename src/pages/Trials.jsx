@@ -229,7 +229,10 @@ export default function Trials({ onMenuClick }) {
 
   // ── DERIVED DATA (Memoized for instant re-renders) ──────────────────
   const trials = useMemo(() => (state.trials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [state.trials, activeCategory]);
-  const formulations = useMemo(() => getCategoryFormulationsForTrial(state.formulations || [], activeCategory, true), [state.formulations, activeCategory]);
+  const formulations = useMemo(
+    () => getCategoryFormulationsForTrial(state.formulations || [], activeCategory, true, { user, auth: authSlice }),
+    [state.formulations, activeCategory, user, authSlice]
+  );
   const projects = useMemo(() => (state.projects || []).filter(p => p.Category === activeCategory || (!p.Category && activeCategory === 'herbicide')), [state.projects, activeCategory]);
 
   // Formulations eligible to be linked to new trials (any saved formulation with >= 1 ingredient)

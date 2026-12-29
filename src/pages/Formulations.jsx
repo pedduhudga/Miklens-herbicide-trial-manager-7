@@ -482,6 +482,7 @@ export default function Formulations({ onMenuClick }) {
 
     // Use a numeric timestamp string so sort always works correctly
     const nowISO = new Date().toISOString();
+    const currentUid = user?.uid || user?.ID || user?.id || getAppState()?.auth?.uid || undefined;
 
     const activeCategory = state.activeCategory || 'herbicide';
     const payload = {
@@ -493,8 +494,10 @@ export default function Formulations({ onMenuClick }) {
       Notes: notes,
       IngredientsJSON: JSON.stringify(cleanIngs),
       EstimatedCost: calculateEstimatedCost(),
-      // Keep original CreatedAt when editing; set fresh ISO string for new/duplicate
-      CreatedAt: editingForm ? editingForm.CreatedAt : nowISO,
+      // Keep original CreatedAt/CreatedBy when editing; set fresh ISO string & creator for new/duplicate
+      CreatedAt: editingForm ? (editingForm.CreatedAt || nowISO) : nowISO,
+      UpdatedAt: nowISO,
+      ...(editingForm ? {} : (currentUid ? { CreatedBy: currentUid } : {})),
       ...dynamicFields,
     };
 
