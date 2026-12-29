@@ -1,18 +1,21 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useFormulations, useTrials, useProjects, useIngredients, useActiveCategory, useAppActions } from '../hooks/useAppState.jsx';
+import { useFormulations, useTrials, useProjects, useIngredients, useActiveCategory, useUsers, useSettings, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import { fbGetAllUsers } from '../services/firebaseAuth.js';
+import { filterRecordsByOwner, buildOwnerFilterOptions } from '../hooks/useTrialsFilter.js';
+import ScientistFilterSelect from '../components/ScientistFilterSelect.jsx';
 import TopBar from '../components/TopBar.jsx';
 import Modal from '../components/Modal.jsx';
 import { addFormulation, deleteFormulation, updateFormulation, validateCategoryDataOperation, addIngredient } from '../services/dataLayer.js';
-import { safeJsonParse, safeDecodeURIComponent } from '../utils/helpers.js';
+import { safeJsonParse, safeDecodeURIComponent, formatInvestigatorName } from '../utils/helpers.js';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { logger } from '../utils/logger.js';
 import { calculateFormulationCost, getFormulationCostDetails, findIngredientInLibrary, parseIngredientCost, convertQuantityToBase } from '../utils/costUtils.js';
 import { 
   Plus, X, Trash2, Sparkles,
-  ArrowUpDown, Scale, Wand2,
+  ArrowUpDown, Scale, Wand2, Users,
   Check, AlertCircle, LayoutGrid, List, Table,
   Search, FlaskConical,
 } from 'lucide-react';
@@ -90,6 +93,8 @@ export default function Formulations({ onMenuClick }) {
   const rawProjects = useProjects();
   const rawIngredients = useIngredients();
   const rawActiveCategory = useActiveCategory() || 'herbicide';
+  const users = useUsers();
+  const settings = useSettings();
   const activeCategory = rawActiveCategory;
   const { updateState, getAppState } = useAppActions();
   const state = useMemo(
@@ -119,6 +124,7 @@ export default function Formulations({ onMenuClick }) {
   const [sharingFormulation, setSharingFormulation] = useState(null);
   const [viewingLinkedTrialsForm, setViewingLinkedTrialsForm] = useState(null);
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'best' | 'control-days' | 'efficacy' | 'spectrum' | 'trials' | 'cost'
+  const [filterOwner, setFilterOwner] = useState('all');
   const [performanceFilter, setPerformanceFilter] = useState('all'); // 'all' | 'high-kill' | 'long-control' | 'broad-spectrum'
   const [selectedForCompare, setSelectedForCompare] = useState(new Set());
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
@@ -199,6 +205,17 @@ export default function Formulations({ onMenuClick }) {
     new URLSearchParams(location.search).get('from') === 'ai-assistant' ||
     (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('return_to_ai_assistant') === 'true');
 
+  // Ensure registered users are loaded for Admin scientist filter dropdown
+  useEffect(() => {
+    if (isAdmin && settings?.firebaseEnabled && (!users || users.length === 0)) {
+      fbGetAllUsers().then(uList => {
+        if (Array.isArray(uList) && uList.length > 0) {
+          updateState({ users: uList });
+        }
+      }).catch(err => logger.log('Skipped loading registered users list:', err?.message || err));
+    }
+  }, [isAdmin, settings?.firebaseEnabled, users, updateState]);
+
   // ── ROUTING & FOCUS EFFECT ──────────────────────────────────────────
   useEffect(() => {
     let focusId = location.state?.focusFormula;
@@ -226,6 +243,7 @@ export default function Formulations({ onMenuClick }) {
       if (formToFocus) {
         queueMicrotask(() => {
           setSearchTerm('');
+          setFilterOwner('all');
           setPerformanceFilter('all');
           setHighlightFormId(formToFocus.ID);
           setQuickPeekForm(formToFocus);
@@ -272,6 +290,7 @@ export default function Formulations({ onMenuClick }) {
       if (formToFocus) {
         queueMicrotask(() => {
           setSearchTerm('');
+          setFilterOwner('all');
           setPerformanceFilter('all');
           setHighlightFormId(formToFocus.ID);
           setQuickPeekForm(formToFocus);
@@ -680,12 +699,22 @@ export default function Formulations({ onMenuClick }) {
     }
   };
 
+  const ownerOptions = useMemo(
+    () => buildOwnerFilterOptions(formulationsWithStats, users || []),
+    [formulationsWithStats, users]
+  );
+
+  const ownerScopedFormulations = useMemo(
+    () => filterRecordsByOwner(formulationsWithStats, { filterOwner, user, registeredUsers: users || [] }),
+    [formulationsWithStats, filterOwner, user, users]
+  );
+
   const sortedFormulations = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
     const highEffThreshold = isPos ? 15 : 90;
     const scoreMap = q ? new Map() : null;
-    let list = formulationsWithStats.filter(f => {
+    let list = ownerScopedFormulations.filter(f => {
       if (!q) return true;
       const score = getFormulationSearchScore(f, q);
       if (score > 0) {
@@ -761,14 +790,14 @@ export default function Formulations({ onMenuClick }) {
     });
 
     return list;
-  }, [formulationsWithStats, searchTerm, sortBy, performanceFilter, activeCategory]);
+  }, [ownerScopedFormulations, searchTerm, sortBy, performanceFilter, activeCategory]);
 
   // Single-pass filter counts & KPI metrics
   const filterCounts = useMemo(() => {
     const isPos = activeCategory === 'nutrition' || activeCategory === 'biostimulant';
     const highEffThreshold = isPos ? 15 : 90;
     let highKill = 0, longControl = 0, broadSpectrum = 0, organic = 0, duplicates = 0, tested = 0, untested = 0;
-    formulationsWithStats.forEach(f => {
+    ownerScopedFormulations.forEach(f => {
       if ((f._trialsCount || 0) > 0) tested++;
       else untested++;
       if ((f._stats?.avgEfficacy ?? 0) >= highEffThreshold) highKill++;
@@ -778,11 +807,11 @@ export default function Formulations({ onMenuClick }) {
       if (f._duplicates?.length > 0) duplicates++;
     });
     return { highKill, longControl, broadSpectrum, organic, duplicates, tested, untested };
-  }, [formulationsWithStats, activeCategory]);
+  }, [ownerScopedFormulations, activeCategory]);
 
   useEffect(() => {
     queueMicrotask(() => setDisplayLimit(36));
-  }, [searchTerm, sortBy, performanceFilter, activeCategory, viewMode]);
+  }, [searchTerm, sortBy, filterOwner, performanceFilter, activeCategory, viewMode]);
 
   // Reset category-scoped selections, filters, and open modals when switching categories
   const prevCatRef = useRef(activeCategory);
@@ -791,6 +820,7 @@ export default function Formulations({ onMenuClick }) {
     prevCatRef.current = activeCategory;
     setSelectedForCompare(new Set());
     setPerformanceFilter('all');
+    setFilterOwner('all');
     setSearchTerm('');
     setHighlightFormId(null);
     setIsModalOpen(false);
@@ -909,11 +939,16 @@ export default function Formulations({ onMenuClick }) {
                 </span>
                 <span className="text-xs text-slate-400 capitalize">• {activeCategory} R&D</span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white flex items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white flex items-center gap-2.5 flex-wrap">
                 Active Formulations
                 <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-white/10 text-slate-200">
-                  {formulationsWithStats.length} Total
+                  {ownerScopedFormulations.length} Total
                 </span>
+                {filterOwner !== 'all' && (
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                    {filterOwner === 'mine' ? 'My Formulas' : filterOwner === 'others' ? 'Shared / Others' : formatInvestigatorName(filterOwner)}
+                  </span>
+                )}
               </h1>
               <p className="text-slate-300 text-xs sm:text-sm mt-1 max-w-2xl leading-relaxed">
                 Precision active ingredient blends, HRAC/FRAC/IRAC mode-of-action tracking, and live field trial efficacy analysis.
@@ -924,7 +959,7 @@ export default function Formulations({ onMenuClick }) {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
               <div className="bg-white/5 backdrop-blur-xs rounded-xl p-3 border border-white/10 flex flex-col">
                 <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Catalog</span>
-                <span className="text-lg font-bold text-white mt-0.5">{formulationsWithStats.length}</span>
+                <span className="text-lg font-bold text-white mt-0.5">{ownerScopedFormulations.length}</span>
                 <span className="text-[10px] text-slate-400">{filterCounts.tested} field-tested</span>
               </div>
               <div className="bg-emerald-500/10 backdrop-blur-xs rounded-xl p-3 border border-emerald-500/20 flex flex-col">
@@ -986,6 +1021,26 @@ export default function Formulations({ onMenuClick }) {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap justify-between lg:justify-end">
+            {/* Admin / Multi-Scientist Filter Dropdown */}
+            {(isAdmin || ownerOptions.length > 0) && (
+              <div
+                className={`flex items-center gap-1.5 border rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                  filterOwner !== 'all'
+                    ? 'bg-emerald-50 border-emerald-300 text-[#154734]'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <Users className={`w-3.5 h-3.5 shrink-0 ${filterOwner !== 'all' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                <ScientistFilterSelect
+                  value={filterOwner}
+                  onChange={setFilterOwner}
+                  ownerOptions={ownerOptions}
+                  mineLabel="My Formulas Only"
+                  className="bg-transparent font-semibold outline-none cursor-pointer text-slate-800 text-xs max-w-[155px] truncate"
+                />
+              </div>
+            )}
+
             {/* Sort Dropdown */}
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-700">
               <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
@@ -1118,7 +1173,7 @@ export default function Formulations({ onMenuClick }) {
             <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
               performanceFilter === 'all' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
             }`}>
-              {formulationsWithStats.length}
+              {ownerScopedFormulations.length}
             </span>
           </button>
           <button
@@ -1264,15 +1319,30 @@ export default function Formulations({ onMenuClick }) {
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
               No recipes match your current search and filter criteria. Try clearing filters or create a new formulation.
             </p>
-            {!isViewer && (
-              <button
-                type="button"
-                onClick={() => handleOpenModal()}
-                className="mt-4 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" /> Create New Formulation
-              </button>
-            )}
+            <div className="mt-4 flex items-center justify-center gap-2 flex-wrap">
+              {(filterOwner !== 'all' || performanceFilter !== 'all' || searchTerm) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterOwner('all');
+                    setPerformanceFilter('all');
+                    setSearchTerm('');
+                  }}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition shadow-2xs inline-flex items-center gap-1.5"
+                >
+                  Clear Filters
+                </button>
+              )}
+              {!isViewer && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenModal()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" /> Create New Formulation
+                </button>
+              )}
+            </div>
           </div>
         ) : viewMode === 'table' ? (
           <FormulationTableView

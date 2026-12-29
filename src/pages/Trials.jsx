@@ -17,7 +17,7 @@ import {
 } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
 import { useAuth } from '../hooks/useAuth.js';
-import { useTrialsFilter, filterTrialsByOwner } from '../hooks/useTrialsFilter.js';
+import { useTrialsFilter, filterTrialsByOwner, buildOwnerFilterOptions } from '../hooks/useTrialsFilter.js';
 import { useTrialActions, confirmTypedTrialDelete } from '../hooks/useTrialActions.js';
 import { useTrialPhotos } from '../hooks/useTrialPhotos.js';
 import { useTrialPhotoBackgroundSync } from '../hooks/useTrialPhotoBackgroundSync.js';
@@ -5587,28 +5587,10 @@ export default function Trials({ onMenuClick }) {
     };
   }, [ownerScopedTrials, activeCategory]);
 
-  const ownerOptions = useMemo(() => {
-    const emailSet = new Set();
-    const registered = state.users || [];
-
-    // Add all registered user emails
-    registered.forEach(u => {
-      const email = u.Username || u.username || u.email;
-      if (email && email.includes('@')) {
-        emailSet.add(email.trim());
-      }
-    });
-
-    // Also include any author emails present in trials
-    trials.forEach(t => {
-      const email = t.AuthorEmail || (t.InvestigatorName && t.InvestigatorName.includes('@') ? t.InvestigatorName : null);
-      if (email && email.includes('@')) {
-        emailSet.add(email.trim());
-      }
-    });
-
-    return Array.from(emailSet).sort();
-  }, [trials, state.users]);
+  const ownerOptions = useMemo(
+    () => buildOwnerFilterOptions(trials, state.users || []),
+    [trials, state.users]
+  );
 
   const speciesOptions = useMemo(() => {
     const spSet = new Set();

@@ -1,5 +1,6 @@
 import safeStorage from '../../utils/safeStorage.js';
 import { formatInvestigatorName } from '../../utils/helpers.js';
+import ScientistFilterSelect from '../ScientistFilterSelect.jsx';
 import {
   Search, X, SlidersHorizontal, Grid, Calendar, FileDown,
   RefreshCw, FolderPlus, Plus, Columns3, Mic, Sparkles, Download, ArrowUpDown
@@ -267,25 +268,13 @@ export default function TrialFiltersBar({
   };
 
   const renderOwnerSelect = (className) => (
-    <select
+    <ScientistFilterSelect
       value={filterOwner}
-      onChange={e => setFilterOwner(e.target.value)}
-      aria-label="Filter by Scientist"
+      onChange={setFilterOwner}
+      ownerOptions={ownerOptions}
+      mineLabel="My Trials Only"
       className={className}
-    >
-      <option value="all">All Scientists</option>
-      <option value="mine">My Trials Only</option>
-      <option value="others">Shared / Others</option>
-      {ownerOptions.length > 0 && (
-        <optgroup label="Scientist">
-          {ownerOptions.map(owner => (
-            <option key={owner} value={owner}>
-              {formatInvestigatorName(owner)}
-            </option>
-          ))}
-        </optgroup>
-      )}
-    </select>
+    />
   );
 
   const renderSortSelect = (className, useShort = false) => (

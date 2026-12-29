@@ -6,37 +6,69 @@ import { parseCustomDate } from '../utils/dateUtils.js';
 import { getUserIdentifiers } from '../utils/permissions.js';
 
 /**
- * Filters a trial list by the selected owner/scientist dropdown option:
- * - 'all' (or empty): returns all trials
- * - 'mine': returns trials owned by the signed-in user (UID, email/username, previousUids, or legacy unowned)
- * - 'others': returns trials belonging to other scientists (shared / employee trials)
- * - specific email/UID: returns trials belonging to that scientist
+ * Builds the sorted list of unique scientist emails/identifiers from registered users
+ * and any record owner metadata (AuthorEmail, OwnerEmail, email-shaped CreatedBy / InvestigatorName).
  */
-export function filterTrialsByOwner(trials = [], { filterOwner = 'all', user = null, registeredUsers = [] } = {}) {
-  if (!Array.isArray(trials)) return [];
-  if (!filterOwner || filterOwner === 'all') return trials;
+export function buildOwnerFilterOptions(records = [], registeredUsers = []) {
+  const emailSet = new Set();
+
+  (registeredUsers || []).forEach(u => {
+    const email = u?.Username || u?.username || u?.email;
+    if (email && String(email).includes('@')) {
+      emailSet.add(String(email).trim());
+    }
+  });
+
+  (records || []).forEach(r => {
+    if (!r) return;
+    const candidates = [
+      r.AuthorEmail,
+      r.OwnerEmail,
+      r.CreatedBy && String(r.CreatedBy).includes('@') ? r.CreatedBy : null,
+      r.InvestigatorName && String(r.InvestigatorName).includes('@') ? r.InvestigatorName : null,
+    ];
+    candidates.forEach(c => {
+      if (c && String(c).includes('@')) {
+        emailSet.add(String(c).trim());
+      }
+    });
+  });
+
+  return Array.from(emailSet).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Filters any trial or formulation list by the selected owner/scientist dropdown option:
+ * - 'all' (or empty): returns all records
+ * - 'mine': returns records owned by the signed-in user (UID, email/username, previousUids, or legacy unowned)
+ * - 'others': returns records belonging to other scientists (shared / employee records)
+ * - specific email/UID: returns records belonging to that scientist
+ */
+export function filterRecordsByOwner(records = [], { filterOwner = 'all', user = null, registeredUsers = [] } = {}) {
+  if (!Array.isArray(records)) return [];
+  if (!filterOwner || filterOwner === 'all') return records;
 
   const { uid: ownUid, identifiers: ownIds } = getUserIdentifiers(user);
   const ownIdSet = new Set(ownIds.map(id => String(id).toLowerCase().trim()));
-  const matchesOwn = (t) => {
-    const candidates = [t.CreatedBy, t.AuthorID, t.AuthorEmail, t.OwnerEmail, t.userId, t.UserId]
+  const matchesOwn = (r) => {
+    const candidates = [r.CreatedBy, r.AuthorID, r.AuthorEmail, r.OwnerEmail, r.userId, r.UserId]
       .filter(Boolean)
       .map(v => String(v).toLowerCase().trim());
     if (candidates.some(c => ownIdSet.has(c))) return true;
-    // Legacy unowned trial with no owner metadata
-    if (!t.CreatedBy && !t.AuthorID && !t.AuthorEmail && !t.OwnerEmail) return true;
+    // Legacy unowned record with no owner metadata
+    if (!r.CreatedBy && !r.AuthorID && !r.AuthorEmail && !r.OwnerEmail) return true;
     return false;
   };
 
   if (filterOwner === 'mine') {
-    return trials.filter(matchesOwn);
+    return records.filter(matchesOwn);
   }
   if (filterOwner === 'others') {
-    return trials.filter(t => {
-      const hasAnyOwner = !!(t.CreatedBy || t.AuthorID || t.AuthorEmail || t.OwnerEmail);
+    return records.filter(r => {
+      const hasAnyOwner = !!(r.CreatedBy || r.AuthorID || r.AuthorEmail || r.OwnerEmail);
       if (!hasAnyOwner) return false;
-      if (ownUid && (t.CreatedBy === ownUid || t.AuthorID === ownUid)) return false;
-      return !matchesOwn(t);
+      if (ownUid && (r.CreatedBy === ownUid || r.AuthorID === ownUid)) return false;
+      return !matchesOwn(r);
     });
   }
 
@@ -73,13 +105,13 @@ export function filterTrialsByOwner(trials = [], { filterOwner = 'all', user = n
   if (targetUserDoc?.displayName) nameVariations.add(targetUserDoc.displayName.toLowerCase().trim());
   if (emailPrefix) nameVariations.add(emailPrefix);
 
-  return trials.filter(t => {
-    if (t.CreatedBy && (userUids.has(t.CreatedBy) || userUids.has(String(t.CreatedBy).toLowerCase().trim()))) return true;
-    if (t.AuthorID && (userUids.has(t.AuthorID) || userUids.has(String(t.AuthorID).toLowerCase().trim()))) return true;
-    if (t.AuthorEmail && userUids.has(t.AuthorEmail.toLowerCase().trim())) return true;
-    if (t.OwnerEmail && userUids.has(t.OwnerEmail.toLowerCase().trim())) return true;
+  return records.filter(r => {
+    if (r.CreatedBy && (userUids.has(r.CreatedBy) || userUids.has(String(r.CreatedBy).toLowerCase().trim()))) return true;
+    if (r.AuthorID && (userUids.has(r.AuthorID) || userUids.has(String(r.AuthorID).toLowerCase().trim()))) return true;
+    if (r.AuthorEmail && userUids.has(r.AuthorEmail.toLowerCase().trim())) return true;
+    if (r.OwnerEmail && userUids.has(r.OwnerEmail.toLowerCase().trim())) return true;
 
-    const invLower = (t.InvestigatorName || '').toLowerCase().trim();
+    const invLower = (r.InvestigatorName || '').toLowerCase().trim();
     if (!invLower) return false;
     if (invLower === targetLower) return true;
     if (nameVariations.has(invLower)) return true;
@@ -97,6 +129,8 @@ export function filterTrialsByOwner(trials = [], { filterOwner = 'all', user = n
     return false;
   });
 }
+
+export const filterTrialsByOwner = filterRecordsByOwner;
 
 // Ultra-fast Levenshtein distance for fuzzy typo tolerance
 function getLevenshteinDistance(a, b) {

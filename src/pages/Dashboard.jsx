@@ -1,15 +1,18 @@
 import { useMemo, useState, useRef, useEffect } from 'react';
-import { useTrials, useFormulations, useActiveCategory } from '../hooks/useAppState.jsx';
+import { useTrials, useFormulations, useActiveCategory, useUsers, useSettings, useAppActions } from '../hooks/useAppState.jsx';
 import { useAuth } from '../hooks/useAuth.js';
+import { fbGetAllUsers } from '../services/firebaseAuth.js';
+import { filterRecordsByOwner, buildOwnerFilterOptions } from '../hooks/useTrialsFilter.js';
+import ScientistFilterSelect from '../components/ScientistFilterSelect.jsx';
 import TopBar from '../components/TopBar.jsx';
 import { useNavigate } from 'react-router-dom';
-import { safeJsonParse, isControlPlotTrial } from '../utils/helpers.js';
+import { safeJsonParse, isControlPlotTrial, formatInvestigatorName } from '../utils/helpers.js';
 import SprayAdvisor from '../components/SprayAdvisor.jsx';
 import {
   Activity, FlaskConical, CheckCircle, Plus,
   TrendingDown, Leaf, BarChart3, Search, ChevronRight,
   Thermometer, Wind, CloudRain, Sprout, Grid3x3,
-  Camera, CalendarDays, MapPin,
+  Camera, CalendarDays, MapPin, Users,
   ChevronDown,
   Award, Target, Layers,
   Microscope
@@ -58,18 +61,59 @@ export default function Dashboard({ onMenuClick }) {
   const rawTrials = useTrials();
   const rawFormulations = useFormulations();
   const activeCategory = useActiveCategory() || 'herbicide';
-  const { user } = useAuth();
+  const users = useUsers();
+  const settings = useSettings();
+  const { updateState } = useAppActions();
+  const { user, isAdmin } = useAuth();
   const navigate = useNavigate();
   const catConfig = getCategoryConfig(activeCategory);
   const [nowMs] = useState(() => Date.now());
+  const [filterOwner, setFilterOwner] = useState('all');
 
-  const trials = useMemo(() => (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')), [rawTrials, activeCategory]);
-  const formulations = useMemo(() => (rawFormulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')), [rawFormulations, activeCategory]);
+  useEffect(() => {
+    if (isAdmin && settings?.firebaseEnabled && (!users || users.length === 0)) {
+      fbGetAllUsers().then(uList => {
+        if (Array.isArray(uList) && uList.length > 0) {
+          updateState({ users: uList });
+        }
+      }).catch(() => {});
+    }
+  }, [isAdmin, settings?.firebaseEnabled, users, updateState]);
+
+  const categoryTrials = useMemo(
+    () => (rawTrials || []).filter(t => t.Category === activeCategory || (!t.Category && activeCategory === 'herbicide')),
+    [rawTrials, activeCategory]
+  );
+  const categoryFormulations = useMemo(
+    () => (rawFormulations || []).filter(f => f.Category === activeCategory || (!f.Category && activeCategory === 'herbicide')),
+    [rawFormulations, activeCategory]
+  );
+
+  const ownerOptions = useMemo(
+    () => buildOwnerFilterOptions([...categoryTrials, ...categoryFormulations], users || []),
+    [categoryTrials, categoryFormulations, users]
+  );
+
+  const trials = useMemo(
+    () => filterRecordsByOwner(categoryTrials, { filterOwner, user, registeredUsers: users || [] }),
+    [categoryTrials, filterOwner, user, users]
+  );
+  const formulations = useMemo(
+    () => filterRecordsByOwner(categoryFormulations, { filterOwner, user, registeredUsers: users || [] }),
+    [categoryFormulations, filterOwner, user, users]
+  );
 
   // ── Target-finder state
   const [targetQuery, setTargetQuery] = useState('');
   const [minEfficacy, setMinEfficacy] = useState(70);
   const [targetResults, setTargetResults] = useState(null);
+
+  const handleFilterOwnerChange = (nextOwner) => {
+    setFilterOwner(nextOwner);
+    setTargetResults(null);
+    setForecastAlerts([]);
+    forecastCheckedRef.current = false;
+  };
 
   // ── Unique locations with coordinates for Spray Advisor
   const availableLocations = useMemo(() => {
@@ -523,12 +567,21 @@ export default function Dashboard({ onMenuClick }) {
           <div className="relative z-10 px-5 sm:px-8 py-6 max-w-7xl mx-auto flex flex-col md:flex-row md:items-end md:justify-between gap-5">
             <div>
               {/* Breadcrumb & Date */}
-              <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-2">
+              <div className="flex items-center gap-2 text-xs text-slate-500 font-medium mb-2 flex-wrap">
                 <span className="text-[#154734] font-semibold">{catConfig.name}</span>
                 <span>/</span>
                 <span className="text-slate-700">Dashboard</span>
                 <span className="text-slate-300">·</span>
                 <span>{todayFormatted}</span>
+                {filterOwner !== 'all' && (
+                  <>
+                    <span className="text-slate-300">·</span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#eef5f1] text-[#154734] border border-[#d6e5dc] text-[11px] font-semibold">
+                      <Users className="w-3 h-3" />
+                      {filterOwner === 'mine' ? 'My Activity' : filterOwner === 'others' ? 'Shared / Others' : formatInvestigatorName(filterOwner)}
+                    </span>
+                  </>
+                )}
               </div>
 
               {/* Title & Subtitle */}
@@ -542,6 +595,25 @@ export default function Dashboard({ onMenuClick }) {
 
             {/* Action Buttons */}
             <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+              {isAdmin && (
+                <div
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold shadow-2xs transition ${
+                    filterOwner !== 'all'
+                      ? 'bg-[#eef5f1] border-[#b7d6c4] text-[#154734]'
+                      : 'bg-white border-slate-200/90 text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <Users className={`w-3.5 h-3.5 shrink-0 ${filterOwner !== 'all' ? 'text-[#154734]' : 'text-slate-500'}`} />
+                  <ScientistFilterSelect
+                    value={filterOwner}
+                    onChange={handleFilterOwnerChange}
+                    ownerOptions={ownerOptions}
+                    mineLabel="My Activity Only"
+                    className="bg-transparent font-semibold outline-none cursor-pointer text-xs max-w-[165px] truncate"
+                  />
+                </div>
+              )}
+
               <button
                 onClick={() => navigate('/trials?addNew=true')}
                 className="inline-flex items-center gap-2 bg-[#154734] hover:bg-[#0e3828] text-white px-4 py-2.5 rounded-xl text-xs font-semibold shadow-xs hover:shadow transition-all duration-200 cursor-pointer"
