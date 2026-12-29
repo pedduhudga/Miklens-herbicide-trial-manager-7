@@ -150,10 +150,47 @@ function dataURLtoBlob(dataurl) {
   return new Blob([u8arr], { type: mime });
 }
 
+/**
+ * Strips transient foreground upload placeholders (`online_*`), completed items,
+ * and cancelled entries before persisting the offline sync queue to disk.
+ */
+export function sanitizePersistentSyncQueue(queue) {
+  if (!Array.isArray(queue)) return [];
+  const seenIds = new Set();
+  const cleaned = [];
+  for (const item of queue) {
+    if (!item || typeof item !== 'object') continue;
+    const idStr = String(item.id ?? item.ID ?? '').trim();
+    if (item.isTransientUpload || idStr.startsWith('online_')) continue;
+    if (item.status === 'completed' || item.cancelRequested || item.status === 'cancelled') continue;
+    if (idStr && seenIds.has(idStr)) continue;
+    if (idStr) seenIds.add(idStr);
+    cleaned.push(item);
+  }
+  return cleaned;
+}
+
+/**
+ * Normalizes a sync queue loaded from IndexedDB or localStorage on startup:
+ * removes stale transient/completed items and resets interrupted 'uploading' items to 'pending'.
+ */
+export function rehydratePersistentSyncQueue(queue) {
+  return sanitizePersistentSyncQueue(queue).map(item => {
+    const next = { ...item };
+    if (next.status === 'uploading' || !next.status) {
+      next.status = 'pending';
+    }
+    if (next.photo && typeof next.action === 'string' && next.action.startsWith('Upload Photo')) {
+      delete next.action;
+    }
+    return next;
+  });
+}
+
 export async function saveSyncQueueOffline(queue) {
   try {
     await initOfflineDB();
-    const list = Array.isArray(queue) ? queue : [];
+    const list = sanitizePersistentSyncQueue(queue);
     const normalizedQueue = list.map((item, idx) => {
       const id = String(item?.id ?? item?.ID ?? `sync_${Date.now()}_${idx}`);
       const itemCopy = { ...item, id, ID: id };

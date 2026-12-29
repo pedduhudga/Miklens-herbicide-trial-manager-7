@@ -13,6 +13,7 @@ import { updateBridgedAppState } from './appStateBridge.js';
 import { buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
 import { calculateDAA, toDateKey } from '../utils/dateUtils.js';
 import { recordSynced } from './syncTracker.js';
+import { isPermissionError } from '../utils/permissions.js';
 
 function safeRefreshRelevantUI(trialId, type) {
     if (typeof window !== 'undefined' && typeof window.refreshRelevantUI === 'function') {
@@ -177,9 +178,15 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                 renderSyncStatus();
 
                 itemsToProcess = getAppState().syncQueue.filter(item =>
-                    item.status === 'pending' ||
-                    item.status === 'uploading' ||
-                    (item.status === 'failed' && !item.noRetry)
+                    item &&
+                    !item.isTransientUpload &&
+                    !String(item.id || '').startsWith('online_') &&
+                    (
+                        item.status === 'pending' ||
+                        item.status === 'uploading' ||
+                        !item.status ||
+                        (item.status === 'failed' && !item.noRetry)
+                    )
                 );
 
                 let isFirstItem = true;
@@ -358,6 +365,7 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                             console.error(`[HighTechSync] ? Action Fail: ${item.action}`, e);
                             const errMsg = String(e.message || '');
                             const isNonRetryable = 
+                                isPermissionError(e) ||
                                 errMsg.includes('Record not found') || 
                                 errMsg.includes('not found to delete') || 
                                 errMsg.includes('already exists') ||
@@ -382,17 +390,25 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                     }
 
                     // --- PHOTO UPLOAD SYNC PATH ---
-                    // CRITICAL FIX: Dedup check - MUST work even if URL is empty (first upload attempt)
-                    const trial = state.trials.find(t => t.ID === item.trialId);
+                    // CRITICAL FIX: Dedup check - MUST work even if URL is empty (first upload attempt) or synced on another device
+                    const trial = (getAppState()?.trials || state.trials || []).find(t => String(t.ID) === String(item.trialId));
                     if (trial && item.photo?.tempId) {
                         const isWeed = item.type === 'weed_upload';
-                        let photos = isWeed ? safeJsonParse(trial.WeedPhotosJSON) : safeJsonParse(trial.PhotoURLs);
+                        let photos = isWeed ? safeJsonParse(trial.WeedPhotosJSON, []) : safeJsonParse(trial.PhotoURLs, []);
 
-                        // Check if this exact tempId already exists in photos AND either:
-                        // 1) Has a URL (already uploaded successfully), OR
-                        // 2) Another sync item is CURRENTLY uploading it (to prevent parallel uploads)
-                        const existingPhoto = photos.find(p => p.tempId === item.photo.tempId);
-                        if (existingPhoto && existingPhoto.url) {
+                        // Check if this exact tempId already exists in photos AND has a URL (already uploaded successfully),
+                        // OR if the trial already has an uploaded cloud photo matching date+label without an unuploaded local placeholder
+                        const existingPhoto = photos.find(p =>
+                            (p.tempId === item.photo.tempId && p.url) ||
+                            (
+                                !p.tempId &&
+                                !p.fileData &&
+                                (p.driveId || (typeof p.url === 'string' && /^https?:\/\//i.test(p.url))) &&
+                                (!item.photo.date || !p.date || String(p.date).slice(0, 10) === String(item.photo.date).slice(0, 10)) &&
+                                (!item.photo.label || !p.label || p.label === item.photo.label)
+                            )
+                        );
+                        if (existingPhoto) {
                             logger.log(`[HighTechSync] ? DUPLICATE BLOCKED: Photo already uploaded: ${item.photo.tempId}`);
                             item.status = 'completed';
                             updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });

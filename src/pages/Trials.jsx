@@ -189,9 +189,14 @@ export default function Trials({ onMenuClick }) {
 
   const isTrialPendingSync = useCallback((t) => {
     return (state.syncQueue || []).some(item => 
-      (item.payload && (String(item.payload.ID) === String(t.ID) || String(item.payload.trialId) === String(t.ID))) || 
-      String(item.trialId) === String(t.ID) || 
-      item.id === `sync_${t.ID}`
+      item &&
+      item.status !== 'completed' &&
+      !item.cancelRequested &&
+      (
+        (item.payload && (String(item.payload.ID) === String(t.ID) || String(item.payload.trialId) === String(t.ID))) || 
+        String(item.trialId) === String(t.ID) || 
+        item.id === `sync_${t.ID}`
+      )
     );
   }, [state.syncQueue]);
   const location = useLocation();
@@ -3209,10 +3214,11 @@ export default function Trials({ onMenuClick }) {
       return;
     }
 
-    // ONLINE PATH: Temporarily show in the Sync Queue UI as uploading
+    // ONLINE PATH: Temporarily show in the Sync Queue UI as uploading (never persisted to disk or run by processSyncQueue)
     const onlineSyncItem = {
       id: `online_${tempId}`,
-      action: `Upload Photo for ${targetTrial.FormulationName || 'Trial'}${dosageSuffix}`,
+      label: `Upload Photo for ${targetTrial.FormulationName || 'Trial'}${dosageSuffix}`,
+      isTransientUpload: true,
       status: 'uploading',
       trialId: targetTrial.ID,
       timestamp: nowTs,
@@ -3261,7 +3267,6 @@ export default function Trials({ onMenuClick }) {
           attempts: 0
         };
         dispatch({ type: 'ADD_SYNC_ITEM', payload: fallbackSyncItem });
-        saveSyncQueueOffline([...(getAppState().syncQueue || []), fallbackSyncItem]).catch(console.error);
 
         toastService.show({
           msg: uploadResult._errType === 'config'
@@ -3462,7 +3467,6 @@ export default function Trials({ onMenuClick }) {
           attempts: 0
         };
         dispatch({ type: 'ADD_SYNC_ITEM', payload: fallbackSyncItem });
-        saveSyncQueueOffline([...(getAppState().syncQueue || []), fallbackSyncItem]).catch(console.error);
         if (typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
           setTimeout(() => window.processSyncQueue(), 500);
         }

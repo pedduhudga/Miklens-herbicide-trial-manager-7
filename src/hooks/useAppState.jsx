@@ -1,6 +1,6 @@
 import { createContext, useContext, useReducer, useEffect, useCallback, useRef, useState, useMemo } from 'react';
 import { initFirebase } from '../services/firebase.js';
-import { saveOfflineData, loadOfflineData, saveOfflinePhoto, loadOfflinePhoto, saveSyncQueueOffline, loadSyncQueueOffline } from '../services/offlineStorage.js';
+import { saveOfflineData, loadOfflineData, saveOfflinePhoto, loadOfflinePhoto, saveSyncQueueOffline, loadSyncQueueOffline, sanitizePersistentSyncQueue, rehydratePersistentSyncQueue } from '../services/offlineStorage.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { logger } from '../utils/logger.js';
 import { registerAppStateBridge } from '../services/appStateBridge.js';
@@ -129,8 +129,15 @@ function safeLocalStorageSet(key, value) {
 
 function appReducer(state, action) {
   switch (action.type) {
-    case 'SET_STATE':
-      return { ...state, ...action.payload };
+    case 'SET_STATE': {
+      const nextState = { ...state, ...action.payload };
+      if (action.payload && Object.prototype.hasOwnProperty.call(action.payload, 'syncQueue') && Array.isArray(action.payload.syncQueue)) {
+        const persisted = sanitizePersistentSyncQueue(action.payload.syncQueue);
+        saveSyncQueueOffline(persisted);
+        safeLocalStorageSet('syncQueue', persisted);
+      }
+      return nextState;
+    }
     case 'UPDATE_SETTINGS': {
       const newSettings = { ...state.settings, ...action.payload };
       safeLocalStorageSet('appSettings', newSettings);
@@ -186,14 +193,17 @@ function appReducer(state, action) {
       safeLocalStorageSet('activeCategory', action.payload);
       return { ...state, activeCategory: action.payload };
     }
-    case 'SET_SYNC_QUEUE':
-      saveSyncQueueOffline(action.payload);
-      safeLocalStorageSet('syncQueue', action.payload);
-      return { ...state, syncQueue: action.payload };
+    case 'SET_SYNC_QUEUE': {
+      const persisted = sanitizePersistentSyncQueue(action.payload);
+      saveSyncQueueOffline(persisted);
+      safeLocalStorageSet('syncQueue', persisted);
+      return { ...state, syncQueue: Array.isArray(action.payload) ? action.payload : [] };
+    }
     case 'ADD_SYNC_ITEM': {
       const newQueue = [...state.syncQueue, action.payload];
-      saveSyncQueueOffline(newQueue);
-      safeLocalStorageSet('syncQueue', newQueue);
+      const persisted = sanitizePersistentSyncQueue(newQueue);
+      saveSyncQueueOffline(persisted);
+      safeLocalStorageSet('syncQueue', persisted);
       return { ...state, syncQueue: newQueue };
     }
     default:
@@ -610,13 +620,17 @@ export function AppStateProvider({ children }) {
       }
 
       loadSyncQueueOffline().then(savedSyncQueue => {
-        if (savedSyncQueue && savedSyncQueue.length > 0) {
-          dispatch({ type: 'SET_STATE', payload: { syncQueue: savedSyncQueue } });
-        } else {
-          const savedSyncQueueLS = safeStorage.getJson('syncQueue', null);
-          if (savedSyncQueueLS) {
-            dispatch({ type: 'SET_STATE', payload: { syncQueue: savedSyncQueueLS } });
-          }
+        const rawLS = safeStorage.getJson('syncQueue', null);
+        const sourceQueue = (Array.isArray(savedSyncQueue) && savedSyncQueue.length > 0)
+          ? savedSyncQueue
+          : (Array.isArray(rawLS) ? rawLS : []);
+        const cleanedQueue = rehydratePersistentSyncQueue(sourceQueue);
+        if (cleanedQueue.length !== sourceQueue.length) {
+          saveSyncQueueOffline(cleanedQueue);
+          safeLocalStorageSet('syncQueue', cleanedQueue);
+        }
+        if (cleanedQueue.length > 0) {
+          dispatch({ type: 'SET_STATE', payload: { syncQueue: cleanedQueue } });
         }
       }).catch(err => console.error('Failed to load sync queue from IndexedDB:', err));
 

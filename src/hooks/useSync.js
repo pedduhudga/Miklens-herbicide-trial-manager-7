@@ -74,16 +74,16 @@ export function useSync() {
     }
   }, [getAppState, updateState, showToast, renderSyncStatus]);
 
-  // Trigger sync when coming online (only depends on isOnline, not syncQueue to avoid cascade)
+  const pendingCount = (syncQueue || []).filter(
+    s => s && !s.isTransientUpload && !String(s.id || '').startsWith('online_') && !s.noRetry && (s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status)
+  ).length;
+
+  // Trigger sync whenever online and pending items exist (covers initial IndexedDB hydration while already online)
   useEffect(() => {
-    if (isOnline) {
-      const appState = getAppState();
-      const pending = (appState.syncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed').length;
-      if (pending > 0) {
-        runSync();
-      }
+    if (isOnline && pendingCount > 0) {
+      runSync();
     }
-  }, [isOnline, runSync, getAppState]);
+  }, [isOnline, pendingCount, runSync]);
 
   // Periodic sync check — skips when tab is hidden or camera is actively open (battery & thermal protection)
   useEffect(() => {
@@ -93,7 +93,10 @@ export function useSync() {
       }
       const appState = getAppState();
       if (navigator.onLine) {
-        const pending = (appState.syncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed').length;
+        flushFirestorePendingWrites(getFirebaseDB, isFirebaseReady);
+        const pending = (appState.syncQueue || []).filter(
+          s => s && !s.isTransientUpload && !String(s.id || '').startsWith('online_') && !s.noRetry && (s.status === 'pending' || s.status === 'failed' || s.status === 'uploading' || !s.status)
+        ).length;
         if (pending > 0) runSync();
       }
     }, 60000);
@@ -141,8 +144,6 @@ export function useSync() {
   const clearSyncQueue = useCallback(() => {
     dispatch({ type: 'SET_SYNC_QUEUE', payload: [] });
   }, [dispatch]);
-
-  const pendingCount = (syncQueue || []).filter(s => s.status === 'pending' || s.status === 'failed').length;
 
   // Sync native app badge with pending offline changes count
   useEffect(() => {
