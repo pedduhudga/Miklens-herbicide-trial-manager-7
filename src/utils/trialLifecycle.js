@@ -95,15 +95,25 @@ export function getTrialLastActivityDate(trial) {
 }
 
 /**
- * Returns true if a trial is currently finalized, completed, or inactive.
+ * Returns true if a trial has been finalized/completed (IsCompleted or ControlFinalized).
  */
-export function isTrialInactiveOrFinalized(trial) {
+export function isTrialFinalized(trial) {
   if (!trial) return false;
   return (
     trial.IsCompleted === true ||
     trial.IsCompleted === 'true' ||
     trial.ControlFinalized === true ||
-    trial.ControlFinalized === 'true' ||
+    trial.ControlFinalized === 'true'
+  );
+}
+
+/**
+ * Returns true if a trial is currently finalized, completed, or inactive.
+ */
+export function isTrialInactiveOrFinalized(trial) {
+  if (!trial) return false;
+  return (
+    isTrialFinalized(trial) ||
     trial.AutoFinalized === true ||
     trial.AutoFinalized === 'true' ||
     String(trial.IsLive) === 'false' ||

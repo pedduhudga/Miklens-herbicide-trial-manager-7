@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { safeJsonParse } from '../utils/helpers.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
-import { calculateEffectiveControlDays, getDetailedControlDaysInfo } from '../utils/trialLifecycle.js';
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo, isTrialFinalized } from '../utils/trialLifecycle.js';
 import { parseCustomDate } from '../utils/dateUtils.js';
 import { getUserIdentifiers } from '../utils/permissions.js';
 
@@ -296,7 +296,7 @@ export function useTrialsFilter(trials, {
     
     // Tab filters
     if (activeTab === 'active') {
-      list = list.filter(t => !(t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true'));
+      list = list.filter(t => !isTrialFinalized(t));
     } else if (activeTab === 'standard') {
       list = list.filter(t => !t.ProjectID);
     } else if (activeTab === 'rcbd') {
@@ -304,7 +304,7 @@ export function useTrialsFilter(trials, {
     } else if (activeTab === 'control') {
       list = list.filter(t => (t.IsControl === true || t.IsControl === 'true') && !t.ProjectID);
     } else if (activeTab === 'finalized') {
-      list = list.filter(t => t.IsCompleted === true || t.IsCompleted === 'true');
+      list = list.filter(t => isTrialFinalized(t));
     }
 
     // Owner / Scientist filters
@@ -420,8 +420,7 @@ export function useTrialsFilter(trials, {
       const now = nowMs;
       const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
       list = list.filter(t => {
-        const isFinalized = t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true';
-        if (isFinalized) return false;
+        if (isTrialFinalized(t)) return false;
         const lastTime = getLastObsTime(t);
         if (lastTime === 0) return true;
         return (now - lastTime) >= SEVEN_DAYS_MS;

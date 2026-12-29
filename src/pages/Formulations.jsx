@@ -218,9 +218,13 @@ export default function Formulations({ onMenuClick }) {
 
   // ── ROUTING & FOCUS EFFECT ──────────────────────────────────────────
   useEffect(() => {
+    const searchParams = new URLSearchParams(location.search);
+    const ownerParam = searchParams.get('owner');
+    if (ownerParam) {
+      queueMicrotask(() => setFilterOwner(ownerParam));
+    }
     let focusId = location.state?.focusFormula;
     if (!focusId) {
-      const searchParams = new URLSearchParams(location.search);
       focusId = searchParams.get('focus');
     }
     if (!focusId) {

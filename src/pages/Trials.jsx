@@ -50,7 +50,7 @@ const VoiceFieldScoutModal = lazy(() => import('../components/VoiceFieldScoutMod
 import { isFormulationEligibleForTrial, getTrialCalculatedEfficacy, findTrialByFocusParam, getCategoryFormulationsForTrial } from '../utils/formulationTrialUtils.js';
 import { findDuplicateTrial } from '../utils/formulationDuplicateUtils.js';
 import { buildGroupedTimelineTrials } from '../utils/trialTimelineGrouping.js';
-import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized } from '../utils/trialLifecycle.js';
+import { calculateEffectiveControlDays, getDetailedControlDaysInfo, getTrialCompletionDuration, buildReactivationPatch, isTrialInactiveOrFinalized, isTrialFinalized } from '../utils/trialLifecycle.js';
 import TrialFiltersBar from '../components/trials/TrialFiltersBar.jsx';
 const TrialTimelineView = lazy(() => import('../components/trials/TrialTimelineView.jsx'));
 const TrialKanbanBoard = lazy(() => import('../components/trials/TrialKanbanBoard.jsx'));
@@ -877,6 +877,14 @@ export default function Trials({ onMenuClick }) {
   // ── ROUTING EFFECT ─────────────────────────────────────────────────
   useEffect(() => {
     const searchParams = new URLSearchParams(location.search);
+    const tabParam = searchParams.get('tab');
+    if (tabParam && ['all', 'active', 'standard', 'rcbd', 'control', 'finalized'].includes(tabParam)) {
+      queueMicrotask(() => setActiveTab(tabParam));
+    }
+    const ownerParam = searchParams.get('owner');
+    if (ownerParam) {
+      queueMicrotask(() => setFilterOwner(ownerParam));
+    }
     const formFilter = searchParams.get('formulation');
     if (formFilter) {
       queueMicrotask(() => setFilterFormulation(formFilter));
@@ -5501,11 +5509,11 @@ export default function Trials({ onMenuClick }) {
 
   const tabCounts = useMemo(() => ({
     all: ownerScopedTrials.length,
-    active: ownerScopedTrials.filter(t => !(t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true')).length,
+    active: ownerScopedTrials.filter(t => !isTrialFinalized(t)).length,
     standard: ownerScopedTrials.filter(t => !t.ProjectID).length,
     rcbd: ownerScopedTrials.filter(t => !!t.ProjectID).length,
     control: ownerScopedTrials.filter(t => (t.IsControl === true || t.IsControl === 'true') && !t.ProjectID).length,
-    finalized: ownerScopedTrials.filter(t => t.IsCompleted === true || t.IsCompleted === 'true').length,
+    finalized: ownerScopedTrials.filter(t => isTrialFinalized(t)).length,
   }), [ownerScopedTrials]);
 
   // Single-pass KPI computation (avoids 3x redundant loops & JSON parses across 500+ trials)
@@ -5543,8 +5551,7 @@ export default function Trials({ onMenuClick }) {
       }
       if (days >= 15) longControl++;
 
-      const isFinalized = t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true || t.ControlFinalized === 'true';
-      if (!isFinalized) {
+      if (!isTrialFinalized(t)) {
         const rawObs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
         const obs = Array.isArray(rawObs) ? rawObs : [];
         if (obs.length === 0) {

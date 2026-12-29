@@ -17,8 +17,10 @@ import {
   Award, Target, Layers,
   Microscope
 } from 'lucide-react';
-import { getCategoryConfig } from '../utils/categoryConfig.js';
+import { getCategoryConfig, getObservationPrimaryValue } from '../utils/categoryConfig.js';
 import { getTrialCalculatedEfficacy } from '../utils/formulationTrialUtils.js';
+import { isTrialFinalized, getTrialLifecycleStatus, getTrialLastActivityDate, calculateEffectiveControlDays } from '../utils/trialLifecycle.js';
+import { parseCustomDate } from '../utils/dateUtils.js';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 /**
@@ -112,7 +114,19 @@ export default function Dashboard({ onMenuClick }) {
     setFilterOwner(nextOwner);
     setTargetResults(null);
     setForecastAlerts([]);
-    forecastCheckedRef.current = false;
+    forecastCheckedRef.current = '';
+  };
+
+  const buildScopedRoute = (basePath, extraParams = {}) => {
+    const params = new URLSearchParams();
+    Object.entries(extraParams).forEach(([k, v]) => {
+      if (v) params.set(k, v);
+    });
+    if (filterOwner && filterOwner !== 'all') {
+      params.set('owner', filterOwner);
+    }
+    const qs = params.toString();
+    return qs ? `${basePath}?${qs}` : basePath;
   };
 
   // ── Unique locations with coordinates for Spray Advisor
@@ -153,11 +167,14 @@ export default function Dashboard({ onMenuClick }) {
   const [fTarget, setFTarget] = useState('');
   const [fLocation, setFLocation] = useState('');
 
-  // ── Core stats & Lifecycle partitioning
+  // ── Core stats & Lifecycle partitioning (kept strictly aligned with Trials & Alerts)
   const stats = useMemo(() => {
-    const active = trials.filter(t => t.IsCompleted !== true && t.IsCompleted !== 'true');
-    const finalized = trials.filter(t => t.IsCompleted === true || t.IsCompleted === 'true');
-    const totalObs = trials.reduce((acc, t) => acc + safeJsonParse(t.EfficacyDataJSON, []).length, 0);
+    const active = trials.filter(t => !isTrialFinalized(t));
+    const finalized = trials.filter(t => isTrialFinalized(t));
+    const totalObs = trials.reduce((acc, t) => {
+      const parsed = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
+      return acc + (Array.isArray(parsed) ? parsed.length : 0);
+    }, 0);
     const resultCounts = { Excellent: 0, Good: 0, Fair: 0, Poor: 0 };
     trials.forEach(t => { if (t.Result && resultCounts[t.Result] !== undefined) resultCounts[t.Result]++; });
     const positiveResults = resultCounts.Excellent + resultCounts.Good;
@@ -166,29 +183,25 @@ export default function Dashboard({ onMenuClick }) {
 
     let reminderCount = 0;
     let autoFinalizedCount = 0;
-    const now = nowMs;
+    const nowDate = new Date(nowMs);
 
     trials.forEach(t => {
-      if (t.AutoFinalized) autoFinalizedCount++;
-      const isCompleted = t.IsCompleted === true || t.IsCompleted === 'true';
-      if (!isCompleted && t.Date) {
-        const obs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
-        let lastDate = new Date(t.Date);
-        if (Array.isArray(obs)) {
-          obs.forEach(o => {
-            const rawD = o.date || o.ObservationDate || o.timestamp;
-            if (rawD) {
-              const d = new Date(rawD);
-              if (!isNaN(d.getTime()) && d > lastDate) lastDate = d;
-            }
-          });
-        }
-        const daysSince = Math.max(0, Math.floor((now - lastDate.getTime()) / (1000 * 60 * 60 * 24)));
-        if (daysSince === 2) reminderCount++;
+      if (t.AutoFinalized === true || t.AutoFinalized === 'true') autoFinalizedCount++;
+      if (!isTrialFinalized(t) && getTrialLifecycleStatus(t, nowDate).status === 'reminder') {
+        reminderCount++;
       }
     });
 
-    return { active: active.length, finalized: finalized.length, totalObs, successRate, resultCounts, reminderCount, autoFinalizedCount };
+    return {
+      active: active.length,
+      finalized: finalized.length,
+      totalObs,
+      ratedTrials,
+      successRate,
+      resultCounts,
+      reminderCount,
+      autoFinalizedCount,
+    };
   }, [trials, nowMs]);
 
   // ── Trials Over Time (last 12 months)
@@ -203,8 +216,8 @@ export default function Dashboard({ onMenuClick }) {
     trials.forEach(t => {
       const raw = t.Date || t.CreatedAt;
       if (!raw) return;
-      const d = new Date(raw);
-      if (isNaN(d)) return;
+      const d = parseCustomDate(raw) || new Date(raw);
+      if (isNaN(d.getTime())) return;
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       if (months[key] !== undefined) months[key]++;
     });
@@ -219,8 +232,8 @@ export default function Dashboard({ onMenuClick }) {
     trials.forEach(t => {
       const raw = t.Date || t.CreatedAt;
       if (!raw) return;
-      const d = new Date(raw);
-      if (!isNaN(d)) years.add(String(d.getFullYear()));
+      const d = parseCustomDate(raw) || new Date(raw);
+      if (!isNaN(d.getTime())) years.add(String(d.getFullYear()));
     });
     return Array.from(years).sort((a, b) => b - a);
   }, [trials]);
@@ -240,8 +253,9 @@ export default function Dashboard({ onMenuClick }) {
     let filtered = trials;
     const tField = catConfig.targetField || 'WeedSpecies';
     if (fYear) filtered = filtered.filter(t => {
-      const d = new Date(t.Date || t.CreatedAt || '');
-      return !isNaN(d) && String(d.getFullYear()) === fYear;
+      const raw = t.Date || t.CreatedAt || '';
+      const d = parseCustomDate(raw) || new Date(raw);
+      return !isNaN(d.getTime()) && String(d.getFullYear()) === fYear;
     });
     if (fTarget) filtered = filtered.filter(t => String(t[tField] || '').toLowerCase().includes(fTarget.toLowerCase()));
     if (fLocation) filtered = filtered.filter(t => String(t.Location || '').toLowerCase().includes(fLocation.toLowerCase()));
@@ -261,12 +275,16 @@ export default function Dashboard({ onMenuClick }) {
         formulaMap[name].efficacies.push(eff);
       }
 
-      const isFinalized = t.IsCompleted === true || t.IsCompleted === 'true' || t.ControlFinalized === true;
-      if (isFinalized) {
+      if (isTrialFinalized(t)) {
+        const effDays = calculateEffectiveControlDays(t);
         if (t.FinalControlDuration && !isNaN(parseInt(t.FinalControlDuration, 10))) {
           formulaMap[name].ctrlDays.push(parseInt(t.FinalControlDuration, 10));
+        } else if (effDays > 0) {
+          formulaMap[name].ctrlDays.push(effDays);
         } else if (t.Date && t.FinalizationDate) {
-          const diff = Math.max(0, Math.round((new Date(t.FinalizationDate) - new Date(t.Date)) / 86400000));
+          const startD = parseCustomDate(t.Date) || new Date(t.Date);
+          const endD = parseCustomDate(t.FinalizationDate) || new Date(t.FinalizationDate);
+          const diff = Math.max(0, Math.round((endD - startD) / 86400000));
           if (diff > 0) formulaMap[name].ctrlDays.push(diff);
         }
       }
@@ -288,22 +306,14 @@ export default function Dashboard({ onMenuClick }) {
   // ── Trial Health Data & Executive Status
   const trialHealthData = useMemo(() => {
     const now = nowMs;
-    const activeTrials = trials.filter(t => t.IsCompleted !== true && t.IsCompleted !== 'true');
+    const activeTrials = trials.filter(t => !isTrialFinalized(t));
 
     return activeTrials.map(t => {
-      const obs = safeJsonParse(t.EfficacyDataJSON, []);
-      let lastObsDate = t.Date ? new Date(t.Date) : null;
-      if (Array.isArray(obs)) {
-        obs.forEach(o => {
-          const rawD = o.date || o.ObservationDate || o.timestamp;
-          if (rawD) {
-            const d = new Date(rawD);
-            if (!isNaN(d.getTime()) && (!lastObsDate || d > lastObsDate)) lastObsDate = d;
-          }
-        });
-      }
-
-      const daysSinceObs = lastObsDate ? Math.max(0, Math.floor((now - lastObsDate.getTime()) / 86400000)) : 999;
+      const rawObs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
+      const obs = Array.isArray(rawObs) ? rawObs : [];
+      const lastActivity = getTrialLastActivityDate(t);
+      const lastActivityMs = lastActivity && !isNaN(lastActivity.getTime()) ? lastActivity.getTime() : null;
+      const daysSinceObs = lastActivityMs !== null ? Math.max(0, Math.floor((now - lastActivityMs) / 86400000)) : 999;
       const obsCount = obs.length;
 
       let efficacyTrend = 'stable';
@@ -311,8 +321,8 @@ export default function Dashboard({ onMenuClick }) {
         const sorted = [...obs].sort((a, b) => (a.daa || 0) - (b.daa || 0));
         const prev = sorted[sorted.length - 2];
         const last = sorted[sorted.length - 1];
-        const prevVal = prev.controlPct ?? prev.wce ?? null;
-        const lastVal = last.controlPct ?? last.wce ?? null;
+        const prevVal = getObservationPrimaryValue(prev, activeCategory) ?? prev.controlPct ?? prev.wce ?? null;
+        const lastVal = getObservationPrimaryValue(last, activeCategory) ?? last.controlPct ?? last.wce ?? null;
         if (prevVal !== null && lastVal !== null) {
           if (lastVal < prevVal - 10) efficacyTrend = 'declining';
           else if (lastVal > prevVal + 5) efficacyTrend = 'improving';
@@ -348,7 +358,7 @@ export default function Dashboard({ onMenuClick }) {
         hasWeatherRisk,
       };
     }).sort((a, b) => a.healthScore - b.healthScore);
-  }, [trials, nowMs]);
+  }, [trials, nowMs, activeCategory]);
 
   // ── Executive Fleet Health Metrics
   const healthMetrics = useMemo(() => {
@@ -371,14 +381,14 @@ export default function Dashboard({ onMenuClick }) {
     const STANDARD_DAA_INTERVALS = [0, 3, 7, 14, 21, 28, 42, 56, 70, 84, 90];
 
     trials.forEach(t => {
-      if (t.IsCompleted === true || t.IsCompleted === 'true') return;
+      if (isTrialFinalized(t)) return;
       if (!t.Date) return;
 
-      const trialDate = new Date(t.Date);
+      const trialDate = parseCustomDate(t.Date) || new Date(t.Date);
       if (isNaN(trialDate.getTime())) return;
       trialDate.setHours(0, 0, 0, 0);
 
-      const obs = safeJsonParse(t.EfficacyDataJSON, []);
+      const obs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
       const recordedDAAs = new Set();
       if (Array.isArray(obs)) {
         obs.forEach(o => {
@@ -413,14 +423,15 @@ export default function Dashboard({ onMenuClick }) {
   // ── 48h Weather Forecast Alerts
   const [forecastAlerts, setForecastAlerts] = useState([]);
   const [forecastLoading, setForecastLoading] = useState(false);
-  const forecastCheckedRef = useRef(false);
+  const forecastCheckedRef = useRef('');
 
   useEffect(() => {
-    if (forecastCheckedRef.current) return;
+    const checkKey = `${activeCategory}::${filterOwner}::${trials.length}`;
+    if (forecastCheckedRef.current === checkKey) return;
     const locationsToCheck = [];
     const seen = new Set();
     trials.forEach(t => {
-      if (t.IsCompleted === true || t.IsCompleted === 'true') return;
+      if (isTrialFinalized(t)) return;
       if (!t.Lat || !t.Lon) return;
       const lat = parseFloat(t.Lat);
       const lon = parseFloat(t.Lon);
@@ -431,8 +442,15 @@ export default function Dashboard({ onMenuClick }) {
       locationsToCheck.push({ lat, lon, name: t.Location || 'Field Site', trialName: t.FormulationName || 'Untitled' });
     });
 
-    if (locationsToCheck.length === 0) return;
-    forecastCheckedRef.current = true;
+    if (locationsToCheck.length === 0) {
+      forecastCheckedRef.current = checkKey;
+      queueMicrotask(() => {
+        setForecastAlerts([]);
+        setForecastLoading(false);
+      });
+      return;
+    }
+    forecastCheckedRef.current = checkKey;
     queueMicrotask(() => setForecastLoading(true));
 
     const toCheck = locationsToCheck.slice(0, 3);
@@ -478,7 +496,7 @@ export default function Dashboard({ onMenuClick }) {
       setForecastAlerts(allAlerts);
       setForecastLoading(false);
     });
-  }, [trials]);
+  }, [trials, activeCategory, filterOwner]);
 
   // ── Consolidated / Deduplicated Weather Alerts
   const consolidatedAlerts = useMemo(() => {
@@ -508,8 +526,8 @@ export default function Dashboard({ onMenuClick }) {
     const q = targetQuery.trim().toLowerCase();
     if (!q) return;
     const tField = catConfig.targetField || 'WeedSpecies';
-    const mKey = catConfig.primaryMetric.key;
     const matched = trials.filter(t =>
+      !isControlPlotTrial(t) &&
       String(t[tField] || '').toLowerCase().includes(q)
     );
     const byFormulation = {};
@@ -517,8 +535,8 @@ export default function Dashboard({ onMenuClick }) {
       const name = t.FormulationName || 'Unknown';
       if (!byFormulation[name]) byFormulation[name] = { name, trials: [], efficacies: [] };
       byFormulation[name].trials.push(t);
-      const wce = parseFloat(t[mKey] || t.FinalWCE || t.WCE || 0);
-      if (isFinite(wce) && wce > 0) byFormulation[name].efficacies.push(wce);
+      const eff = getTrialCalculatedEfficacy(t, activeCategory);
+      if (eff !== null && isFinite(eff) && eff > 0) byFormulation[name].efficacies.push(eff);
     });
     const ranked = Object.values(byFormulation)
       .map(g => {
@@ -653,7 +671,7 @@ export default function Dashboard({ onMenuClick }) {
               label="Active trials"
               value={stats.active}
               subLabel="Currently running"
-              onClick={() => navigate('/trials')}
+              onClick={() => navigate(buildScopedRoute('/trials', { tab: 'active' }))}
             />
 
             <MinimalMetricCard
@@ -661,7 +679,7 @@ export default function Dashboard({ onMenuClick }) {
               label="Total trials"
               value={trials.length}
               subLabel={`${stats.active} active · ${stats.finalized} finalized`}
-              onClick={() => navigate('/trials')}
+              onClick={() => navigate(buildScopedRoute('/trials', { tab: 'all' }))}
             />
 
             <MinimalMetricCard
@@ -677,7 +695,7 @@ export default function Dashboard({ onMenuClick }) {
               label="Formulations"
               value={formulations.length}
               subLabel="Active proprietary recipes"
-              onClick={() => navigate('/formulations')}
+              onClick={() => navigate(buildScopedRoute('/formulations'))}
             />
           </div>
 
@@ -739,13 +757,21 @@ export default function Dashboard({ onMenuClick }) {
                 >
                   <Award className="w-3.5 h-3.5 text-[#154734]" />
                   <span className="font-semibold">{stats.successRate}%</span>
-                  <span className="text-[#154734]/80 font-normal">Suppression Win Rate</span>
+                  <span className="text-[#154734]/80 font-normal">
+                    {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                      ? 'Positive Response Rate'
+                      : activeCategory === 'fungicide'
+                      ? 'Disease Control Win Rate'
+                      : activeCategory === 'pesticide'
+                      ? 'Knockdown Win Rate'
+                      : 'Suppression Win Rate'}
+                  </span>
                 </button>
               )}
 
               <div className="ml-auto">
                 <button
-                  onClick={() => navigate('/trials')}
+                  onClick={() => navigate(buildScopedRoute('/trials'))}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[#154734] hover:text-[#0e3828] cursor-pointer"
                 >
                   View all trials <ChevronRight className="w-3.5 h-3.5" />
@@ -965,15 +991,37 @@ export default function Dashboard({ onMenuClick }) {
                   )}
                 </div>
 
-                {(stats.resultCounts.Excellent + stats.resultCounts.Good + stats.resultCounts.Fair + stats.resultCounts.Poor) > 0 ? (
+                {stats.ratedTrials > 0 ? (
                   <div className="space-y-3 pt-1">
-                    {[
-                      ['Excellent (≥90% Kill)', stats.resultCounts.Excellent, 'bg-[#154734]'],
-                      ['Good (70–89% Kill)', stats.resultCounts.Good, 'bg-[#2a7251]'],
-                      ['Fair (50–69% Kill)', stats.resultCounts.Fair, 'bg-slate-400'],
-                      ['Poor (<50% Kill)', stats.resultCounts.Poor, 'bg-slate-300'],
-                    ].map(([label, count, barColor]) => {
-                      const total = trials.length || 1;
+                    {(activeCategory === 'nutrition' || activeCategory === 'biostimulant'
+                      ? [
+                          ['Excellent (Top Vigor)', stats.resultCounts.Excellent, 'bg-[#154734]'],
+                          ['Good (Strong Response)', stats.resultCounts.Good, 'bg-[#2a7251]'],
+                          ['Fair (Moderate)', stats.resultCounts.Fair, 'bg-slate-400'],
+                          ['Poor (Minimal)', stats.resultCounts.Poor, 'bg-slate-300'],
+                        ]
+                      : activeCategory === 'fungicide'
+                      ? [
+                          ['Excellent (≥90% DCE)', stats.resultCounts.Excellent, 'bg-[#154734]'],
+                          ['Good (70–89% DCE)', stats.resultCounts.Good, 'bg-[#2a7251]'],
+                          ['Fair (50–69% DCE)', stats.resultCounts.Fair, 'bg-slate-400'],
+                          ['Poor (<50% DCE)', stats.resultCounts.Poor, 'bg-slate-300'],
+                        ]
+                      : activeCategory === 'pesticide'
+                      ? [
+                          ['Excellent (≥90% Mortality)', stats.resultCounts.Excellent, 'bg-[#154734]'],
+                          ['Good (70–89% Mortality)', stats.resultCounts.Good, 'bg-[#2a7251]'],
+                          ['Fair (50–69% Mortality)', stats.resultCounts.Fair, 'bg-slate-400'],
+                          ['Poor (<50% Mortality)', stats.resultCounts.Poor, 'bg-slate-300'],
+                        ]
+                      : [
+                          ['Excellent (≥90% Kill)', stats.resultCounts.Excellent, 'bg-[#154734]'],
+                          ['Good (70–89% Kill)', stats.resultCounts.Good, 'bg-[#2a7251]'],
+                          ['Fair (50–69% Kill)', stats.resultCounts.Fair, 'bg-slate-400'],
+                          ['Poor (<50% Kill)', stats.resultCounts.Poor, 'bg-slate-300'],
+                        ]
+                    ).map(([label, count, barColor]) => {
+                      const total = stats.ratedTrials || 1;
                       const pct = Math.round((count / total) * 100);
                       return (
                         <div key={label} className="group">
@@ -997,7 +1045,11 @@ export default function Dashboard({ onMenuClick }) {
               </div>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                <span>Standard GEP Performance Metric</span>
+                <span>
+                  {stats.ratedTrials > 0
+                    ? `${stats.ratedTrials} of ${trials.length} trials rated`
+                    : 'Standard GEP Performance Metric'}
+                </span>
                 <button onClick={() => navigate('/analytics')} className="text-[#154734] hover:text-[#0e3828] font-semibold flex items-center gap-1 cursor-pointer">
                   Full Analytics <ChevronRight className="w-3 h-3" />
                 </button>
@@ -1094,7 +1146,7 @@ export default function Dashboard({ onMenuClick }) {
                     </p>
                   </div>
                   <button
-                    onClick={() => navigate('/trials')}
+                    onClick={() => navigate(buildScopedRoute('/trials', { tab: 'active' }))}
                     className="text-xs font-semibold text-[#154734] hover:text-[#0e3828] flex items-center gap-1 cursor-pointer"
                   >
                     View All ({healthMetrics.total}) <ChevronRight className="w-3.5 h-3.5" />
