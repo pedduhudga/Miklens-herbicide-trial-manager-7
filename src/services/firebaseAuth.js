@@ -16,19 +16,122 @@ import { initializeApp, getApps } from 'firebase/app';
 import { getFirebaseAuth, getFirebaseDB, COLLECTIONS } from './firebase.js';
 import { DEFAULT_CATEGORY_ACCESS } from '../utils/categoryConfig.js';
 import { fbReclaimOrphanedUserData } from './firebaseDB.js';
+import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
+
+const SIGN_IN_IDB_TIMEOUT_MS = 9000;
+const USER_PROFILE_SDK_TIMEOUT_MS = 4000;
+const PROFILE_CREATE_TIMEOUT_MS = 7000;
+
+function raceTimeout(promise, ms, message) {
+  let timer = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(message);
+        err.isTimeout = true;
+        reject(err);
+      }, ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function decodeFirestoreRestValue(val) {
+  if (!val || typeof val !== 'object') return null;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('stringValue' in val) return val.stringValue;
+  if ('arrayValue' in val) {
+    const items = Array.isArray(val.arrayValue?.values) ? val.arrayValue.values : [];
+    return items.map(decodeFirestoreRestValue);
+  }
+  if ('mapValue' in val) {
+    const out = {};
+    const fields = val.mapValue?.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = decodeFirestoreRestValue(v);
+    }
+    return out;
+  }
+  return null;
+}
+
+async function fetchUserProfileViaRest(uid, idToken) {
+  if (!uid || !idToken) return { status: 'skip', profile: null };
+  const fbMod = await import('./firebase.js').catch(() => null);
+  const app = typeof fbMod?.getFirebaseApp === 'function' ? fbMod.getFirebaseApp() : null;
+  const projectId = app?.options?.projectId;
+  if (!projectId) return { status: 'skip', profile: null };
+
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${COLLECTIONS.users}/${encodeURIComponent(uid)}`;
+  const res = await fetchWithTimeout(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      Accept: 'application/json',
+    },
+    cache: 'no-store',
+  }, 6000);
+
+  if (res.status === 404) {
+    return { status: 'missing', profile: null };
+  }
+  if (!res.ok) {
+    throw new Error(`Profile REST HTTP ${res.status}`);
+  }
+  const docJson = await res.json();
+  const data = {};
+  const fields = docJson?.fields || {};
+  for (const [k, v] of Object.entries(fields)) {
+    data[k] = decodeFirestoreRestValue(v);
+  }
+  delete data.Password;
+  delete data.password;
+  return { status: 'ok', profile: { ...data, uid } };
+}
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
-async function getUserProfile(uid) {
+async function getUserProfile(uid, idToken = null) {
   const db = getFirebaseDB();
-  const snap = await getDoc(doc(db, COLLECTIONS.users, uid));
-  if (snap.exists()) {
-    const data = { ...snap.data() };
-    delete data.Password;
-    delete data.password;
-    return { ...data, uid };
+  try {
+    const snap = await raceTimeout(
+      getDoc(doc(db, COLLECTIONS.users, uid)),
+      USER_PROFILE_SDK_TIMEOUT_MS,
+      'Profile SDK lookup timed out'
+    );
+    if (snap.exists()) {
+      const data = { ...snap.data() };
+      delete data.Password;
+      delete data.password;
+      return { ...data, uid };
+    }
+    return null;
+  } catch (sdkErr) {
+    // Fallback to direct stateless Firestore REST API when Mobile PWA IndexedDB or WebChannel stalls
+    let tokenToUse = idToken;
+    if (!tokenToUse) {
+      try {
+        tokenToUse = await raceTimeout(getFirebaseAuth().currentUser?.getIdToken(), 3000, 'Token lookup timed out');
+      } catch { /* ignore */ }
+    }
+    if (tokenToUse) {
+      try {
+        const restRes = await fetchUserProfileViaRest(uid, tokenToUse);
+        if (restRes.status === 'ok' || restRes.status === 'missing') {
+          return restRes.profile;
+        }
+      } catch (restErr) {
+        console.warn('[Firebase] User profile REST fallback failed:', restErr?.message || restErr);
+      }
+    }
+    throw sdkErr;
   }
-  return null;
 }
 
 async function createUserProfile(uid, profileData) {
@@ -98,27 +201,61 @@ export async function fbLogin(email, password) {
   try {
     const cleanEmail = String(email || '').trim();
     const auth = getFirebaseAuth();
-    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-    const token = await cred.user.getIdToken();
 
-    // Timeout guard on profile fetch so poor connectivity never hangs "Signing In..."
-    const profilePromise = getUserProfile(cred.user.uid);
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Login timed out while loading your profile. Please check your connection and try again.')), 15000)
+    let cred;
+    try {
+      cred = await raceTimeout(
+        signInWithEmailAndPassword(auth, cleanEmail, password),
+        SIGN_IN_IDB_TIMEOUT_MS,
+        'Primary sign-in timed out'
+      );
+    } catch (signInErr) {
+      // Only switch off IndexedDB persistence if signInWithEmailAndPassword stalled (not on invalid credentials/network failure)
+      if (!signInErr?.isTimeout) {
+        throw signInErr;
+      }
+      const fbMod = await import('./firebase.js').catch(() => null);
+      if (typeof fbMod?.recoverNonIndexedDbAuth !== 'function') {
+        throw signInErr;
+      }
+      console.warn('[Firebase] Sign-in stalled (likely Mobile PWA IndexedDB lock); retrying via non-IndexedDB Auth persistence...');
+      const fallbackAuth = await fbMod.recoverNonIndexedDbAuth();
+      if (!fallbackAuth) throw signInErr;
+      cred = await raceTimeout(
+        signInWithEmailAndPassword(fallbackAuth, cleanEmail, password),
+        9000,
+        'Sign-in timed out. Please check your internet connection and try again.'
+      );
+    }
+
+    const token = await raceTimeout(
+      cred.user.getIdToken(),
+      5000,
+      'Timed out obtaining authentication token.'
     );
-    let profile = await Promise.race([profilePromise, timeoutPromise]);
+
+    let profile = await raceTimeout(
+      getUserProfile(cred.user.uid, token),
+      10000,
+      'Login timed out while loading your profile. Please check your connection and try again.'
+    );
 
     if (!profile) {
       try {
-        profile = await createUserProfile(cred.user.uid, { email: cleanEmail });
+        profile = await raceTimeout(
+          createUserProfile(cred.user.uid, { email: cleanEmail }),
+          PROFILE_CREATE_TIMEOUT_MS,
+          'Profile provisioning timed out.'
+        );
       } catch (profileErr) {
         console.error('[Firebase] Failed to create user profile in Firestore:', profileErr);
-        await signOut(auth).catch(() => {});
+        const activeAuth = getFirebaseAuth();
+        await signOut(activeAuth).catch(() => {});
         throw new Error('Account not provisioned by administrator. Please contact your admin for access.', { cause: profileErr });
       }
     }
     if (profile.IsActive === false) {
-      await signOut(auth);
+      await signOut(getFirebaseAuth()).catch(() => {});
       throw new Error('Account is disabled. Contact administrator.');
     }
 
@@ -138,6 +275,7 @@ export async function fbLogin(email, password) {
       'auth/wrong-password': 'Incorrect password.',
       'auth/too-many-requests': 'Too many failed attempts. Please wait before retrying.',
       'auth/user-disabled': 'Account is disabled.',
+      'auth/network-request-failed': 'Network error connecting to authentication server. Please check your internet connection.',
     };
     return { success: false, message: map[err.code] || err.message };
   }
@@ -265,8 +403,8 @@ export async function fbUpdateUserProfile(uid, updates) {
   return { success: true, uid };
 }
 
-export async function fbGetUserProfile(uid) {
-  return getUserProfile(uid);
+export async function fbGetUserProfile(uid, idToken = null) {
+  return getUserProfile(uid, idToken);
 }
 
 export async function fbAdminUpdateUserPassword(email, currentPassword, newPassword) {

@@ -70,8 +70,42 @@ export function getFirebaseAuth() {
   return _auth;
 }
 
+export function getFirebaseApp() {
+  return _app;
+}
+
 export function isFirebaseReady() {
   return !!_db && !!_auth;
+}
+
+/**
+ * Recovers from a wedged/blocked Mobile PWA `firebaseLocalStorageDb` IndexedDB lock
+ * by initializing a lightweight Firebase Auth instance backed only by browserLocalStorage
+ * / inMemoryPersistence (zero IndexedDB) and promoting it as the active Auth client.
+ */
+export async function recoverNonIndexedDbAuth() {
+  if (!_app?.options?.apiKey || !_app?.options?.projectId) {
+    return null;
+  }
+  const authMod = await import('firebase/auth');
+  const { initializeAuth, browserLocalPersistence, inMemoryPersistence } = authMod;
+  if (typeof initializeAuth !== 'function') {
+    return _auth;
+  }
+  const fallbackName = `miklens_auth_fallback_${_app.options.projectId}`;
+  let fallbackApp = getApps().find((a) => a.name === fallbackName);
+  if (!fallbackApp) {
+    fallbackApp = initializeApp(_app.options, fallbackName);
+  }
+  try {
+    _auth = initializeAuth(fallbackApp, {
+      persistence: [browserLocalPersistence, inMemoryPersistence].filter(Boolean),
+    });
+  } catch {
+    // Already initialized on fallbackApp
+    _auth = getAuth(fallbackApp);
+  }
+  return _auth;
 }
 
 /**

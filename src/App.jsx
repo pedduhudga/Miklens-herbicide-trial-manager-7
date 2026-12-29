@@ -310,23 +310,29 @@ function AppLayout() {
       if (firebaseEnabled && isFirebaseReady()) {
         const fbAuth = getFirebaseAuth();
         if (typeof fbAuth.authStateReady === 'function') {
-          await fbAuth.authStateReady();
+          await Promise.race([
+            fbAuth.authStateReady().catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, 4000)),
+          ]);
         }
         if (cancelled) return;
-        if (!fbAuth.currentUser) {
-          logout();
-          return;
-        }
         const curAuth = getAppState()?.auth;
-        if (curAuth?.uid && fbAuth.currentUser.uid !== curAuth.uid) {
+        if (!fbAuth.currentUser) {
+          // If authStateReady timed out on a wedged IDB while we already hold a fresh token/uid, proceed safely
+          if (!curAuth?.token || !curAuth?.uid) {
+            logout();
+            return;
+          }
+        } else if (curAuth?.uid && fbAuth.currentUser.uid !== curAuth.uid) {
           console.warn('[Auth] Firebase Auth UID mismatch with cached session; signing out for security.');
           logout();
           return;
         }
+        const activeUid = fbAuth.currentUser?.uid || curAuth?.uid;
         const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-        if (!isOfflineNow) {
+        if (!isOfflineNow && activeUid) {
           try {
-            const liveProfile = await fbGetUserProfile(fbAuth.currentUser.uid);
+            const liveProfile = await fbGetUserProfile(activeUid, curAuth?.token || null);
           if (cancelled) return;
           if (liveProfile) {
             if (liveProfile.IsActive === false || liveProfile.isActive === false || liveProfile.disabled === true) {
@@ -345,8 +351,8 @@ function AppLayout() {
               dispatch({
                 type: 'SET_AUTH',
                 payload: {
-                  user: { ...liveProfile, uid: fbAuth.currentUser.uid, role: liveRole },
-                  uid: fbAuth.currentUser.uid,
+                  user: { ...liveProfile, uid: activeUid, role: liveRole },
+                  uid: activeUid,
                 }
               });
             }

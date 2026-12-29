@@ -8,16 +8,35 @@ import safeStorage from './safeStorage.js';
 
 const SENSITIVE_STORAGE_KEYS = [
   'appAuth',
-  'appSettings',
   'syncQueue',
   'trial_draft_recovery',
   'trial_draft_unsaved',
   'activeCategory',
 ];
 
+const SENSITIVE_SETTING_SECRET_KEYS = [
+  'apiKeys',
+  'groqApiKeys',
+  'geminiApiKey',
+  'groqApiKey',
+  'mistralApiKey',
+  'openWeatherMapKey',
+  'openWeatherApiKey',
+  'agAnalyticsKey',
+  'appSecretToken',
+];
+
+const AUTH_DEVICE_PRESERVED_KEYS = new Set([
+  'miklens_trial_device_id',
+  'miklens_bg_auto_update',
+  'pwa_install_dismissed_until',
+]);
+
 /**
  * Purges all sensitive trial data and credentials from browser caches
  * (localStorage, sessionStorage, IndexedDB, and CacheStorage) on logout or idle timeout.
+ * Never deletes active Firebase Auth/Firestore IndexedDB databases or SW static precache
+ * while SDK connections are open (which triggers `onblocked` IDB deadlocks on Mobile PWAs).
  */
 export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = false } = {}) {
   try {
@@ -28,23 +47,54 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
       }
     }
 
-    // Remove any Firebase persistent auth / Firestore keys left in localStorage
+    // Strip sensitive API tokens/keys from appSettings while preserving firebaseConfig/firebaseEnabled
+    // so the user stays connected cleanly for re-login without losing server config.
+    if (!preserveSessionAuth) {
+      const savedSettings = safeStorage.getJson('appSettings', null);
+      if (savedSettings && typeof savedSettings === 'object') {
+        const cleanedSettings = { ...savedSettings };
+        for (const secretKey of SENSITIVE_SETTING_SECRET_KEYS) {
+          if (secretKey in cleanedSettings) {
+            cleanedSettings[secretKey] = Array.isArray(cleanedSettings[secretKey]) ? [] : '';
+          }
+        }
+        safeStorage.setJson('appSettings', cleanedSettings);
+      }
+    }
+
+    // Remove transient Firebase / user keys left in localStorage (preserve device identity & SW prefs)
     const lsKeys = safeStorage.keys().filter(
-      (k) => (k.startsWith('firebase:') || k.startsWith('miklens_')) && k !== 'miklens_trial_device_id'
+      (k) =>
+        (k.startsWith('firebase:') || k.startsWith('miklens_')) &&
+        !AUTH_DEVICE_PRESERVED_KEYS.has(k)
     );
     lsKeys.forEach((k) => safeStorage.removeItem(k));
 
-    // Purge Cache API caches
+    // Purge only dynamic/photo CacheStorage caches; keep static-* / trial-manager-* app shell caches intact
     if (typeof caches !== 'undefined' && caches.keys) {
       try {
         const names = await caches.keys();
-        await Promise.all(names.map((name) => caches.delete(name)));
+        const dataCaches = names.filter(
+          (name) => !name.startsWith('static-') && !name.startsWith('trial-manager-')
+        );
+        await Promise.all(dataCaches.map((name) => caches.delete(name)));
       } catch { /* ignore */ }
     }
 
-    // Purge Firestore / Firebase / Offline IndexedDB databases
+    // Clear app offline IndexedDB stores safely without deleting live Firebase SDK IDBs (`firebaseLocalStorageDb`, `firestore/...`)
     if (typeof indexedDB !== 'undefined') {
-      const deleteDb = (name) => new Promise((resolve) => {
+      try {
+        const { db } = await import('../services/dexieDB.js');
+        if (db && Array.isArray(db.tables)) {
+          await Promise.all(
+            db.tables
+              .filter((t) => t && t.name !== 'settings')
+              .map((t) => t.clear().catch(() => {}))
+          );
+        }
+      } catch { /* ignore */ }
+
+      const deleteLegacyDb = (name) => new Promise((resolve) => {
         try {
           const req = indexedDB.deleteDatabase(name);
           req.onsuccess = () => resolve();
@@ -54,33 +104,7 @@ export async function purgeAllSensitiveBrowserCaches({ preserveSessionAuth = fal
           resolve();
         }
       });
-
-      const knownDbs = [
-        'firebaseLocalStorageDb',
-        'firebase-installations-database',
-        'firebase-heartbeat-database',
-        'HerbicideTrialOfflineDB',
-        'MiklensTrialManagerDexieDB',
-      ];
-      if (typeof indexedDB.databases === 'function') {
-        try {
-          const dbs = await indexedDB.databases();
-          for (const db of dbs) {
-            if (
-              db?.name &&
-              (db.name.startsWith('firestore/') ||
-                db.name.includes('firebase') ||
-                db.name.toLowerCase().includes('trial') ||
-                db.name.toLowerCase().includes('miklens'))
-            ) {
-              if (!preserveSessionAuth || !db.name.includes('LocalStorage')) {
-                knownDbs.push(db.name);
-              }
-            }
-          }
-        } catch { /* ignore */ }
-      }
-      await Promise.all([...new Set(knownDbs)].map(deleteDb));
+      await Promise.all(['HerbicideTrialOfflineDB'].map(deleteLegacyDb));
     }
   } catch { /* ignore */ }
 }

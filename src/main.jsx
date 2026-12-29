@@ -97,8 +97,15 @@ function getVersionJsonUrl() {
   return `${baseUrl.replace(/\/$/, '')}/version.json?t=${Date.now()}`;
 }
 
-async function checkForNewDeployment(swReg, { forceOnResume = false } = {}) {
+let _lastDeploymentCheckAt = 0;
+
+async function checkForNewDeployment(swReg, { forceOnResume = false, manual = false } = {}) {
   if (!navigator.onLine || CURRENT_BUILD_ID === 'dev') return { updated: false };
+  const now = Date.now();
+  if (!manual && now - _lastDeploymentCheckAt < 10000) {
+    return { updated: false };
+  }
+  _lastDeploymentCheckAt = now;
   try {
     if (swReg) {
       await swReg.update().catch((err) => logger.warn('[PWA] Service worker update check failed:', err?.message || err));
@@ -149,7 +156,7 @@ async function syncBackgroundUpdateRegistration(swReg) {
 
 if (typeof window !== 'undefined') {
   window.checkNowForAppUpdate = async () => {
-    return await checkForNewDeployment(activeSwReg, { forceOnResume: true });
+    return await checkForNewDeployment(activeSwReg, { forceOnResume: true, manual: true });
   };
   window.addEventListener('miklens:bg-auto-update-changed', () => {
     syncBackgroundUpdateRegistration(activeSwReg);

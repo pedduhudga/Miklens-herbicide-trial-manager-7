@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth.js';
 import { useSettings, useAppActions } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
-import { Lock, User, Key, Eye, EyeOff, AlertCircle, ShieldCheck, Mail, X, Sprout, ArrowRight, HelpCircle, Fingerprint } from 'lucide-react';
+import { Lock, User, Eye, EyeOff, AlertCircle, ShieldCheck, Mail, X, Sprout, ArrowRight, HelpCircle, Fingerprint } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseReady } from '../services/firebase.js';
 import { fbResetPassword, fbGetUserProfile } from '../services/firebaseAuth.js';
@@ -83,7 +83,7 @@ export default function Login() {
       const { fbUser, mfaCfg, uid, email } = biometricCandidate;
       await verifyPasskeyLocallyFor2FA(mfaCfg, uid);
       const token = await fbUser.getIdToken(true);
-      const profile = await fbGetUserProfile(uid);
+      const profile = await fbGetUserProfile(uid, token);
       if (profile && profile.IsActive === false) {
         throw new Error('Account is disabled. Contact administrator.');
       }
@@ -116,7 +116,7 @@ export default function Login() {
     try {
       const loginPromise = login(username.trim(), password);
       const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Sign-in is taking too long. Please check your internet connection and try again.')), 20000)
+        setTimeout(() => reject(new Error('Sign-in is taking too long. Please check your internet connection and try again.')), 25000)
       );
       const result = await Promise.race([loginPromise, timeoutPromise]);
 

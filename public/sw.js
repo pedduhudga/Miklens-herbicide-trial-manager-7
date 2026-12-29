@@ -131,12 +131,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // CRITICAL: Bypass Service Worker for external APIs / Google Drive redirect links / map tiles
-  // Native fetch handles Google Drive redirects; CDN images pass through to IMAGE_CACHE for offline viewability
+  // CRITICAL: Bypass Service Worker for ALL Firebase / Google Auth / API / Drive / Map Tile traffic
+  // Only allow static fonts (fonts.googleapis.com / fonts.gstatic.com) to use Service Worker caching.
+  const isGoogleFont = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (
-    url.hostname.includes('drive.google.com') ||
-    url.hostname.includes('tile.openstreetmap.org') ||
-    (url.hostname.includes('googleapis.com') && !url.pathname.includes('/v1/'))
+    !isGoogleFont && (
+      url.hostname.includes('drive.google.com') ||
+      url.hostname.includes('tile.openstreetmap.org') ||
+      url.hostname.includes('googleapis.com') ||
+      url.hostname.includes('firebaseio.com') ||
+      url.hostname.includes('firebaseapp.com') ||
+      url.hostname === 'apis.google.com' ||
+      url.hostname === 'accounts.google.com' ||
+      url.hostname.includes('script.google.com') ||
+      url.hostname.includes('script.googleusercontent.com')
+    )
   ) {
     return; // Native browser fetch!
   }
@@ -192,8 +201,18 @@ function isImmutableHashedAsset(url) {
 // falling back to cached App Shell (./index.html) immediately when offline.
 async function handleNavigationRequest(event, request) {
   try {
-    // Always bypass browser HTTP cache and Navigation Preload cache so new deployments load immediately
-    const networkResponse = await fetch(request, { cache: 'no-store' });
+    // Always bypass browser HTTP cache with a strict 4s mobile timeout so stalled sockets fall back to cached shell fast
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timerId = controller ? setTimeout(() => controller.abort(), 4000) : null;
+    let networkResponse;
+    try {
+      networkResponse = await fetch(request, {
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
     if (networkResponse && networkResponse.ok) {
       const dynamicCache = await caches.open(DYNAMIC_CACHE);
       dynamicCache.put(request, networkResponse.clone()).catch(() => {});
