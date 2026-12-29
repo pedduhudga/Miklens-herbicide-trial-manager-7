@@ -344,10 +344,11 @@ export default function FormulationOptimizer({ onMenuClick }) {
     : null;
 
   return (
-    <div className="min-h-screen bg-slate-50/70 pb-24 md:pb-10">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-50/70">
       <TopBar onMenuClick={onMenuClick} />
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-5 space-y-5">
+      <div className="flex-1 overflow-y-auto pb-24 md:pb-10">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-5 space-y-5">
         {/* Header */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -1099,6 +1100,7 @@ export default function FormulationOptimizer({ onMenuClick }) {
             </div>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

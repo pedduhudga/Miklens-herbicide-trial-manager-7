@@ -888,12 +888,12 @@ export default function Formulations({ onMenuClick }) {
                 Formulations
               </h1>
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                {formulationsWithStats.length}
+                {ownerScopedFormulations.length}
               </span>
             </div>
             <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
               <span className="text-[#154734] font-semibold">
-                {formulationsWithStats.filter(f => (f._stats?.avgEfficacy || 0) >= (activeCategory === 'nutrition' || activeCategory === 'biostimulant' ? 15 : 90)).length}{' '}
+                {filterCounts.highKill}{' '}
                 {activeCategory === 'nutrition' || activeCategory === 'biostimulant'
                   ? 'Top Vigor'
                   : activeCategory === 'fungicide'
