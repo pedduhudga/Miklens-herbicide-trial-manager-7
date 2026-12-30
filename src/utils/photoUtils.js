@@ -159,6 +159,7 @@ export function stripPhotoArrayForMirror(jsonStr) {
 /**
  * Compress base64/dataURL image to a manageable size (max dimension and quality)
  * Optimized specifically for AI analysis (Bug, Disease, Weed, and Pest detection).
+ * Skips redundant lossy re-encode if a JPEG is already within maxDimension bounds.
  */
 export async function compressImage(dataUrl, maxDimension = 1920, quality = 0.95) {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
@@ -167,24 +168,39 @@ export async function compressImage(dataUrl, maxDimension = 1920, quality = 0.95
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const canvas = document.createElement('canvas');
-      let { width, height } = img;
+      try {
+        let { width, height } = img;
 
-      // Scale down if too large
-      if (width > maxDimension || height > maxDimension) {
-        const scale = maxDimension / Math.max(width, height);
-        width = Math.floor(width * scale);
-        height = Math.floor(height * scale);
+        // If already a JPEG within dimension bounds, return untouched (avoids lossy double-encoding & CPU spike)
+        if (dataUrl.startsWith('data:image/jpeg') && width <= maxDimension && height <= maxDimension) {
+          resolve(dataUrl);
+          return;
+        }
+
+        const canvas = document.createElement('canvas');
+
+        // Scale down only if larger than maxDimension
+        if (width > maxDimension || height > maxDimension) {
+          const scale = maxDimension / Math.max(width, height);
+          width = Math.max(1, Math.floor(width * scale));
+          height = Math.max(1, Math.floor(height * scale));
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve(compressed);
+      } catch {
+        resolve(dataUrl);
       }
-
-      canvas.width = width;
-      canvas.height = height;
-
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(img, 0, 0, width, height);
-
-      const compressed = canvas.toDataURL('image/jpeg', quality);
-      resolve(compressed);
     };
     img.onerror = () => {
       resolve(dataUrl);

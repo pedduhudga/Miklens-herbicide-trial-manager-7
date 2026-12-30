@@ -35,36 +35,50 @@ export default function QRScanner({ isOpen, onClose, onScan, continuous = false 
     let stream = null;
     let isCancelled = false;
     let scanDelayTimer = null;
+    let lastScanTime = 0;
+    const SCAN_INTERVAL_MS = 120; // ~8fps scan rate: instant QR detection with >85% less CPU/battery heat
+    const MAX_SCAN_EDGE = 480;
 
-    const tick = () => {
+    const tick = (now = 0) => {
       if (isCancelled || !videoRef.current || !canvasRef.current) return;
 
       const video = videoRef.current;
       const canvas = canvasRef.current;
 
-      if (video.readyState === video.HAVE_ENOUGH_DATA) {
-        canvas.height = video.videoHeight;
-        canvas.width = video.videoWidth;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (video.readyState === video.HAVE_ENOUGH_DATA && now - lastScanTime >= SCAN_INTERVAL_MS) {
+        lastScanTime = now;
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (vw > 0 && vh > 0) {
+          const scale = Math.min(1, MAX_SCAN_EDGE / Math.max(vw, vh));
+          const sw = Math.max(1, Math.round(vw * scale));
+          const sh = Math.max(1, Math.round(vh * scale));
+          if (canvas.width !== sw || canvas.height !== sh) {
+            canvas.width = sw;
+            canvas.height = sh;
+          }
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, sw, sh);
+            const imageData = ctx.getImageData(0, 0, sw, sh);
+            const code = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: "dontInvert",
+            });
 
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(imageData.data, imageData.width, imageData.height, {
-          inversionAttempts: "dontInvert",
-        });
-
-        if (code && code.data) {
-          onScanRef.current?.(code.data);
-          if (!isContinuousRef.current) {
-            onCloseRef.current?.();
-            return;
-          } else {
-            scanDelayTimer = setTimeout(() => {
-              if (!isCancelled) {
-                requestRef.current = requestAnimationFrame(tick);
+            if (code && code.data) {
+              onScanRef.current?.(code.data);
+              if (!isContinuousRef.current) {
+                onCloseRef.current?.();
+                return;
+              } else {
+                scanDelayTimer = setTimeout(() => {
+                  if (!isCancelled) {
+                    requestRef.current = requestAnimationFrame(tick);
+                  }
+                }, 1500);
+                return;
               }
-            }, 1500);
-            return;
+            }
           }
         }
       }
@@ -77,6 +91,10 @@ export default function QRScanner({ isOpen, onClose, onScan, continuous = false 
         scanDelayTimer = null;
       }
       if (requestRef.current) cancelAnimationFrame(requestRef.current);
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+      }
       if (stream) {
         stream.getTracks().forEach(track => track.stop());
         stream = null;
@@ -144,7 +162,7 @@ export default function QRScanner({ isOpen, onClose, onScan, continuous = false 
       <button
         onClick={onClose}
         aria-label="Close scanner"
-        className="absolute right-4 w-11 h-11 rounded-full bg-black/60 flex items-center justify-center backdrop-blur-md z-[10002] text-white border border-white/20"
+        className="absolute right-4 w-11 h-11 rounded-full bg-slate-950/85 flex items-center justify-center z-[10002] text-white border border-white/20"
         style={{ top: 'max(1rem, env(safe-area-inset-top))' }}
       >
         <X className="w-6 h-6" />

@@ -70,6 +70,13 @@ const TrialsByProjectView = lazy(() => import('../components/trials/TrialsByProj
 import TrialInlinePhotoModals from '../components/trials/TrialInlinePhotoModals.jsx';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
 import { saveSyncQueueOffline } from '../services/offlineStorage.js';
+import {
+  savePendingBatchDraft,
+  loadPendingBatchDraft,
+  clearPendingBatchDraft,
+  loadCaptureDraft,
+  clearCaptureDraft,
+} from '../utils/captureDraftStore.js';
 import { sendPwaNotification } from '../services/pwaNotificationService.js';
 import { moveToTrash } from '../services/trashService.js';
 const loadTrialReports = () => import('../services/trialReports.js').catch((err) => {
@@ -187,18 +194,24 @@ export default function Trials({ onMenuClick }) {
     return canUserEditRecord(record, user, { project: parentProj });
   }, [user, isAdmin, isViewer, getAppState]);
 
-  const isTrialPendingSync = useCallback((t) => {
-    return (state.syncQueue || []).some(item => 
-      item &&
-      item.status !== 'completed' &&
-      !item.cancelRequested &&
-      (
-        (item.payload && (String(item.payload.ID) === String(t.ID) || String(item.payload.trialId) === String(t.ID))) || 
-        String(item.trialId) === String(t.ID) || 
-        item.id === `sync_${t.ID}`
-      )
-    );
+  const pendingTrialIdSet = useMemo(() => {
+    const set = new Set();
+    (state.syncQueue || []).forEach(item => {
+      if (!item || item.status === 'completed' || item.cancelRequested) return;
+      if (item.payload?.ID != null) set.add(String(item.payload.ID));
+      if (item.payload?.trialId != null) set.add(String(item.payload.trialId));
+      if (item.trialId != null) set.add(String(item.trialId));
+      if (typeof item.id === 'string' && item.id.startsWith('sync_')) {
+        set.add(item.id.slice(5));
+      }
+    });
+    return set;
   }, [state.syncQueue]);
+
+  const isTrialPendingSync = useCallback((t) => {
+    if (!t || pendingTrialIdSet.size === 0) return false;
+    return pendingTrialIdSet.has(String(t.ID));
+  }, [pendingTrialIdSet]);
   const location = useLocation();
   const navigate = useNavigate();
   const activeCategory = state.activeCategory || 'herbicide';
@@ -681,6 +694,46 @@ export default function Trials({ onMenuClick }) {
   // --- Batch Photo Review Modal (Multi-Pot continuous camera captures) ---
   const [pendingBatchPhotos, setPendingBatchPhotos] = useState(null); // Array of { id, dataUrl, date, targetTrial, tag, potLabel }
   const [retakingBatchIndex, setRetakingBatchIndex] = useState(null); // Index of batch item currently being retaken
+  const [recoveredDraftInfo, setRecoveredDraftInfo] = useState(null); // { type: 'batch' | 'capture', items: Array }
+  const batchDraftTimerRef = useRef(null);
+
+  // Check IndexedDB on mount for unsaved photos left by an accidental reload or mobile PWA OS kill
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const batchDraft = await loadPendingBatchDraft();
+      if (active && Array.isArray(batchDraft) && batchDraft.length > 0) {
+        setRecoveredDraftInfo({ type: 'batch', items: batchDraft });
+        return;
+      }
+      const captureDraft = await loadCaptureDraft();
+      if (active && Array.isArray(captureDraft) && captureDraft.length > 0) {
+        setRecoveredDraftInfo({ type: 'capture', items: captureDraft });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-persist pendingBatchPhotos to IndexedDB whenever edited/updated
+  useEffect(() => {
+    if (batchDraftTimerRef.current) {
+      clearTimeout(batchDraftTimerRef.current);
+      batchDraftTimerRef.current = null;
+    }
+    if (!pendingBatchPhotos || pendingBatchPhotos.length === 0) return;
+    batchDraftTimerRef.current = setTimeout(() => {
+      batchDraftTimerRef.current = null;
+      savePendingBatchDraft(pendingBatchPhotos);
+    }, 300);
+    return () => {
+      if (batchDraftTimerRef.current) {
+        clearTimeout(batchDraftTimerRef.current);
+        batchDraftTimerRef.current = null;
+      }
+    };
+  }, [pendingBatchPhotos]);
 
   // --- AI single generation ---
   const [aiGenRunning, setAiGenRunning] = useState(false);
@@ -928,23 +981,49 @@ export default function Trials({ onMenuClick }) {
     }
   }, [location.search, state.trials, state.projects, state.blocks, activeCategory, navigate]);
 
-  // Keep activeTrial in sync with the global state (e.g. after sync updates)
+  // Keep activeTrial in sync with the global state WITHOUT running JSON.stringify on multi-MB base64 photos every render
   useEffect(() => {
-    if (activeTrial) {
-      const latestTrial = state.trials?.find(t => String(t.ID || t.id || '') === String(activeTrial.ID || activeTrial.id || ''));
-      if (latestTrial && JSON.stringify(latestTrial) !== JSON.stringify(activeTrial)) {
-        queueMicrotask(() => setActiveTrial(latestTrial));
-      }
+    if (!activeTrial) return;
+    const activeId = String(activeTrial.ID || activeTrial.id || '');
+    const latestTrial = state.trials?.find(t => String(t.ID || t.id || '') === activeId);
+    if (!latestTrial || latestTrial === activeTrial) return;
+    const changed =
+      latestTrial.DateUpdatedAt !== activeTrial.DateUpdatedAt ||
+      latestTrial.LastModified !== activeTrial.LastModified ||
+      latestTrial.PhotoURLs !== activeTrial.PhotoURLs ||
+      latestTrial.EfficacyDataJSON !== activeTrial.EfficacyDataJSON ||
+      latestTrial.Result !== activeTrial.Result ||
+      latestTrial.IsCompleted !== activeTrial.IsCompleted ||
+      latestTrial.IsLive !== activeTrial.IsLive ||
+      latestTrial.Notes !== activeTrial.Notes ||
+      latestTrial.Conclusion !== activeTrial.Conclusion ||
+      latestTrial.AISummariesJSON !== activeTrial.AISummariesJSON ||
+      latestTrial.LiveQRSettings !== activeTrial.LiveQRSettings;
+    if (changed) {
+      queueMicrotask(() => setActiveTrial(latestTrial));
     }
   }, [state.trials, activeTrial]);
 
-  // Sync local selectedForBulk to global selectedTrials - with category filtering
+  // Sync local selectedForBulk to global selectedTrials (debounced & deduplicated to avoid cascading full-app re-renders on every checkbox tap or photo save)
+  const lastSyncedSelectedKeyRef = useRef('');
   useEffect(() => {
-    const matched = (state.trials || []).filter(t => 
-      selectedForBulk.has(t.ID) && ((t.Category || 'herbicide') === activeCategory)
-    );
-    updateState({ selectedTrials: matched });
-  }, [selectedForBulk, state.trials, updateState, activeCategory]);
+    const ids = Array.from(selectedForBulk).sort();
+    const key = `${activeCategory}|${ids.join(',')}`;
+    // Skip redundant empty -> empty dispatches when state.trials changes during photo capture
+    if (ids.length === 0 && lastSyncedSelectedKeyRef.current === `${activeCategory}|`) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      lastSyncedSelectedKeyRef.current = key;
+      const matched = ids.length === 0
+        ? []
+        : (getAppState().trials || []).filter(t =>
+            selectedForBulk.has(t.ID) && ((t.Category || 'herbicide') === activeCategory)
+          );
+      updateState({ selectedTrials: matched });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [selectedForBulk, updateState, activeCategory, getAppState]);
 
   // Reset bulk selections, active drawer, and category-specific filters when switching categories
   const prevCatForResetRef = useRef(activeCategory);
@@ -3084,23 +3163,26 @@ export default function Trials({ onMenuClick }) {
     setCropperOpen(false);
     setCropSource(null);
     if (cropCallbackRef.current) {
+      const cb = cropCallbackRef.current;
+      cropCallbackRef.current = null;
       let finalUrl = croppedUrl;
       try {
-        finalUrl = await compressImage(croppedUrl);
+        // Preserves full 0.95 quality; skips re-encoding if already JPEG <= 1920px
+        finalUrl = await compressImage(croppedUrl, 1920, 0.95);
       } catch (err) {
         console.warn('[Trials] Crop compression failed:', err);
       }
-      cropCallbackRef.current(finalUrl);
-      cropCallbackRef.current = null;
+      cb(finalUrl);
     }
   };
 
   const saveAndAnalyzePhoto = async (dataUrl, photoDateStr, targetTrialOverride = null, photoTag = 'Whole Canopy') => {
     const targetTrial = targetTrialOverride || activeTrial;
     if (!targetTrial) return;
-    
+
+    // Preserves full 0.95 quality; skips redundant lossy re-encode if already JPEG <= 1920px
     try {
-      dataUrl = await compressImage(dataUrl);
+      dataUrl = await compressImage(dataUrl, 1920, 0.95);
     } catch (compressErr) {
       console.warn('[Trials] Non-critical image compression failed:', compressErr);
     }
@@ -6706,6 +6788,62 @@ If none are present, write "None".`;
 
         {/* ── GRID ── */}
         <div className={`p-4 transition-all duration-200 ${selectedForBulk.size > 0 ? 'pb-36 sm:pb-24' : 'pb-24 sm:pb-12'}`}>
+          {recoveredDraftInfo && recoveredDraftInfo.items?.length > 0 && !pendingBatchPhotos && !isCameraOpen && (
+            <div className="mb-4 bg-amber-50 border border-amber-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Sparkles className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
+                <div className="min-w-0">
+                  <h4 className="font-bold text-amber-900 text-sm">
+                    {recoveredDraftInfo.items.length} unsaved photo{recoveredDraftInfo.items.length === 1 ? '' : 's'} recovered
+                  </h4>
+                  <p className="text-xs text-amber-800/90 mt-0.5">
+                    Auto-saved on this device before the last close or reload. Review and save them anytime.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allTrials = getAppState().trials || state.trials || [];
+                    const restored = recoveredDraftInfo.items.map((item, idx) => {
+                      const trialId = item.trialId || item.targetTrial?.ID;
+                      const fullTrial = allTrials.find(t => String(t.ID) === String(trialId)) || item.targetTrial || null;
+                      return {
+                        id: item.id || `${Date.now()}_${idx}`,
+                        dataUrl: item.dataUrl,
+                        targetTrial: fullTrial,
+                        date: item.date || toDatetimeLocal(new Date()),
+                        tag: item.tag || 'Whole Canopy (Standard)',
+                        potLabel: item.potLabel || fullTrial?.PotLabel || fullTrial?.PlotNumber || `Pot #${idx + 1}`,
+                      };
+                    });
+                    clearCaptureDraft();
+                    setRecoveredDraftInfo(null);
+                    setPendingBatchPhotos(restored);
+                  }}
+                  className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-3.5 py-2 rounded-lg transition active:scale-95 whitespace-nowrap"
+                >
+                  Review &amp; Save
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await confirm(
+                      `Permanently discard ${recoveredDraftInfo.items.length} recovered unsaved photo${recoveredDraftInfo.items.length === 1 ? '' : 's'}?`,
+                      { title: 'Discard Recovered Photos', confirmLabel: 'Discard', cancelLabel: 'Keep', variant: 'danger' }
+                    );
+                    if (!ok) return;
+                    await Promise.all([clearPendingBatchDraft(), clearCaptureDraft()]);
+                    setRecoveredDraftInfo(null);
+                  }}
+                  className="bg-white hover:bg-red-50 text-red-600 border border-amber-300 font-semibold text-xs px-3 py-2 rounded-lg transition active:scale-95 whitespace-nowrap"
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          )}
           {activeTab === 'rcbd' && (
             <div className="mb-4 bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-100 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
               <div className="flex items-start gap-3">

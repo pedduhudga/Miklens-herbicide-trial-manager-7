@@ -1,10 +1,17 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { RotateCcw, RotateCw, X } from 'lucide-react';
+import { useConfirm } from './ConfirmDialogProvider.jsx';
+import { useUnsavedPhotosGuard } from '../hooks/useUnsavedPhotosGuard.js';
+import { toastService } from '../services/toastService.js';
 
 export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete }) {
+  const { confirm } = useConfirm();
+  const isConfirmingCloseRef = useRef(false);
   const canvasRef = useRef(null);
   const imgRef = useRef(null);
+  const lastCanvasDimsRef = useRef({ w: 0, h: 0, dpr: 0 });
+  const rafRef = useRef(null);
   const [rotation, setRotation] = useState(0);
   const [crop, setCrop] = useState({ x: 0, y: 0, w: 0, h: 0 });
   const [dragging, setDragging] = useState(null); // { type, startX, startY, origCrop }
@@ -18,17 +25,24 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
     const img = imgRef.current;
     if (!canvas || !img || !img.complete) return;
     const ctx = canvas.getContext('2d');
-    
-    const dpr = window.devicePixelRatio || 1;
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const { w: cw, h: ch } = canvasSize;
-    
-    // Scale internal canvas drawing buffer for high-DPI screen sharpness
-    canvas.width = cw * dpr;
-    canvas.height = ch * dpr;
-    canvas.style.width = `${cw}px`;
-    canvas.style.height = `${ch}px`;
-    
-    ctx.clearRect(0, 0, cw * dpr, ch * dpr);
+
+    // Only resize internal canvas backing store when dimensions actually change
+    // (avoids reallocating GPU texture 60x/sec while dragging the crop box)
+    const last = lastCanvasDimsRef.current;
+    if (last.w !== cw || last.h !== ch || last.dpr !== dpr) {
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+      canvas.style.width = `${cw}px`;
+      canvas.style.height = `${ch}px`;
+      lastCanvasDimsRef.current = { w: cw, h: ch, dpr };
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     ctx.save();
     ctx.scale(dpr, dpr); // Scale operations to match high-DPI backing store
@@ -71,7 +85,19 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
     ctx.restore();
   }, [crop, rotation, canvasSize]);
 
-  useEffect(() => { drawCanvas(); }, [drawCanvas]);
+  useEffect(() => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      drawCanvas();
+    });
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [drawCanvas]);
 
   useEffect(() => {
     if (!isOpen || !imageSrc) {
@@ -179,19 +205,7 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
     const rotatedW = isRotated90 ? img.naturalHeight : img.naturalWidth;
     const rotatedH = isRotated90 ? img.naturalWidth : img.naturalHeight;
 
-    // 2. Create full-resolution rotated canvas
-    const rotCanvas = document.createElement('canvas');
-    rotCanvas.width = rotatedW;
-    rotCanvas.height = rotatedH;
-    const rotCtx = rotCanvas.getContext('2d');
-
-    rotCtx.save();
-    rotCtx.translate(rotatedW / 2, rotatedH / 2);
-    rotCtx.rotate((rotation * Math.PI) / 180);
-    rotCtx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
-    rotCtx.restore();
-
-    // 3. Map crop coordinates to rotated canvas
+    // 2. Map crop coordinates to rotated source space (no giant intermediate full-res rotCanvas needed when rotation === 0!)
     const { w: cw, h: ch } = canvasSize;
     const scale = Math.min(cw / rotatedW, ch / rotatedH) * 0.98;
     const imgDrawW = rotatedW * scale;
@@ -200,32 +214,87 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
     const imgOffY = (ch - imgDrawH) / 2;
 
     const { x, y, w, h } = crop;
-    const srcX = (x - imgOffX) / scale;
-    const srcY = (y - imgOffY) / scale;
-    const srcW = w / scale;
-    const srcH = h / scale;
+    const srcX = Math.max(0, (x - imgOffX) / scale);
+    const srcY = Math.max(0, (y - imgOffY) / scale);
+    const srcW = Math.max(1, Math.min(rotatedW - srcX, w / scale));
+    const srcH = Math.max(1, Math.min(rotatedH - srcY, h / scale));
 
-    // 4. Crop the rotated canvas
+    // Preserve full cropped resolution & 0.95 JPEG quality (exact earlier quality)
+    const outW = Math.round(Math.max(1, srcW));
+    const outH = Math.round(Math.max(1, srcH));
+
     const out = document.createElement('canvas');
-    out.width = Math.round(Math.max(1, srcW));
-    out.height = Math.round(Math.max(1, srcH));
+    out.width = outW;
+    out.height = outH;
     const ctx = out.getContext('2d');
-    ctx.drawImage(rotCanvas, srcX, srcY, srcW, srcH, 0, 0, out.width, out.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
-    onCropComplete(out.toDataURL('image/jpeg', 0.95));
+    if ((rotation % 360) === 0) {
+      // Skip allocating full-res rotCanvas when image isn't rotated
+      ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+    } else {
+      const rotCanvas = document.createElement('canvas');
+      rotCanvas.width = rotatedW;
+      rotCanvas.height = rotatedH;
+      const rotCtx = rotCanvas.getContext('2d');
+      rotCtx.save();
+      rotCtx.translate(rotatedW / 2, rotatedH / 2);
+      rotCtx.rotate((rotation * Math.PI) / 180);
+      rotCtx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+      rotCtx.restore();
+      ctx.drawImage(rotCanvas, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+      rotCanvas.width = 0;
+      rotCanvas.height = 0;
+    }
+
+    const resultUrl = out.toDataURL('image/jpeg', 0.95);
+    out.width = 0;
+    out.height = 0;
+    onCropComplete(resultUrl);
   };
 
   const rotateCCW = () => setRotation(r => r - 90);
   const rotateCW = () => setRotation(r => r + 90);
 
+  const handleRequestClose = useCallback(async () => {
+    if (isConfirmingCloseRef.current) return;
+    isConfirmingCloseRef.current = true;
+    try {
+      const ok = await confirm('Cancel cropping and discard this photo?', {
+        title: 'Discard Photo',
+        confirmLabel: 'Discard',
+        cancelLabel: 'Keep Editing',
+        variant: 'danger',
+      });
+      if (ok) onClose?.();
+    } finally {
+      isConfirmingCloseRef.current = false;
+    }
+  }, [confirm, onClose]);
+
+  useUnsavedPhotosGuard(Boolean(isOpen && imageSrc), handleRequestClose);
+
   if (!isOpen) return null;
 
   const cropModal = (
-    <div className="fixed inset-0 bg-black/80 z-[10000] flex flex-col items-center justify-center p-3">
-      <div className="bg-white rounded-2xl p-4 w-full max-w-3xl max-h-[94dvh] overflow-y-auto flex flex-col gap-3">
+    <div
+      className="fixed inset-0 bg-black/80 z-[10000] flex flex-col items-center justify-center p-3"
+      onClick={() => {
+        toastService.show({
+          msg: 'Tap "Apply Crop" to keep your photo, or "×" to discard.',
+          type: 'info',
+          duration: 2000,
+        });
+      }}
+    >
+      <div
+        className="bg-white rounded-2xl p-4 w-full max-w-3xl max-h-[94dvh] overflow-y-auto flex flex-col gap-3"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex justify-between items-center border-b pb-3">
           <h3 className="text-lg font-bold text-slate-800">Crop & Rotate</h3>
-          <button onClick={onClose} aria-label="Close crop modal" className="p-1.5 hover:bg-slate-100 rounded-lg focus-visible:ring-2 focus-visible:ring-slate-400 outline-none"><X className="w-5 h-5" /></button>
+          <button onClick={handleRequestClose} aria-label="Close crop modal" className="p-1.5 hover:bg-slate-100 rounded-lg focus-visible:ring-2 focus-visible:ring-slate-400 outline-none"><X className="w-5 h-5" /></button>
         </div>
 
         <div className="flex justify-center bg-slate-100 rounded-xl overflow-hidden">
@@ -254,7 +323,7 @@ export default function CropperModal({ isOpen, onClose, imageSrc, onCropComplete
             </button>
           </div>
           <div className="flex gap-3 w-full sm:w-auto">
-            <button onClick={onClose} className="px-6 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition flex-1 sm:flex-none">
+            <button onClick={handleRequestClose} className="px-6 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition flex-1 sm:flex-none">
               Cancel
             </button>
             <button onClick={handleApplyCrop} className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition flex-1 sm:flex-none">

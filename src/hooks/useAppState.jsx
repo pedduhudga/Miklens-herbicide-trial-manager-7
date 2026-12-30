@@ -699,20 +699,42 @@ export function AppStateProvider({ children }) {
     }
   }, []);
 
-  // Auto-persist datasets to IndexedDB when they change in state
+  // Cache saved offline photo signatures & last persisted trials reference so multi-photo saves
+  // and rapid state edits don't rewrite every unchanged base64 photo to IndexedDB on every render.
+  const savedPhotoSigsRef = useRef(new Map());
+  const offlineTrialsTimerRef = useRef(null);
+
+  // Auto-persist datasets to IndexedDB when they change in state (debounced + incremental)
   useEffect(() => {
     if (!isHydrated) return;
-    if (state.trials) {
+    if (!state.trials) return;
+
+    if (offlineTrialsTimerRef.current) {
+      clearTimeout(offlineTrialsTimerRef.current);
+    }
+
+    const trialsSnapshot = state.trials;
+    offlineTrialsTimerRef.current = setTimeout(() => {
+      offlineTrialsTimerRef.current = null;
       const processAndSaveTrialsOffline = async () => {
-        const cleanTrials = await Promise.all(state.trials.map(async t => {
+        const sigCache = savedPhotoSigsRef.current;
+        const cleanTrials = await Promise.all(trialsSnapshot.map(async t => {
           if (!t.PhotoURLs) return t;
+          // Fast skip when PhotoURLs has no embedded base64 images
+          if (typeof t.PhotoURLs === 'string' && !t.PhotoURLs.includes('data:image/')) {
+            return t;
+          }
           const photos = safeJsonParse(t.PhotoURLs, []);
           let changed = false;
           const processedPhotos = await Promise.all(photos.map(async (p, idx) => {
             const src = typeof p === 'string' ? p : (p.fileData || p.url || p.src);
             if (src && src.startsWith('data:image/')) {
               const photoKey = `${t.ID}_${idx}`;
-              await saveOfflinePhoto(photoKey, src);
+              const sig = `${src.length}:${src.slice(0, 64)}:${src.slice(-32)}`;
+              if (sigCache.get(photoKey) !== sig) {
+                const ok = await saveOfflinePhoto(photoKey, src);
+                if (ok) sigCache.set(photoKey, sig);
+              }
               changed = true;
               const refString = `local-photo-id:${photoKey}`;
               if (typeof p === 'string') return refString;
@@ -727,7 +749,14 @@ export function AppStateProvider({ children }) {
         await saveOfflineData('trials', cleanTrials);
       };
       processAndSaveTrialsOffline().catch(err => console.error('Failed to save trials offline:', err));
-    }
+    }, 1200);
+
+    return () => {
+      if (offlineTrialsTimerRef.current) {
+        clearTimeout(offlineTrialsTimerRef.current);
+        offlineTrialsTimerRef.current = null;
+      }
+    };
   }, [isHydrated, state.trials]);
 
   useEffect(() => {

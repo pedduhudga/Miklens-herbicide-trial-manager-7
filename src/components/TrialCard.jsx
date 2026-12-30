@@ -1173,7 +1173,7 @@ const TrialCard = memo(function TrialCard({
                         src={resolvedSrc}
                         alt={p.label || 'Trial photo'}
                         className={`relative z-1 w-full h-full ${photoFitMode === 'contain' ? 'object-contain' : 'object-cover'}`}
-                        loading="eager"
+                        loading={pIdx === safePhotoIdx ? 'eager' : 'lazy'}
                         decoding="async"
                         referrerPolicy="no-referrer"
                         draggable={false}

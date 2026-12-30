@@ -216,11 +216,22 @@ export default function AtmosphericWeatherFX({
     }));
 
     let frameCount = 0;
+    let lastFrameTime = 0;
+    const FRAME_INTERVAL_MS = 33; // Cap at ~30fps to reduce mobile GPU heat & battery drain
+    const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
     // ══════════════════════════════════════════════════════════════════
-    // MAIN RENDER LOOP (60 FPS)
+    // MAIN RENDER LOOP (30 FPS THROTTLED)
     // ══════════════════════════════════════════════════════════════════
-    const render = () => {
+    const render = (now = 0) => {
+      if (prefersReducedMotion) return;
+      if (lastFrameTime && now - lastFrameTime < FRAME_INTERVAL_MS) {
+        if (!isPaused) {
+          animationFrameId = requestAnimationFrame(render);
+        }
+        return;
+      }
+      lastFrameTime = now;
       frameCount++;
       ctx.clearRect(0, 0, width, height);
 
@@ -611,8 +622,6 @@ export default function AtmosphericWeatherFX({
             ctx.save();
             ctx.translate(d.x, d.y);
             ctx.fillStyle = d.color;
-            ctx.shadowBlur = 8;
-            ctx.shadowColor = '#10b981';
 
             // 4-point flare
             ctx.beginPath();

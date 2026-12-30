@@ -247,8 +247,8 @@ describe('CameraCapture Enhancements & Anti-Blur Engine', () => {
     expect(batch.map(p => p.id)).toEqual(['1', '2']);
   });
 
-  // 8. Regression guard: Camera stream initialization MUST NOT restart on inline onClose changes
-  it('keeps camera stream lifecycle mount-only (no [onClose] dependency and no desynchronized readback)', async () => {
+  // 8. Regression guard: CameraCapture is photo-only (zero <video> / getUserMedia / backdrop-blur)
+  it('uses native photo-only capture with zero live <video> stream or getUserMedia overhead', async () => {
     const fs = await import('fs');
     const path = await import('path');
     const source = fs.readFileSync(
@@ -256,21 +256,17 @@ describe('CameraCapture Enhancements & Anti-Blur Engine', () => {
       'utf-8'
     );
 
-    // Must NEVER re-run getUserMedia effect when inline onClose changes
-    expect(source).not.toMatch(/\}, \[onClose\]\);/);
-    // Must NEVER use desynchronized: true on 2D capture canvas (causes black readbacks on Android Chrome)
+    // Must NEVER open a live video stream or render a <video> element inside CameraCapture
+    expect(source).not.toMatch(/<video\b/);
+    expect(source).not.toContain('getUserMedia');
     expect(source).not.toContain('desynchronized: true');
-    // Must NEVER fake videoWidth || 1920 when videoWidth is 0
-    expect(source).not.toContain('video.videoWidth || 1920');
-    // Must use ref for onClose and check cancellation + black frame guard
+    // Must use native camera plugin on Capacitor + capture="environment" fallback on web/PWA
+    expect(source).toContain('takeNativePhoto');
+    expect(source).toContain('quality: 95');
+    expect(source).toContain('capture="environment"');
     expect(source).toContain('onCloseRef');
-    expect(source).toContain('isCanvasAllBlack');
-    // Thermal protection: NO backdrop-blur-* class over live <video> and release canvas buffer after capture
+    // Thermal protection: NO backdrop-blur-* class anywhere in CameraCapture
     expect(source).not.toMatch(/backdrop-blur-/);
-    expect(source).toContain('canvas.width = 0');
-    // Quality preservation: must NOT compress images below 1920px / 0.92 JPEG quality
-    expect(source).toContain('const capDimension = 1920');
-    expect(source).toContain("canvas.toDataURL('image/jpeg', 0.92)");
   });
 
   // 9. Black-frame detector rejects pure black frames while accepting real plant frames
@@ -293,17 +289,18 @@ describe('CameraCapture Enhancements & Anti-Blur Engine', () => {
     expect(isAllBlack(() => [45, 110, 38], 1080, 1440)).toBe(false);
   });
 
-  // 10. Regression guard: torch-off cleanup handles rejected applyConstraints and canvas uses willReadFrequently
-  it('handles unsupported torch constraints cleanly and enables willReadFrequently on 2D capture canvas', async () => {
+  // 10. Regression guard: nativeCapabilities supports Capacitor 8 isNativePlatform() and full quality: 95
+  it('supports Capacitor 8 native detection and preserves quality: 95 with orientation correction', async () => {
     const fs = await import('fs');
     const path = await import('path');
     const source = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/components/CameraCapture.jsx'),
+      path.resolve(process.cwd(), 'src/utils/nativeCapabilities.js'),
       'utf-8'
     );
 
-    expect(source).toContain('willReadFrequently: true');
-    expect(source).toContain('torchOff.catch(');
+    expect(source).toContain('isNativePlatform');
+    expect(source).toContain('correctOrientation: true');
+    expect(source).toContain('quality = 95');
   });
 
   // 11. Regression guard: Trials.jsx statically imports and renders CropperModal & TrialInlinePhotoModals
@@ -319,6 +316,38 @@ describe('CameraCapture Enhancements & Anti-Blur Engine', () => {
     expect(source).toContain("import TrialInlinePhotoModals from '../components/trials/TrialInlinePhotoModals.jsx';");
     expect(source).toContain('<CropperModal');
     expect(source).toContain('<TrialInlinePhotoModals');
+  });
+
+  // 12. Regression guard: Unsaved photo loss-prevention safeguards across capture, review, crop, and details modals
+  it('guards unsaved captured photos against accidental close, backdrop click, back navigation, refresh, and reloads', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const read = (rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8');
+
+    const cameraSrc = read('src/components/CameraCapture.jsx');
+    const batchSrc = read('src/components/trials/TrialBatchPhotoReviewModal.jsx');
+    const cropperSrc = read('src/components/CropperModal.jsx');
+    const inlineSrc = read('src/components/trials/TrialInlinePhotoModals.jsx');
+    const guardSrc = read('src/hooks/useUnsavedPhotosGuard.js');
+
+    expect(guardSrc).toContain('beforeunload');
+    expect(guardSrc).toContain('popstate');
+    expect(guardSrc).toContain("e.key === 'Escape'");
+
+    expect(cameraSrc).toContain('useUnsavedPhotosGuard');
+    expect(cameraSrc).toContain('saveCaptureDraft');
+    expect(cameraSrc).toContain('loadCaptureDraft');
+    expect(cameraSrc).toContain('e.stopPropagation()');
+
+    expect(batchSrc).toContain('useUnsavedPhotosGuard');
+    expect(batchSrc).toContain('clearPendingBatchDraft');
+    expect(batchSrc).toContain('e.stopPropagation()');
+
+    expect(cropperSrc).toContain('useUnsavedPhotosGuard');
+    expect(cropperSrc).toContain('handleRequestClose');
+
+    expect(inlineSrc).toContain('useUnsavedPhotosGuard');
+    expect(inlineSrc).toContain('handleDiscardPendingPhoto');
   });
 
 });

@@ -491,14 +491,16 @@ export default function PlotScanner({ onMenuClick }) {
     setCropperOpen(false);
     setCropSource(null);
     if (cropCallbackRef.current) {
+      const cb = cropCallbackRef.current;
+      cropCallbackRef.current = null;
       let finalUrl = croppedUrl;
       try {
+        // Preserves full 0.95 quality; skips re-encoding if already JPEG <= 1920px
         finalUrl = await compressImage(croppedUrl, 1920, 0.95);
       } catch (err) {
         console.warn('[PlotScanner] Crop compression failed:', err);
       }
-      cropCallbackRef.current(finalUrl);
-      cropCallbackRef.current = null;
+      cb(finalUrl);
     }
   };
 

@@ -1,74 +1,112 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { 
-  X, Zap, Focus, Grid, Sun, ChevronLeft, ChevronRight, Check, RefreshCw 
+import {
+  Camera, X, ChevronLeft, ChevronRight, Check, Image as ImageIcon, Trash2, Layers, Sparkles, ShieldCheck, AlertTriangle
 } from 'lucide-react';
-import { triggerHaptic } from '../utils/nativeCapabilities.js';
+import { triggerHaptic, isNativeApp, takeNativePhoto } from '../utils/nativeCapabilities.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { toastService } from '../services/toastService.js';
-import { logger } from '../utils/logger.js';
+import { useUnsavedPhotosGuard } from '../hooks/useUnsavedPhotosGuard.js';
+import { saveCaptureDraft, loadCaptureDraft, clearCaptureDraft } from '../utils/captureDraftStore.js';
 
 /**
- * Ultra-High-Definition Agronomic Camera Capture.
- * Features 4K UHD sensor streaming, native full-resolution ImageCapture (up to 3840px / 0.97 quality),
- * mobile-optimized PWA UI (no clipped text), hardware continuous autofocus, and Multi-Pot walkthrough.
+ * Photo-Only Native Camera Capture.
+ * Zero live video stream inside the WebView — eliminates camera overheating,
+ * battery drain, and WebView hangs while delivering FULL native phone camera HDR quality.
+ *
+ * - Native Capacitor (Android/iOS): uses @capacitor/camera (quality: 95, correctOrientation: true)
+ * - Web / Mobile PWA: uses native camera intent via <input type="file" accept="image/*" capture="environment">
+ * - Gallery picker: supports single or multi-select photo import at original resolution
+ * - Preserves Single & Multi-Pot walkthrough staging, Done review handoff, and auto-advance.
  */
-export default function CameraCapture({ 
-  onClose, 
-  onCapture, 
-  initialAspectRatio = '3:4', 
-  onAspectChange,
-  allowBurst = false,
-  onBurstCapture = null,
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => reject(reader.error || new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function isUserCancelError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('cancel') || msg.includes('dismissed') || msg.includes('no image picked');
+}
+
+export default function CameraCapture({
+  onClose,
+  onCapture,
   onMultiCaptureDone = null,
+  onBurstCapture = null,
   initialCaptures = [],
   trial = null,
   trials = [],
-  onSelectTrial = null
+  onSelectTrial = null,
 }) {
-  const videoRef = useRef(null);
+  const supportsMulti = Boolean(onMultiCaptureDone || onBurstCapture);
   const { confirm } = useConfirm();
-  const canvasRef = useRef(null);
-  const previewParentRef = useRef(null);
-  
-  // Stream & Hardware Capabilities
-  const [stream, setStream] = useState(null);
-  const [trackCapabilities, setTrackCapabilities] = useState({});
-  const [flashSupported, setFlashSupported] = useState(false);
-  const [flashOn, setFlashOn] = useState(false);
-  const [focusMode, setFocusMode] = useState('continuous'); // 'continuous' | 'locked'
-  const [, setFocusSupported] = useState(false);
-  const [zoomSupported, setZoomSupported] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState(1);
-  const [exposureSupported, setExposureSupported] = useState(false);
-  const [exposureEV, setExposureEV] = useState(0); // -1.0, 0, +0.5, +1.0
-
-  // Viewfinder Dimensions & Aspect Ratio
-  const [aspectRatio, setAspectRatio] = useState(initialAspectRatio || '3:4');
-  const [parentDims, setParentDims] = useState({ width: 0, height: 0 });
-  const [gridMode, setGridMode] = useState('pot'); // 'off' | 'pot' | 'thirds'
-
-  // Capture Modes: 'single' (default on fresh opens) | 'multi' | 'burst'
-  // Mount-only initialization so parent re-renders NEVER wipe active sessionCaptures
-  const [captureMode, setCaptureMode] = useState(() => (initialCaptures && initialCaptures.length > 0 ? 'multi' : 'single'));
-  const [sessionCaptures, setSessionCaptures] = useState(() => (Array.isArray(initialCaptures) ? initialCaptures : []));
-  const [isCapturing, setIsCapturing] = useState(false);
-  const [shutterFlash, setShutterFlash] = useState(false);
-  const [isStreamReady, setIsStreamReady] = useState(false);
-  const [colorEnhance, setColorEnhance] = useState('vivid'); // 'vivid' | 'raw'
-
-  // Stable refs so parent re-renders (e.g. background AI updates, pot auto-advance, inline onClose)
-  // NEVER restart or blink the hardware camera stream
+  const cameraInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
   const onCloseRef = useRef(onClose);
+
   useEffect(() => {
     onCloseRef.current = onClose;
   });
-  const streamRef = useRef(null);
-  const isRestartingRef = useRef(false);
-  const imageCaptureRef = useRef(null);
-  const photoCapabilitiesRef = useRef(null);
 
-  // Auto-hide mobile bottom nav & QR code scan button while camera is active
+  // Mount-only initialization so parent re-renders NEVER wipe active sessionCaptures
+  const [captureMode, setCaptureMode] = useState(() =>
+    initialCaptures && initialCaptures.length > 0 ? 'multi' : 'single'
+  );
+  const [sessionCaptures, setSessionCaptures] = useState(() =>
+    Array.isArray(initialCaptures) ? initialCaptures : []
+  );
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [autoAdvancePot, setAutoAdvancePot] = useState(true);
+  const [recoverableDraft, setRecoverableDraft] = useState(null);
+  const isConfirmingRef = useRef(false);
+  const draftSaveTimerRef = useRef(null);
+  const didMountWithInitialRef = useRef(Boolean(initialCaptures && initialCaptures.length > 0));
+
+  const nativeCapable = useMemo(() => isNativeApp(), []);
+
+  // Load any unsaved draft left over from a mobile PWA tab reload / OS kill during native camera use
+  useEffect(() => {
+    if (!supportsMulti || didMountWithInitialRef.current) return;
+    let active = true;
+    loadCaptureDraft().then((draft) => {
+      if (active && Array.isArray(draft) && draft.length > 0) {
+        setRecoverableDraft(draft);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [supportsMulti]);
+
+  // Auto-save staged multi-shot captures to IndexedDB so reloads/OS kills never lose them
+  useEffect(() => {
+    if (!supportsMulti) return;
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    if (sessionCaptures.length === 0) {
+      return;
+    }
+    draftSaveTimerRef.current = setTimeout(() => {
+      draftSaveTimerRef.current = null;
+      saveCaptureDraft(sessionCaptures);
+    }, 250);
+    return () => {
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+    };
+  }, [sessionCaptures, supportsMulti]);
+
+  // Hide mobile bottom nav & pause background sync/animations while capture sheet is open
   useEffect(() => {
     document.body.classList.add('camera-active');
     window.dispatchEvent(new Event('camera:toggle'));
@@ -78,18 +116,25 @@ export default function CameraCapture({
     };
   }, []);
 
-  // Tap-to-Focus Reticle
-  const [tapReticle, setTapReticle] = useState(null); // { x, y, status: 'focusing' | 'locked' }
-
   // Pot Trial Walkthrough Navigation State
   const [currentTrialIdx, setCurrentTrialIdx] = useState(() => {
     if (trial && trials && trials.length > 0) {
-      const idx = trials.findIndex(t => t.ID === trial.ID);
+      const idx = trials.findIndex((t) => t.ID === trial.ID);
       return idx >= 0 ? idx : 0;
     }
     return 0;
   });
-  const [autoAdvancePot, setAutoAdvancePot] = useState(true);
+
+  const [prevTrialId, setPrevTrialId] = useState(trial?.ID);
+  if (trial?.ID !== prevTrialId) {
+    setPrevTrialId(trial?.ID);
+    if (trial && trials && trials.length > 0) {
+      const idx = trials.findIndex((t) => t.ID === trial.ID);
+      if (idx >= 0 && idx !== currentTrialIdx) {
+        setCurrentTrialIdx(idx);
+      }
+    }
+  }
 
   const activeTrial = useMemo(() => {
     if (trials && trials.length > 0 && currentTrialIdx >= 0 && currentTrialIdx < trials.length) {
@@ -98,422 +143,6 @@ export default function CameraCapture({
     return trial;
   }, [trials, currentTrialIdx, trial]);
 
-  const [prevTrialId, setPrevTrialId] = useState(trial?.ID);
-  if (trial?.ID !== prevTrialId) {
-    setPrevTrialId(trial?.ID);
-    if (trial && trials && trials.length > 0) {
-      const idx = trials.findIndex(t => t.ID === trial.ID);
-      if (idx >= 0 && idx !== currentTrialIdx) {
-        setCurrentTrialIdx(idx);
-      }
-    }
-  }
-
-  // ── High-Efficiency 1080p Optical Stream Initialization (Mount/Unmount ONLY) ─
-  useEffect(() => {
-    let isCancelled = false;
-    let restartAttempts = 0;
-    let restartTimer = null;
-
-    const DEFAULT_CONSTRAINTS = {
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 2560, min: 1280 },
-        height: { ideal: 1440, min: 720 },
-        frameRate: { ideal: 30, max: 30 }
-      }
-    };
-
-    const stopStreamTracks = (s) => {
-      if (!s) return;
-      s.getTracks().forEach(track => {
-        try { track.onended = null; } catch { /* ignore */ }
-        try {
-          const torchOff = track.applyConstraints?.({ advanced: [{ torch: false }] });
-          if (torchOff && typeof torchOff.catch === 'function') {
-            torchOff.catch(() => { /* ignore unsupported torch constraint */ });
-          }
-        } catch { /* ignore */ }
-        try { track.stop(); } catch { /* ignore */ }
-      });
-    };
-
-    const startCamera = async (constraints) => {
-      if (isCancelled) return;
-      try {
-        const s = await navigator.mediaDevices.getUserMedia(constraints);
-
-        // If unmounted while awaiting getUserMedia, immediately release hardware & abort
-        if (isCancelled) {
-          stopStreamTracks(s);
-          return;
-        }
-
-        // Stop any stale prior stream before switching
-        if (streamRef.current && streamRef.current !== s) {
-          stopStreamTracks(streamRef.current);
-        }
-
-        streamRef.current = s;
-        setStream(s);
-
-        const videoEl = videoRef.current;
-        if (videoEl) {
-          videoEl.srcObject = s;
-          videoEl.setAttribute('playsinline', true);
-          videoEl.setAttribute('autoplay', true);
-          videoEl.muted = true;
-          try {
-            await videoEl.play();
-          } catch { /* ignore */ }
-          if (!isCancelled && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
-            setIsStreamReady(true);
-          }
-        }
-
-        const track = s.getVideoTracks()[0];
-        if (track) {
-          const capabilities = track.getCapabilities ? track.getCapabilities() : {};
-          setTrackCapabilities(capabilities);
-
-          if (capabilities.torch) setFlashSupported(true);
-          if (capabilities.zoom) {
-            setZoomSupported(true);
-            setZoomLevel(capabilities.zoom.min || 1);
-          }
-          if (capabilities.exposureCompensation) setExposureSupported(true);
-          if (capabilities.focusMode) setFocusSupported(true);
-
-          // Enable continuous hardware metering + gentle ISP clarity/color boost when supported by device
-          try {
-            const autoAdvanced = {};
-            if (Array.isArray(capabilities.whiteBalanceMode) && capabilities.whiteBalanceMode.includes('continuous')) {
-              autoAdvanced.whiteBalanceMode = 'continuous';
-            }
-            if (Array.isArray(capabilities.exposureMode) && capabilities.exposureMode.includes('continuous')) {
-              autoAdvanced.exposureMode = 'continuous';
-            }
-            if (Array.isArray(capabilities.focusMode) && capabilities.focusMode.includes('continuous')) {
-              autoAdvanced.focusMode = 'continuous';
-            }
-            if (capabilities.saturation?.max && capabilities.saturation?.min !== undefined) {
-              const midSat = (capabilities.saturation.min + capabilities.saturation.max) / 2;
-              autoAdvanced.saturation = Math.min(capabilities.saturation.max, midSat * 1.12);
-            }
-            if (capabilities.contrast?.max && capabilities.contrast?.min !== undefined) {
-              const midCon = (capabilities.contrast.min + capabilities.contrast.max) / 2;
-              autoAdvanced.contrast = Math.min(capabilities.contrast.max, midCon * 1.06);
-            }
-            if (capabilities.sharpness?.max && capabilities.sharpness?.min !== undefined) {
-              const midSharp = (capabilities.sharpness.min + capabilities.sharpness.max) / 2;
-              autoAdvanced.sharpness = Math.min(capabilities.sharpness.max, midSharp * 1.15);
-            }
-            if (Object.keys(autoAdvanced).length > 0) {
-              track.applyConstraints({ advanced: [autoAdvanced] }).catch((err) => logger.warn('[Camera] Auto constraint apply skipped:', err?.message || err));
-            }
-          } catch { /* ignore */ }
-
-          // Initialize hardware ImageCapture API for real HDR/ISP still-photo capture (instead of video screenshots)
-          imageCaptureRef.current = null;
-          photoCapabilitiesRef.current = null;
-          if (typeof window !== 'undefined' && typeof window.ImageCapture === 'function') {
-            try {
-              const ic = new window.ImageCapture(track);
-              imageCaptureRef.current = ic;
-              if (typeof ic.getPhotoCapabilities === 'function') {
-                ic.getPhotoCapabilities()
-                  .then((pCaps) => {
-                    if (!isCancelled && imageCaptureRef.current === ic) {
-                      photoCapabilitiesRef.current = pCaps || null;
-                    }
-                  })
-                  .catch((err) => logger.warn('[Camera] Photo capabilities query failed:', err?.message || err));
-              }
-            } catch {
-              imageCaptureRef.current = null;
-            }
-          }
-
-          // Watchdog: recover ONLY if OS genuinely kills the live track while mounted
-          track.onended = () => {
-            if (isCancelled || streamRef.current !== s || isRestartingRef.current) return;
-            if (restartAttempts >= 2) return;
-            restartAttempts += 1;
-            isRestartingRef.current = true;
-            setIsStreamReady(false);
-            console.warn(`[Camera] Track ended unexpectedly (attempt ${restartAttempts}), recovering...`);
-            restartTimer = setTimeout(async () => {
-              if (isCancelled) return;
-              try {
-                await startCamera(DEFAULT_CONSTRAINTS);
-              } finally {
-                isRestartingRef.current = false;
-              }
-            }, 300);
-          };
-        }
-      } catch (err) {
-        if (isCancelled) return;
-        console.warn('[CameraCapture] Camera 2K/1080p fallback down to 1080p/720p/generic:', err);
-        if (constraints?.video?.width?.ideal === 2560) {
-          await startCamera({
-            video: {
-              facingMode: { ideal: 'environment' },
-              width: { ideal: 1920, min: 1280 },
-              height: { ideal: 1080, min: 720 },
-              frameRate: { ideal: 30, max: 30 }
-            }
-          });
-        } else if (constraints?.video?.width?.ideal === 1920) {
-          await startCamera({
-            video: {
-              facingMode: { ideal: 'environment' },
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 24, max: 24 }
-            }
-          });
-        } else if (constraints?.video !== true) {
-          await startCamera({ video: true });
-        } else {
-          toastService.show({ msg: 'Camera access denied or unavailable.', type: 'error' });
-          if (onCloseRef.current) onCloseRef.current();
-        }
-      }
-    };
-
-    // 1080p (1920x1080) at 30fps: ultra-sharp, zero lag, phone stays cool, no blackouts
-    startCamera(DEFAULT_CONSTRAINTS).catch(() => { /* handled inside startCamera */ });
-
-    // Track video readiness & recover seamlessly from OS pauses/visibility switches
-    const videoEl = videoRef.current;
-    const handleVideoReady = () => {
-      if (!isCancelled && videoEl && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
-        setIsStreamReady(true);
-      }
-    };
-    const handleStall = () => {
-      if (!isCancelled && videoEl && videoEl.paused && streamRef.current) {
-        videoEl.play().catch((err) => logger.warn('[Camera] Video play on stall failed:', err?.message || err));
-      }
-    };
-    const handleVisibilityChange = () => {
-      if (isCancelled || document.visibilityState !== 'visible') return;
-      const track = streamRef.current?.getVideoTracks()?.[0];
-      if (!track || track.readyState === 'ended') {
-        if (!isRestartingRef.current) {
-          isRestartingRef.current = true;
-          setIsStreamReady(false);
-          startCamera(DEFAULT_CONSTRAINTS).finally(() => {
-            isRestartingRef.current = false;
-          });
-        }
-      } else if (videoEl && videoEl.paused) {
-        videoEl.play().catch((err) => logger.warn('[Camera] Video play on resume failed:', err?.message || err));
-      }
-    };
-
-    if (videoEl) {
-      videoEl.addEventListener('loadeddata', handleVideoReady);
-      videoEl.addEventListener('playing', handleVideoReady);
-      videoEl.addEventListener('stalled', handleStall);
-      videoEl.addEventListener('pause', handleStall);
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      isCancelled = true;
-      if (restartTimer) clearTimeout(restartTimer);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (videoEl) {
-        videoEl.removeEventListener('loadeddata', handleVideoReady);
-        videoEl.removeEventListener('playing', handleVideoReady);
-        videoEl.removeEventListener('stalled', handleStall);
-        videoEl.removeEventListener('pause', handleStall);
-        videoEl.srcObject = null;
-      }
-      stopStreamTracks(streamRef.current);
-      streamRef.current = null;
-    };
-  }, []);
-
-  // Monitor preview dimensions for responsive aspect-ratio containment
-  useEffect(() => {
-    if (!previewParentRef.current) return;
-    
-    const updateDims = () => {
-      if (previewParentRef.current) {
-        setParentDims({
-          width: previewParentRef.current.clientWidth,
-          height: previewParentRef.current.clientHeight
-        });
-      }
-    };
-
-    updateDims();
-    const observer = new ResizeObserver(updateDims);
-    observer.observe(previewParentRef.current);
-    return () => observer.disconnect();
-  }, []);
-
-  // ── Tap-to-Focus Handler ──────────────────────────────────────────────────
-  const handleTapToFocus = useCallback(async (e) => {
-    if (!videoRef.current || !stream) return;
-    const rect = videoRef.current.getBoundingClientRect();
-    const clientX = e.clientX ?? e.touches?.[0]?.clientX;
-    const clientY = e.clientY ?? e.touches?.[0]?.clientY;
-    if (clientX === undefined || clientY === undefined) return;
-
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-
-    setTapReticle({ x, y, status: 'focusing' });
-    triggerHaptic('light');
-
-    const normX = Math.max(0, Math.min(1, x / rect.width));
-    const normY = Math.max(0, Math.min(1, y / rect.height));
-
-    const track = stream.getVideoTracks()[0];
-    if (track && track.applyConstraints && trackCapabilities.pointsOfInterest) {
-      try {
-        await track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x: normX, y: normY }] }] });
-      } catch { /* ignore */ }
-    }
-
-    setTimeout(() => {
-      setTapReticle(prev => prev ? { ...prev, status: 'locked' } : null);
-    }, 280);
-
-    setTimeout(() => {
-      setTapReticle(null);
-    }, 1500);
-  }, [stream, trackCapabilities]);
-
-  // ── Smart Focus Mode (Continuous AF vs Lock AF) ───────────────────────────
-  const toggleFocusMode = async () => {
-    if (!stream) return;
-    const track = stream.getVideoTracks()[0];
-    if (!track || !track.applyConstraints) return;
-
-    try {
-      if (focusMode === 'continuous') {
-        let focusConstraint = 'continuous';
-        if (trackCapabilities.focusMode?.includes('single-shot')) {
-          focusConstraint = 'single-shot';
-        } else if (trackCapabilities.focusMode?.includes('manual')) {
-          focusConstraint = 'manual';
-        }
-
-        await track.applyConstraints({ advanced: [{ focusMode: focusConstraint }] });
-        setFocusMode('locked');
-        triggerHaptic('medium');
-        toastService.show({ msg: 'Focus locked onto current distance 🔒', type: 'info' });
-      } else {
-        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-        setFocusMode('continuous');
-        triggerHaptic('light');
-        toastService.show({ msg: 'Continuous Auto Focus active 🟢', type: 'success' });
-      }
-    } catch (err) {
-      console.warn('[CameraCapture] Focus toggle error:', err);
-    }
-  };
-
-  // ── Force Re-Focus Sweep ──────────────────────────────────────────────────
-  const handleForceRefocus = async () => {
-    if (!stream) return;
-    const track = stream.getVideoTracks()[0];
-    if (!track || !track.applyConstraints) return;
-
-    try {
-      triggerHaptic('light');
-      setTapReticle({ 
-        x: (videoRef.current?.clientWidth || 300) / 2, 
-        y: (videoRef.current?.clientHeight || 400) / 2, 
-        status: 'focusing' 
-      });
-
-      await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-      setFocusMode('continuous');
-
-      setTimeout(() => {
-        setTapReticle(prev => prev ? { ...prev, status: 'locked' } : null);
-      }, 350);
-      setTimeout(() => setTapReticle(null), 1400);
-
-      toastService.show({ msg: 'Lens calibrated on crop canopy 🎯', type: 'info' });
-    } catch { /* ignore */ }
-  };
-
-  // ── Torch / Flashlight Toggle ─────────────────────────────────────────────
-  const toggleFlash = async () => {
-    if (!stream) return;
-    const track = stream.getVideoTracks()[0];
-    if (track && track.applyConstraints) {
-      try {
-        const next = !flashOn;
-        await track.applyConstraints({ advanced: [{ torch: next }] });
-        setFlashOn(next);
-        triggerHaptic('light');
-      } catch { /* ignore */ }
-    }
-  };
-
-  // ── Zoom Control (1x / 2x) ────────────────────────────────────────────────
-  const toggleZoom = async () => {
-    if (!stream || !zoomSupported) return;
-    const track = stream.getVideoTracks()[0];
-    if (!track || !track.applyConstraints) return;
-
-    const maxZ = Math.min(trackCapabilities.zoom?.max || 2, 3);
-    const nextZoom = zoomLevel > 1.2 ? (trackCapabilities.zoom?.min || 1) : maxZ;
-    try {
-      await track.applyConstraints({ advanced: [{ zoom: nextZoom }] });
-      setZoomLevel(nextZoom);
-      triggerHaptic('light');
-    } catch { /* ignore */ }
-  };
-
-  // ── Exposure Compensation ─────────────────────────────────────────────────
-  const cycleExposure = async () => {
-    if (!stream || !exposureSupported) return;
-    const track = stream.getVideoTracks()[0];
-    if (!track || !track.applyConstraints) return;
-
-    const minEv = trackCapabilities.exposureCompensation?.min || -2;
-    const maxEv = trackCapabilities.exposureCompensation?.max || 2;
-    
-    let nextEv;
-    if (exposureEV === 0) nextEv = Math.min(0.5, maxEv);
-    else if (exposureEV === 0.5) nextEv = Math.max(-0.5, minEv);
-    else if (exposureEV === -0.5) nextEv = Math.min(1.0, maxEv);
-    else nextEv = 0;
-
-    try {
-      await track.applyConstraints({ advanced: [{ exposureCompensation: nextEv }] });
-      setExposureEV(nextEv);
-      triggerHaptic('light');
-      const label = nextEv === 0 ? 'Normal EV (0)' : nextEv > 0 ? `+${nextEv} EV (Brightened)` : `${nextEv} EV (Reduced Glare)`;
-      toastService.show({ msg: `Exposure: ${label}`, type: 'info' });
-    } catch { /* ignore */ }
-  };
-
-  // ── Aspect Ratio Cycle Handler ────────────────────────────────────────────
-  const cycleAspectRatio = () => {
-    const ratios = ['3:4', '1:1', '9:16'];
-    const nextRatio = ratios[(ratios.indexOf(aspectRatio) + 1) % ratios.length];
-    setAspectRatio(nextRatio);
-    if (onAspectChange) onAspectChange(nextRatio);
-    triggerHaptic('light');
-  };
-
-  // ── Grid Guide Switcher ───────────────────────────────────────────────────
-  const cycleGridMode = () => {
-    triggerHaptic('light');
-    setGridMode(prev => prev === 'pot' ? 'thirds' : prev === 'thirds' ? 'off' : 'pot');
-  };
-
-  // ── Pot Navigation Handlers (Walkthrough) ─────────────────────────────────
   const handleNextPot = useCallback(() => {
     if (!trials || trials.length === 0) return;
     triggerHaptic('light');
@@ -530,722 +159,544 @@ export default function CameraCapture({
     if (onSelectTrial) onSelectTrial(trials[prevIdx]);
   }, [currentTrialIdx, trials, onSelectTrial]);
 
-  // Fast 8x8 pixel sample check (<0.1ms) to guarantee we NEVER save a solid-black frame
-  const isCanvasAllBlack = (ctx, width, height) => {
-    try {
-      const steps = 8;
-      for (let gy = 1; gy <= steps; gy++) {
-        const py = Math.min(height - 1, Math.floor((gy * height) / (steps + 1)));
-        for (let gx = 1; gx <= steps; gx++) {
-          const px = Math.min(width - 1, Math.floor((gx * width) / (steps + 1)));
-          const pixel = ctx.getImageData(px, py, 1, 1).data;
-          if (pixel[0] + pixel[1] + pixel[2] > 8) {
-            return false;
-          }
-        }
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  // Process one or more captured/selected full-quality data URLs
+  const commitCapturedDataUrls = useCallback(
+    (dataUrls = []) => {
+      const validUrls = dataUrls.filter((u) => typeof u === 'string' && u.startsWith('data:image/'));
+      if (validUrls.length === 0) return;
 
-  // ── High-Speed, Ultra-Reliable Still Capture Engine ──────────────────────
-  const captureSingleFrame = async () => {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (!video || !canvas) return null;
+      triggerHaptic('medium');
 
-    // Ensure live video track & actual decoded video frame (NO fake 1920x1080 fallback!)
-    const track = streamRef.current?.getVideoTracks?.()?.[0];
-    if (!track || track.readyState !== 'live') return null;
-
-    if (video.paused) {
-      try { await video.play(); } catch { /* ignore */ }
-    }
-
-    const videoWidth = video.videoWidth;
-    const videoHeight = video.videoHeight;
-    if (!videoWidth || !videoHeight || video.readyState < 2) return null;
-
-    // Avoid desynchronized:true which can produce black GPU readbacks on Android Chrome
-    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
-    if (!ctx) return null;
-
-    const displayWidth = video.clientWidth;
-    const displayHeight = video.clientHeight;
-    const targetRatio = displayWidth && displayHeight ? displayWidth / displayHeight : (videoWidth / videoHeight);
-
-    const cropAndEncodeSource = (source, sourceW, sourceH, maxEdge = 2560) => {
-      const sourceRatio = sourceW / sourceH;
-      let sx, sy, sw, sh;
-      if (sourceRatio > targetRatio) {
-        sh = sourceH;
-        sw = sourceH * targetRatio;
-        sx = (sourceW - sw) / 2;
-        sy = 0;
-      } else {
-        sw = sourceW;
-        sh = sourceW / targetRatio;
-        sx = 0;
-        sy = (sourceH - sh) / 2;
-      }
-      let dw = Math.round(sw);
-      let dh = Math.round(sh);
-      if (dw > maxEdge || dh > maxEdge) {
-        const scale = maxEdge / Math.max(dw, dh);
-        dw = Math.round(dw * scale);
-        dh = Math.round(dh * scale);
-      }
-      canvas.width = dw;
-      canvas.height = dh;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      if (colorEnhance === 'vivid' && 'filter' in ctx) {
-        ctx.filter = 'contrast(1.08) saturate(1.20) brightness(1.01)';
-      } else if ('filter' in ctx) {
-        ctx.filter = 'none';
-      }
-      ctx.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
-      if ('filter' in ctx) {
-        ctx.filter = 'none';
+      // Standard Single Shot Mode: hand off directly to Cropper/Review & close sheet
+      if (captureMode === 'single' && sessionCaptures.length === 0 && validUrls.length === 1) {
+        onCapture?.(validUrls[0]);
+        onCloseRef.current?.();
+        return;
       }
 
-      // Pro ISP Clarity Pass (Unsharp Mask + Sunlight Highlight Recovery) when Vivid mode is active
-      if (colorEnhance === 'vivid' && dw > 100 && dh > 100) {
-        try {
-          const imgData = ctx.getImageData(0, 0, dw, dh);
-          const data = imgData.data;
-          const copy = new Uint8ClampedArray(data);
-          const row = dw * 4;
-          const amount = 0.28; // crisp foliage/weed edges without halos
-          for (let y = 1; y < dh - 1; y++) {
-            const yOff = y * row;
-            for (let x = 1; x < dw - 1; x++) {
-              const i = yOff + x * 4;
-              for (let c = 0; c < 3; c++) {
-                const center = copy[i + c];
-                const avg = (copy[i - 4 + c] + copy[i + 4 + c] + copy[i - row + c] + copy[i + row + c]) * 0.25;
-                let val = center + (center - avg) * amount;
-                // Gentle highlight roll-off so sunlit leaves don't wash out
-                if (val > 230) val = 230 + (val - 230) * 0.55;
-                data[i + c] = val < 0 ? 0 : val > 255 ? 255 : val;
-              }
-            }
-          }
-          ctx.putImageData(imgData, 0, 0);
-        } catch { /* skip on memory-constrained devices */ }
-      }
-      return { dw, dh };
-    };
+      // Multi-Pot / Multi-Photo Mode: stage captures locally without saving prematurely
+      const now = new Date().toISOString();
+      const targetList = trials && trials.length > 0 ? trials : [];
+      const baseLen = sessionCaptures.length;
 
-    // 1. Primary Path: Real Hardware Still-Photo via ImageCapture.takePhoto()
-    // Triggers phone's full ISP (HDR, realistic green color grading, multi-frame detail)
-    if (imageCaptureRef.current && captureMode !== 'burst') {
+      const added = validUrls.map((dataUrl, i) => {
+        const itemTrial =
+          targetList.length > 0
+            ? targetList[(currentTrialIdx + (autoAdvancePot ? i : 0)) % targetList.length]
+            : activeTrial;
+        const count = baseLen + i + 1;
+        return {
+          id: `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`,
+          dataUrl,
+          targetTrial: itemTrial,
+          trialId: itemTrial?.ID,
+          potLabel: itemTrial?.PotLabel || itemTrial?.PlotNumber || `Pot #${count}`,
+          plotNumber: itemTrial?.PlotNumber,
+          treatmentName: itemTrial?.FormulationName || 'Untreated Control',
+          count,
+          timestamp: now,
+        };
+      });
+
+      setSessionCaptures((prev) => [...prev, ...added]);
+
+      const label =
+        added.length === 1
+          ? `📸 ${added[0].potLabel} added! (${baseLen + 1})`
+          : `📸 ${added.length} photos added! (${baseLen + added.length})`;
+      toastService.show({ msg: label, type: 'info', duration: 1800 });
+
+      if (autoAdvancePot && targetList.length > 1) {
+        const nextIdx = (currentTrialIdx + validUrls.length) % targetList.length;
+        setCurrentTrialIdx(nextIdx);
+        if (onSelectTrial) onSelectTrial(targetList[nextIdx]);
+      }
+
+      if (captureMode === 'single') {
+        setCaptureMode('multi');
+      }
+    },
+    [captureMode, sessionCaptures.length, onCapture, trials, currentTrialIdx, autoAdvancePot, activeTrial, onSelectTrial]
+  );
+
+  // Launch Native Camera (Capacitor Camera plugin on Android/iOS, native file-capture intent on Web/PWA)
+  const handleTakePhoto = useCallback(async () => {
+    if (isCapturing) return;
+    triggerHaptic('light');
+
+    if (nativeCapable) {
+      setIsCapturing(true);
       try {
-        const pCaps = photoCapabilitiesRef.current;
-        const photoSettings = {};
-        if (pCaps?.imageWidth?.max) {
-          photoSettings.imageWidth = Math.min(pCaps.imageWidth.max, 3840);
+        const dataUrl = await takeNativePhoto({ quality: 95 });
+        if (dataUrl) {
+          commitCapturedDataUrls([dataUrl]);
         }
-        if (pCaps?.imageHeight?.max) {
-          photoSettings.imageHeight = Math.min(pCaps.imageHeight.max, 3840);
-        }
-        if (Array.isArray(pCaps?.fillLightMode)) {
-          if (flashOn && pCaps.fillLightMode.includes('flash')) {
-            photoSettings.fillLightMode = 'flash';
-          } else if (!flashOn && pCaps.fillLightMode.includes('off')) {
-            photoSettings.fillLightMode = 'off';
-          }
-        }
-
-        let blob = null;
-        try {
-          blob = await imageCaptureRef.current.takePhoto(
-            Object.keys(photoSettings).length > 0 ? photoSettings : undefined
-          );
-        } catch {
-          // Retry takePhoto() with default device settings if custom dimensions were rejected
-          blob = await imageCaptureRef.current.takePhoto();
-        }
-        if (blob && blob.size > 0) {
-          if (typeof createImageBitmap === 'function') {
-            const bitmap = await createImageBitmap(blob);
-            try {
-              const { dw, dh } = cropAndEncodeSource(bitmap, bitmap.width, bitmap.height, 2560, 0.94);
-              if (!isCanvasAllBlack(ctx, dw, dh)) {
-                const stillUrl = canvas.toDataURL('image/jpeg', 0.94);
-                canvas.width = 0;
-                canvas.height = 0;
-                return stillUrl;
-              }
-            } finally {
-              try { bitmap.close(); } catch { /* ignore */ }
-            }
-          } else {
-            const objUrl = URL.createObjectURL(blob);
-            try {
-              const img = await new Promise((resolve, reject) => {
-                const el = new Image();
-                el.onload = () => resolve(el);
-                el.onerror = reject;
-                el.src = objUrl;
-              });
-              const { dw, dh } = cropAndEncodeSource(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 2560, 0.94);
-              if (!isCanvasAllBlack(ctx, dw, dh)) {
-                const stillUrl = canvas.toDataURL('image/jpeg', 0.94);
-                canvas.width = 0;
-                canvas.height = 0;
-                return stillUrl;
-              }
-            } finally {
-              URL.revokeObjectURL(objUrl);
-            }
-          }
-        }
-      } catch (icErr) {
-        console.warn('[CameraCapture] ImageCapture.takePhoto() fallback to video frame:', icErr?.message || icErr);
-      }
-    }
-
-    // 2. Fallback Path: Video stream frame capture (iOS Safari, Firefox, Burst mode)
-    const capDimension = 1920;
-    const { dw: destW, dh: destH } = cropAndEncodeSource(video, videoWidth, videoHeight, capDimension, 0.92);
-
-    // If sensor briefly delivered a black frame, wait 120ms for next decoded frame and retry once
-    if (isCanvasAllBlack(ctx, destW, destH)) {
-      await new Promise(r => setTimeout(r, 120));
-      if (video.videoWidth > 0 && video.readyState >= 2) {
-        cropAndEncodeSource(video, videoWidth, videoHeight, capDimension, 0.92);
-      }
-      if (isCanvasAllBlack(ctx, destW, destH)) {
-        return null;
-      }
-    }
-
-    // High quality JPEG (0.92) — immediately release GPU canvas backing buffer after readback
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    canvas.width = 0;
-    canvas.height = 0;
-    return dataUrl;
-  };
-
-  // ── Shutter Action ────────────────────────────────────────────────────────
-  const handleShutterPress = async () => {
-    if (isCapturing || !videoRef.current || !isStreamReady) return;
-    setIsCapturing(true);
-
-    const capturedDataUrl = await captureSingleFrame();
-    if (!capturedDataUrl) {
-      setIsCapturing(false);
-      toastService.show({ msg: 'Camera frame not ready yet — please tap shutter again.', type: 'warn', duration: 2000 });
-      return;
-    }
-
-    setShutterFlash(true);
-    triggerHaptic('medium');
-    setTimeout(() => setShutterFlash(false), 80);
-
-    const currentTargetTrial = activeTrial;
-    const newCount = sessionCaptures.length + 1;
-    const captureMeta = {
-      id: `${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      dataUrl: capturedDataUrl,
-      targetTrial: currentTargetTrial,
-      trialId: currentTargetTrial?.ID,
-      potLabel: currentTargetTrial?.PotLabel || currentTargetTrial?.PlotNumber || `Pot #${newCount}`,
-      plotNumber: currentTargetTrial?.PlotNumber,
-      treatmentName: currentTargetTrial?.FormulationName || 'Untreated Control',
-      count: newCount,
-      timestamp: new Date().toISOString()
-    };
-
-    setSessionCaptures(prev => [...prev, captureMeta]);
-
-    // Burst (3x) Mode execution
-    if (captureMode === 'burst') {
-      const burstList = [captureMeta];
-      for (let b = 1; b <= 2; b++) {
-        await new Promise(r => setTimeout(r, 120));
-        setShutterFlash(true);
-        triggerHaptic('light');
-        setTimeout(() => setShutterFlash(false), 70);
-        const nextUrl = await captureSingleFrame();
-        if (nextUrl) {
-          burstList.push({
-            id: `${Date.now()}_${b}_${Math.random().toString(36).substr(2, 6)}`,
-            dataUrl: nextUrl,
-            targetTrial: currentTargetTrial,
-            trialId: currentTargetTrial?.ID,
-            potLabel: currentTargetTrial?.PotLabel || currentTargetTrial?.PlotNumber || `Photo #${newCount + b}`,
-            plotNumber: currentTargetTrial?.PlotNumber,
-            treatmentName: currentTargetTrial?.FormulationName || 'Untreated Control',
-            count: newCount + b,
-            timestamp: new Date().toISOString()
+      } catch (err) {
+        if (!isUserCancelError(err)) {
+          toastService.show({
+            msg: 'Unable to open camera. Please check camera permission or use Gallery.',
+            type: 'error',
           });
         }
+      } finally {
+        setIsCapturing(false);
       }
-      setSessionCaptures(prev => [...prev, ...burstList.slice(1)]);
-      if (!onMultiCaptureDone && onBurstCapture) {
-        burstList.forEach((item, idx) => onBurstCapture(item.dataUrl, newCount + idx, currentTargetTrial));
-      }
-      setIsCapturing(false);
       return;
     }
 
-    // Multi-Pot Mode execution
-    if (captureMode === 'multi') {
-      // Stage locally in sessionCaptures - DO NOT save immediately.
-      // User will review, crop, adjust dates & tags on 'Done'.
-      toastService.show({ 
-          msg: `📸 Pot ${captureMeta.potLabel} captured! (${newCount})`, 
-          type: 'info',
-          duration: 1800
+    // Web / Mobile PWA: open phone's real native camera app (zero in-app video stream)
+    if (cameraInputRef.current) {
+      cameraInputRef.current.value = '';
+      cameraInputRef.current.click();
+    }
+  }, [isCapturing, nativeCapable, commitCapturedDataUrls]);
+
+  const handleOpenGallery = useCallback(() => {
+    if (isCapturing) return;
+    triggerHaptic('light');
+    if (galleryInputRef.current) {
+      galleryInputRef.current.value = '';
+      galleryInputRef.current.click();
+    }
+  }, [isCapturing]);
+
+  const handleFilesSelected = useCallback(
+    async (e) => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (files.length === 0) return;
+
+      setIsCapturing(true);
+      try {
+        const results = [];
+        for (const file of files) {
+          if (!file.type || file.type.startsWith('image/')) {
+            try {
+              const dataUrl = await readFileAsDataUrl(file);
+              if (dataUrl) results.push(dataUrl);
+            } catch {
+              // Skip unreadable individual files
+            }
+          }
+        }
+        if (results.length > 0) {
+          commitCapturedDataUrls(results);
+        } else {
+          toastService.show({ msg: 'No valid image selected.', type: 'warning' });
+        }
+      } finally {
+        setIsCapturing(false);
+      }
+    },
+    [commitCapturedDataUrls]
+  );
+
+  const handleRemoveCapture = useCallback(
+    async (item) => {
+      if (isConfirmingRef.current) return;
+      isConfirmingRef.current = true;
+      try {
+        const ok = await confirm(
+          `Remove captured photo for ${item.potLabel || 'this plot'}?`,
+          { title: 'Remove Photo', confirmLabel: 'Remove', cancelLabel: 'Keep Photo', variant: 'danger' }
+        );
+        if (!ok) return;
+        triggerHaptic('light');
+        setSessionCaptures((prev) => {
+          const next = prev.filter((c) => c.id !== item.id);
+          if (next.length === 0) {
+            clearCaptureDraft();
+          }
+          return next;
         });
-
-      if (autoAdvancePot && trials && trials.length > 1) {
-        handleNextPot();
+      } finally {
+        isConfirmingRef.current = false;
       }
+    },
+    [confirm]
+  );
 
-      setIsCapturing(false);
+  const handleRecoverDraft = useCallback(() => {
+    if (!recoverableDraft || recoverableDraft.length === 0) return;
+    triggerHaptic('success');
+    setSessionCaptures(recoverableDraft);
+    setCaptureMode('multi');
+    setRecoverableDraft(null);
+    toastService.show({ msg: `Recovered ${recoverableDraft.length} unsaved photo(s)!`, type: 'success' });
+  }, [recoverableDraft]);
+
+  const handleDiscardDraft = useCallback(async () => {
+    if (!recoverableDraft || recoverableDraft.length === 0 || isConfirmingRef.current) return;
+    isConfirmingRef.current = true;
+    try {
+      const ok = await confirm(
+        `Permanently discard ${recoverableDraft.length} recovered unsaved photo(s)?`,
+        { title: 'Discard Saved Draft', confirmLabel: 'Discard', cancelLabel: 'Keep Draft', variant: 'danger' }
+      );
+      if (!ok) return;
+      await clearCaptureDraft();
+      setRecoverableDraft(null);
+    } finally {
+      isConfirmingRef.current = false;
+    }
+  }, [recoverableDraft, confirm]);
+
+  const handleDoneCapturing = useCallback(() => {
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    if (sessionCaptures.length === 0) {
+      onCloseRef.current?.();
       return;
     }
-
-    // Standard Single Shot Mode
-    onCapture(capturedDataUrl);
-    setIsCapturing(false);
-    onClose();
-  };
-
-  const handleDoneCapturing = () => {
-    if (onMultiCaptureDone && sessionCaptures.length > 0) {
+    // Hand off safely to review modal / caller and clear the capture-stage draft
+    clearCaptureDraft();
+    if (onMultiCaptureDone) {
       onMultiCaptureDone(sessionCaptures);
-    } else {
-      onClose();
+      return;
     }
-  };
-
-  // ── Responsive Viewfinder Dimensions ──────────────────────────────────────
-  const getPreviewDimensions = () => {
-    if (!parentDims.width || !parentDims.height) {
-      return { width: '100%', height: '100%' };
+    if (onBurstCapture) {
+      sessionCaptures.forEach((item, idx) => {
+        onBurstCapture(item.dataUrl, idx + 1, item.targetTrial);
+      });
+      onCloseRef.current?.();
+      return;
     }
-
-    const targetRatio = aspectRatio === '1:1' ? 1.0 : aspectRatio === '3:4' ? 0.75 : 9 / 16;
-    const parentRatio = parentDims.width / parentDims.height;
-
-    let w, h;
-    if (parentRatio > targetRatio) {
-      h = parentDims.height;
-      w = h * targetRatio;
-    } else {
-      w = parentDims.width;
-      h = w / targetRatio;
+    if (onCapture) {
+      sessionCaptures.forEach((item) => onCapture(item.dataUrl));
     }
+    onCloseRef.current?.();
+  }, [onMultiCaptureDone, onBurstCapture, onCapture, sessionCaptures]);
 
-    return {
-      width: `${Math.round(w)}px`,
-      height: `${Math.round(h)}px`
-    };
-  };
+  const handleClose = useCallback(async () => {
+    if (isConfirmingRef.current) return;
+    if (sessionCaptures.length > 0) {
+      isConfirmingRef.current = true;
+      try {
+        const ok = await confirm(
+          `You have ${sessionCaptures.length} unsaved photo${sessionCaptures.length === 1 ? '' : 's'}. Discard them and close camera?`,
+          { title: 'Unsaved Photos', confirmLabel: 'Discard All', cancelLabel: 'Keep Capturing', variant: 'danger' }
+        );
+        if (!ok) return;
+        if (draftSaveTimerRef.current) {
+          clearTimeout(draftSaveTimerRef.current);
+          draftSaveTimerRef.current = null;
+        }
+        await clearCaptureDraft();
+        setSessionCaptures([]);
+      } finally {
+        isConfirmingRef.current = false;
+      }
+    }
+    onCloseRef.current?.();
+  }, [sessionCaptures.length, confirm]);
 
-  const previewStyle = getPreviewDimensions();
+  // Safeguard against accidental browser refresh, tab close, Escape key, or Android/browser Back button
+  useUnsavedPhotosGuard(sessionCaptures.length > 0, handleClose);
 
-  const cameraModalContent = (
-    <div className="fullscreen-overlay fixed inset-0 bg-black z-[10000] flex flex-col justify-center items-center overflow-hidden animate-fade-in select-none">
-      
-      {/* Shell with safe-area insets: fits entire mobile screen comfortably without clipping */}
-      <div className="camera-shell relative w-full h-full h-[100dvh] max-w-[760px] max-h-[960px] md:rounded-3xl overflow-hidden bg-[#020617] md:border md:border-white/10 md:shadow-[0_24px_80px_rgba(0,0,0,0.6)] flex flex-col justify-between items-center pt-[max(env(safe-area-inset-top),6px)] pb-[max(env(safe-area-inset-bottom),10px)] px-2 sm:px-4">
-        
-        {/* ── TOP MOBILE-FIRST TOOLBAR (Compact, zero overflow, fully fits 360px) ── */}
-        <div className="w-full flex items-center justify-between z-[10002] px-1 py-1 mb-1 text-white gap-1.5 shrink-0">
-          
-          {/* Aspect Ratio + Vivid/Raw Color Grading Pills */}
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={cycleAspectRatio}
-              className="px-2 py-0.5 text-[11px] font-black rounded-full bg-black/60 border border-white/20 text-slate-200 active:scale-95 transition shrink-0"
-              title="Cycle Aspect Ratio"
-            >
-              {aspectRatio}
-            </button>
-            <button
-              type="button"
-              onClick={() => { triggerHaptic('light'); setColorEnhance(m => m === 'vivid' ? 'raw' : 'vivid'); }}
-              className={`px-2 py-0.5 text-[10px] font-black rounded-full border active:scale-95 transition shrink-0 ${
-                colorEnhance === 'vivid'
-                  ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
-                  : 'bg-black/60 border-white/20 text-slate-300'
-              }`}
-              title="Toggle Natural Vivid Color Grading vs Raw Sensor"
-            >
-              {colorEnhance === 'vivid' ? 'Vivid' : 'Raw'}
-            </button>
-          </div>
+  const handleBackdropClick = useCallback(() => {
+    if (sessionCaptures.length > 0) {
+      toastService.show({
+        msg: `Protected: ${sessionCaptures.length} photo(s) kept safe. Tap "Done" to review & save, or "×" to discard.`,
+        type: 'info',
+        duration: 2400,
+      });
+    }
+  }, [sessionCaptures.length]);
 
-          {/* Mode Switcher: Single vs Multi vs Burst */}
-          <div className="flex items-center gap-0.5 bg-black/60 p-0.5 rounded-full border border-white/15 text-[11px] shrink-0">
-            <button
-              type="button"
-              onClick={() => { triggerHaptic('light'); setCaptureMode('single'); }}
-              className={`px-2.5 py-0.5 font-bold rounded-full transition-all ${
-                captureMode === 'single' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              Single
-            </button>
-            <button
-              type="button"
-              onClick={() => { triggerHaptic('light'); setCaptureMode('multi'); }}
-              className={`px-2.5 py-0.5 font-bold rounded-full flex items-center gap-1 transition-all ${
-                captureMode === 'multi' ? 'bg-emerald-500 text-white shadow-xs' : 'text-slate-300 hover:text-white'
-              }`}
-              title="Continuous Multi-Pot capture across plots"
-            >
-              <span>Multi</span>
-              {sessionCaptures.length > 0 && (
-                <span className="w-3.5 h-3.5 rounded-full bg-white text-emerald-800 text-[9px] font-black flex items-center justify-center">
-                  {sessionCaptures.length}
-                </span>
-              )}
-            </button>
-            {allowBurst && (
+  const potBadge =
+    activeTrial?.PotLabel ||
+    (activeTrial?.PotRow && activeTrial?.PotCol ? `R${activeTrial.PotRow}C${activeTrial.PotCol}` : '') ||
+    (activeTrial?.PlotNumber ? `Plot #${activeTrial.PlotNumber}` : '');
+
+  const captureModalContent = (
+    <div
+      className="fullscreen-overlay fixed inset-0 bg-slate-950/92 z-[10000] flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 animate-fade-in select-none"
+      onClick={handleBackdropClick}
+    >
+      {/* Hidden native photo-only inputs (no live video stream) */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleFilesSelected}
+        className="hidden"
+        aria-label="Take photo with native camera"
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        multiple={captureMode === 'multi'}
+        onChange={handleFilesSelected}
+        className="hidden"
+        aria-label="Select photo from gallery"
+      />
+
+      <div
+        className="camera-shell relative w-full sm:max-w-[520px] max-h-[92dvh] rounded-t-3xl sm:rounded-3xl overflow-hidden bg-[#0b1220] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col text-white pt-4 pb-[max(env(safe-area-inset-bottom),18px)] px-4 sm:px-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header: Mode switcher + Done + Close */}
+        <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/10 shrink-0">
+          {supportsMulti ? (
+            <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-full border border-white/15 text-xs">
               <button
                 type="button"
-                onClick={() => { triggerHaptic('light'); setCaptureMode('burst'); }}
-                className={`px-2 py-0.5 font-bold rounded-full transition-all ${
-                  captureMode === 'burst' ? 'bg-amber-500 text-white shadow-xs' : 'text-slate-300 hover:text-white'
+                onClick={() => {
+                  triggerHaptic('light');
+                  setCaptureMode('single');
+                }}
+                className={`px-3 py-1 font-bold rounded-full transition-colors ${
+                  captureMode === 'single' ? 'bg-white text-slate-900' : 'text-slate-300 hover:text-white'
                 }`}
-                title="3-Shot Burst"
               >
-                Burst
+                Single
               </button>
-            )}
-          </div>
-
-          {/* Right Action: Torch Toggle + Done / Close Button */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {flashSupported && (
               <button
                 type="button"
-                onClick={toggleFlash}
-                className={`w-7 h-7 rounded-full flex items-center justify-center border transition ${
-                  flashOn ? 'bg-amber-400 text-amber-950 border-amber-300' : 'bg-black/60 text-white border-white/15'
+                onClick={() => {
+                  triggerHaptic('light');
+                  setCaptureMode('multi');
+                }}
+                className={`px-3 py-1 font-bold rounded-full flex items-center gap-1.5 transition-colors ${
+                  captureMode === 'multi' ? 'bg-emerald-500 text-white' : 'text-slate-300 hover:text-white'
                 }`}
-                title="Torch / Flashlight"
               >
-                <Zap className="w-3 h-3 fill-current" />
+                <Layers className="w-3.5 h-3.5" />
+                <span>Multi</span>
+                {sessionCaptures.length > 0 && (
+                  <span className="min-w-[16px] h-4 px-1 rounded-full bg-white text-emerald-800 text-[10px] font-black flex items-center justify-center">
+                    {sessionCaptures.length}
+                  </span>
+                )}
               </button>
-            )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 text-sm font-extrabold text-white">
+              <Camera className="w-4 h-4 text-emerald-400" />
+              <span>Photo Capture</span>
+            </div>
+          )}
 
+          <div className="flex items-center gap-2 shrink-0">
             {sessionCaptures.length > 0 && (
               <button
                 type="button"
                 onClick={handleDoneCapturing}
-                className="px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] flex items-center gap-1 shadow-md transition active:scale-95 shrink-0"
-                title="Finish & Review Captures"
+                className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs flex items-center gap-1 shadow-md active:scale-95 transition"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>Done ({sessionCaptures.length})</span>
               </button>
             )}
-
             <button
               type="button"
-              onClick={async () => {
-                if (sessionCaptures.length > 0) {
-                  if (await confirm(`Discard ${sessionCaptures.length} captured photo(s) and close camera?`, { title: 'Discard Captures', confirmLabel: 'Discard', variant: 'danger' })) {
-                    setSessionCaptures([]);
-                    onClose();
-                  }
-                } else {
-                  onClose();
-                }
-              }}
-              className="w-7 h-7 rounded-full bg-black/60 flex items-center justify-center text-slate-300 border border-white/15 hover:bg-red-500/50 hover:text-white transition active:scale-95 shrink-0"
-              title="Close Camera"
+              onClick={handleClose}
+              aria-label="Close camera"
+              className="w-8 h-8 rounded-full bg-slate-900 border border-white/15 flex items-center justify-center text-slate-300 hover:bg-red-500/40 hover:text-white active:scale-95 transition"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* ── VIEWFINDER WITH FLOATING HUDS ──────────────────────────────── */}
-        <div 
-          ref={previewParentRef} 
-          className="flex-1 w-full flex justify-center items-center bg-black overflow-hidden relative rounded-2xl min-h-0"
-          onClick={handleTapToFocus}
-        >
-          <div 
-            className="relative overflow-hidden bg-[#0a0f1d] transition-[width,height] duration-200 shadow-2xl flex items-center justify-center cursor-crosshair" 
-            style={previewStyle}
-          >
-            <video
-              ref={videoRef}
-              className="w-full h-full object-cover"
-              style={colorEnhance === 'vivid' ? { filter: 'contrast(1.05) saturate(1.12) brightness(1.01)' } : undefined}
-              autoPlay
-              playsInline
-              muted
-            />
-            <canvas ref={canvasRef} className="hidden" />
-
-            {/* Subtle Initial Stream Readiness Indicator (only shown briefly until first live frame renders) */}
-            {!isStreamReady && (
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 pointer-events-none z-20">
-                <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/90 border border-emerald-500/30 text-emerald-300 text-xs font-bold shadow-lg">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                  <span>Starting camera...</span>
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto py-5 space-y-5">
+          {/* Unsaved Draft Recovery Banner (survives mobile PWA tab reload during native camera launch) */}
+          {recoverableDraft && recoverableDraft.length > 0 && sessionCaptures.length === 0 && (
+            <div className="bg-amber-500/15 border border-amber-400/40 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-amber-200">
+                    {recoverableDraft.length} unsaved photo{recoverableDraft.length === 1 ? '' : 's'} found
+                  </p>
+                  <p className="text-[11px] text-amber-100/80">
+                    Saved automatically from your previous session.
+                  </p>
                 </div>
               </div>
-            )}
-
-            {/* Shutter White Flash Feedback */}
-            {shutterFlash && (
-              <div className="absolute inset-0 bg-white pointer-events-none z-50 animate-fade-out" />
-            )}
-
-            {/* Floating Pot Walkthrough HUD (Inside Viewfinder, Taking Zero Vertical Height!) */}
-            {activeTrial && (
-              <div className="absolute top-2.5 left-1/2 -translate-x-1/2 max-w-[92%] z-30 pointer-events-auto">
-                <div className="flex items-center gap-1.5 bg-slate-950/90 border border-emerald-500/40 rounded-full px-2.5 py-1 text-white shadow-lg">
-                  {trials && trials.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); handlePrevPot(); }}
-                      className="p-0.5 rounded-full hover:bg-white/10 text-emerald-300 active:scale-90 transition"
-                      title="Previous Pot"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                  )}
-
-                  <div className="truncate text-center px-1 max-w-[190px] sm:max-w-[260px]">
-                    <span className="text-[10px] uppercase font-black px-1.5 py-0.2 rounded bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 mr-1">
-                      {activeTrial.PotLabel || (activeTrial.PotRow && activeTrial.PotCol ? `R${activeTrial.PotRow}C${activeTrial.PotCol}` : '') || `Plot #${activeTrial.PlotNumber || '1'}`}
-                    </span>
-                    <span className="text-xs font-bold text-slate-100 truncate">
-                      {activeTrial.FormulationName || 'Untreated Control'}
-                    </span>
-                  </div>
-
-                  {trials && trials.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); handleNextPot(); }}
-                      className="p-0.5 rounded-full hover:bg-white/10 text-emerald-300 active:scale-90 transition"
-                      title="Next Pot"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Framing Guide: Pot Center Box */}
-            {gridMode === 'pot' && (
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(76%,320px)] h-[min(76%,320px)] border-2 border-dashed border-emerald-400/40 rounded-2xl pointer-events-none flex items-center justify-center">
-                <div className="w-4 h-4 border-t-2 border-l-2 border-emerald-400 absolute -top-1 -left-1"></div>
-                <div className="w-4 h-4 border-t-2 border-r-2 border-emerald-400 absolute -top-1 -right-1"></div>
-                <div className="w-4 h-4 border-b-2 border-l-2 border-emerald-400 absolute -bottom-1 -left-1"></div>
-                <div className="w-4 h-4 border-b-2 border-r-2 border-emerald-400 absolute -bottom-1 -right-1"></div>
-                <div className="w-16 h-16 border border-emerald-400/30 rounded-full flex items-center justify-center">
-                  <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full"></div>
-                </div>
-              </div>
-            )}
-
-            {/* Framing Guide: Rule of Thirds Grid */}
-            {gridMode === 'thirds' && (
-              <div className="absolute inset-0 pointer-events-none grid grid-cols-3 grid-rows-3">
-                <div className="border-r border-b border-white/25"></div>
-                <div className="border-r border-b border-white/25"></div>
-                <div className="border-b border-white/25"></div>
-                <div className="border-r border-b border-white/25"></div>
-                <div className="border-r border-b border-white/25"></div>
-                <div className="border-b border-white/25"></div>
-                <div className="border-r border-white/25"></div>
-                <div className="border-r border-white/25"></div>
-                <div></div>
-              </div>
-            )}
-
-            {/* Interactive Tap-to-Focus Reticle */}
-            {tapReticle && (
-              <div 
-                className="absolute pointer-events-none -translate-x-1/2 -translate-y-1/2 z-40 transition-transform duration-150"
-                style={{ left: `${tapReticle.x}px`, top: `${tapReticle.y}px` }}
-              >
-                <div className={`w-14 h-14 rounded-lg border-2 ${
-                  tapReticle.status === 'locked' 
-                    ? 'border-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.8)] scale-90' 
-                    : 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.6)] animate-ping'
-                } transition-all duration-200 flex items-center justify-center`}>
-                  <div className={`w-1.5 h-1.5 rounded-full ${tapReticle.status === 'locked' ? 'bg-emerald-400' : 'bg-amber-400'}`}></div>
-                </div>
-              </div>
-            )}
-
-            {/* Floating Quick Tools (Right Side) — solid dark translucent pills (no backdrop-blur over live video to prevent GPU heat) */}
-            <div className="absolute top-12 sm:top-14 right-2 sm:right-3 flex flex-col gap-2 z-30 pointer-events-auto">
-              
-              {/* Zoom Button */}
-              {zoomSupported && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); toggleZoom(); }}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border text-[10px] font-black transition-colors ${
-                    zoomLevel > 1.2 ? 'bg-emerald-600 text-white border-emerald-400 shadow-md' : 'bg-slate-950/85 text-white border-white/20'
-                  }`}
-                  title={`Zoom: ${zoomLevel > 1.2 ? '2x' : '1x'}`}
+                  onClick={handleRecoverDraft}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs active:scale-95 transition"
                 >
-                  {zoomLevel > 1.2 ? '2×' : '1×'}
+                  Recover
                 </button>
-              )}
-
-              {/* Exposure Button */}
-              {exposureSupported && (
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); cycleExposure(); }}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors ${
-                    exposureEV !== 0 ? 'bg-amber-600 text-white border-amber-400' : 'bg-slate-950/85 text-white border-white/20'
-                  }`}
-                  title={`Exposure: ${exposureEV > 0 ? `+${exposureEV}` : exposureEV}`}
+                  onClick={handleDiscardDraft}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 hover:bg-red-500/30 text-amber-200 font-bold text-xs border border-white/10 active:scale-95 transition"
                 >
-                  <Sun className="w-3.5 h-3.5" />
+                  Discard
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Active Pot / Trial Walkthrough Selector */}
+          {activeTrial && (
+            <div className="flex items-center justify-between gap-2 bg-slate-900 border border-emerald-500/30 rounded-2xl px-3 py-2.5">
+              {trials && trials.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={handlePrevPot}
+                  aria-label="Previous plot"
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-emerald-300 flex items-center justify-center active:scale-90 transition shrink-0"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+              ) : (
+                <div className="w-2 shrink-0" />
               )}
 
-              {/* Framing Grid Toggle */}
+              <div className="min-w-0 flex-1 text-center">
+                {potBadge && (
+                  <span className="inline-block text-[10px] uppercase font-black px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 mr-1.5">
+                    {potBadge}
+                  </span>
+                )}
+                <p className="text-sm font-bold text-slate-100 truncate mt-1">
+                  {activeTrial.FormulationName || 'Untreated Control'}
+                </p>
+                {trials && trials.length > 1 && (
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Plot {currentTrialIdx + 1} of {trials.length}
+                  </p>
+                )}
+              </div>
+
+              {trials && trials.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={handleNextPot}
+                  aria-label="Next plot"
+                  className="w-8 h-8 rounded-full hover:bg-white/10 text-emerald-300 flex items-center justify-center active:scale-90 transition shrink-0"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              ) : (
+                <div className="w-2 shrink-0" />
+              )}
+            </div>
+          )}
+
+          {/* Hero Photo-Only Native Camera Launch Area */}
+          <div className="text-center space-y-2 py-2">
+            <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Camera className="w-8 h-8" />
+            </div>
+            <h3 className="text-base font-extrabold text-white tracking-tight">
+              {captureMode === 'multi' ? 'Multi-Photo Native Capture' : 'Full-Quality Photo Capture'}
+            </h3>
+            <p className="text-xs text-slate-400 max-w-xs mx-auto flex items-center justify-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>Uses your phone&apos;s native HDR camera (no live video stream — stays cool &amp; fast).</span>
+            </p>
+          </div>
+
+          {/* Primary Actions */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={handleTakePhoto}
+              disabled={isCapturing}
+              className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition"
+            >
+              <Camera className="w-5 h-5" />
+              <span>{isCapturing ? 'Opening Camera…' : 'Take Photo'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenGallery}
+              disabled={isCapturing}
+              className="w-full py-3.5 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] disabled:opacity-60 text-slate-100 border border-white/15 font-bold text-sm flex items-center justify-center gap-2 transition"
+            >
+              <ImageIcon className="w-5 h-5 text-emerald-300" />
+              <span>{captureMode === 'multi' ? 'Pick Photos' : 'From Gallery'}</span>
+            </button>
+          </div>
+
+          {/* Multi-Pot Auto-Advance Toggle */}
+          {captureMode === 'multi' && trials && trials.length > 1 && (
+            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs">
+              <span className="text-slate-300 font-semibold">Auto-advance to next plot after each photo</span>
               <button
                 type="button"
-                onClick={(e) => { e.stopPropagation(); cycleGridMode(); }}
-                className={`w-8 h-8 rounded-full flex items-center justify-center border transition-colors ${
-                  gridMode !== 'off' ? 'bg-emerald-700/90 text-white border-emerald-400' : 'bg-slate-950/85 text-slate-300 border-white/20'
+                onClick={() => {
+                  triggerHaptic('light');
+                  setAutoAdvancePot((v) => !v);
+                }}
+                className={`px-2.5 py-1 rounded-full font-black text-[10px] border transition ${
+                  autoAdvancePot
+                    ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+                    : 'bg-slate-800 border-white/15 text-slate-400'
                 }`}
-                title={`Grid Guide: ${gridMode.toUpperCase()}`}
               >
-                <Grid className="w-3.5 h-3.5" />
-              </button>
-
-              {/* Force Re-Focus Sweep Button */}
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); handleForceRefocus(); }}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-950/85 text-white border border-white/20 hover:bg-black transition-colors"
-                title="Re-focus Lens Now"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
+                {autoAdvancePot ? 'ON' : 'OFF'}
               </button>
             </div>
+          )}
 
-            {/* Floating Bottom AF Badge */}
-            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); toggleFocusMode(); }}
-                className="bg-slate-950/90 border border-white/20 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-md active:scale-95 transition-transform"
-              >
-                <span className={`w-2 h-2 rounded-full ${
-                  focusMode === 'continuous' ? 'bg-emerald-400' : 'bg-sky-400'
-                }`} />
-                <span className="text-[10px] font-extrabold text-slate-200 uppercase tracking-wider">
-                  {focusMode === 'continuous' ? 'Auto Focus' : 'Focus Locked'}
+          {/* Staged Multi-Photo Strip */}
+          {sessionCaptures.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-300 flex items-center gap-1.5">
+                  <span>Captured ({sessionCaptures.length})</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-400/30 px-1.5 py-0.5 rounded-full">
+                    <ShieldCheck className="w-3 h-3" /> Auto-saved
+                  </span>
                 </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={handleDoneCapturing}
+                  className="text-emerald-400 hover:text-emerald-300 font-bold"
+                >
+                  Review &amp; Save →
+                </button>
+              </div>
+
+              <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+                {sessionCaptures.map((item) => (
+                  <div
+                    key={item.id}
+                    className="relative w-20 h-20 rounded-xl overflow-hidden border border-white/20 bg-slate-900 shrink-0"
+                  >
+                    <img
+                      src={item.dataUrl}
+                      alt={item.potLabel || 'Captured photo'}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[9px] font-bold text-white px-1 py-0.5 truncate text-center">
+                      {item.potLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCapture(item)}
+                      aria-label={`Remove ${item.potLabel}`}
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-rose-300 hover:text-white flex items-center justify-center"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
-
-        {/* ── BOTTOM SHUTTER BAR (Ergonomic & Touch-Optimized) ───────────── */}
-        <div className="w-full flex justify-around items-center px-4 pt-1.5 z-[10001] min-h-[76px]">
-          
-          {/* Left Slot: Thumbnail Preview of Recent Shot */}
-          <div className="w-12 h-12 flex items-center justify-center">
-            {sessionCaptures.length > 0 ? (
-              <button 
-                type="button"
-                onClick={handleDoneCapturing}
-                className="relative w-11 h-11 rounded-xl border-2 border-emerald-400 overflow-hidden shadow-lg animate-scale-in active:scale-95 transition hover:ring-2 hover:ring-emerald-300"
-                title={`${sessionCaptures.length} photos captured - Tap to review & finish`}
-              >
-                <img 
-                  src={sessionCaptures[sessionCaptures.length - 1].dataUrl} 
-                  alt="Recent" 
-                  className="w-full h-full object-cover" 
-                />
-                <div className="absolute top-0 right-0 bg-emerald-600 text-white text-[9px] font-black px-1 rounded-bl">
-                  {sessionCaptures.length}
-                </div>
-              </button>
-            ) : (
-              <span className="text-[9px] text-slate-500 font-extrabold uppercase tracking-wider text-center">
-                Tap to Focus
-              </span>
-            )}
-          </div>
-
-          {/* Center Slot: 72px Tactile Shutter Button */}
-          <button
-            type="button"
-            onClick={handleShutterPress}
-            disabled={isCapturing || !isStreamReady}
-            className={`w-[72px] h-[72px] rounded-full flex items-center justify-center active:scale-90 transition-transform shadow-2xl relative disabled:opacity-50 ${
-              captureMode === 'multi' 
-                ? 'bg-emerald-500 border-4 border-emerald-300/40' 
-                : captureMode === 'burst'
-                ? 'bg-amber-500 border-4 border-amber-300/40'
-                : 'bg-white border-4 border-white/30'
-            }`}
-            title="Take Photo"
-          >
-            <div className={`w-[56px] h-[56px] rounded-full border-2 border-black flex items-center justify-center transition-colors ${
-              captureMode === 'multi' ? 'bg-white' : captureMode === 'burst' ? 'bg-amber-100' : 'bg-white active:bg-slate-200'
-            }`}>
-              {captureMode === 'multi' && (
-                <div className="w-3.5 h-3.5 rounded-full bg-emerald-600"></div>
-              )}
-              {captureMode === 'burst' && (
-                <span className="text-xs font-black text-amber-800">3x</span>
-              )}
-            </div>
-          </button>
-
-          {/* Right Slot: Auto-Advance / Refocus Indicator */}
-          <div className="w-12 h-12 flex items-center justify-center">
-            {trials && trials.length > 1 && captureMode === 'multi' ? (
-              <button
-                type="button"
-                onClick={() => setAutoAdvancePot(v => !v)}
-                className={`text-[9px] font-extrabold px-2 py-1 rounded-lg border text-center transition ${
-                  autoAdvancePot 
-                    ? 'bg-emerald-600/30 border-emerald-500 text-emerald-300' 
-                    : 'bg-slate-800 border-white/10 text-slate-400'
-                }`}
-                title="Auto-advance to next pot after snapping"
-              >
-                Auto<br/>Next: {autoAdvancePot ? 'ON' : 'OFF'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleForceRefocus}
-                className="w-10 h-10 rounded-full flex flex-col items-center justify-center bg-black/40 text-emerald-400 border border-emerald-500/20 active:scale-95 transition"
-                title="Re-focus on plant canopy"
-              >
-                <Focus className="w-4 h-4" />
-                <span className="text-[7px] font-black tracking-tighter mt-0.5">AF</span>
-              </button>
-            )}
-          </div>
-        </div>
-
       </div>
     </div>
   );
 
-  return typeof document !== 'undefined' ? createPortal(cameraModalContent, document.body) : cameraModalContent;
+  return typeof document !== 'undefined'
+    ? createPortal(captureModalContent, document.body)
+    : captureModalContent;
 }

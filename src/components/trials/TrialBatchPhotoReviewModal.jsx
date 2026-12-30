@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Clock, Crop, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { Clock, Crop, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { toastService } from '../../services/toastService.js';
+import { useUnsavedPhotosGuard } from '../../hooks/useUnsavedPhotosGuard.js';
+import { clearPendingBatchDraft } from '../../utils/captureDraftStore.js';
 
 export default function TrialBatchPhotoReviewModal({
   pendingBatchPhotos,
@@ -21,6 +23,27 @@ export default function TrialBatchPhotoReviewModal({
   SCIENTIFIC_FOCUS_TAGS,
   FOCUS_PREFIX_REGEX,
 }) {
+  const isConfirmingRef = useRef(false);
+  const photoCount = pendingBatchPhotos?.length || 0;
+
+  const confirmDiscardAll = useCallback(async () => {
+    if (!photoCount || isConfirmingRef.current) return;
+    isConfirmingRef.current = true;
+    try {
+      const ok = await confirm(
+        `Discard all ${photoCount} captured photo${photoCount === 1 ? '' : 's'} in this batch?`,
+        { title: 'Discard Batch Photos', confirmLabel: 'Discard All', cancelLabel: 'Keep Reviewing', variant: 'danger' }
+      );
+      if (!ok) return;
+      await clearPendingBatchDraft();
+      setPendingBatchPhotos(null);
+    } finally {
+      isConfirmingRef.current = false;
+    }
+  }, [photoCount, confirm, setPendingBatchPhotos]);
+
+  useUnsavedPhotosGuard(photoCount > 0, confirmDiscardAll);
+
   if (!pendingBatchPhotos || pendingBatchPhotos.length === 0) return null;
 
   const firstTrial = pendingBatchPhotos[0]?.targetTrial || activeTrial;
@@ -68,6 +91,7 @@ export default function TrialBatchPhotoReviewModal({
 
   const handleSaveAll = () => {
     const batch = [...pendingBatchPhotos];
+    clearPendingBatchDraft();
     setPendingBatchPhotos(null);
 
     toastService.show({
@@ -97,8 +121,20 @@ export default function TrialBatchPhotoReviewModal({
   };
 
   const batchModalContent = (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-2 sm:p-4 animate-fade-in backdrop-blur-xs">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[94dvh] flex flex-col overflow-hidden border border-slate-200">
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-2 sm:p-4 animate-fade-in"
+      onClick={() => {
+        toastService.show({
+          msg: `Protected: ${pendingBatchPhotos.length} photo(s) kept safe. Tap "Save & Analyse All" to save, or "×" to discard.`,
+          type: 'info',
+          duration: 2400,
+        });
+      }}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92dvh] sm:max-h-[94dvh] flex flex-col overflow-hidden border border-slate-200"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Modal Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80">
           <div className="flex items-center gap-2.5">
@@ -106,10 +142,13 @@ export default function TrialBatchPhotoReviewModal({
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-extrabold text-base sm:text-lg text-slate-900 tracking-tight">Batch Photo Review & Setup</h3>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-violet-100 text-violet-800 border border-violet-200">
                   {pendingBatchPhotos.length} {pendingBatchPhotos.length === 1 ? 'Photo' : 'Photos'}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <ShieldCheck className="w-3 h-3" /> Auto-saved
                 </span>
               </div>
               <p className="text-xs text-slate-500 font-medium hidden sm:block">
@@ -118,11 +157,7 @@ export default function TrialBatchPhotoReviewModal({
             </div>
           </div>
           <button
-            onClick={async () => {
-              if (await confirm(`Discard all ${pendingBatchPhotos.length} captured photo(s) in this batch?`, { title: 'Discard Batch Photos', confirmLabel: 'Discard All', variant: 'danger' })) {
-                setPendingBatchPhotos(null);
-              }
-            }}
+            onClick={confirmDiscardAll}
             className="p-1.5 hover:bg-slate-200/70 rounded-lg text-slate-500 hover:text-slate-800 transition"
             title="Discard Batch & Close"
           >
@@ -238,11 +273,23 @@ export default function TrialBatchPhotoReviewModal({
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setPendingBatchPhotos((prev) => {
-                          const next = prev.filter((_, i) => i !== idx);
-                          return next.length > 0 ? next : null;
-                        });
+                      onClick={async () => {
+                        if (isConfirmingRef.current) return;
+                        isConfirmingRef.current = true;
+                        try {
+                          const ok = await confirm(
+                            `Remove photo #${idx + 1} (${targetTrial?.PotLabel ? `Pot ${targetTrial.PotLabel}` : `Plot ${targetTrial?.PlotNumber || idx + 1}`}) from this batch?`,
+                            { title: 'Remove Photo', confirmLabel: 'Remove', cancelLabel: 'Keep Photo', variant: 'danger' }
+                          );
+                          if (!ok) return;
+                          setPendingBatchPhotos((prev) => {
+                            const next = prev.filter((_, i) => i !== idx);
+                            if (next.length === 0) clearPendingBatchDraft();
+                            return next.length > 0 ? next : null;
+                          });
+                        } finally {
+                          isConfirmingRef.current = false;
+                        }
                       }}
                       className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-red-50 text-red-600 hover:bg-red-100 border border-red-200 flex items-center gap-1 transition active:scale-95"
                       title="Discard this photo from batch"
@@ -256,7 +303,7 @@ export default function TrialBatchPhotoReviewModal({
                 <div className="flex flex-col sm:flex-row gap-3.5">
                   <div className="flex sm:flex-col items-center gap-2 shrink-0">
                     <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-lg border border-slate-200 overflow-hidden bg-slate-900 shadow-inner group">
-                      <img src={item.dataUrl} alt={`Capture ${idx + 1}`} className="w-full h-full object-cover" />
+                      <img src={item.dataUrl} alt={`Capture ${idx + 1}`} decoding="async" loading="lazy" className="w-full h-full object-cover" />
                     </div>
                     <button
                       type="button"
@@ -420,11 +467,7 @@ export default function TrialBatchPhotoReviewModal({
           <div className="order-2 sm:order-1 flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
             <button
               type="button"
-              onClick={async () => {
-                if (await confirm(`Discard all ${pendingBatchPhotos.length} captured photo(s)?`, { title: 'Discard Batch Photos', confirmLabel: 'Discard All', variant: 'danger' })) {
-                  setPendingBatchPhotos(null);
-                }
-              }}
+              onClick={confirmDiscardAll}
               className="px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-lg border border-transparent hover:border-red-200 transition"
             >
               Discard All

@@ -33,7 +33,7 @@ export default function TrialBulkActionToolbar({
   const validCount = selectedForBulk.size - crossCategoryCount;
 
   return (
-    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,8px))] md:bottom-6 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-16px)] md:max-w-6xl bg-slate-900/95 backdrop-blur-md text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl shadow-2xl border border-slate-700/90 z-[55] animate-slide-up select-none">
+    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,8px))] md:bottom-6 left-1/2 -translate-x-1/2 w-max max-w-[calc(100vw-16px)] md:max-w-6xl bg-slate-900/97 text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl shadow-2xl border border-slate-700/90 z-[55] animate-slide-up select-none">
       {/* Single scrollable row: count badge + all action buttons */}
       <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar scroll-smooth touch-pan-x overscroll-x-contain py-0.5 px-0.5">
         <span className="font-bold text-xs flex items-center shrink-0 gap-1.5 whitespace-nowrap">

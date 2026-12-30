@@ -1214,14 +1214,16 @@ export default function LargeScaleTrials({ onMenuClick }) {
     setCropperOpen(false);
     setCropSource(null);
     if (cropCallbackRef.current) {
+      const cb = cropCallbackRef.current;
+      cropCallbackRef.current = null;
       let finalUrl = croppedUrl;
       try {
+        // Preserves full 0.95 quality; skips re-encoding if already JPEG <= 1920px
         finalUrl = await compressImage(croppedUrl, 1920, 0.95);
       } catch (err) {
         console.warn('[LargeScaleTrials] Crop compression failed:', err);
       }
-      cropCallbackRef.current(finalUrl);
-      cropCallbackRef.current = null;
+      cb(finalUrl);
     }
   };
 
@@ -1234,7 +1236,7 @@ export default function LargeScaleTrials({ onMenuClick }) {
     if (!targetTrial) return;
     setAiGenRunning(true);
 
-    // Compress image before saving/uploading to prevent quota errors
+    // Preserves full 0.95 quality; skips redundant lossy re-encode if already JPEG <= 1920px
     try {
       dataUrl = await compressImage(dataUrl, 1920, 0.95);
     } catch (compressErr) {

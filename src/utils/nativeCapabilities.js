@@ -3,13 +3,14 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { logger } from './logger.js';
 
 // Abstraction for Camera Capture, detecting if native Capacitor or Web Fallback
-export async function takeNativePhoto() {
+export async function takeNativePhoto({ quality = 95, source = CameraSource.Camera } = {}) {
   try {
     const image = await Camera.getPhoto({
-      quality: 90,
+      quality,
       allowEditing: false,
+      correctOrientation: true,
       resultType: CameraResultType.DataUrl,
-      source: CameraSource.Camera
+      source,
     });
     return image.dataUrl;
   } catch (error) {
@@ -18,9 +19,13 @@ export async function takeNativePhoto() {
   }
 }
 
-// Abstraction to check native environment
+// Abstraction to check native environment (supports Capacitor 4-8 isNativePlatform() and legacy isNative)
 export function isNativeApp() {
-  return typeof window !== 'undefined' && Boolean(window.Capacitor && window.Capacitor.isNative);
+  if (typeof window === 'undefined' || !window.Capacitor) return false;
+  if (typeof window.Capacitor.isNativePlatform === 'function') {
+    return Boolean(window.Capacitor.isNativePlatform());
+  }
+  return Boolean(window.Capacitor.isNative);
 }
 
 // Check if app is running in Standalone PWA mode

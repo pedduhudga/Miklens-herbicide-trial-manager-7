@@ -1,6 +1,9 @@
 import { createPortal } from 'react-dom';
 import { Pencil, X, Sparkles } from 'lucide-react';
 import Modal from '../Modal.jsx';
+import { useConfirm } from '../ConfirmDialogProvider.jsx';
+import { useUnsavedPhotosGuard } from '../../hooks/useUnsavedPhotosGuard.js';
+import { toastService } from '../../services/toastService.js';
 import { getPhotoThumbnailSrc, resolvePhotoSrc, getDriveFileId } from '../../utils/photoUtils.js';
 import { formatPhotoDate } from '../../utils/dateUtils.js';
 import { safeJsonParse } from '../../utils/helpers.js';
@@ -35,6 +38,20 @@ export default function TrialInlinePhotoModals({
   trials,
   saveAndAnalyzePhoto,
 }) {
+  const { confirm } = useConfirm();
+
+  const handleDiscardPendingPhoto = async () => {
+    const ok = await confirm('Close without saving this captured photo?', {
+      title: 'Discard Photo',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep Photo',
+      variant: 'danger',
+    });
+    if (ok) setPendingPhotoAnalysis(null);
+  };
+
+  useUnsavedPhotosGuard(Boolean(pendingPhotoAnalysis), handleDiscardPendingPhoto);
+
   return (
     <>
       {/* ── PHOTO AI DATA DETAILS DIAGNOSTICS MODAL ── */}
@@ -304,13 +321,25 @@ export default function TrialInlinePhotoModals({
         const currentTag = pendingPhotoAnalysis.tag || defaultTag;
 
         const modalContent = (
-          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-3 sm:p-4"
+            onClick={() => {
+              toastService.show({
+                msg: 'Tap "Analyse Photo" to save, or "×" to discard.',
+                type: 'info',
+                duration: 2000,
+              });
+            }}
+          >
+            <div
+              className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-slate-800 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-violet-500" /> Photo details & setup
                 </h3>
-                <button onClick={() => setPendingPhotoAnalysis(null)} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
+                <button onClick={handleDiscardPendingPhoto} className="p-1.5 hover:bg-slate-100 rounded-lg"><X className="w-4 h-4" /></button>
               </div>
               <p className="text-xs text-slate-500 font-semibold">&ldquo;For best results, upload photos from different representative plants within this observation unit.&rdquo;</p>
 
@@ -410,7 +439,7 @@ export default function TrialInlinePhotoModals({
               ) : null}
 
               <div className="flex justify-end gap-3 pt-2 border-t sticky bottom-0 bg-white pb-1">
-                <button onClick={() => setPendingPhotoAnalysis(null)} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
+                <button onClick={handleDiscardPendingPhoto} className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg font-medium">Cancel</button>
                 <button
                   onClick={() => {
                     const { dataUrl, date, targetTrial, tag } = pendingPhotoAnalysis;
