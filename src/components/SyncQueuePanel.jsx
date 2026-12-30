@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Activity, AlertCircle, CheckCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { Activity, AlertCircle, CheckCircle, Database, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 import { safeJsonParse } from '../utils/helpers.js';
-import { loadOfflinePhoto, upsertSyncQueueItemsOffline } from '../services/offlineStorage.js';
-import { loadCaptureDraft, loadPendingBatchDraft } from '../utils/captureDraftStore.js';
+import { db } from '../services/dexieDB.js';
+import { initOfflineDB, loadOfflinePhoto, upsertSyncQueueItemsOffline } from '../services/offlineStorage.js';
+import { loadCaptureDraft, loadPendingBatchDraft, clearCaptureDraft, clearPendingBatchDraft } from '../utils/captureDraftStore.js';
 
 function isCloudPhoto(p) {
   const urlStr = String(p?.url || '');
@@ -112,23 +113,110 @@ async function scanAndBuildRecoveryItems(trials = [], syncQueue = []) {
   return recoveredItems;
 }
 
+async function scanIndexedDbVault(trials = [], syncQueue = []) {
+  const result = {
+    totalTrialPhotosRows: 0,
+    totalSyncQueueRows: 0,
+    captureDraftItems: [],
+    batchDraftItems: [],
+    orphanedPhotos: [],
+    rawUnlinkedQueueItems: [],
+  };
+  if (typeof indexedDB === 'undefined') return result;
+  try {
+    await initOfflineDB();
+    const [photoRows, queueRows, capDraft, batchDraft] = await Promise.all([
+      db.trialPhotos.toArray(),
+      db.syncQueue.toArray(),
+      loadCaptureDraft(),
+      loadPendingBatchDraft(),
+    ]);
+    result.totalSyncQueueRows = Array.isArray(queueRows) ? queueRows.length : 0;
+    result.captureDraftItems = Array.isArray(capDraft) ? capDraft : [];
+    result.batchDraftItems = Array.isArray(batchDraft) ? batchDraft : [];
+
+    // Find any rows still in IndexedDB db.syncQueue missing from React state
+    const memIds = new Set((syncQueue || []).map((q) => String(q?.id ?? q?.ID ?? '')));
+    if (Array.isArray(queueRows)) {
+      queueRows.forEach((row) => {
+        const key = String(row?.id ?? row?.ID ?? '');
+        if (key && !memIds.has(key) && row.status !== 'completed') {
+          result.rawUnlinkedQueueItems.push(row);
+        }
+      });
+    }
+
+    // Collect every photo key currently referenced in trials or already queued
+    const referencedKeys = new Set();
+    (trials || []).forEach((t) => {
+      ['PhotoURLs', 'WeedPhotosJSON'].forEach((field) => {
+        const list = safeJsonParse(t?.[field], []);
+        if (!Array.isArray(list)) return;
+        list.forEach((p) => {
+          if (!p || typeof p !== 'object') return;
+          ['fileData', 'url', 'src'].forEach((k) => {
+            const val = String(p[k] || '');
+            if (val.startsWith('local-photo-id:')) {
+              referencedKeys.add(val.substring('local-photo-id:'.length));
+            }
+          });
+          if (p.tempId) referencedKeys.add(`${t.ID}_${p.tempId}`);
+        });
+      });
+    });
+
+    const trialIdsSorted = (trials || [])
+      .map((t) => String(t?.ID || ''))
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+
+    if (Array.isArray(photoRows)) {
+      const imageRows = photoRows.filter(
+        (r) => r && r.ID !== '__capture_session_draft__' && r.ID !== '__pending_batch_review_draft__' && typeof r.dataUrl === 'string' && r.dataUrl.startsWith('data:image')
+      );
+      result.totalTrialPhotosRows = imageRows.length;
+
+      imageRows.forEach((row) => {
+        const key = String(row.ID);
+        if (referencedKeys.has(key)) return;
+        const matchedTrialId = trialIdsSorted.find((tid) => key === tid || key.startsWith(`${tid}_`)) || null;
+        const matchedTrial = matchedTrialId ? (trials || []).find((t) => String(t.ID) === matchedTrialId) : null;
+        result.orphanedPhotos.push({
+          id: key,
+          dataUrl: row.dataUrl,
+          timestamp: row.timestamp || null,
+          trialId: matchedTrialId,
+          trialName: matchedTrial?.FormulationName || (matchedTrialId ? `Trial #${matchedTrialId.slice(-5)}` : 'Unmatched trial'),
+          plotLabel: matchedTrial?.PotLabel || matchedTrial?.PlotNumber || '',
+        });
+      });
+      result.orphanedPhotos.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    }
+  } catch (err) {
+    console.warn('[SyncQueuePanel] Deep IndexedDB scan failed:', err);
+  }
+  return result;
+}
+
 export default function SyncQueuePanel({ state, dispatch, confirm, toast }) {
   const [savedDraftCounts, setSavedDraftCounts] = useState({ capture: 0, batch: 0 });
   const [isScanningLocalPhotos, setIsScanningLocalPhotos] = useState(false);
+  const [vaultReport, setVaultReport] = useState(null);
 
   useEffect(() => {
     let active = true;
-    Promise.all([loadCaptureDraft(), loadPendingBatchDraft()])
-      .then(([cap, batch]) => {
+    scanIndexedDbVault(state.trials || [], state.syncQueue || [])
+      .then((report) => {
         if (!active) return;
+        setVaultReport(report);
         setSavedDraftCounts({
-          capture: Array.isArray(cap) ? cap.length : 0,
-          batch: Array.isArray(batch) ? batch.length : 0,
+          capture: report.captureDraftItems.length,
+          batch: report.batchDraftItems.length,
         });
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [state.trials, state.syncQueue]);
 
   const syncQueue = state.syncQueue || [];
   const unuploadedTrialPhotosCount = useMemo(
@@ -141,20 +229,124 @@ export default function SyncQueuePanel({ state, dispatch, confirm, toast }) {
     setIsScanningLocalPhotos(true);
     try {
       const recoveredItems = await scanAndBuildRecoveryItems(state.trials || [], syncQueue);
-      if (recoveredItems.length === 0) {
-        toast('No unqueued local photos found on device.', 'info');
+      const report = await scanIndexedDbVault(state.trials || [], syncQueue);
+      setVaultReport(report);
+
+      // Also pull in any orphaned db.syncQueue rows not yet in React memory
+      const hydratedQueueRows = [];
+      for (const row of report.rawUnlinkedQueueItems) {
+        const copy = { ...row };
+        if (copy.photo && copy.photo.fileData instanceof Blob) {
+          copy.photo = {
+            ...copy.photo,
+            fileData: await new Promise((res, rej) => {
+              const reader = new FileReader();
+              reader.onloadend = () => res(reader.result);
+              reader.onerror = rej;
+              reader.readAsDataURL(copy.photo.fileData);
+            }),
+          };
+        }
+        hydratedQueueRows.push(copy);
+      }
+
+      const combined = [...recoveredItems, ...hydratedQueueRows];
+      if (combined.length > 0) {
+        await upsertSyncQueueItemsOffline(combined);
+        dispatch({ type: 'ADD_SYNC_ITEMS', payload: combined });
+        toast(`Recovered & queued ${combined.length} local photo/sync item(s)!`, 'success');
+        if (navigator.onLine && typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
+          setTimeout(() => window.processSyncQueue(), 300);
+        }
         return;
       }
-      await upsertSyncQueueItemsOffline(recoveredItems);
-      dispatch({ type: 'ADD_SYNC_ITEMS', payload: recoveredItems });
-      toast(`Recovered & queued ${recoveredItems.length} local photo(s) for upload!`, 'success');
-      if (navigator.onLine && typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
-        setTimeout(() => window.processSyncQueue(), 300);
+
+      if (report.orphanedPhotos.length > 0 || report.batchDraftItems.length > 0 || report.captureDraftItems.length > 0) {
+        toast(`Found ${report.orphanedPhotos.length} archived local photo(s) & ${report.batchDraftItems.length + report.captureDraftItems.length} draft(s) in IndexedDB below!`, 'info');
+      } else {
+        toast('No unqueued or archived photos exist on this device/browser. Check your phone (if captured there) or Google Drive folder.', 'info');
       }
     } catch (err) {
       toast(`Recovery scan failed: ${err?.message || 'Unknown error'}`, 'error');
     } finally {
       setIsScanningLocalPhotos(false);
+    }
+  };
+
+  const handleQueueOrphanedPhotos = async () => {
+    const orphans = (vaultReport?.orphanedPhotos || []).filter((o) => o.trialId && o.dataUrl);
+    if (orphans.length === 0) {
+      toast('No orphaned photos matched to an existing trial ID.', 'info');
+      return;
+    }
+    const items = orphans.map((o, idx) => {
+      const generated = makeRecoveryId(o.trialId);
+      const dateStr = o.timestamp ? new Date(o.timestamp).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+      return {
+        id: `sync_orphan_${o.id}`,
+        type: 'general_upload',
+        status: 'pending',
+        trialId: o.trialId,
+        timestamp: o.timestamp || generated.ts + idx,
+        photo: {
+          tempId: `orphan_${o.id}`,
+          fileData: o.dataUrl,
+          mimeType: 'image/jpeg',
+          fileName: `recovered_${o.id}.jpg`,
+          date: dateStr,
+          label: 'Field Observation',
+          tag: o.plotLabel ? `Plot ${o.plotLabel} - Recovered` : 'Recovered from Device Vault',
+        },
+        attempts: 0,
+      };
+    });
+    await upsertSyncQueueItemsOffline(items);
+    dispatch({ type: 'ADD_SYNC_ITEMS', payload: items });
+    toast(`Queued ${items.length} archived photo(s) from device vault for upload!`, 'success');
+    if (navigator.onLine && typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
+      setTimeout(() => window.processSyncQueue(), 300);
+    }
+  };
+
+  const handleQueueDraftsDirectly = async () => {
+    const draftItems = vaultReport?.batchDraftItems?.length
+      ? vaultReport.batchDraftItems
+      : (vaultReport?.captureDraftItems || []);
+    const matched = draftItems.filter((d) => d?.dataUrl && (d.trialId || d.targetTrial?.ID));
+    if (matched.length === 0) {
+      toast('No draft photos with a trial ID found.', 'info');
+      return;
+    }
+    const items = matched.map((d, idx) => {
+      const tid = d.trialId || d.targetTrial?.ID;
+      const generated = makeRecoveryId(tid);
+      const dateStr = d.date ? String(d.date).slice(0, 10) : new Date().toISOString().split('T')[0];
+      return {
+        id: `sync_${generated.tempId}_${idx}`,
+        type: 'general_upload',
+        status: 'pending',
+        trialId: tid,
+        timestamp: generated.ts + idx,
+        photo: {
+          tempId: `${generated.tempId}_${idx}`,
+          fileData: d.dataUrl,
+          mimeType: 'image/jpeg',
+          fileName: `draft_${tid}_${generated.tempId}_${idx}.jpg`,
+          date: dateStr,
+          label: 'Field Observation',
+          tag: d.tag || (d.potLabel ? `Plot ${d.potLabel} - Whole Canopy` : 'Whole Canopy (Standard)'),
+        },
+        attempts: 0,
+      };
+    });
+    await upsertSyncQueueItemsOffline(items);
+    dispatch({ type: 'ADD_SYNC_ITEMS', payload: items });
+    await Promise.all([clearPendingBatchDraft(), clearCaptureDraft()]);
+    setSavedDraftCounts({ capture: 0, batch: 0 });
+    setVaultReport((prev) => prev ? { ...prev, captureDraftItems: [], batchDraftItems: [] } : prev);
+    toast(`Queued ${items.length} draft photo(s) for upload!`, 'success');
+    if (navigator.onLine && typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
+      setTimeout(() => window.processSyncQueue(), 300);
     }
   };
 
@@ -180,7 +372,7 @@ export default function SyncQueuePanel({ state, dispatch, confirm, toast }) {
   };
 
   const hasUnsavedDrafts = savedDraftCounts.capture > 0 || savedDraftCounts.batch > 0;
-  const hasUnuploadedLocal = hasUnsavedDrafts || unuploadedTrialPhotosCount > 0;
+  const hasUnuploadedLocal = hasUnsavedDrafts || unuploadedTrialPhotosCount > 0 || (vaultReport?.orphanedPhotos?.length || 0) > 0;
 
   return (
     <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100">
@@ -219,16 +411,72 @@ export default function SyncQueuePanel({ state, dispatch, confirm, toast }) {
         </div>
       </div>
 
+      {vaultReport && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-600">
+          <Database className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <span className="font-semibold text-slate-700">This device&apos;s IndexedDB:</span>
+          <span>{vaultReport.totalTrialPhotosRows} photo(s)</span>
+          <span>•</span>
+          <span>{vaultReport.totalSyncQueueRows} queued row(s)</span>
+          <span>•</span>
+          <span>{savedDraftCounts.batch + savedDraftCounts.capture} draft(s)</span>
+          <span>•</span>
+          <span>{vaultReport.orphanedPhotos.length} unlinked vault photo(s)</span>
+        </div>
+      )}
+
       {hasUnsavedDrafts && (
-        <div className="mb-3 flex items-start gap-2.5 p-3 bg-violet-50 border border-violet-200 rounded-xl text-xs text-violet-900">
-          <AlertCircle className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-bold">
-              Unsaved multi-shot draft on device: {savedDraftCounts.batch || savedDraftCounts.capture} photo{(savedDraftCounts.batch || savedDraftCounts.capture) === 1 ? '' : 's'}
-            </p>
-            <p className="text-[11px] text-violet-700 mt-0.5">
-              Open the Trials page to restore and tap &ldquo;Save &amp; Analyse All&rdquo; so they enter the upload queue.
-            </p>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 p-3 bg-violet-50 border border-violet-200 rounded-xl text-xs text-violet-900">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                Unsaved multi-shot draft on device: {savedDraftCounts.batch || savedDraftCounts.capture} photo{(savedDraftCounts.batch || savedDraftCounts.capture) === 1 ? '' : 's'}
+              </p>
+              <p className="text-[11px] text-violet-700 mt-0.5">
+                Open Trials to review them, or tap &ldquo;Queue Drafts Now&rdquo; to upload directly.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={handleQueueDraftsDirectly}
+            className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white transition flex items-center gap-1 shrink-0"
+          >
+            <UploadCloud className="w-3.5 h-3.5" /> Queue Drafts Now
+          </button>
+        </div>
+      )}
+
+      {vaultReport && vaultReport.orphanedPhotos.length > 0 && (
+        <div className="mb-3 p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">
+                  Found {vaultReport.orphanedPhotos.length} archived photo{vaultReport.orphanedPhotos.length === 1 ? '' : 's'} in this device&apos;s IndexedDB vault
+                </p>
+                <p className="text-[11px] text-sky-700 mt-0.5">
+                  These photos are still saved on this device even though they aren&apos;t currently linked on trial cards.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={handleQueueOrphanedPhotos}
+              className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white transition flex items-center gap-1 shrink-0"
+            >
+              <UploadCloud className="w-3.5 h-3.5" /> Restore Matched ({vaultReport.orphanedPhotos.filter((o) => o.trialId).length})
+            </button>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+            {vaultReport.orphanedPhotos.slice(0, 12).map((o) => (
+              <div key={o.id} className="bg-white rounded-lg border border-sky-200 overflow-hidden">
+                <img src={o.dataUrl} alt={o.trialName} className="w-full h-14 object-cover" />
+                <div className="px-1 py-0.5 text-[9px] text-slate-600 truncate" title={`${o.trialName} (${o.id})`}>
+                  {o.plotLabel ? `P${o.plotLabel} ` : ''}{o.trialName}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
