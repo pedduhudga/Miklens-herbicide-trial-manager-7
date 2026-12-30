@@ -69,7 +69,7 @@ const TrialBulkQrPrintModal = lazy(() => import('../components/trials/TrialBulkQ
 const TrialsByProjectView = lazy(() => import('../components/trials/TrialsByProjectView.jsx'));
 import TrialInlinePhotoModals from '../components/trials/TrialInlinePhotoModals.jsx';
 import { prefetchTrialPhotos } from '../services/photoCacheService.js';
-import { saveSyncQueueOffline } from '../services/offlineStorage.js';
+import { saveSyncQueueOffline, upsertSyncQueueItemsOffline, saveOfflinePhoto, loadOfflinePhoto } from '../services/offlineStorage.js';
 import {
   savePendingBatchDraft,
   loadPendingBatchDraft,
@@ -122,6 +122,19 @@ import { findPhotosNeedingObservation as findPhotosNeedingObservationUtil } from
 
 // Global lock to serialize direct photo uploads to Google Apps Script and prevent concurrency limits
 let _directUploadLock = Promise.resolve();
+function createLocalPhotoIdentity(trialId, safeTag, daaVal, idx = null) {
+  const nowTs = Date.now();
+  const uniqueSuffix = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID().slice(0, 8)
+    : Math.random().toString(36).slice(2, 10);
+  const part = idx !== null ? `${nowTs}_${idx}_${uniqueSuffix}` : `${nowTs}_${uniqueSuffix}`;
+  return {
+    nowTs,
+    tempId: `local_${part}`,
+    fileName: `photo_${trialId}_${safeTag}_DAA-${daaVal}_${part}.jpg`,
+  };
+}
+
 function enqueueDirectUpload(task) {
   const next = _directUploadLock.catch((err) => logger.warn('[Trials] Previous upload queue error:', err?.message || err)).then(task);
   _directUploadLock = next;
@@ -3204,9 +3217,7 @@ export default function Trials({ onMenuClick }) {
         console.warn('Failed to calculate DAA for filename:', e);
       }
     }
-    const nowTs = new Date().getTime();
-    const fileName = `photo_${targetTrial.ID}_${safeTag}_DAA-${daaVal}_${nowTs}.jpg`;
-    const tempId = `local_${nowTs}`;
+    const { nowTs, fileName, tempId } = createLocalPhotoIdentity(targetTrial.ID, safeTag, daaVal);
 
     // Build Drive folder path — same convention as HTML app:
     // Standard trial (no ProjectID): ['Ungrouped Projects', 'FormulationName (date)']
@@ -3275,7 +3286,7 @@ export default function Trials({ onMenuClick }) {
     // --- OFFLINE CHECK & QUEUE ---
     if (!navigator.onLine || getAppState().isOnline === false) {
       const syncItem = {
-        id: `sync_${nowTs}_${crypto?.randomUUID?.()?.slice(0, 8) || nowTs.toString(36)}`,
+        id: `sync_${tempId}`,
         type: cameraMode === 'weed' ? 'weed_upload' : 'general_upload',
         status: 'pending',
         trialId: targetTrial.ID,
@@ -3286,7 +3297,9 @@ export default function Trials({ onMenuClick }) {
           mimeType: 'image/jpeg',
           fileName: fileName,
           date: photoDate,
-          label: photoEntry.label
+          label: photoEntry.label,
+          tag: photoTag,
+          ...photoTagFields,
         },
         attempts: 0
       };
@@ -3310,7 +3323,7 @@ export default function Trials({ onMenuClick }) {
         label: photoEntry.label
       }
     };
-    updateState({ syncQueue: [...getAppState().syncQueue, onlineSyncItem] });
+    dispatch({ type: 'ADD_SYNC_ITEM', payload: onlineSyncItem });
 
     let driveUrl = null;
     let driveFileId = null;
@@ -3344,7 +3357,9 @@ export default function Trials({ onMenuClick }) {
             mimeType: 'image/jpeg',
             fileName: fileName,
             date: photoDate,
-            label: photoEntry.label
+            label: photoEntry.label,
+            tag: photoTag,
+            ...photoTagFields,
           },
           attempts: 0
         };
@@ -3544,7 +3559,9 @@ export default function Trials({ onMenuClick }) {
             mimeType: 'image/jpeg',
             fileName: fileName,
             date: photoDate,
-            label: photoEntry.label
+            label: photoEntry.label,
+            tag: photoTag,
+            ...photoTagFields,
           },
           attempts: 0
         };
@@ -3557,9 +3574,140 @@ export default function Trials({ onMenuClick }) {
       toastService.show({ msg: 'Photo saved locally! Queued for Google Drive upload in background.', type: 'info' });
     } finally {
       setAiGenRunning(false);
-      updateState({ syncQueue: getAppState().syncQueue.filter(item => item.id !== `online_${tempId}`) });
+      // Use reducer REMOVE_SYNC_ITEM so we NEVER overwrite a just-dispatched fallbackSyncItem with stale stateRef!
+      dispatch({ type: 'REMOVE_SYNC_ITEM', payload: `online_${tempId}` });
     }
   };
+
+  /**
+   * ZERO-LOSS ATOMIC BATCH QUEUE:
+   * Persists EVERY multi-shot photo to IndexedDB (db.trialPhotos + db.syncQueue)
+   * and attaches optimistic previews to every trial BEFORE clearing the review draft.
+   * Survives offline remote field work, phone locks, tab closes, and OS memory kills.
+   */
+  const enqueueBatchPhotosForSync = useCallback(async (batch) => {
+    if (!Array.isArray(batch) || batch.length === 0) return { savedCount: 0 };
+    const nowBase = Date.now();
+    const liveTrials = getAppState().trials || state.trials || [];
+    const trialById = new Map(liveTrials.map(t => [String(t.ID), { ...t }]));
+    const updatedTrialIds = new Set();
+    const newSyncItems = [];
+    const uploadType = cameraMode === 'weed' ? 'weed_upload' : 'general_upload';
+    const photoLabel = cameraMode === 'weed' ? 'Weed Photo' : 'Field Observation';
+
+    for (let idx = 0; idx < batch.length; idx++) {
+      const item = batch[idx];
+      if (!item?.dataUrl) continue;
+
+      const targetTrial = item.targetTrial || (item.trialId ? trialById.get(String(item.trialId)) : null) || activeTrial;
+      if (!targetTrial?.ID) continue;
+
+      let finalDataUrl = item.dataUrl;
+      try {
+        // Preserves full 0.95 quality; skips re-encoding if already JPEG <= 1920px
+        finalDataUrl = await compressImage(item.dataUrl, 1920, 0.95);
+      } catch (compressErr) {
+        console.warn('[enqueueBatchPhotosForSync] Non-critical compression failed:', compressErr);
+      }
+
+      const photoTag = item.tag || 'Whole Canopy (Standard)';
+      const photoDate = formatPhotoDate(item.date || new Date().toISOString());
+      const safeTag = String(photoTag)
+        .replace(/[^a-zA-Z0-9()\s\-_]/g, '')
+        .replace(/\s+/g, '_');
+
+      let daaVal = 0;
+      if (targetTrial.Date && item.date) {
+        const diff = new Date(item.date) - new Date(targetTrial.Date);
+        if (!isNaN(diff)) daaVal = Math.max(0, Math.round(diff / 86400000));
+      }
+
+      const uniqueSuffix = crypto?.randomUUID?.()?.slice(0, 8) || Math.random().toString(36).slice(2, 10);
+      const tempId = `local_${nowBase}_${idx}_${uniqueSuffix}`;
+      const fileName = `photo_${targetTrial.ID}_${safeTag}_DAA-${daaVal}_${nowBase}_${idx}_${uniqueSuffix}.jpg`;
+
+      // Durable immutable photo backup in db.trialPhotos (keyed by tempId, never array index)
+      const stablePhotoKey = `${targetTrial.ID}_${tempId}`;
+      await saveOfflinePhoto(stablePhotoKey, finalDataUrl);
+
+      const photoEntry = {
+        tempId,
+        fileName,
+        fileData: finalDataUrl,
+        date: photoDate,
+        label: photoLabel,
+        tag: photoTag,
+        identifications: [],
+        aiStatus: 'pending',
+        treatment: targetTrial?.FormulationName ?? null,
+        daa: daaVal,
+        plotNumber: targetTrial?.PlotNumber ?? null,
+        observationId: null,
+        direction: null,
+      };
+
+      const trialRecord = trialById.get(String(targetTrial.ID)) || { ...targetTrial };
+      const field = uploadType === 'weed_upload' ? 'WeedPhotosJSON' : 'PhotoURLs';
+      const existingPhotos = safeJsonParse(trialRecord[field], []);
+      const wasInactive = isTrialInactiveOrFinalized(trialRecord);
+      const reactivationPatch = wasInactive ? buildReactivationPatch({ manual: false }) : {};
+      trialById.set(String(targetTrial.ID), {
+        ...trialRecord,
+        ...reactivationPatch,
+        [field]: JSON.stringify([...existingPhotos, photoEntry]),
+      });
+      updatedTrialIds.add(String(targetTrial.ID));
+
+      newSyncItems.push({
+        id: `sync_${tempId}`,
+        type: uploadType,
+        status: 'pending',
+        trialId: targetTrial.ID,
+        timestamp: nowBase + idx,
+        photo: {
+          tempId,
+          fileData: finalDataUrl,
+          mimeType: 'image/jpeg',
+          fileName,
+          date: photoDate,
+          label: photoLabel,
+          tag: photoTag,
+          treatment: targetTrial?.FormulationName ?? null,
+          daa: daaVal,
+          plotNumber: targetTrial?.PlotNumber ?? null,
+          observationId: null,
+          direction: null,
+        },
+        attempts: 0,
+      });
+    }
+
+    if (newSyncItems.length === 0) return { savedCount: 0 };
+
+    // 1. DURABLE COMMIT FIRST: Persist ALL items to IndexedDB before modifying drafts/UI closure
+    const persistedOk = await upsertSyncQueueItemsOffline(newSyncItems);
+    if (!persistedOk) {
+      throw new Error('Failed to write batch photos to device IndexedDB storage.');
+    }
+
+    // 2. Immediately update trials state so every captured photo is visible right away
+    const nextTrials = liveTrials.map(t => trialById.get(String(t.ID)) || t);
+    updateState({ trials: nextTrials });
+    if (activeTrial?.ID && updatedTrialIds.has(String(activeTrial.ID))) {
+      const updatedActive = trialById.get(String(activeTrial.ID));
+      if (updatedActive) setActiveTrial(updatedActive);
+    }
+
+    // 3. Atomically merge into React syncQueue via reducer (immune to stale stateRef races)
+    dispatch({ type: 'ADD_SYNC_ITEMS', payload: newSyncItems });
+
+    // 4. Kick off background upload immediately if online
+    if (navigator.onLine && typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
+      setTimeout(() => window.processSyncQueue(), 300);
+    }
+
+    return { savedCount: newSyncItems.length };
+  }, [activeTrial, cameraMode, dispatch, getAppState, state.trials, updateState]);
 
   const promptPhotoDate = (dataUrl, targetTrial = null) => {
     setPendingPhotoAnalysis({ dataUrl, date: toDatetimeLocal(new Date()), targetTrial });
@@ -3591,12 +3739,20 @@ export default function Trials({ onMenuClick }) {
       };
     });
 
-    setPendingBatchPhotos(prev => {
-      if (!prev || prev.length === 0) return mapped;
-      // Preserve any existing user edits for photos that were already in previous batch
-      const existingMap = new Map(prev.map(p => [p.id, p]));
-      return mapped.map(item => existingMap.has(item.id) ? { ...item, ...existingMap.get(item.id) } : item);
-    });
+    const prevBatch = pendingBatchPhotos;
+    const nextBatch = (!prevBatch || prevBatch.length === 0)
+      ? mapped
+      : (() => {
+          const existingMap = new Map(prevBatch.map(p => [p.id, p]));
+          return mapped.map(item => existingMap.has(item.id) ? { ...item, ...existingMap.get(item.id) } : item);
+        })();
+    setPendingBatchPhotos(nextBatch);
+    // Durably persist batch review draft FIRST, only then clear the camera capture draft
+    savePendingBatchDraft(nextBatch)
+      .then((ok) => {
+        if (ok) clearCaptureDraft();
+      })
+      .catch((err) => console.warn('[Trials] Failed to persist batch draft before clearing capture draft:', err));
   };
 
   const handleCapturePhoto = (dataUrl) => {
@@ -5008,19 +5164,23 @@ export default function Trials({ onMenuClick }) {
   }, [runAutoPhotoHealer]);
 
   // ── AUTOMATIC DRIVE PHOTO RECONCILER (Fail-safe for continuous clicking) ──
-  const reconcileUnuploadedPhotos = useCallback(() => {
+  const reconcileUnuploadedPhotos = useCallback(async () => {
     const trials = getAppState().trials || [];
     const currentQueue = getAppState().syncQueue || [];
-    const queuedTempIds = new Set(
-      currentQueue.map(q => q.photo?.tempId || q.id).filter(Boolean)
-    );
+    const queuedTempIds = new Set();
+    currentQueue.forEach(q => {
+      if (q?.photo?.tempId) queuedTempIds.add(q.photo.tempId);
+      if (q?.photo?.fileName) queuedTempIds.add(q.photo.fileName);
+      if (q?.id) queuedTempIds.add(q.id);
+    });
     const newQueueItems = [];
 
-    trials.forEach(trial => {
-      ['PhotoURLs', 'WeedPhotosJSON'].forEach(field => {
+    for (const trial of trials) {
+      for (const field of ['PhotoURLs', 'WeedPhotosJSON']) {
         const pList = safeJsonParse(trial[field], []);
-        pList.forEach(p => {
+        for (const p of pList) {
           const pObj = typeof p === 'string' ? { url: p } : p;
+          if (!pObj || pObj.deleted) continue;
           const urlStr = String(pObj.url || '');
           const hasDriveUrl = (
             urlStr.includes('drive.google.com') ||
@@ -5029,46 +5189,72 @@ export default function Trials({ onMenuClick }) {
             pObj.fileId ||
             (urlStr.startsWith('http') && !urlStr.includes('localhost'))
           );
-          const hasLocalData = (pObj.fileData && pObj.fileData.length > 50) || (urlStr.startsWith('data:image'));
+          if (hasDriveUrl) continue;
 
-          if (!hasDriveUrl && hasLocalData) {
-            const tempId = pObj.tempId || `heal_${trial.ID}_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
-            if (!queuedTempIds.has(tempId) && !queuedTempIds.has(`sync_${tempId}`)) {
+          let localData = (pObj.fileData && typeof pObj.fileData === 'string' && pObj.fileData.startsWith('data:image'))
+            ? pObj.fileData
+            : (urlStr.startsWith('data:image') ? urlStr : null);
+
+          // Rehydrate local-photo-id:* entries from IndexedDB if needed
+          if (!localData) {
+            const rawRef = String(pObj.fileData || pObj.url || pObj.src || '');
+            if (rawRef.startsWith('local-photo-id:')) {
+              const photoKey = rawRef.substring('local-photo-id:'.length);
+              try {
+                const loaded = await loadOfflinePhoto(photoKey);
+                if (loaded && loaded.startsWith('data:image')) {
+                  localData = loaded;
+                }
+              } catch {
+                // ignore unreadable offline photo
+              }
+            }
+          }
+
+          if (localData && localData.length > 50) {
+            const tempId = pObj.tempId || `heal_${trial.ID}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const fileName = pObj.fileName || `reconciled_${trial.ID}_${tempId}.jpg`;
+            if (!queuedTempIds.has(tempId) && !queuedTempIds.has(fileName) && !queuedTempIds.has(`sync_${tempId}`)) {
               queuedTempIds.add(tempId);
+              queuedTempIds.add(fileName);
               queuedTempIds.add(`sync_${tempId}`);
-              const syncItem = {
+              newQueueItems.push({
                 id: `sync_${tempId}`,
                 type: field === 'WeedPhotosJSON' ? 'weed_upload' : 'general_upload',
                 status: 'pending',
                 trialId: trial.ID,
                 timestamp: Date.now(),
                 photo: {
-                  tempId: tempId,
-                  fileData: pObj.fileData || pObj.url,
+                  tempId,
+                  fileData: localData,
                   mimeType: 'image/jpeg',
-                  fileName: `reconciled_${trial.ID}_${Date.now()}.jpg`,
+                  fileName,
                   date: pObj.date || trial.Date || new Date().toISOString().split('T')[0],
-                  label: pObj.label || 'Recovered Field Photo'
+                  label: pObj.label || 'Field Observation',
+                  tag: pObj.tag || null,
+                  treatment: pObj.treatment ?? null,
+                  daa: pObj.daa ?? null,
+                  plotNumber: pObj.plotNumber ?? null,
+                  observationId: pObj.observationId ?? null,
+                  direction: pObj.direction ?? null,
                 },
                 attempts: 0
-              };
-              newQueueItems.push(syncItem);
+              });
             }
           }
-        });
-      });
-    });
+        }
+      }
+    }
 
     if (newQueueItems.length > 0) {
       logger.log(`[DriveReconciler] Auto-healed ${newQueueItems.length} photo(s) missing Drive URLs. Queuing for upload...`);
-      const updatedQueue = [...currentQueue, ...newQueueItems];
-      updateState({ syncQueue: updatedQueue });
-      saveSyncQueueOffline(updatedQueue).catch(console.error);
-      if (typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
+      await upsertSyncQueueItemsOffline(newQueueItems);
+      dispatch({ type: 'ADD_SYNC_ITEMS', payload: newQueueItems });
+      if (navigator.onLine && typeof window !== 'undefined' && typeof window.processSyncQueue === 'function') {
         setTimeout(() => window.processSyncQueue(), 500);
       }
     }
-  }, [getAppState, updateState]);
+  }, [dispatch, getAppState]);
 
   useTrialPhotoBackgroundSync({
     findPhotosNeedingObservation,
@@ -7421,6 +7607,7 @@ onQuickObservation={handleQuickObservation}
           projects={projects}
           state={state}
           saveAndAnalyzePhoto={saveAndAnalyzePhoto}
+          enqueueBatchPhotosForSync={enqueueBatchPhotosForSync}
           runAutoPhotoHealer={runAutoPhotoHealer}
           confirm={confirm}
           setRetakingBatchIndex={setRetakingBatchIndex}

@@ -196,6 +196,25 @@ export function rehydratePersistentSyncQueue(queue) {
   });
 }
 
+/**
+ * Strips large binary/base64 photo payloads before writing a lightweight metadata
+ * mirror to localStorage (preventing 5MB quota overflow while IndexedDB holds full Blobs).
+ */
+export function stripQueueForLocalStorage(queue) {
+  return sanitizePersistentSyncQueue(queue).map(item => {
+    const copy = { ...item };
+    if (copy.photo && typeof copy.photo === 'object') {
+      const photoCopy = { ...copy.photo };
+      if (photoCopy.fileData) {
+        photoCopy.hasIndexedDBFile = true;
+        delete photoCopy.fileData;
+      }
+      copy.photo = photoCopy;
+    }
+    return copy;
+  });
+}
+
 export async function saveSyncQueueOffline(queue) {
   try {
     await initOfflineDB();
@@ -213,9 +232,25 @@ export async function saveSyncQueueOffline(queue) {
     });
 
     await db.transaction('rw', db.syncQueue, async () => {
+      // Preserve any existing items that were stripped in a lightweight localStorage copy
+      // if they match an incoming metadata-only item
+      const existingRows = await db.syncQueue.toArray();
+      const existingById = new Map(existingRows.map(r => [String(r.id ?? r.ID), r]));
+      const mergedQueue = normalizedQueue.map(nextItem => {
+        if (nextItem.photo && !nextItem.photo.fileData && nextItem.photo.hasIndexedDBFile) {
+          const prev = existingById.get(nextItem.id);
+          if (prev?.photo?.fileData) {
+            return {
+              ...nextItem,
+              photo: { ...nextItem.photo, fileData: prev.photo.fileData },
+            };
+          }
+        }
+        return nextItem;
+      });
       await db.syncQueue.clear();
-      if (normalizedQueue.length > 0) {
-        await db.syncQueue.bulkPut(normalizedQueue);
+      if (mergedQueue.length > 0) {
+        await db.syncQueue.bulkPut(mergedQueue);
       }
     });
     return true;
@@ -225,19 +260,51 @@ export async function saveSyncQueueOffline(queue) {
   }
 }
 
+/**
+ * Atomically upserts one or more sync items into IndexedDB WITHOUT clearing
+ * existing queued items (safe against concurrent saves and stale React state).
+ */
+export async function upsertSyncQueueItemsOffline(items) {
+  try {
+    await initOfflineDB();
+    const list = sanitizePersistentSyncQueue(Array.isArray(items) ? items : [items]);
+    if (list.length === 0) return true;
+    const normalized = list.map((item, idx) => {
+      const id = String(item?.id ?? item?.ID ?? `sync_${Date.now()}_${idx}`);
+      const copy = { ...item, id, ID: id };
+      if (copy.photo && typeof copy.photo === 'object') {
+        copy.photo = { ...copy.photo };
+        if (typeof copy.photo.fileData === 'string' && copy.photo.fileData.startsWith('data:')) {
+          copy.photo.fileData = dataURLtoBlob(copy.photo.fileData);
+        }
+      }
+      return copy;
+    });
+    await db.syncQueue.bulkPut(normalized);
+    return true;
+  } catch (err) {
+    console.error('Failed to upsert sync queue items offline:', err);
+    return false;
+  }
+}
+
 export async function loadSyncQueueOffline() {
   try {
     await initOfflineDB();
     const results = await db.syncQueue.toArray();
     const queue = await Promise.all(results.map(async item => {
-      if (item.photo && item.photo.fileData instanceof Blob) {
-        const base64 = await new Promise((res, rej) => {
-          const reader = new FileReader();
-          reader.onloadend = () => res(reader.result);
-          reader.onerror = rej;
-          reader.readAsDataURL(item.photo.fileData);
-        });
-        item.photo.fileData = base64;
+      try {
+        if (item.photo && item.photo.fileData instanceof Blob) {
+          const base64 = await new Promise((res, rej) => {
+            const reader = new FileReader();
+            reader.onloadend = () => res(reader.result);
+            reader.onerror = rej;
+            reader.readAsDataURL(item.photo.fileData);
+          });
+          item.photo.fileData = base64;
+        }
+      } catch (readErr) {
+        console.warn('[OfflineStorage] Failed to decode queued photo blob:', item?.id, readErr);
       }
       return item;
     }));

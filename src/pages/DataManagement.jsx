@@ -12,7 +12,7 @@ import {
   useAppActions,
 } from '../hooks/useAppState.jsx';
 import { useConfirm } from '../components/ConfirmDialogProvider.jsx';
-import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, AlertCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
+import { Database, Download, Upload, Archive, Activity, FileSpreadsheet, CheckCircle, Wrench, Bot, Trash2, FileCode, Cloud, Import, RefreshCw, FileSpreadsheet as ExcelIcon, Table, Link as LinkIcon } from 'lucide-react';
 import CloudBackup from '../components/CloudBackup.jsx';
 import { exportCSV, exportZIP, importCSV, exportToExcel, exportTrialObservations } from '../utils/exportUtils.js';
 import { updateTrial, addTrial, addProject, updateProject, addFormulation, updateFormulation, addIngredient, updateIngredient, addOrganisation, updateOrganisation, importAllData } from '../services/dataLayer.js'; // Adjust as needed
@@ -21,6 +21,7 @@ import { analyzePhoto, generateTextWithAI, getAPIKeys } from '../services/multiP
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue, calculateEfficacy, computeTrialResultRating } from '../utils/categoryConfig.js';
 import { fbReclaimOrphanedUserData } from '../services/firebaseAuth.js';
 import { toastService } from '../services/toastService.js';
+import SyncQueuePanel from '../components/SyncQueuePanel.jsx';
 
 
 // Module-scoped state for persistence across tab switches without polluting global window
@@ -1978,82 +1979,7 @@ Provide a 2-sentence summary of expected efficacy based on typical performance p
         </div>
 
         {/* ── Sync Queue ── */}
-        <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-100">
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="font-bold text-slate-800 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-slate-500" /> Synchronisation Queue
-            </h3>
-            {state.syncQueue && state.syncQueue.length > 0 && (
-              <button
-                onClick={async () => {
-                  if (await confirm("Are you sure you want to clear the entire sync queue? Pending uploads/changes will be deleted.", { title: 'Clear Sync Queue', confirmLabel: 'Clear Queue', variant: 'danger' })) {
-                    dispatch({ type: 'SET_SYNC_QUEUE', payload: [] });
-                  }
-                }}
-                className="text-xs text-red-600 hover:text-red-700 font-semibold px-2 py-1 bg-red-50 hover:bg-red-100 rounded-lg transition"
-              >
-                Clear Queue
-              </button>
-            )}
-          </div>
-          {state.syncQueue && state.syncQueue.length > 0 ? (
-            <div className="space-y-2">
-              <p className="text-sm text-amber-600 font-semibold mb-3">{state.syncQueue.length} item{state.syncQueue.length !== 1 ? 's' : ''} pending sync</p>
-              {state.syncQueue.slice(0, 10).map((item, i) => {
-                let actionText = item.action || item.type || 'Sync action';
-                let detailsText = '';
-                
-                const trialId = item.trialId || item.payload?.ID || item.payload?.id;
-                const relatedTrial = trialId ? state.trials?.find(t => String(t.ID) === String(trialId)) : null;
-                const trialName = relatedTrial ? (relatedTrial.FormulationName || `Trial #${String(trialId).slice(-5)}`) : '';
-                
-                if (item.action === 'updateTrialRecord' && item.payload) {
-                  const updatedFields = Object.keys(item.payload).filter(k => k !== 'ID' && k !== 'id');
-                  actionText = `Update Trial: ${trialName || 'Record'}`;
-                  detailsText = `Modifying fields: ${updatedFields.join(', ')}`;
-                } else if (item.type === 'weed_upload' || item.type === 'general_upload') {
-                  const label = item.photo?.label || (item.type === 'weed_upload' ? 'Weed Photo' : 'Observation Photo');
-                  actionText = `Upload Photo: ${label}`;
-                  detailsText = `Trial: ${trialName || 'Unknown'} (File: ${item.photo?.fileName || 'image.jpg'})`;
-                } else if (item.action) {
-                  actionText = `${item.action.replace(/Record$/, '')} Record`;
-                  if (trialName) detailsText = `Trial: ${trialName}`;
-                }
-
-                return (
-                  <div key={i} className="flex items-start gap-3 px-3 py-2.5 bg-amber-50 border border-amber-100 rounded-lg">
-                    <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-bold text-slate-700 truncate">{actionText}</p>
-                      {detailsText && <p className="text-[10px] text-slate-500 truncate mt-0.5">{detailsText}</p>}
-                      <p className="text-[9px] text-slate-400 mt-1">{item.timestamp ? new Date(item.timestamp).toLocaleString() : '—'}</p>
-                    </div>
-                    <span className="text-[10px] font-bold text-amber-600 bg-amber-100 px-2 py-0.5 rounded-full shrink-0">Pending</span>
-                    <button
-                      onClick={() => {
-                        const nextQueue = state.syncQueue.filter((_, idx) => idx !== i);
-                        dispatch({ type: 'SET_SYNC_QUEUE', payload: nextQueue });
-                      }}
-                      className="p-1 hover:bg-amber-200 rounded text-amber-700 shrink-0 transition"
-                      title="Remove item from queue"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {state.syncQueue.length > 10 && (
-                <p className="text-xs text-slate-400 text-center">+{state.syncQueue.length - 10} more items…</p>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 p-4 bg-emerald-50 rounded-xl">
-              <CheckCircle className="w-5 h-5 text-emerald-500 shrink-0" />
-              <p className="text-sm text-emerald-700 font-medium">Queue is empty — all data is synced.</p>
-            </div>
-          )}
-        </div>
+        <SyncQueuePanel state={state} dispatch={dispatch} confirm={confirm} toast={toast} />
 
 
         {/* ── Recalculate Efficacy Ratings ── */}

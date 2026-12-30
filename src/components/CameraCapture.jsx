@@ -569,11 +569,12 @@ export default function CameraCapture({
       onCloseRef.current?.();
       return;
     }
-    clearCaptureDraft();
     if (onMultiCaptureDone) {
+      // Keep the capture draft intact until Trials.jsx durably persists the batch review draft
       onMultiCaptureDone(sessionCaptures);
       return;
     }
+    clearCaptureDraft();
     if (onBurstCapture) {
       sessionCaptures.forEach((item, idx) => {
         onBurstCapture(item.dataUrl, idx + 1, item.targetTrial);

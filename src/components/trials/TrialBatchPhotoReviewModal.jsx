@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock, Crop, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import { toastService } from '../../services/toastService.js';
@@ -13,6 +13,7 @@ export default function TrialBatchPhotoReviewModal({
   projects,
   state,
   saveAndAnalyzePhoto,
+  enqueueBatchPhotosForSync,
   runAutoPhotoHealer,
   confirm,
   setRetakingBatchIndex,
@@ -24,6 +25,7 @@ export default function TrialBatchPhotoReviewModal({
   FOCUS_PREFIX_REGEX,
 }) {
   const isConfirmingRef = useRef(false);
+  const [isSavingBatch, setIsSavingBatch] = useState(false);
   const photoCount = pendingBatchPhotos?.length || 0;
 
   const confirmDiscardAll = useCallback(async () => {
@@ -89,35 +91,77 @@ export default function TrialBatchPhotoReviewModal({
     toastService.show({ msg: `Applied tag "${newFocus}" to all photos`, type: 'info' },);
   };
 
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
+    if (isSavingBatch) return;
     const batch = [...pendingBatchPhotos];
-    clearPendingBatchDraft();
-    setPendingBatchPhotos(null);
+    if (batch.length === 0) return;
 
-    toastService.show({
-          msg: `Saving ${batch.length} photo${batch.length > 1 ? 's' : ''} in background — you can keep working!`,
-          type: 'info',
-        },);
-
-    const saveNext = async (idx) => {
-      if (idx >= batch.length) {
-        toastService.show({
-              msg: `✅ All ${batch.length} photo${batch.length > 1 ? 's' : ''} saved & analysed!`,
-              type: 'success',
-            },);
-        setTimeout(() => runAutoPhotoHealer(false), 1500);
-        return;
-      }
-      const item = batch[idx];
+    // DURABLE ZERO-LOSS PATH: Atomically persist EVERY photo into IndexedDB syncQueue
+    // and attach local previews to every trial BEFORE clearing the draft or closing the modal.
+    if (typeof enqueueBatchPhotosForSync === 'function') {
+      setIsSavingBatch(true);
       try {
-        await saveAndAnalyzePhoto(item.dataUrl, item.date, item.targetTrial, item.tag);
-      } catch (e) {
-        console.warn('[handleSaveAll] Photo save failed for index', idx, e);
+        const result = await enqueueBatchPhotosForSync(batch);
+        if (result?.savedCount > 0) {
+          await clearPendingBatchDraft();
+          setPendingBatchPhotos(null);
+          if (navigator.onLine) {
+            toastService.show({
+              msg: `Saved ${result.savedCount} photo${result.savedCount > 1 ? 's' : ''} safely on device — uploading in background!`,
+              type: 'success',
+            });
+          } else {
+            toastService.show({
+              msg: `Offline: ${result.savedCount} photo${result.savedCount > 1 ? 's' : ''} safely saved on device. Will upload automatically when online.`,
+              type: 'info',
+            });
+          }
+          if (typeof runAutoPhotoHealer === 'function') {
+            setTimeout(() => runAutoPhotoHealer(false), 3000);
+          }
+        } else {
+          toastService.show({
+            msg: 'Could not save photos to device storage. Please check free storage space and try again.',
+            type: 'error',
+          });
+        }
+      } catch (err) {
+        console.error('[handleSaveAll] Atomic batch save failed:', err);
+        toastService.show({
+          msg: `Batch kept open — save failed: ${err?.message || 'Storage error'}. Tap Save again.`,
+          type: 'error',
+        });
+      } finally {
+        setIsSavingBatch(false);
       }
-      setTimeout(() => saveNext(idx + 1), idx === 0 ? 100 : 1600);
-    };
+      return;
+    }
 
-    saveNext(0);
+    // Legacy fallback: only clear draft after every item finishes saving
+    setIsSavingBatch(true);
+    try {
+      for (let idx = 0; idx < batch.length; idx++) {
+        const item = batch[idx];
+        await saveAndAnalyzePhoto(item.dataUrl, item.date, item.targetTrial, item.tag);
+      }
+      await clearPendingBatchDraft();
+      setPendingBatchPhotos(null);
+      toastService.show({
+        msg: `All ${batch.length} photo${batch.length > 1 ? 's' : ''} saved & queued!`,
+        type: 'success',
+      });
+      if (typeof runAutoPhotoHealer === 'function') {
+        setTimeout(() => runAutoPhotoHealer(false), 1500);
+      }
+    } catch (e) {
+      console.warn('[handleSaveAll] Fallback batch save failed:', e);
+      toastService.show({
+        msg: 'Some photos could not be saved. Batch kept open for safety.',
+        type: 'warning',
+      });
+    } finally {
+      setIsSavingBatch(false);
+    }
   };
 
   const batchModalContent = (
@@ -455,12 +499,19 @@ export default function TrialBatchPhotoReviewModal({
         <div className="px-4 py-3 sm:px-5 sm:py-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 sticky bottom-0 z-10 shadow-[0_-2px_12px_rgba(0,0,0,0.07)] shrink-0">
           <button
             type="button"
+            disabled={isSavingBatch}
             onClick={handleSaveAll}
-            className="order-1 sm:order-2 w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-gradient-to-r from-violet-600 to-emerald-600 hover:from-violet-700 hover:to-emerald-700 text-white shadow-md flex items-center gap-2 active:scale-95 transition"
+            className={`order-1 sm:order-2 w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white shadow-md flex items-center gap-2 transition ${
+              isSavingBatch
+                ? 'bg-slate-400 cursor-wait'
+                : 'bg-gradient-to-r from-violet-600 to-emerald-600 hover:from-violet-700 hover:to-emerald-700 active:scale-95'
+            }`}
           >
-            <Sparkles className="w-4 h-4" />
+            {isSavingBatch ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
             <span>
-              Save & Analyse All ({pendingBatchPhotos.length} {pendingBatchPhotos.length === 1 ? 'Photo' : 'Photos'})
+              {isSavingBatch
+                ? `Saving ${pendingBatchPhotos.length} to Device…`
+                : `Save & Analyse All (${pendingBatchPhotos.length} ${pendingBatchPhotos.length === 1 ? 'Photo' : 'Photos'})`}
             </span>
           </button>
 

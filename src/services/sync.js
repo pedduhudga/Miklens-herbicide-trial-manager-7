@@ -364,15 +364,18 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         } catch (e) {
                             console.error(`[HighTechSync] ? Action Fail: ${item.action}`, e);
                             const errMsg = String(e.message || '');
-                            const isNonRetryable = 
+                            const hasPhotoLinkPatch = Boolean(
+                                item.payload && (item.payload.PhotoURLs || item.payload.WeedPhotosJSON)
+                            );
+                            const isNonRetryable =
                                 isPermissionError(e) ||
-                                errMsg.includes('Record not found') || 
-                                errMsg.includes('not found to delete') || 
+                                errMsg.includes('Record not found') ||
+                                errMsg.includes('not found to delete') ||
                                 errMsg.includes('already exists') ||
                                 errMsg.includes('No document to update') ||
-                                (item.attempts && item.attempts >= 4) ||
+                                (!hasPhotoLinkPatch && item.attempts && item.attempts >= 4) ||
                                 (item.action === 'deleteTrialRecord' && errMsg.includes('not found'));
-                            
+
                             if (isNonRetryable) {
                                 console.warn(`[HighTechSync] Non-retryable error for ${item.action}. Removing from queue. Error: ${errMsg}`);
                                 const nextQueue = getAppState().syncQueue.filter(i => i.id !== item.id);
@@ -383,7 +386,8 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                             item.status = 'failed';
                             item.attempts = (item.attempts || 0) + 1;
-                            updateAppState({ syncQueue: getAppState().syncQueue });
+                            item.lastError = errMsg;
+                            updateAppState({ syncQueue: [...getAppState().syncQueue] });
                             saveSyncQueueOffline(getAppState().syncQueue).catch(err => console.error('Failed to save sync queue offline:', err));
                             continue;
                         }
@@ -396,20 +400,36 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
                         const isWeed = item.type === 'weed_upload';
                         let photos = isWeed ? safeJsonParse(trial.WeedPhotosJSON, []) : safeJsonParse(trial.PhotoURLs, []);
 
-                        // Check if this exact tempId already exists in photos AND has a URL (already uploaded successfully),
-                        // OR if the trial already has an uploaded cloud photo matching date+label without an unuploaded local placeholder
-                        const existingPhoto = photos.find(p =>
-                            (p.tempId === item.photo.tempId && p.url) ||
-                            (
+                        // STRICT DEDUP CHECK:
+                        // Never block/drop a real captured photo (one that carries fileData) merely because
+                        // another cloud photo on the same trial shares the same date and generic label
+                        // (e.g. 'Field Observation'). Multi-shot captures always share date & label!
+                        const hasRealBinary = Boolean(
+                            item.photo.fileData &&
+                            ((item.photo.fileData instanceof Blob && item.photo.fileData.size > 0) ||
+                                (typeof item.photo.fileData === 'string' && item.photo.fileData.length > 50))
+                        );
+                        const isCloudPhoto = (p) => Boolean(
+                            p && (p.driveId || p.fileId || (typeof p.url === 'string' && /^https?:\/\//i.test(p.url)))
+                        );
+                        const existingPhoto = photos.find(p => {
+                            if (!isCloudPhoto(p)) return false;
+                            if (item.photo.tempId && p.tempId === item.photo.tempId) return true;
+                            if (item.photo.fileName && p.fileName && p.fileName === item.photo.fileName) return true;
+                            // Legacy metadata-only fallback ONLY when the queue item has no image payload
+                            if (
+                                !hasRealBinary &&
                                 !p.tempId &&
                                 !p.fileData &&
-                                (p.driveId || (typeof p.url === 'string' && /^https?:\/\//i.test(p.url))) &&
                                 (!item.photo.date || !p.date || String(p.date).slice(0, 10) === String(item.photo.date).slice(0, 10)) &&
                                 (!item.photo.label || !p.label || p.label === item.photo.label)
-                            )
-                        );
+                            ) {
+                                return true;
+                            }
+                            return false;
+                        });
                         if (existingPhoto) {
-                            logger.log(`[HighTechSync] ? DUPLICATE BLOCKED: Photo already uploaded: ${item.photo.tempId}`);
+                            logger.log(`[HighTechSync] ? DUPLICATE BLOCKED: Photo already uploaded: ${item.photo.tempId || item.photo.fileName}`);
                             item.status = 'completed';
                             updateAppState({ syncQueue: getAppState().syncQueue.filter(i => i.id !== item.id) });
                             continue;
@@ -544,26 +564,40 @@ export async function processSyncQueue(getAppState, updateAppState, showToast, r
 
                         if (freshTrial) {
                             let photos = isWeed ? safeJsonParse(freshTrial.WeedPhotosJSON, []) : safeJsonParse(freshTrial.PhotoURLs, []);
-                            const idx = photos.findIndex(p => 
+                            // Match strictly by tempId, exact fileName, or exact fileData — NEVER by date+label
+                            // (multiple photos captured on the same day share date & label).
+                            const idx = photos.findIndex(p =>
                                 (item.photo?.tempId && p.tempId === item.photo.tempId) ||
-                                (p.fileData && item.photo?.fileData && p.fileData === item.photo.fileData) ||
-                                (item.photo?.date && p.date === item.photo.date && p.label === item.photo.label)
+                                (item.photo?.fileName && p.fileName && p.fileName === item.photo.fileName) ||
+                                (p.fileData && item.photo?.fileData && typeof p.fileData === 'string' && typeof item.photo.fileData === 'string' && p.fileData === item.photo.fileData)
                             );
 
-                            if (idx > -1) {
-                                photos[idx].url = publicUrl;
-                                if (result?.id) photos[idx].driveId = result.id;
-                                if (!photos[idx].label || photos[idx].label === "Processing...") {
-                                    photos[idx].label = item.photo?.label || `Photo: ${item.photo?.date || new Date().toLocaleDateString()}`;
+                            const extraMeta = {};
+                            ['fileName', 'tag', 'treatment', 'daa', 'plotNumber', 'observationId', 'direction'].forEach(k => {
+                                if (item.photo?.[k] !== undefined && item.photo[k] !== null) {
+                                    extraMeta[k] = item.photo[k];
                                 }
+                            });
+
+                            if (idx > -1) {
+                                photos[idx] = {
+                                    ...photos[idx],
+                                    ...extraMeta,
+                                    url: publicUrl,
+                                    ...(result?.id ? { driveId: result.id } : {}),
+                                    label: (!photos[idx].label || photos[idx].label === 'Processing...')
+                                        ? (item.photo?.label || `Photo: ${item.photo?.date || new Date().toLocaleDateString()}`)
+                                        : photos[idx].label,
+                                };
                                 delete photos[idx].fileData;
                             } else {
-                                photos.push({ 
-                                    url: publicUrl, 
-                                    driveId: result?.id, 
-                                    date: item.photo?.date, 
-                                    label: item.photo?.label || '', 
-                                    tempId: item.photo?.tempId 
+                                photos.push({
+                                    url: publicUrl,
+                                    driveId: result?.id,
+                                    date: item.photo?.date,
+                                    label: item.photo?.label || '',
+                                    tempId: item.photo?.tempId,
+                                    ...extraMeta,
                                 });
                             }
 

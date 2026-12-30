@@ -1,5 +1,5 @@
 // src/services/db.js
-import { saveSyncQueueOffline } from './offlineStorage.js';
+import { saveSyncQueueOffline, loadSyncQueueOffline, upsertSyncQueueItemsOffline, stripQueueForLocalStorage } from './offlineStorage.js';
 import { updateBridgedAppState } from './appStateBridge.js';
 import safeStorage from '../utils/safeStorage.js';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
@@ -32,7 +32,22 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
                 attempts: 0
             };
             try {
-                const queue = safeStorage.getJson('syncQueue', []) || [];
+                // ALWAYS read from live in-memory state / IndexedDB — NEVER rely on localStorage alone,
+                // because localStorage hits 5MB quota with photos and would return [] and clear IndexedDB!
+                const memoryQueue = Array.isArray(getAppState?.()?.syncQueue) ? getAppState().syncQueue : [];
+                let idbQueue = [];
+                try {
+                    idbQueue = await loadSyncQueueOffline();
+                } catch {
+                    idbQueue = [];
+                }
+                const byId = new Map();
+                [...(Array.isArray(idbQueue) ? idbQueue : []), ...memoryQueue].forEach(it => {
+                    if (!it || typeof it !== 'object') return;
+                    const key = String(it.id ?? it.ID ?? '');
+                    if (key) byId.set(key, it);
+                });
+                const queue = Array.from(byId.values());
                 const payloadsEqual = (a, b) => {
                     if (a === b) return true;
                     if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
@@ -57,9 +72,9 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
                 if (!isDup) {
                     queue.push(queuedAction);
 
-                    // PERSIST TO INDEXEDDB FIRST (primary storage - no quota limit)
+                    // ATOMICALLY upsert into IndexedDB (never wipes other queued photos!)
                     try {
-                        await saveSyncQueueOffline(queue);
+                        await upsertSyncQueueItemsOffline(queuedAction);
                         if ('serviceWorker' in navigator && 'SyncManager' in window) {
                             navigator.serviceWorker.ready.then(reg => {
                                 return reg.sync.register('background-sync-trials');
@@ -69,12 +84,12 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
                         console.error('[OfflineQueue] IndexedDB write failed:', idbErr);
                     }
 
-                    // THEN attempt safeStorage (secondary fallback)
-                    if (!safeStorage.setJson('syncQueue', queue)) {
-                        console.warn('[OfflineQueue] safeStorage write skipped/failed; item is preserved in IndexedDB.');
+                    // Store only lightweight metadata in localStorage (no base64 blobs)
+                    if (!safeStorage.setJson('syncQueue', stripQueueForLocalStorage(queue))) {
+                        console.warn('[OfflineQueue] safeStorage metadata write skipped; item is preserved in IndexedDB.');
                     }
 
-                    // Update React state (triggers reducer's IndexedDB save)
+                    // Update React state
                     updateBridgedAppState({ syncQueue: queue });
                 }
             } catch (e) {

@@ -187,33 +187,49 @@ export function mergeTrialsWithPendingSync(remoteTrials, localTrials = [], syncQ
     if (!localTrial) return remoteTrial;
 
     const hasPendingSyncFlag = pendingTrialIds.has(tid);
-    // Also detect unuploaded local photo placeholders or failed sync photos
+    const isUnsyncedPhoto = (p) => {
+      if (!p || typeof p !== 'object') return false;
+      const rawFile = String(p.fileData || '');
+      const rawUrl = String(p.url || p.src || '');
+      return Boolean(
+        p.tempId ||
+        p.syncError ||
+        rawFile.startsWith('data:') ||
+        rawFile.startsWith('local-photo-id:') ||
+        rawUrl.startsWith('data:') ||
+        rawUrl.startsWith('local-photo-id:')
+      );
+    };
+
+    const mergePhotoLists = (remoteRaw, localRaw) => {
+      const remoteList = parseJsonArraySafe(remoteRaw);
+      const localList = parseJsonArraySafe(localRaw);
+      const mergedList = [...remoteList];
+      localList.forEach((lp) => {
+        if (!lp) return;
+        const lpDrive = lp.driveId || lp.fileId;
+        const lpUrl = lp.url || lp.src;
+        const existsInRemote = mergedList.some(
+          (rp) =>
+            (lp.tempId && rp.tempId === lp.tempId) ||
+            (lp.fileName && rp.fileName && rp.fileName === lp.fileName) ||
+            (lpDrive && (rp.driveId === lpDrive || rp.fileId === lpDrive)) ||
+            (lpUrl && (rp.url === lpUrl || rp.src === lpUrl))
+        );
+        if (!existsInRemote) {
+          mergedList.push(lp);
+        }
+      });
+      return JSON.stringify(mergedList);
+    };
+
     const localPhotos = parseJsonArraySafe(localTrial.PhotoURLs);
-    const remotePhotos = parseJsonArraySafe(remoteTrial.PhotoURLs);
-    const hasUnsyncedLocalPhoto = localPhotos.some(
-      (p) => p && (p.tempId || p.syncError || String(p.url || p.src || '').startsWith('data:'))
-    );
+    const localWeedPhotos = parseJsonArraySafe(localTrial.WeedPhotosJSON);
+    const hasUnsyncedLocalPhoto = localPhotos.some(isUnsyncedPhoto) || localWeedPhotos.some(isUnsyncedPhoto);
 
     if (!hasPendingSyncFlag && !hasUnsyncedLocalPhoto) {
       return remoteTrial;
     }
-
-    // Preserve local photos that aren't in remote yet
-    const mergedPhotos = [...remotePhotos];
-    localPhotos.forEach((lp) => {
-      if (!lp) return;
-      const lpDrive = lp.driveId || lp.fileId;
-      const lpUrl = lp.url || lp.src;
-      const existsInRemote = mergedPhotos.some(
-        (rp) =>
-          (lp.tempId && rp.tempId === lp.tempId) ||
-          (lpDrive && (rp.driveId === lpDrive || rp.fileId === lpDrive)) ||
-          (lpUrl && (rp.url === lpUrl || rp.src === lpUrl))
-      );
-      if (!existsInRemote) {
-        mergedPhotos.push(lp);
-      }
-    });
 
     // Preserve any local queued observations not yet in remote
     const localObs = parseJsonArraySafe(localTrial.EfficacyDataJSON);
@@ -234,7 +250,10 @@ export function mergeTrialsWithPendingSync(remoteTrials, localTrials = [], syncQ
     return {
       ...remoteTrial,
       ...(hasPendingSyncFlag ? localTrial : {}),
-      PhotoURLs: JSON.stringify(mergedPhotos),
+      PhotoURLs: mergePhotoLists(remoteTrial.PhotoURLs, localTrial.PhotoURLs),
+      ...(localWeedPhotos.length > 0 || remoteTrial.WeedPhotosJSON
+        ? { WeedPhotosJSON: mergePhotoLists(remoteTrial.WeedPhotosJSON, localTrial.WeedPhotosJSON) }
+        : {}),
       EfficacyDataJSON: JSON.stringify(mergedObs),
     };
   });

@@ -9,6 +9,7 @@ import { canonicalizeWeedSpecies, getWeedBiology, getWeedEPPOCode } from '../uti
 import { useAuth } from '../hooks/useAuth.js';
 import { getUserIdentifiers, isRecordOwnedByUser, hasSharedEditAccess } from '../utils/permissions.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, getDriveFileId, isPhotoMarkedBroken, markPhotoUrlBroken } from '../utils/photoUtils.js';
+import { loadOfflinePhoto } from '../services/offlineStorage.js';
 import PhotoComparisonModal from './PhotoComparisonModal.jsx';
 
 const RESULT_COLORS = {
@@ -159,6 +160,7 @@ const TrialCard = memo(function TrialCard({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
   const [photoFallbackSteps, setPhotoFallbackSteps] = useState({});
+  const [resolvedLocalPhotos, setResolvedLocalPhotos] = useState({});
 
   const photos = useMemo(() => {
     const parsed = safeJsonParse(trial.PhotoURLs, []);
@@ -170,15 +172,49 @@ const TrialCard = memo(function TrialCard({
     return Array.isArray(parsed) ? parsed.filter(p => p && !p.deleted) : [];
   }, [trial.WeedPhotosJSON]);
 
+  // Lazily rehydrate any local-photo-id:* entries from IndexedDB so pending offline photos stay visible
+  useEffect(() => {
+    const localKeys = [];
+    [...photos, ...weedPhotos].forEach((p) => {
+      const raw = typeof p === 'string' ? p : (p?.fileData || p?.url || p?.src || '');
+      if (typeof raw === 'string' && raw.startsWith('local-photo-id:') && !resolvedLocalPhotos[raw]) {
+        localKeys.push(raw);
+      }
+    });
+    if (localKeys.length === 0) return;
+    let cancelled = false;
+    Promise.all(
+      localKeys.map(async (refStr) => {
+        const key = refStr.substring('local-photo-id:'.length);
+        const dataUrl = await loadOfflinePhoto(key).catch(() => null);
+        return dataUrl ? [refStr, dataUrl] : null;
+      })
+    ).then((pairs) => {
+      if (cancelled) return;
+      const updates = {};
+      pairs.forEach((pair) => {
+        if (pair) updates[pair[0]] = pair[1];
+      });
+      if (Object.keys(updates).length > 0) {
+        setResolvedLocalPhotos((prev) => ({ ...prev, ...updates }));
+      }
+    });
+    return () => { cancelled = true; };
+  }, [photos, weedPhotos, resolvedLocalPhotos]);
+
   // Aggregate trial photos, weed photos, and observation photos for seamless in-card carousel
   const allCardPhotos = useMemo(() => {
     const list = [];
     const seenKeys = new Set();
     const pushPhotoItem = (p, fallbackId, defaultLabel, daaVal = null, dateVal = '') => {
-      const src = getPhotoThumbnailSrc(p, 400) || resolvePhotoSrc(p, 400) || (typeof p === 'string' ? p : (p?.url || p?.src || p?.fileUrl || p?.photoUrl || p?.fileData || p?.dataUrl));
-      if (!src || src === '[base64-removed]' || src.startsWith('local-photo-id:')) return;
+      let src = getPhotoThumbnailSrc(p, 400) || resolvePhotoSrc(p, 400) || (typeof p === 'string' ? p : (p?.url || p?.src || p?.fileUrl || p?.photoUrl || p?.fileData || p?.dataUrl));
+      if (!src || src === '[base64-removed]') return;
+      if (typeof src === 'string' && src.startsWith('local-photo-id:')) {
+        src = resolvedLocalPhotos[src] || null;
+        if (!src) return;
+      }
       const driveId = getDriveFileId(p) || getDriveFileId(src);
-      const dedupeKey = driveId ? `drive:${driveId}` : `src:${src}`;
+      const dedupeKey = driveId ? `drive:${driveId}` : (typeof p === 'object' && p?.tempId ? `tmp:${p.tempId}` : `src:${src.slice(0, 120)}:${src.length}`);
       if (seenKeys.has(dedupeKey)) return;
       seenKeys.add(dedupeKey);
       list.push({
@@ -187,7 +223,8 @@ const TrialCard = memo(function TrialCard({
         rawItem: p,
         label: (typeof p === 'object' && (p.label || p.name)) || defaultLabel,
         daa: (typeof p === 'object' && p.daa !== undefined) ? p.daa : daaVal,
-        date: (typeof p === 'object' && p.date) || dateVal
+        date: (typeof p === 'object' && p.date) || dateVal,
+        isPendingUpload: Boolean(typeof p === 'object' && p?.tempId && !driveId && !(typeof p?.url === 'string' && /^https?:\/\//i.test(p.url))),
       });
     };
 
@@ -207,7 +244,7 @@ const TrialCard = memo(function TrialCard({
       });
     }
     return list;
-  }, [photos, weedPhotos, efficacyData]);
+  }, [photos, weedPhotos, efficacyData, resolvedLocalPhotos]);
 
   const safePhotoIdx = allCardPhotos.length > 0
     ? ((activePhotoIdx % allCardPhotos.length) + allCardPhotos.length) % allCardPhotos.length

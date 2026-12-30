@@ -1,6 +1,6 @@
 import { createContext, useContext, useReducer, useEffect, useCallback, useRef, useState, useMemo } from 'react';
 import { initFirebase } from '../services/firebase.js';
-import { saveOfflineData, loadOfflineData, saveOfflinePhoto, loadOfflinePhoto, saveSyncQueueOffline, loadSyncQueueOffline, sanitizePersistentSyncQueue, rehydratePersistentSyncQueue } from '../services/offlineStorage.js';
+import { saveOfflineData, loadOfflineData, saveOfflinePhoto, loadOfflinePhoto, saveSyncQueueOffline, upsertSyncQueueItemsOffline, loadSyncQueueOffline, sanitizePersistentSyncQueue, rehydratePersistentSyncQueue, stripQueueForLocalStorage } from '../services/offlineStorage.js';
 import { DEFAULT_GEMINI_MODEL } from '../utils/aiConstants.js';
 import { logger } from '../utils/logger.js';
 import { registerAppStateBridge } from '../services/appStateBridge.js';
@@ -134,7 +134,7 @@ function appReducer(state, action) {
       if (action.payload && Object.prototype.hasOwnProperty.call(action.payload, 'syncQueue') && Array.isArray(action.payload.syncQueue)) {
         const persisted = sanitizePersistentSyncQueue(action.payload.syncQueue);
         saveSyncQueueOffline(persisted);
-        safeLocalStorageSet('syncQueue', persisted);
+        safeLocalStorageSet('syncQueue', stripQueueForLocalStorage(persisted));
       }
       return nextState;
     }
@@ -196,14 +196,51 @@ function appReducer(state, action) {
     case 'SET_SYNC_QUEUE': {
       const persisted = sanitizePersistentSyncQueue(action.payload);
       saveSyncQueueOffline(persisted);
-      safeLocalStorageSet('syncQueue', persisted);
+      safeLocalStorageSet('syncQueue', stripQueueForLocalStorage(persisted));
       return { ...state, syncQueue: Array.isArray(action.payload) ? action.payload : [] };
     }
     case 'ADD_SYNC_ITEM': {
-      const newQueue = [...state.syncQueue, action.payload];
+      const item = action.payload;
+      if (!item) return state;
+      const itemId = String(item.id ?? item.ID ?? '');
+      const alreadyExists = itemId && state.syncQueue.some(q => String(q?.id ?? q?.ID ?? '') === itemId);
+      const newQueue = alreadyExists
+        ? state.syncQueue.map(q => (String(q?.id ?? q?.ID ?? '') === itemId ? item : q))
+        : [...state.syncQueue, item];
+      const persisted = sanitizePersistentSyncQueue(newQueue);
+      upsertSyncQueueItemsOffline(item);
+      safeLocalStorageSet('syncQueue', stripQueueForLocalStorage(persisted));
+      return { ...state, syncQueue: newQueue };
+    }
+    case 'ADD_SYNC_ITEMS': {
+      const incoming = Array.isArray(action.payload) ? action.payload.filter(Boolean) : [];
+      if (incoming.length === 0) return state;
+      const byId = new Map();
+      state.syncQueue.forEach(q => {
+        const key = String(q?.id ?? q?.ID ?? '');
+        if (key) byId.set(key, q);
+      });
+      incoming.forEach(it => {
+        const key = String(it?.id ?? it?.ID ?? '');
+        if (key) byId.set(key, it);
+      });
+      const newQueue = Array.from(byId.values());
+      const persisted = sanitizePersistentSyncQueue(newQueue);
+      upsertSyncQueueItemsOffline(incoming);
+      safeLocalStorageSet('syncQueue', stripQueueForLocalStorage(persisted));
+      return { ...state, syncQueue: newQueue };
+    }
+    case 'REMOVE_SYNC_ITEM': {
+      const idsToRemove = new Set(
+        (Array.isArray(action.payload) ? action.payload : [action.payload])
+          .filter(Boolean)
+          .map(String)
+      );
+      if (idsToRemove.size === 0) return state;
+      const newQueue = state.syncQueue.filter(q => !idsToRemove.has(String(q?.id ?? q?.ID ?? '')));
       const persisted = sanitizePersistentSyncQueue(newQueue);
       saveSyncQueueOffline(persisted);
-      safeLocalStorageSet('syncQueue', persisted);
+      safeLocalStorageSet('syncQueue', stripQueueForLocalStorage(persisted));
       return { ...state, syncQueue: newQueue };
     }
     default:
@@ -621,14 +658,16 @@ export function AppStateProvider({ children }) {
 
       loadSyncQueueOffline().then(savedSyncQueue => {
         const rawLS = safeStorage.getJson('syncQueue', null);
-        const sourceQueue = (Array.isArray(savedSyncQueue) && savedSyncQueue.length > 0)
+        // Never let a stripped localStorage metadata mirror overwrite full IndexedDB photo blobs.
+        const hasIdb = Array.isArray(savedSyncQueue) && savedSyncQueue.length > 0;
+        const sourceQueue = hasIdb
           ? savedSyncQueue
           : (Array.isArray(rawLS) ? rawLS : []);
         const cleanedQueue = rehydratePersistentSyncQueue(sourceQueue);
-        if (cleanedQueue.length !== sourceQueue.length) {
+        if (hasIdb && cleanedQueue.length !== sourceQueue.length) {
           saveSyncQueueOffline(cleanedQueue);
-          safeLocalStorageSet('syncQueue', cleanedQueue);
         }
+        safeLocalStorageSet('syncQueue', stripQueueForLocalStorage(cleanedQueue));
         if (cleanedQueue.length > 0) {
           dispatch({ type: 'SET_STATE', payload: { syncQueue: cleanedQueue } });
         }
@@ -729,7 +768,9 @@ export function AppStateProvider({ children }) {
           const processedPhotos = await Promise.all(photos.map(async (p, idx) => {
             const src = typeof p === 'string' ? p : (p.fileData || p.url || p.src);
             if (src && src.startsWith('data:image/')) {
-              const photoKey = `${t.ID}_${idx}`;
+              // Use immutable photo identity when available so deleting/reordering never overwrites another photo
+              const stableId = typeof p === 'object' ? (p.tempId || p.id || p.fileName) : null;
+              const photoKey = stableId ? `${t.ID}_${String(stableId).replace(/[^a-zA-Z0-9_-]/g, '_')}` : `${t.ID}_${idx}_${src.length}`;
               const sig = `${src.length}:${src.slice(0, 64)}:${src.slice(-32)}`;
               if (sigCache.get(photoKey) !== sig) {
                 const ok = await saveOfflinePhoto(photoKey, src);
