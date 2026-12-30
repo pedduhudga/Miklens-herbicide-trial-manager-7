@@ -136,6 +136,20 @@ export default function PlotMap({ projectId, onClose }) {
     }
   }, []);
 
+  // Auto-stop high-accuracy GPS tracking when tab is hidden to prevent battery drain & heat
+  useEffect(() => {
+    if (!isTracking) return;
+    const handleVisibility = () => {
+      if (document.hidden && watchIdRef.current !== null) {
+        clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+        setIsTracking(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [isTracking]);
+
   // Toggle GPS tracking
   const toggleTracking = useCallback(() => {
     if (isTracking) {

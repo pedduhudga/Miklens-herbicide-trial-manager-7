@@ -58,12 +58,13 @@ export default function CloudBackup({ onClose }) {
     setAutoStatus(getAutoBackupStatus());
   }, []);
 
-  // Check auth status periodically (only update state if boolean actually changed)
+  // Check auth status periodically (only when visible; 10s interval avoids unnecessary battery drain)
   useEffect(() => {
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const signed = isSignedInGoogle();
       setIsSignedIn(prev => (prev.google === signed ? prev : { google: signed }));
-    }, 2000);
+    }, 10000);
     
     return () => clearInterval(interval);
   }, []);

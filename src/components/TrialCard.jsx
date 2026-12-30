@@ -781,7 +781,7 @@ const TrialCard = memo(function TrialCard({
             )}
             <div className="flex items-center gap-2 mt-0.5 flex-wrap">
               {isPendingSync && (
-                <span className="text-[10px] bg-amber-50 text-amber-600 border border-amber-200 px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 animate-pulse" title="Offline changes queued, pending sync">
+                <span className="text-[10px] bg-amber-50 text-amber-600 border border-amber-200 px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5" title="Offline changes queued, pending sync">
                   <Clock className="w-2.5 h-2.5 text-amber-500" /> Pending Sync
                 </span>
               )}

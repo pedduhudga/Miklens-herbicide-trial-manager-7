@@ -101,8 +101,13 @@ export default function SmartAlerts({ onViewTrial, compact = false }) {
   useEffect(() => {
     const initTimer = setTimeout(loadAlerts, 0);
 
-    // Refresh every 5 minutes or when a broken photo is detected
-    const interval = setInterval(loadAlerts, 5 * 60 * 1000);
+    // Refresh every 5 minutes (only when visible & camera inactive) or when a broken photo is detected
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && (document.hidden || document.body?.classList?.contains('camera-active'))) {
+        return;
+      }
+      loadAlerts();
+    }, 5 * 60 * 1000);
     const handleBrokenPhoto = () => loadAlerts();
     window.addEventListener('miklens:broken-photo-detected', handleBrokenPhoto);
     return () => {

@@ -413,7 +413,7 @@ export default function TrialFiltersBar({
               : "AI Voice Field Scout: Dictate notes, DAA, weed/pest control efficacy hands-free"}
             className="p-1.5 sm:px-3 sm:py-2 rounded-lg bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-700 flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition shadow-2xs shrink-0 group active:scale-95"
           >
-            <Mic className="w-4 h-4 text-purple-600 group-hover:scale-110 transition-transform animate-pulse" />
+            <Mic className="w-4 h-4 text-purple-600 group-hover:scale-110 transition-transform" />
             <span className="hidden sm:inline">Voice</span>
           </button>
         )}

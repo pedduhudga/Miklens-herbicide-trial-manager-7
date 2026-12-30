@@ -221,11 +221,13 @@ if (typeof window !== 'undefined' && import.meta.env.PROD) {
   });
   window.addEventListener('focus', () => checkForNewDeployment(activeSwReg, { forceOnResume: true }));
   window.addEventListener('online', () => checkForNewDeployment(activeSwReg, { forceOnResume: true }));
+  // Idle update poll slowed from 45s -> 5m to cut mobile radio wakeups & battery heat
+  // (returning to app / focus / online still checks immediately)
   setInterval(() => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && !document.body?.classList?.contains('camera-active')) {
       checkForNewDeployment(activeSwReg);
     }
-  }, 45 * 1000);
+  }, 5 * 60 * 1000);
 }
 
 // Auto-heal stale PWA chunk mismatches

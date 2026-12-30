@@ -282,10 +282,13 @@ export default function LargeScaleTrials({ onMenuClick }) {
     }, 2000);
 
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && (document.hidden || document.body?.classList?.contains('camera-active'))) {
+        return;
+      }
       if (navigator.onLine) {
         reconcileUnuploadedPhotos();
       }
-    }, 60000); // Check every 60 seconds
+    }, 60000); // Check every 60 seconds when visible
 
     const handleOnline = () => {
       setTimeout(() => reconcileUnuploadedPhotos(), 1000);

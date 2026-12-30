@@ -655,3 +655,24 @@ body.camera-active *:not(.fullscreen-overlay):not(.fullscreen-overlay *) {
 .overflow-y-auto {
   overscroll-behavior-y: contain;
 }
+
+/* Mobile Thermal, Battery & Scroll Performance Optimizations:
+   1. background-attachment: fixed triggers full-viewport software repaints on every scroll frame on mobile browsers.
+   2. Live backdrop-filter blur over scrolling DOM trees causes heavy GPU load & phone heating on mid-range devices. */
+@media (max-width: 1024px) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
+@media (max-width: 767px) {
+  .modal-backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: rgba(15, 23, 42, 0.62) !important;
+  }
+  [class*="backdrop-blur"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}

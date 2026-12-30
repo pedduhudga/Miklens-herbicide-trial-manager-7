@@ -224,7 +224,7 @@ export default function PWAStatus() {
           )}
 
           {!isOnline && (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-sm backdrop-blur-md border bg-amber-500 text-white border-amber-400 animate-pulse">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-sm border bg-amber-500 text-white border-amber-400">
               <WifiOff className="w-3.5 h-3.5" />
               <span>Offline Mode (Synced locally)</span>
             </div>
@@ -261,7 +261,7 @@ export default function PWAStatus() {
         {/* Mobile Offline Indicator (Only shown when disconnected, never clutters when online) */}
         {!isOnline && (
           <div className="flex items-center justify-center pointer-events-auto">
-            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-lg bg-amber-600 text-white backdrop-blur-md border border-amber-400/40 animate-pulse">
+            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-lg bg-amber-600 text-white border border-amber-400/40">
               <WifiOff className="w-3.5 h-3.5 shrink-0" />
               <span>Offline Mode • Changes queued</span>
             </div>

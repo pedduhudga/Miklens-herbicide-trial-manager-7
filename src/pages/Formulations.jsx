@@ -1554,7 +1554,7 @@ export default function Formulations({ onMenuClick }) {
 
         {/* Floating Bottom Comparison Dock (Elevated above mobile BottomNav) */}
         {selectedForCompare.size >= 1 && (
-          <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,8px))] md:bottom-5 left-1/2 -translate-x-1/2 z-[55] w-[calc(100vw-24px)] sm:w-auto max-w-lg bg-slate-900/95 backdrop-blur-md text-white px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center justify-between gap-3 animate-slide-up select-none">
+          <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,8px))] md:bottom-5 left-1/2 -translate-x-1/2 z-[55] w-[calc(100vw-24px)] sm:w-auto max-w-lg bg-slate-900/97 text-white px-4 sm:px-5 py-2.5 sm:py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center justify-between gap-3 animate-slide-up select-none">
             <div className="flex items-center gap-2">
               <Scale className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="text-xs font-bold tracking-wide truncate">
