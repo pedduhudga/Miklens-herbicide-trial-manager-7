@@ -7457,6 +7457,10 @@ onQuickObservation={handleQuickObservation}
         const initialAspect = liveSettings.cameraAspectRatio || '3:4';
 
         // Find and sort project trials so user can seamlessly navigate pots inside the camera
+        const currentProjForCam = currentTrial?.ProjectID
+          ? (state.projects || []).find(p => String(p.ID) === String(currentTrial.ProjectID))
+          : null;
+        const initialWalkOrder = currentProjForCam?.PotObsMode === 'row-wise' ? 'row' : 'column';
         const projectTrials = currentTrial?.ProjectID
           ? (state.trials || []).filter(t => String(t.ProjectID) === String(currentTrial.ProjectID))
           : [];
@@ -7474,6 +7478,7 @@ onQuickObservation={handleQuickObservation}
           <CameraCapture
             trial={currentTrial}
             trials={sortedProjectTrials}
+            initialWalkOrder={initialWalkOrder}
             onSelectTrial={(nextTrial) => {
               // Update ref only while camera is open to avoid re-rendering 100+ trial cards behind the viewfinder on every snap
               quickActionTrialRef.current = nextTrial;

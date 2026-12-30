@@ -350,5 +350,24 @@ describe('CameraCapture Enhancements & Anti-Blur Engine', () => {
     expect(inlineSrc).toContain('handleDiscardPendingPhoto');
   });
 
+  // 13. Regression guard: Row-wise / Column-wise walk order, smart pending-plot tracking, and per-photo retake
+  it('supports row-wise/column-wise walk order, pending plot quick-jump, and per-photo retake in CameraCapture', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+    const source = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/CameraCapture.jsx'),
+      'utf-8'
+    );
+
+    expect(source).toContain('Column-wise');
+    expect(source).toContain('Row-wise');
+    expect(source).toContain('handleChangeWalkOrder');
+    expect(source).toContain('pendingTrials');
+    expect(source).toContain('findNextPendingTrial');
+    expect(source).toContain('handleRetakeCapture');
+    expect(source).toContain('retakingItemIdRef');
+    expect(source).toContain('initialWalkOrder');
+  });
+
 });
 

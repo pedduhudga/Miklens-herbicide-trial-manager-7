@@ -1,24 +1,64 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Camera, X, ChevronLeft, ChevronRight, Check, Image as ImageIcon, Trash2, Layers, Sparkles, ShieldCheck, AlertTriangle
+  Camera, X, ChevronLeft, ChevronRight, Check, Image as ImageIcon,
+  Trash2, Layers, ShieldCheck, AlertTriangle, RotateCcw, ArrowRightLeft
 } from 'lucide-react';
 import { triggerHaptic, isNativeApp, takeNativePhoto } from '../utils/nativeCapabilities.js';
 import { useConfirm } from './ConfirmDialogProvider.jsx';
 import { toastService } from '../services/toastService.js';
 import { useUnsavedPhotosGuard } from '../hooks/useUnsavedPhotosGuard.js';
 import { saveCaptureDraft, loadCaptureDraft, clearCaptureDraft } from '../utils/captureDraftStore.js';
+import safeStorage from '../utils/safeStorage.js';
 
 /**
  * Photo-Only Native Camera Capture.
  * Zero live video stream inside the WebView — eliminates camera overheating,
  * battery drain, and WebView hangs while delivering FULL native phone camera HDR quality.
  *
- * - Native Capacitor (Android/iOS): uses @capacitor/camera (quality: 95, correctOrientation: true)
- * - Web / Mobile PWA: uses native camera intent via <input type="file" accept="image/*" capture="environment">
- * - Gallery picker: supports single or multi-select photo import at original resolution
- * - Preserves Single & Multi-Pot walkthrough staging, Done review handoff, and auto-advance.
+ * Features:
+ * - Single & Multi-Pot native camera capture (Android/iOS Capacitor or PWA camera intent)
+ * - Row-wise / Column-wise plot walkthrough sorting (synced to project default & persisted)
+ * - Smart pending-plot tracking (auto-advances to next uncaptured plot; deleted plots become pending & focused)
+ * - Per-photo Retake (in-place replacement for that exact plot) & confirmed Delete
+ * - Durable IndexedDB auto-save draft + Back/Escape/refresh/backdrop safeguards
  */
+
+const WALK_ORDER_KEY = 'cameraWalkOrder';
+
+const getPotColNum = (t) =>
+  t?.PotCol != null && t?.PotCol !== ''
+    ? Number(t.PotCol)
+    : (parseInt(t?.PotLabel?.match(/C(\d+)/i)?.[1], 10) || 999);
+
+const getPotRowNum = (t) =>
+  t?.PotRow != null && t?.PotRow !== ''
+    ? Number(t.PotRow)
+    : (parseInt(t?.PotLabel?.match(/R(\d+)/i)?.[1], 10) || parseInt(t?.PlotNumber, 10) || 999);
+
+function sortTrialsByWalkOrder(list, walkOrder) {
+  if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
+  return [...list].sort((a, b) => {
+    const colA = getPotColNum(a);
+    const colB = getPotColNum(b);
+    const rowA = getPotRowNum(a);
+    const rowB = getPotRowNum(b);
+    if (walkOrder === 'row') {
+      if (rowA !== rowB) return rowA - rowB;
+      return colA - colB;
+    }
+    if (colA !== colB) return colA - colB;
+    return rowA - rowB;
+  });
+}
+
+function getPlotBadge(t) {
+  if (!t) return '';
+  if (t.PotLabel) return t.PotLabel;
+  if (t.PotRow && t.PotCol) return `R${t.PotRow}C${t.PotCol}`;
+  if (t.PlotNumber) return `Plot ${t.PlotNumber}`;
+  return '';
+}
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -43,15 +83,25 @@ export default function CameraCapture({
   trial = null,
   trials = [],
   onSelectTrial = null,
+  initialWalkOrder = null,
 }) {
   const supportsMulti = Boolean(onMultiCaptureDone || onBurstCapture);
   const { confirm } = useConfirm();
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
   const onCloseRef = useRef(onClose);
+  const retakingItemIdRef = useRef(null); // When set, next captured photo replaces that exact item in place
 
   useEffect(() => {
     onCloseRef.current = onClose;
+  });
+
+  // Walk order: 'column' | 'row' (remembers user choice in safeStorage, defaults to project mode or 'column')
+  const [walkOrder, setWalkOrder] = useState(() => {
+    const saved = safeStorage.getItem(WALK_ORDER_KEY);
+    if (saved === 'row' || saved === 'column') return saved;
+    if (initialWalkOrder === 'row' || initialWalkOrder === 'column') return initialWalkOrder;
+    return 'column';
   });
 
   // Mount-only initialization so parent re-renders NEVER wipe active sessionCaptures
@@ -64,11 +114,110 @@ export default function CameraCapture({
   const [isCapturing, setIsCapturing] = useState(false);
   const [autoAdvancePot, setAutoAdvancePot] = useState(true);
   const [recoverableDraft, setRecoverableDraft] = useState(null);
+  const [retakingItemId, setRetakingItemId] = useState(null);
   const isConfirmingRef = useRef(false);
   const draftSaveTimerRef = useRef(null);
   const didMountWithInitialRef = useRef(Boolean(initialCaptures && initialCaptures.length > 0));
 
   const nativeCapable = useMemo(() => isNativeApp(), []);
+
+  // Dynamically sort project trials by chosen Column-wise / Row-wise order
+  const sortedTrials = useMemo(() => sortTrialsByWalkOrder(trials, walkOrder), [trials, walkOrder]);
+
+  // Track active plot by ID (never drifts when switching Row-wise ↔ Column-wise!)
+  const [activeTrialId, setActiveTrialId] = useState(() => trial?.ID ?? sortedTrials[0]?.ID ?? null);
+
+  const [prevTrialPropId, setPrevTrialPropId] = useState(trial?.ID);
+  if (trial?.ID !== prevTrialPropId) {
+    setPrevTrialPropId(trial?.ID);
+    if (trial?.ID != null) {
+      setActiveTrialId(trial.ID);
+    }
+  }
+
+  // Set of trial IDs already captured in this session (for smart pending tracking)
+  const capturedTrialIdSet = useMemo(() => {
+    const set = new Set();
+    sessionCaptures.forEach((c) => {
+      const id = c?.trialId ?? c?.targetTrial?.ID;
+      if (id != null && id !== '') set.add(String(id));
+    });
+    return set;
+  }, [sessionCaptures]);
+
+  const pendingTrials = useMemo(
+    () => sortedTrials.filter((t) => !capturedTrialIdSet.has(String(t.ID))),
+    [sortedTrials, capturedTrialIdSet]
+  );
+
+  const currentTrialIdx = useMemo(() => {
+    if (sortedTrials.length === 0) return -1;
+    const idx = sortedTrials.findIndex((t) => String(t.ID) === String(activeTrialId));
+    return idx >= 0 ? idx : 0;
+  }, [sortedTrials, activeTrialId]);
+
+  const activeTrial = useMemo(() => {
+    if (sortedTrials.length > 0 && currentTrialIdx >= 0) {
+      return sortedTrials[currentTrialIdx];
+    }
+    return trial;
+  }, [sortedTrials, currentTrialIdx, trial]);
+
+  const selectTrial = useCallback(
+    (nextTrial) => {
+      if (!nextTrial) return;
+      setActiveTrialId(nextTrial.ID);
+      if (onSelectTrial) onSelectTrial(nextTrial);
+    },
+    [onSelectTrial]
+  );
+
+  // Switch between Column-wise and Row-wise sorting, jumping to first pending plot in that order
+  const handleChangeWalkOrder = useCallback(
+    (nextOrder) => {
+      if (nextOrder === walkOrder) return;
+      triggerHaptic('light');
+      setWalkOrder(nextOrder);
+      safeStorage.setItem(WALK_ORDER_KEY, nextOrder);
+
+      const reSorted = sortTrialsByWalkOrder(trials, nextOrder);
+      const nextPending = reSorted.find((t) => !capturedTrialIdSet.has(String(t.ID)));
+      if (nextPending) {
+        selectTrial(nextPending);
+      }
+      toastService.show({
+        msg: nextOrder === 'row' ? 'Order: Row-wise (R1C1 → R1C2…)' : 'Order: Column-wise (R1C1 → R2C1…)',
+        type: 'info',
+        duration: 1600,
+      });
+    },
+    [walkOrder, trials, capturedTrialIdSet, selectTrial]
+  );
+
+  // Find the next uncaptured plot starting right after `fromIdx` (wrapping around), or fallback to next plot
+  const findNextPendingTrial = useCallback(
+    (list, fromIdx, excludeIdsSet) => {
+      if (!Array.isArray(list) || list.length === 0) return null;
+      for (let step = 1; step <= list.length; step++) {
+        const candidate = list[(fromIdx + step) % list.length];
+        if (!excludeIdsSet.has(String(candidate.ID))) {
+          return candidate;
+        }
+      }
+      return list[(fromIdx + 1) % list.length];
+    },
+    []
+  );
+
+  // Hide mobile bottom nav & pause background sync/animations while capture sheet is open
+  useEffect(() => {
+    document.body.classList.add('camera-active');
+    window.dispatchEvent(new Event('camera:toggle'));
+    return () => {
+      document.body.classList.remove('camera-active');
+      window.dispatchEvent(new Event('camera:toggle'));
+    };
+  }, []);
 
   // Load any unsaved draft left over from a mobile PWA tab reload / OS kill during native camera use
   useEffect(() => {
@@ -91,9 +240,7 @@ export default function CameraCapture({
       clearTimeout(draftSaveTimerRef.current);
       draftSaveTimerRef.current = null;
     }
-    if (sessionCaptures.length === 0) {
-      return;
-    }
+    if (sessionCaptures.length === 0) return;
     draftSaveTimerRef.current = setTimeout(() => {
       draftSaveTimerRef.current = null;
       saveCaptureDraft(sessionCaptures);
@@ -106,58 +253,19 @@ export default function CameraCapture({
     };
   }, [sessionCaptures, supportsMulti]);
 
-  // Hide mobile bottom nav & pause background sync/animations while capture sheet is open
-  useEffect(() => {
-    document.body.classList.add('camera-active');
-    window.dispatchEvent(new Event('camera:toggle'));
-    return () => {
-      document.body.classList.remove('camera-active');
-      window.dispatchEvent(new Event('camera:toggle'));
-    };
-  }, []);
-
-  // Pot Trial Walkthrough Navigation State
-  const [currentTrialIdx, setCurrentTrialIdx] = useState(() => {
-    if (trial && trials && trials.length > 0) {
-      const idx = trials.findIndex((t) => t.ID === trial.ID);
-      return idx >= 0 ? idx : 0;
-    }
-    return 0;
-  });
-
-  const [prevTrialId, setPrevTrialId] = useState(trial?.ID);
-  if (trial?.ID !== prevTrialId) {
-    setPrevTrialId(trial?.ID);
-    if (trial && trials && trials.length > 0) {
-      const idx = trials.findIndex((t) => t.ID === trial.ID);
-      if (idx >= 0 && idx !== currentTrialIdx) {
-        setCurrentTrialIdx(idx);
-      }
-    }
-  }
-
-  const activeTrial = useMemo(() => {
-    if (trials && trials.length > 0 && currentTrialIdx >= 0 && currentTrialIdx < trials.length) {
-      return trials[currentTrialIdx];
-    }
-    return trial;
-  }, [trials, currentTrialIdx, trial]);
-
   const handleNextPot = useCallback(() => {
-    if (!trials || trials.length === 0) return;
+    if (sortedTrials.length === 0) return;
     triggerHaptic('light');
-    const nextIdx = (currentTrialIdx + 1) % trials.length;
-    setCurrentTrialIdx(nextIdx);
-    if (onSelectTrial) onSelectTrial(trials[nextIdx]);
-  }, [currentTrialIdx, trials, onSelectTrial]);
+    const nextIdx = (currentTrialIdx + 1) % sortedTrials.length;
+    selectTrial(sortedTrials[nextIdx]);
+  }, [sortedTrials, currentTrialIdx, selectTrial]);
 
   const handlePrevPot = useCallback(() => {
-    if (!trials || trials.length === 0) return;
+    if (sortedTrials.length === 0) return;
     triggerHaptic('light');
-    const prevIdx = (currentTrialIdx - 1 + trials.length) % trials.length;
-    setCurrentTrialIdx(prevIdx);
-    if (onSelectTrial) onSelectTrial(trials[prevIdx]);
-  }, [currentTrialIdx, trials, onSelectTrial]);
+    const prevIdx = (currentTrialIdx - 1 + sortedTrials.length) % sortedTrials.length;
+    selectTrial(sortedTrials[prevIdx]);
+  }, [sortedTrials, currentTrialIdx, selectTrial]);
 
   // Process one or more captured/selected full-quality data URLs
   const commitCapturedDataUrls = useCallback(
@@ -167,30 +275,61 @@ export default function CameraCapture({
 
       triggerHaptic('medium');
 
-      // Standard Single Shot Mode: hand off directly to Cropper/Review & close sheet
+      // 1. In-place Retake for a specific captured thumbnail
+      if (retakingItemIdRef.current) {
+        const targetItemId = retakingItemIdRef.current;
+        retakingItemIdRef.current = null;
+        setRetakingItemId(null);
+
+        const replaced = sessionCaptures.find((c) => c.id === targetItemId);
+        const now = new Date().toISOString();
+        setSessionCaptures((prev) =>
+          prev.map((c) =>
+            c.id === targetItemId ? { ...c, dataUrl: validUrls[0], timestamp: now } : c
+          )
+        );
+        toastService.show({
+          msg: `Retook ${replaced?.potLabel || 'photo'} ✓`,
+          type: 'success',
+          duration: 1800,
+        });
+
+        // After retaking, point back to the first pending plot (if any) so user can continue seamlessly
+        if (pendingTrials.length > 0) {
+          selectTrial(pendingTrials[0]);
+        }
+        return;
+      }
+
+      // 2. Standard Single Shot Mode: hand off directly to Cropper/Review & close sheet
       if (captureMode === 'single' && sessionCaptures.length === 0 && validUrls.length === 1) {
         onCapture?.(validUrls[0]);
         onCloseRef.current?.();
         return;
       }
 
-      // Multi-Pot / Multi-Photo Mode: stage captures locally without saving prematurely
+      // 3. Multi-Pot / Multi-Photo Mode: assign to active plot + subsequent pending plots in chosen order
       const now = new Date().toISOString();
-      const targetList = trials && trials.length > 0 ? trials : [];
       const baseLen = sessionCaptures.length;
+      const usedIds = new Set(capturedTrialIdSet);
 
       const added = validUrls.map((dataUrl, i) => {
-        const itemTrial =
-          targetList.length > 0
-            ? targetList[(currentTrialIdx + (autoAdvancePot ? i : 0)) % targetList.length]
-            : activeTrial;
+        let itemTrial = activeTrial;
+        if (sortedTrials.length > 0) {
+          if (i === 0) {
+            itemTrial = activeTrial || sortedTrials[0];
+          } else {
+            itemTrial = findNextPendingTrial(sortedTrials, Math.max(0, currentTrialIdx), usedIds) || activeTrial;
+          }
+        }
+        if (itemTrial?.ID != null) usedIds.add(String(itemTrial.ID));
         const count = baseLen + i + 1;
         return {
           id: `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`,
           dataUrl,
           targetTrial: itemTrial,
           trialId: itemTrial?.ID,
-          potLabel: itemTrial?.PotLabel || itemTrial?.PlotNumber || `Pot #${count}`,
+          potLabel: getPlotBadge(itemTrial) || `Pot #${count}`,
           plotNumber: itemTrial?.PlotNumber,
           treatmentName: itemTrial?.FormulationName || 'Untreated Control',
           count,
@@ -200,27 +339,42 @@ export default function CameraCapture({
 
       setSessionCaptures((prev) => [...prev, ...added]);
 
+      const remainingAfter = sortedTrials.filter((t) => !usedIds.has(String(t.ID))).length;
+      const statusTail = sortedTrials.length > 1 ? ` · ${remainingAfter} pending` : '';
       const label =
         added.length === 1
-          ? `📸 ${added[0].potLabel} added! (${baseLen + 1})`
-          : `📸 ${added.length} photos added! (${baseLen + added.length})`;
+          ? `📸 ${added[0].potLabel} saved${statusTail}`
+          : `📸 ${added.length} photos added${statusTail}`;
       toastService.show({ msg: label, type: 'info', duration: 1800 });
 
-      if (autoAdvancePot && targetList.length > 1) {
-        const nextIdx = (currentTrialIdx + validUrls.length) % targetList.length;
-        setCurrentTrialIdx(nextIdx);
-        if (onSelectTrial) onSelectTrial(targetList[nextIdx]);
+      if (autoAdvancePot && sortedTrials.length > 1) {
+        const nextPending = findNextPendingTrial(sortedTrials, Math.max(0, currentTrialIdx), usedIds);
+        if (nextPending) {
+          selectTrial(nextPending);
+        }
       }
 
       if (captureMode === 'single') {
         setCaptureMode('multi');
       }
     },
-    [captureMode, sessionCaptures.length, onCapture, trials, currentTrialIdx, autoAdvancePot, activeTrial, onSelectTrial]
+    [
+      captureMode,
+      sessionCaptures,
+      onCapture,
+      sortedTrials,
+      currentTrialIdx,
+      autoAdvancePot,
+      activeTrial,
+      capturedTrialIdSet,
+      pendingTrials,
+      findNextPendingTrial,
+      selectTrial,
+    ]
   );
 
-  // Launch Native Camera (Capacitor Camera plugin on Android/iOS, native file-capture intent on Web/PWA)
-  const handleTakePhoto = useCallback(async () => {
+  // Launch phone's native camera directly (zero intermediate chooser inside the app)
+  const triggerNativeCamera = useCallback(async () => {
     if (isCapturing) return;
     triggerHaptic('light');
 
@@ -230,8 +384,13 @@ export default function CameraCapture({
         const dataUrl = await takeNativePhoto({ quality: 95 });
         if (dataUrl) {
           commitCapturedDataUrls([dataUrl]);
+        } else {
+          retakingItemIdRef.current = null;
+          setRetakingItemId(null);
         }
       } catch (err) {
+        retakingItemIdRef.current = null;
+        setRetakingItemId(null);
         if (!isUserCancelError(err)) {
           toastService.show({
             msg: 'Unable to open camera. Please check camera permission or use Gallery.',
@@ -244,15 +403,31 @@ export default function CameraCapture({
       return;
     }
 
-    // Web / Mobile PWA: open phone's real native camera app (zero in-app video stream)
+    // Web / Mobile PWA: open phone's real native camera app directly via capture="environment"
     if (cameraInputRef.current) {
       cameraInputRef.current.value = '';
       cameraInputRef.current.click();
     }
   }, [isCapturing, nativeCapable, commitCapturedDataUrls]);
 
+  // Clear pending retake target if user cancels out of OS camera without picking a photo
+  useEffect(() => {
+    const input = cameraInputRef.current;
+    if (!input) return;
+    const handleCancel = () => {
+      if (retakingItemIdRef.current) {
+        retakingItemIdRef.current = null;
+        setRetakingItemId(null);
+      }
+    };
+    input.addEventListener('cancel', handleCancel);
+    return () => input.removeEventListener('cancel', handleCancel);
+  }, []);
+
   const handleOpenGallery = useCallback(() => {
     if (isCapturing) return;
+    retakingItemIdRef.current = null;
+    setRetakingItemId(null);
     triggerHaptic('light');
     if (galleryInputRef.current) {
       galleryInputRef.current.value = '';
@@ -260,11 +435,32 @@ export default function CameraCapture({
     }
   }, [isCapturing]);
 
+  // Per-photo Retake: focus that plot and launch native camera immediately (in-place replacement)
+  const handleRetakeCapture = useCallback(
+    (item) => {
+      if (isCapturing || !item) return;
+      retakingItemIdRef.current = item.id;
+      setRetakingItemId(item.id);
+      if (item.targetTrial) {
+        selectTrial(item.targetTrial);
+      } else if (item.trialId != null) {
+        const match = sortedTrials.find((t) => String(t.ID) === String(item.trialId));
+        if (match) selectTrial(match);
+      }
+      triggerNativeCamera();
+    },
+    [isCapturing, sortedTrials, selectTrial, triggerNativeCamera]
+  );
+
   const handleFilesSelected = useCallback(
     async (e) => {
       const files = Array.from(e.target.files || []);
       e.target.value = '';
-      if (files.length === 0) return;
+      if (files.length === 0) {
+        retakingItemIdRef.current = null;
+        setRetakingItemId(null);
+        return;
+      }
 
       setIsCapturing(true);
       try {
@@ -282,6 +478,8 @@ export default function CameraCapture({
         if (results.length > 0) {
           commitCapturedDataUrls(results);
         } else {
+          retakingItemIdRef.current = null;
+          setRetakingItemId(null);
           toastService.show({ msg: 'No valid image selected.', type: 'warning' });
         }
       } finally {
@@ -291,13 +489,14 @@ export default function CameraCapture({
     [commitCapturedDataUrls]
   );
 
+  // Delete single capture -> immediately mark that plot Pending & jump straight to it!
   const handleRemoveCapture = useCallback(
     async (item) => {
       if (isConfirmingRef.current) return;
       isConfirmingRef.current = true;
       try {
         const ok = await confirm(
-          `Remove captured photo for ${item.potLabel || 'this plot'}?`,
+          `Remove photo for ${item.potLabel || 'this plot'}? It will be marked Pending so you can re-capture it.`,
           { title: 'Remove Photo', confirmLabel: 'Remove', cancelLabel: 'Keep Photo', variant: 'danger' }
         );
         if (!ok) return;
@@ -309,11 +508,27 @@ export default function CameraCapture({
           }
           return next;
         });
+
+        // Immediately focus the deleted plot so the next tap re-captures that exact plot
+        const targetId = item.trialId ?? item.targetTrial?.ID;
+        const matched = targetId != null
+          ? sortedTrials.find((t) => String(t.ID) === String(targetId))
+          : null;
+        if (matched) {
+          selectTrial(matched);
+        } else if (item.targetTrial) {
+          selectTrial(item.targetTrial);
+        }
+        toastService.show({
+          msg: `${item.potLabel || 'Plot'} is now pending — ready to re-capture.`,
+          type: 'info',
+          duration: 2200,
+        });
       } finally {
         isConfirmingRef.current = false;
       }
     },
-    [confirm]
+    [confirm, sortedTrials, selectTrial]
   );
 
   const handleRecoverDraft = useCallback(() => {
@@ -322,8 +537,12 @@ export default function CameraCapture({
     setSessionCaptures(recoverableDraft);
     setCaptureMode('multi');
     setRecoverableDraft(null);
+    // Focus first uncaptured plot after recovering
+    const savedIds = new Set(recoverableDraft.map((c) => String(c.trialId ?? c.targetTrial?.ID ?? '')));
+    const firstPending = sortedTrials.find((t) => !savedIds.has(String(t.ID)));
+    if (firstPending) selectTrial(firstPending);
     toastService.show({ msg: `Recovered ${recoverableDraft.length} unsaved photo(s)!`, type: 'success' });
-  }, [recoverableDraft]);
+  }, [recoverableDraft, sortedTrials, selectTrial]);
 
   const handleDiscardDraft = useCallback(async () => {
     if (!recoverableDraft || recoverableDraft.length === 0 || isConfirmingRef.current) return;
@@ -350,7 +569,6 @@ export default function CameraCapture({
       onCloseRef.current?.();
       return;
     }
-    // Hand off safely to review modal / caller and clear the capture-stage draft
     clearCaptureDraft();
     if (onMultiCaptureDone) {
       onMultiCaptureDone(sessionCaptures);
@@ -392,7 +610,6 @@ export default function CameraCapture({
     onCloseRef.current?.();
   }, [sessionCaptures.length, confirm]);
 
-  // Safeguard against accidental browser refresh, tab close, Escape key, or Android/browser Back button
   useUnsavedPhotosGuard(sessionCaptures.length > 0, handleClose);
 
   const handleBackdropClick = useCallback(() => {
@@ -405,17 +622,22 @@ export default function CameraCapture({
     }
   }, [sessionCaptures.length]);
 
-  const potBadge =
-    activeTrial?.PotLabel ||
-    (activeTrial?.PotRow && activeTrial?.PotCol ? `R${activeTrial.PotRow}C${activeTrial.PotCol}` : '') ||
-    (activeTrial?.PlotNumber ? `Plot #${activeTrial.PlotNumber}` : '');
+  const potBadge = getPlotBadge(activeTrial);
+  const isActiveAlreadyCaptured = activeTrial ? capturedTrialIdSet.has(String(activeTrial.ID)) : false;
+  const primaryButtonLabel = isCapturing
+    ? 'Opening Camera…'
+    : retakingItemId
+      ? `Retake ${potBadge || 'Photo'}`
+      : potBadge
+        ? `Capture ${potBadge}`
+        : 'Take Photo';
 
   const captureModalContent = (
     <div
       className="fullscreen-overlay fixed inset-0 bg-slate-950/92 z-[10000] flex flex-col justify-end sm:justify-center items-center p-0 sm:p-4 animate-fade-in select-none"
       onClick={handleBackdropClick}
     >
-      {/* Hidden native photo-only inputs (no live video stream) */}
+      {/* Direct native camera input (no `multiple` so mobile OS opens camera immediately) */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -436,13 +658,13 @@ export default function CameraCapture({
       />
 
       <div
-        className="camera-shell relative w-full sm:max-w-[520px] max-h-[92dvh] rounded-t-3xl sm:rounded-3xl overflow-hidden bg-[#0b1220] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col text-white pt-4 pb-[max(env(safe-area-inset-bottom),18px)] px-4 sm:px-6"
+        className="camera-shell relative w-full sm:max-w-[520px] max-h-[94dvh] rounded-t-3xl sm:rounded-3xl overflow-hidden bg-[#0b1220] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.65)] flex flex-col text-white pt-3.5 pb-[max(env(safe-area-inset-bottom),14px)] px-3.5 sm:px-5"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header: Mode switcher + Done + Close */}
-        <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/10 shrink-0">
+        {/* ── HEADER (Pinned, never clips): Mode switcher + Done + Close ── */}
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/10 shrink-0">
           {supportsMulti ? (
-            <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-full border border-white/15 text-xs">
+            <div className="flex items-center gap-0.5 bg-slate-900 p-0.5 rounded-full border border-white/15 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -461,7 +683,7 @@ export default function CameraCapture({
                   triggerHaptic('light');
                   setCaptureMode('multi');
                 }}
-                className={`px-3 py-1 font-bold rounded-full flex items-center gap-1.5 transition-colors ${
+                className={`px-3 py-1 font-bold rounded-full flex items-center gap-1 transition-colors ${
                   captureMode === 'multi' ? 'bg-emerald-500 text-white' : 'text-slate-300 hover:text-white'
                 }`}
               >
@@ -481,7 +703,7 @@ export default function CameraCapture({
             </div>
           )}
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {sessionCaptures.length > 0 && (
               <button
                 type="button"
@@ -503,34 +725,29 @@ export default function CameraCapture({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto py-5 space-y-5">
-          {/* Unsaved Draft Recovery Banner (survives mobile PWA tab reload during native camera launch) */}
+        {/* ── BODY (Compact so whole sheet fits mobile screen cleanly with zero clipped badges) ── */}
+        <div className="flex-1 overflow-y-auto pt-3 pb-1 space-y-3">
+          {/* Unsaved Draft Recovery Banner */}
           {recoverableDraft && recoverableDraft.length > 0 && sessionCaptures.length === 0 && (
-            <div className="bg-amber-500/15 border border-amber-400/40 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-start gap-2 min-w-0">
-                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-amber-200">
-                    {recoverableDraft.length} unsaved photo{recoverableDraft.length === 1 ? '' : 's'} found
-                  </p>
-                  <p className="text-[11px] text-amber-100/80">
-                    Saved automatically from your previous session.
-                  </p>
-                </div>
+            <div className="bg-amber-500/15 border border-amber-400/40 rounded-2xl p-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                <p className="text-xs font-bold text-amber-200 truncate">
+                  {recoverableDraft.length} unsaved photo{recoverableDraft.length === 1 ? '' : 's'} found
+                </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleRecoverDraft}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs active:scale-95 transition"
+                  className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] active:scale-95 transition"
                 >
                   Recover
                 </button>
                 <button
                   type="button"
                   onClick={handleDiscardDraft}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900/70 hover:bg-red-500/30 text-amber-200 font-bold text-xs border border-white/10 active:scale-95 transition"
+                  className="px-2 py-1 rounded-lg bg-slate-900/70 hover:bg-red-500/30 text-amber-200 font-bold text-[11px] border border-white/10"
                 >
                   Discard
                 </button>
@@ -538,10 +755,46 @@ export default function CameraCapture({
             </div>
           )}
 
-          {/* Active Pot / Trial Walkthrough Selector */}
+          {/* Walk Order Selector: Column-wise vs Row-wise */}
+          {sortedTrials.length > 1 && (
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-400 font-bold flex items-center gap-1 shrink-0">
+                <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />
+                Walk Order:
+              </span>
+              <div className="flex items-center bg-slate-900 border border-white/15 rounded-full p-0.5 gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleChangeWalkOrder('column')}
+                  className={`px-2.5 py-0.5 rounded-full font-bold transition-colors ${
+                    walkOrder === 'column' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Column-wise
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChangeWalkOrder('row')}
+                  className={`px-2.5 py-0.5 rounded-full font-bold transition-colors ${
+                    walkOrder === 'row' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Row-wise
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Active Pot / Trial Card (Never clips!) */}
           {activeTrial && (
-            <div className="flex items-center justify-between gap-2 bg-slate-900 border border-emerald-500/30 rounded-2xl px-3 py-2.5">
-              {trials && trials.length > 1 ? (
+            <div
+              className={`flex items-center justify-between gap-2 rounded-2xl px-2.5 py-2.5 border ${
+                isActiveAlreadyCaptured
+                  ? 'bg-emerald-950/40 border-emerald-500/40'
+                  : 'bg-slate-900 border-amber-400/40'
+              }`}
+            >
+              {sortedTrials.length > 1 ? (
                 <button
                   type="button"
                   onClick={handlePrevPot}
@@ -551,26 +804,40 @@ export default function CameraCapture({
                   <ChevronLeft className="w-5 h-5" />
                 </button>
               ) : (
-                <div className="w-2 shrink-0" />
+                <div className="w-1 shrink-0" />
               )}
 
               <div className="min-w-0 flex-1 text-center">
-                {potBadge && (
-                  <span className="inline-block text-[10px] uppercase font-black px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 mr-1.5">
-                    {potBadge}
-                  </span>
-                )}
+                <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                  {potBadge && (
+                    <span className="inline-block text-[11px] uppercase font-black px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/35">
+                      {potBadge}
+                    </span>
+                  )}
+                  {supportsMulti && sortedTrials.length > 0 && (
+                    <span
+                      className={`text-[9px] uppercase font-black px-1.5 py-0.5 rounded-full ${
+                        isActiveAlreadyCaptured
+                          ? 'bg-emerald-500/25 text-emerald-300'
+                          : 'bg-amber-500/25 text-amber-300'
+                      }`}
+                    >
+                      {isActiveAlreadyCaptured ? '✓ Captured' : 'Pending'}
+                    </span>
+                  )}
+                </div>
                 <p className="text-sm font-bold text-slate-100 truncate mt-1">
                   {activeTrial.FormulationName || 'Untreated Control'}
                 </p>
-                {trials && trials.length > 1 && (
+                {sortedTrials.length > 1 && (
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Plot {currentTrialIdx + 1} of {trials.length}
+                    Plot {currentTrialIdx + 1} of {sortedTrials.length}
+                    {supportsMulti ? ` · ${pendingTrials.length} left` : ''}
                   </p>
                 )}
               </div>
 
-              {trials && trials.length > 1 ? (
+              {sortedTrials.length > 1 ? (
                 <button
                   type="button"
                   onClick={handleNextPot}
@@ -580,70 +847,107 @@ export default function CameraCapture({
                   <ChevronRight className="w-5 h-5" />
                 </button>
               ) : (
-                <div className="w-2 shrink-0" />
+                <div className="w-1 shrink-0" />
               )}
             </div>
           )}
 
-          {/* Hero Photo-Only Native Camera Launch Area */}
-          <div className="text-center space-y-2 py-2">
-            <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              <Camera className="w-8 h-8" />
-            </div>
-            <h3 className="text-base font-extrabold text-white tracking-tight">
-              {captureMode === 'multi' ? 'Multi-Photo Native Capture' : 'Full-Quality Photo Capture'}
-            </h3>
-            <p className="text-xs text-slate-400 max-w-xs mx-auto flex items-center justify-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>Uses your phone&apos;s native HDR camera (no live video stream — stays cool &amp; fast).</span>
-            </p>
-          </div>
+          {/* Single Primary Native Camera Action (No confusing Take vs Pick chooser!) */}
+          <button
+            type="button"
+            onClick={triggerNativeCamera}
+            disabled={isCapturing}
+            className="w-full py-4 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-60 text-white font-extrabold text-base flex items-center justify-center gap-2.5 shadow-lg transition"
+          >
+            <Camera className="w-6 h-6" />
+            <span>{primaryButtonLabel}</span>
+          </button>
 
-          {/* Primary Actions */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={handleTakePhoto}
-              disabled={isCapturing}
-              className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition"
-            >
-              <Camera className="w-5 h-5" />
-              <span>{isCapturing ? 'Opening Camera…' : 'Take Photo'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenGallery}
-              disabled={isCapturing}
-              className="w-full py-3.5 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] disabled:opacity-60 text-slate-100 border border-white/15 font-bold text-sm flex items-center justify-center gap-2 transition"
-            >
-              <ImageIcon className="w-5 h-5 text-emerald-300" />
-              <span>{captureMode === 'multi' ? 'Pick Photos' : 'From Gallery'}</span>
-            </button>
-          </div>
-
-          {/* Multi-Pot Auto-Advance Toggle */}
-          {captureMode === 'multi' && trials && trials.length > 1 && (
-            <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs">
-              <span className="text-slate-300 font-semibold">Auto-advance to next plot after each photo</span>
+          {/* Compact Secondary Row: Auto-advance toggle + subtle Gallery link */}
+          <div className="flex items-center justify-between gap-2 text-xs px-1">
+            {captureMode === 'multi' && sortedTrials.length > 1 ? (
               <button
                 type="button"
                 onClick={() => {
                   triggerHaptic('light');
                   setAutoAdvancePot((v) => !v);
                 }}
-                className={`px-2.5 py-1 rounded-full font-black text-[10px] border transition ${
-                  autoAdvancePot
-                    ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
-                    : 'bg-slate-800 border-white/15 text-slate-400'
-                }`}
+                className="flex items-center gap-1.5 text-slate-300 font-semibold"
               >
-                {autoAdvancePot ? 'ON' : 'OFF'}
+                <span>Auto-next pending:</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-black text-[10px] border transition ${
+                    autoAdvancePot
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+                      : 'bg-slate-800 border-white/15 text-slate-400'
+                  }`}
+                >
+                  {autoAdvancePot ? 'ON' : 'OFF'}
+                </span>
               </button>
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Full HDR native camera · No video lag
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={handleOpenGallery}
+              disabled={isCapturing}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-300 hover:text-white underline underline-offset-2 shrink-0"
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-emerald-300" />
+              <span>{captureMode === 'multi' ? 'From gallery' : 'Gallery'}</span>
+            </button>
+          </div>
+
+          {/* Pending Plots Quick-Jump Bar (shows immediately which plots still need a photo, incl. deleted ones!) */}
+          {captureMode === 'multi' && sortedTrials.length > 1 && sessionCaptures.length > 0 && (
+            <div className="bg-slate-900/80 border border-white/10 rounded-xl px-2.5 py-2 space-y-1.5">
+              {pendingTrials.length === 0 ? (
+                <p className="text-xs font-extrabold text-emerald-300 flex items-center justify-center gap-1.5">
+                  <Check className="w-4 h-4" /> All {sortedTrials.length} plots captured! Tap Done to review &amp; save.
+                </p>
+              ) : (
+                <>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                    Pending ({pendingTrials.length}) — tap to capture:
+                  </p>
+                  <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                    {pendingTrials.slice(0, 24).map((pt) => {
+                      const badge = getPlotBadge(pt) || `#${pt.ID}`;
+                      const isCurrent = String(pt.ID) === String(activeTrial?.ID);
+                      return (
+                        <button
+                          key={pt.ID}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            selectTrial(pt);
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-extrabold whitespace-nowrap border transition shrink-0 ${
+                            isCurrent
+                              ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs'
+                              : 'bg-slate-800 text-amber-200 border-amber-500/30 hover:bg-slate-700'
+                          }`}
+                        >
+                          {badge}
+                        </button>
+                      );
+                    })}
+                    {pendingTrials.length > 24 && (
+                      <span className="text-[10px] text-slate-400 self-center shrink-0 pr-1">
+                        +{pendingTrials.length - 24} more
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
-          {/* Staged Multi-Photo Strip */}
+          {/* Staged Multi-Photo Strip with Retake + Delete on every photo */}
           {sessionCaptures.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-white/10">
               <div className="flex items-center justify-between text-xs">
@@ -666,7 +970,9 @@ export default function CameraCapture({
                 {sessionCaptures.map((item) => (
                   <div
                     key={item.id}
-                    className="relative w-20 h-20 rounded-xl overflow-hidden border border-white/20 bg-slate-900 shrink-0"
+                    className={`relative w-[84px] h-[84px] rounded-xl overflow-hidden border bg-slate-900 shrink-0 ${
+                      retakingItemId === item.id ? 'border-sky-400 ring-2 ring-sky-400/60' : 'border-white/20'
+                    }`}
                   >
                     <img
                       src={item.dataUrl}
@@ -675,14 +981,26 @@ export default function CameraCapture({
                       decoding="async"
                       className="w-full h-full object-cover"
                     />
-                    <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[9px] font-bold text-white px-1 py-0.5 truncate text-center">
+                    <span className="absolute bottom-0 inset-x-0 bg-black/80 text-[9px] font-bold text-white px-1 py-0.5 truncate text-center">
                       {item.potLabel}
                     </span>
+                    {/* Retake button (top-left) */}
+                    <button
+                      type="button"
+                      onClick={() => handleRetakeCapture(item)}
+                      title={`Retake ${item.potLabel}`}
+                      aria-label={`Retake ${item.potLabel}`}
+                      className="absolute top-1 left-1 w-6 h-6 rounded-full bg-sky-600/95 hover:bg-sky-500 text-white flex items-center justify-center shadow active:scale-90 transition"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                    {/* Delete button (top-right) */}
                     <button
                       type="button"
                       onClick={() => handleRemoveCapture(item)}
+                      title={`Remove ${item.potLabel}`}
                       aria-label={`Remove ${item.potLabel}`}
-                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/80 text-rose-300 hover:text-white flex items-center justify-center"
+                      className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/80 hover:bg-rose-600 text-rose-300 hover:text-white flex items-center justify-center shadow active:scale-90 transition"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
