@@ -8,6 +8,7 @@ const prefetched = new Set();
 const ROUTE_LOADERS = {
   '/': () => import('../pages/Dashboard.jsx'),
   '/dashboard': () => import('../pages/Dashboard.jsx'),
+  '/categories': () => import('../pages/CategorySelector.jsx'),
   '/trials': () => import('../pages/Trials.jsx'),
   '/projects': () => import('../pages/Projects.jsx'),
   '/large-scale-trials': () => import('../pages/LargeScaleTrials.jsx'),
@@ -18,13 +19,24 @@ const ROUTE_LOADERS = {
   '/reports': () => import('../pages/Reports.jsx'),
   '/analytics': () => import('../pages/Analytics.jsx'),
   '/statistics': () => import('../pages/Statistics.jsx'),
+  '/dose-response': () => import('../pages/DoseResponse.jsx'),
+  '/resistance': () => import('../pages/ResistanceTracker.jsx'),
+  '/alerts': () => import('../pages/Alerts.jsx'),
   '/ai-assistant': () => import('../pages/AIAssistant.jsx'),
   '/organisations': () => import('../pages/Organisations.jsx'),
   '/ingredients': () => import('../pages/Ingredients.jsx'),
+  '/data': () => import('../pages/DataManagement.jsx'),
   '/data-management': () => import('../pages/DataManagement.jsx'),
+  '/trash': () => import('../pages/Trash.jsx'),
+  '/security': () => import('../pages/Security.jsx'),
   '/settings': () => import('../pages/Settings.jsx'),
+  '/users': () => import('../pages/UserManagement.jsx'),
+  '/map': () => import('../pages/FieldMap.jsx'),
   '/field-map': () => import('../pages/FieldMap.jsx'),
+  '/search': () => import('../pages/SmartSearch.jsx'),
+  '/compare': () => import('../pages/CompareTrials.jsx'),
   '/compare-trials': () => import('../pages/CompareTrials.jsx'),
+  '/migration': () => import('../pages/MigrationTool.jsx'),
 };
 
 export function prefetchRoute(path) {

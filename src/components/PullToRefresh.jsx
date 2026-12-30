@@ -3,8 +3,8 @@ import { ArrowDown, RefreshCw } from 'lucide-react';
 import { usePullToRefresh } from '../hooks/usePullToRefresh.js';
 
 /**
- * PullToRefresh Container Component
- * Wraps page content with a touch-enabled pull-to-refresh spring indicator.
+ * Zero-Rerender PullToRefresh Container Component.
+ * Wraps page content without triggering React re-renders during touch/scroll gestures.
  */
 export function PullToRefresh({
   onRefresh,
@@ -13,11 +13,11 @@ export function PullToRefresh({
   disabled = false,
 }) {
   const {
-    pullDistance,
-    isPulling,
     isRefreshing,
     canRelease,
-    pullProgress,
+    indicatorRef,
+    arrowRef,
+    contentRef,
     touchHandlers,
   } = usePullToRefresh(disabled ? null : onRefresh);
 
@@ -26,17 +26,17 @@ export function PullToRefresh({
       className={`relative flex-1 flex flex-col min-w-0 overflow-hidden ${className}`}
       {...(!disabled ? touchHandlers : {})}
     >
-      {/* Pull Indicator Pill */}
+      {/* Pull Indicator Pill (GPU transform updated via ref — zero page re-renders) */}
       <div
-        className="fixed left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-transform duration-200"
+        ref={indicatorRef}
+        className="fixed left-1/2 z-50 pointer-events-none"
         style={{
           top: '12px',
-          transform: `translate(-50%, ${pullDistance > 0 || isRefreshing ? Math.min(pullDistance, 75) : -80}px)`,
-          opacity: pullDistance > 10 || isRefreshing ? 1 : 0,
-          transition: isPulling ? 'none' : 'transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s',
+          transform: 'translate3d(-50%, -80px, 0)',
+          opacity: 0,
         }}
       >
-        <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/90 text-white shadow-xl backdrop-blur-md border border-slate-700/80 text-xs font-semibold">
+        <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/95 text-white shadow-xl border border-slate-700/80 text-xs font-semibold">
           {isRefreshing ? (
             <>
               <RefreshCw size={15} className="animate-spin text-emerald-400" />
@@ -44,12 +44,7 @@ export function PullToRefresh({
             </>
           ) : (
             <>
-              <div
-                className="transition-transform duration-150 text-emerald-400"
-                style={{
-                  transform: `rotate(${canRelease ? 180 : pullProgress * 140}deg)`,
-                }}
-              >
+              <div ref={arrowRef} className="text-emerald-400">
                 <ArrowDown size={15} />
               </div>
               <span className="text-slate-200">
@@ -62,11 +57,8 @@ export function PullToRefresh({
 
       {/* Main Content */}
       <div
+        ref={contentRef}
         className="flex-1 flex flex-col min-w-0 overflow-hidden"
-        style={{
-          transform: isPulling || isRefreshing ? `translateY(${Math.min(pullDistance * 0.45, 40)}px)` : 'none',
-          transition: isPulling ? 'none' : 'transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
-        }}
       >
         {children}
       </div>

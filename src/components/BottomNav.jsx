@@ -20,7 +20,7 @@ export default function BottomNav({ onMoreClick }) {
   React.useEffect(() => {
     const checkVisibility = () => {
       const hidden = document.body.classList.contains('camera-active') || document.body.classList.contains('hide-bottom-nav');
-      setIsHidden(hidden);
+      setIsHidden(prev => (prev === hidden ? prev : hidden));
     };
     checkVisibility();
     const observer = new MutationObserver(checkVisibility);

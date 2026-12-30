@@ -1,6 +1,16 @@
-import React, { useEffect, useState, lazy, Suspense } from 'react';
-import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { AppStateProvider } from './hooks/useAppState.jsx';
+import React, { useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import {
+  AppStateProvider,
+  useAuth as useAuthSlice,
+  useSettings,
+  useActiveCategory,
+  useHasLoadedInitialData,
+  useTrials,
+  useFormulations,
+  useProjects,
+  useAppActions,
+} from './hooks/useAppState.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import Toast from './components/Toast.jsx';
@@ -15,7 +25,6 @@ import PullToRefresh from './components/PullToRefresh.jsx';
 import MobileQuickDock from './components/MobileQuickDock.jsx';
 import QuotaExceededModal from './components/QuotaExceededModal.jsx';
 import { useAuth } from './hooks/useAuth.js';
-import { useAppState } from './hooks/useAppState.jsx';
 import { useSync } from './hooks/useSync.js';
 import { getAllData } from './services/dataLayer.js';
 import { loadingService } from './services/loadingService.js';
@@ -141,14 +150,34 @@ function AILoader() {
   return <AIAssistantSkeleton />;
 }
 
+function QuickJumpContainer() {
+  const trials = useTrials();
+  const formulations = useFormulations();
+  const projects = useProjects();
+  const activeCategory = useActiveCategory() || 'herbicide';
+  return (
+    <Suspense fallback={null}>
+      <QuickJumpModal
+        trials={trials}
+        formulations={formulations}
+        projects={projects}
+        activeCategory={activeCategory}
+      />
+    </Suspense>
+  );
+}
+
 function AppLayout() {
-  const location = useLocation(); // Subscribe to location changes to force update of nested routes
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const toggleSidebar = () => setSidebarOpen(!sidebarOpen);
-  const { state, dispatch, updateState, getAppState } = useAppState();
+  const toggleSidebar = useCallback(() => setSidebarOpen(prev => !prev), []);
+  const authSlice = useAuthSlice();
+  const settingsSlice = useSettings();
+  const rawActiveCategory = useActiveCategory();
+  const hasLoadedInitialData = useHasLoadedInitialData();
+  const { dispatch, updateState, getAppState } = useAppActions();
   const { isAuthenticated, isViewer, isAdmin, user, logout } = useAuth();
   const [mfaVerifiedIdentity, setMfaVerifiedIdentity] = useState(null);
-  const currentAuthIdentity = state.auth?.uid || state.auth?.username || state.auth?.user?.ID || null;
+  const currentAuthIdentity = authSlice?.uid || authSlice?.username || authSlice?.user?.ID || null;
   const mfaVerified = isAuthenticated && !!currentAuthIdentity && mfaVerifiedIdentity === currentAuthIdentity;
   const handleMfaVerified = React.useCallback(() => setMfaVerifiedIdentity(currentAuthIdentity), [currentAuthIdentity]);
   const loadSeqRef = React.useRef(0);
@@ -198,7 +227,7 @@ function AppLayout() {
               setSidebarOpen(false);
               return;
             }
-            if (state.activeConflict) {
+            if (getAppState()?.activeConflict) {
               updateState({ activeConflict: null });
               return;
             }
@@ -218,13 +247,19 @@ function AppLayout() {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [sidebarOpen, state.activeConflict, updateState]);
+  }, [sidebarOpen, getAppState, updateState]);
 
 
-  // 8.5 Auto-Backup on Exit: Save IndexedDB snapshot & sync queue when user exits or switches tabs
+  // 8.5 Auto-Backup on Exit: Save IndexedDB snapshot & sync queue when user exits or hides app
+  // (throttled & skipped during camera capture so snapping photos doesn't thrash IndexedDB)
+  const lastExitSnapshotRef = React.useRef(0);
   useEffect(() => {
     const handleExitBackup = () => {
       try {
+        if (typeof document !== 'undefined' && document.body?.classList?.contains('camera-active')) return;
+        const now = Date.now();
+        if (now - lastExitSnapshotRef.current < 30000) return;
+        lastExitSnapshotRef.current = now;
         const cur = getAppState();
         if (cur) {
           import('./services/offlineStorage.js').then(({ createExitSnapshot }) => {
@@ -251,13 +286,14 @@ function AppLayout() {
   }, [getAppState]);
 
 
-  const handleResolveConflict = (resolvedItem) => {
+  const handleResolveConflict = useCallback((resolvedItem) => {
+    const curState = getAppState() || {};
     updateState({
-      trials: state.trials.map(t => String(t.ID) === String(resolvedItem.ID) ? resolvedItem : t)
+      trials: (curState.trials || []).map(t => String(t.ID) === String(resolvedItem.ID) ? resolvedItem : t)
     });
-    const syncItem = state.activeConflict?.syncItem;
+    const syncItem = curState.activeConflict?.syncItem;
     if (syncItem) {
-      const updatedQueue = state.syncQueue.map(item => {
+      const updatedQueue = (curState.syncQueue || []).map(item => {
         if (item.id === syncItem.id) {
           return {
             ...item,
@@ -279,19 +315,19 @@ function AppLayout() {
     setTimeout(() => {
       window.dispatchEvent(new CustomEvent('app:sync-status-update'));
     }, 100);
-  };
+  }, [getAppState, updateState]);
 
   // Mount the sync loop hook
   useSync();
 
-  const firebaseEnabled = !!state.settings?.firebaseEnabled;
+  const firebaseEnabled = !!settingsSlice?.firebaseEnabled;
   const isConfigured = firebaseEnabled
-    ? (!!state.settings?.firebaseConfig?.apiKey && !!state.settings?.firebaseConfig?.projectId)
-    : (!!state.settings?.scriptUrl && !!state.settings?.sheetId && !!state.settings?.folderId);
-  const hasLoadedData = state.hasLoadedInitialData;
+    ? (!!settingsSlice?.firebaseConfig?.apiKey && !!settingsSlice?.firebaseConfig?.projectId)
+    : (!!settingsSlice?.scriptUrl && !!settingsSlice?.sheetId && !!settingsSlice?.folderId);
+  const hasLoadedData = hasLoadedInitialData;
   const hasCredentials = firebaseEnabled
-    ? !!state.auth?.uid
-    : !!(state.auth?.username || state.auth?.token || state.auth?.user?.ID);
+    ? !!authSlice?.uid
+    : !!(authSlice?.username || authSlice?.token || authSlice?.user?.ID);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -401,7 +437,7 @@ function AppLayout() {
       }
 
       try {
-        const currentCategory = getAppState()?.activeCategory || state.activeCategory || 'herbicide';
+        const currentCategory = getAppState()?.activeCategory || rawActiveCategory || 'herbicide';
         const result = await getAllData({ category: currentCategory }, getAppState);
 
         if (cancelled) return;
@@ -479,7 +515,7 @@ function AppLayout() {
   }, [isAuthenticated, isConfigured, hasLoadedData, hasCredentials, firebaseEnabled, mfaVerified, logout, dispatch, updateState, getAppState]);
 
   // ── Reload data when category changes ────────────────────────────────────
-  const activeCategory = state.activeCategory || 'herbicide';
+  const activeCategory = rawActiveCategory || 'herbicide';
   const prevCategoryRef = React.useRef(activeCategory);
 
   useEffect(() => {
@@ -657,8 +693,8 @@ function AppLayout() {
   if (firebaseEnabled && !mfaVerified) {
     return (
       <TwoFactorGate
-        authUser={state.auth}
-        settings={state.settings}
+        authUser={authSlice}
+        settings={settingsSlice}
         onVerified={handleMfaVerified}
         onSignOut={logout}
       />
@@ -672,7 +708,7 @@ function AppLayout() {
       {/* Main content area - mobile optimized */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-transparent">
         <PullToRefresh onRefresh={handleRefreshData}>
-        <div key={location.pathname} className="flex-1 flex flex-col min-w-0 overflow-hidden animate-page-enter">
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <Routes>
           <Route path="/categories" element={
             <ErrorBoundary inline>
@@ -919,20 +955,13 @@ function AppLayout() {
       <LoadingOverlay />
       <PWAStatus />
       <QuotaExceededModal />
-      <Suspense fallback={null}>
-        <QuickJumpModal
-          trials={state.trials}
-          formulations={state.formulations}
-          projects={state.projects}
-          activeCategory={state.activeCategory || 'herbicide'}
-        />
-      </Suspense>
-      
-      {state.activeConflict && (
+      <QuickJumpContainer />
+
+      {getAppState()?.activeConflict && (
         <ConflictResolverModal
-          isOpen={!!state.activeConflict}
+          isOpen={!!getAppState()?.activeConflict}
           onClose={() => updateState({ activeConflict: null })}
-          conflict={state.activeConflict}
+          conflict={getAppState()?.activeConflict}
           onResolve={handleResolveConflict}
         />
       )}
@@ -943,7 +972,7 @@ function AppLayout() {
 
 // Platform adapter for Web (React DOM)
 function WebPlatformAdapter({ children }) {
-  const { updateState } = useAppState();
+  const { updateState } = useAppActions();
 
   React.useEffect(() => {
     window.__appMounted = true;

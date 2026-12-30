@@ -236,7 +236,7 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const filteredBottomItems = bottomItems;
 
-  const sidebarClass = `sidebar bg-white/95 backdrop-blur-xl w-[280px] md:w-72 flex-shrink-0 border-r border-slate-200/50 shadow-[4px_0_32px_rgba(0,0,0,0.08)] flex flex-col fixed inset-y-0 left-0 z-[100] md:z-30 md:relative md:translate-x-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] h-full h-[100dvh] overflow-hidden ${
+  const sidebarClass = `sidebar bg-white/98 w-[280px] md:w-72 flex-shrink-0 border-r border-slate-200/70 shadow-[4px_0_24px_rgba(0,0,0,0.08)] flex flex-col fixed inset-y-0 left-0 z-[100] md:z-30 md:relative md:translate-x-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] h-full h-[100dvh] overflow-hidden ${
     isOpen ? 'translate-x-0' : '-translate-x-full'
   }`;
 
@@ -332,10 +332,10 @@ export default function Sidebar({ isOpen, onClose }) {
                 onTouchStart={() => prefetchRoute(item.to)}
                 onClick={() => window.innerWidth < 768 && onClose()}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-4 py-2.5 rounded-xl font-medium transition-all duration-200 ${
+                  `flex items-center gap-3 px-4 py-2.5 rounded-xl font-medium transition-colors duration-150 ${
                     isActive
                       ? `${accent.activeBg} shadow-sm`
-                      : `text-slate-600 ${accent.hoverBg} hover:translate-x-1`
+                      : `text-slate-600 ${accent.hoverBg}`
                   }`
                 }
               >
