@@ -33,7 +33,27 @@ export async function apiCall(action, payload = {}, showOverlay = true, getAppSt
             };
             try {
                 const queue = safeStorage.getJson('syncQueue', []) || [];
-                const isDup = queue.some(item => item.action === action && JSON.stringify(item.payload) === JSON.stringify(payload));
+                const payloadsEqual = (a, b) => {
+                    if (a === b) return true;
+                    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+                    const keysA = Object.keys(a);
+                    const keysB = Object.keys(b);
+                    if (keysA.length !== keysB.length) return false;
+                    for (let i = 0; i < keysA.length; i++) {
+                        const k = keysA[i];
+                        if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+                        const va = a[k];
+                        const vb = b[k];
+                        if (va === vb) continue;
+                        if (typeof va === 'object' || typeof vb === 'object') {
+                            if (JSON.stringify(va) !== JSON.stringify(vb)) return false;
+                        } else {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                const isDup = queue.some(item => item.action === action && payloadsEqual(item.payload, payload));
                 if (!isDup) {
                     queue.push(queuedAction);
 

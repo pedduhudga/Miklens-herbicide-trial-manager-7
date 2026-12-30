@@ -337,13 +337,45 @@ export function useTrialsFilter(trials, {
       list = list.filter(t => String(t.TrialDesign || 'Standard').toLowerCase().trim() === designLower);
     }
 
-    // Helper to safely extract timestamp from any date string
+    // Per-run memoization caches so JSON.parse / date parsing / efficacy math happen ONCE per trial
+    // instead of O(N log N) times during sort comparisons.
+    const dateMsCache = new Map();
+    const effDataCache = new Map();
+    const controlDaysCache = new Map();
+    const efficacyCache = new Map();
+    const lastObsCache = new Map();
+    const obsCountCache = new Map();
+
+    // Helper to safely extract timestamp from any date string (cached)
     const getTimeFromDate = (d) => {
       if (!d) return 0;
+      const cached = dateMsCache.get(d);
+      if (cached !== undefined) return cached;
       const parsed = parseCustomDate(d);
-      if (parsed && !isNaN(parsed.getTime())) return parsed.getTime();
-      const std = new Date(d);
-      return isNaN(std.getTime()) ? 0 : std.getTime();
+      let ms = 0;
+      if (parsed && !isNaN(parsed.getTime())) {
+        ms = parsed.getTime();
+      } else {
+        const std = new Date(d);
+        ms = isNaN(std.getTime()) ? 0 : std.getTime();
+      }
+      dateMsCache.set(d, ms);
+      return ms;
+    };
+
+    const getParsedEffData = (t) => {
+      if (effDataCache.has(t)) return effDataCache.get(t);
+      const rawObs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
+      const arr = Array.isArray(rawObs) ? rawObs : [];
+      effDataCache.set(t, arr);
+      return arr;
+    };
+
+    const getCachedEfficacy = (t) => {
+      if (efficacyCache.has(t)) return efficacyCache.get(t);
+      const val = getTrialCalculatedEfficacy(t, activeCategory);
+      efficacyCache.set(t, val);
+      return val;
     };
 
     // Date range filters (handles both DD-MM-YYYY and YYYY-MM-DD formats accurately)
@@ -368,42 +400,46 @@ export function useTrialsFilter(trials, {
       }
     }
 
-    // Helper to extract control days / monitoring duration from trial (strictly matching TrialCard logic)
+    // Helper to extract control days / monitoring duration from trial (cached)
     const getTrialControlDays = (t) => {
+      if (controlDaysCache.has(t)) return controlDaysCache.get(t);
+      let days = 0;
       if (activeCategory === 'nutrition' || activeCategory === 'biostimulant') {
         if (t.FinalControlDuration && !isNaN(parseInt(t.FinalControlDuration, 10))) {
-          return parseInt(t.FinalControlDuration, 10);
-        }
-        const tMs = getTimeFromDate(t.Date);
-        if (tMs > 0) {
-          return Math.max(0, Math.round((nowMs - tMs) / 86400000));
-        }
-        return 0;
-      }
-      const effDays = calculateEffectiveControlDays(t);
-      if (effDays > 0) return effDays;
-      if (t.FinalControlDuration && !isNaN(parseInt(t.FinalControlDuration, 10))) {
-        const parsed = parseInt(t.FinalControlDuration, 10);
-        if (parsed > 0) return parsed;
-      }
-      return 0;
-    };
-
-    // Helper to get timestamp of the most recent observation (0 if no observations)
-    const getLastObsTime = (t) => {
-      const rawObs = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
-      const obs = Array.isArray(rawObs) ? rawObs : [];
-      if (obs.length === 0) return 0;
-      let lastTime = 0;
-      obs.forEach(o => {
-        const d = o.date || o.ObservationDate || o.timestamp;
-        if (d) {
-          const parsed = parseCustomDate(d) || new Date(d);
-          if (!isNaN(parsed.getTime()) && parsed.getTime() > lastTime) {
-            lastTime = parsed.getTime();
+          days = parseInt(t.FinalControlDuration, 10);
+        } else {
+          const tMs = getTimeFromDate(t.Date);
+          if (tMs > 0) {
+            days = Math.max(0, Math.round((nowMs - tMs) / 86400000));
           }
         }
-      });
+      } else {
+        const effDays = calculateEffectiveControlDays(t);
+        if (effDays > 0) {
+          days = effDays;
+        } else if (t.FinalControlDuration && !isNaN(parseInt(t.FinalControlDuration, 10))) {
+          const parsed = parseInt(t.FinalControlDuration, 10);
+          if (parsed > 0) days = parsed;
+        }
+      }
+      controlDaysCache.set(t, days);
+      return days;
+    };
+
+    // Helper to get timestamp of the most recent observation (cached; 0 if no observations)
+    const getLastObsTime = (t) => {
+      if (lastObsCache.has(t)) return lastObsCache.get(t);
+      const obs = getParsedEffData(t);
+      let lastTime = 0;
+      for (let i = 0; i < obs.length; i++) {
+        const o = obs[i];
+        const d = o?.date || o?.ObservationDate || o?.timestamp;
+        if (d) {
+          const tMs = getTimeFromDate(d);
+          if (tMs > lastTime) lastTime = tMs;
+        }
+      }
+      lastObsCache.set(t, lastTime);
       return lastTime;
     };
 
@@ -411,7 +447,7 @@ export function useTrialsFilter(trials, {
     if (performanceFilter === 'high-kill') {
       const minThreshold = (activeCategory === 'nutrition' || activeCategory === 'biostimulant') ? 15 : 70;
       list = list.filter(t => {
-        const eff = getTrialCalculatedEfficacy(t, activeCategory);
+        const eff = getCachedEfficacy(t);
         return eff !== null && eff !== undefined && eff >= minThreshold;
       });
     } else if (performanceFilter === 'long-control') {
@@ -456,10 +492,12 @@ export function useTrialsFilter(trials, {
       return 0;
     };
 
-    // Helper to safely count observations
+    // Helper to safely count observations (cached)
     const getObsCount = (t) => {
-      const parsed = safeJsonParse(t.EfficacyDataJSON || t.observations, []);
-      return Array.isArray(parsed) ? parsed.length : 0;
+      if (obsCountCache.has(t)) return obsCountCache.get(t);
+      const count = getParsedEffData(t).length;
+      obsCountCache.set(t, count);
+      return count;
     };
 
     // Sort order mapping
@@ -470,8 +508,8 @@ export function useTrialsFilter(trials, {
         if (scoreDiff !== 0) return scoreDiff;
       }
       if (sortBy === 'best') {
-        const effA = getTrialCalculatedEfficacy(a, activeCategory) ?? 0;
-        const effB = getTrialCalculatedEfficacy(b, activeCategory) ?? 0;
+        const effA = getCachedEfficacy(a) ?? 0;
+        const effB = getCachedEfficacy(b) ?? 0;
         const daysA = getTrialControlDays(a);
         const daysB = getTrialControlDays(b);
         const scoreA = effA * 0.5 + Math.min(100, (daysA / 30) * 100) * 0.5;
@@ -480,8 +518,8 @@ export function useTrialsFilter(trials, {
         return getTimeFromDate(b.Date) - getTimeFromDate(a.Date);
       }
       if (sortBy === 'kill-rate') {
-        const effA = getTrialCalculatedEfficacy(a, activeCategory) ?? -1;
-        const effB = getTrialCalculatedEfficacy(b, activeCategory) ?? -1;
+        const effA = getCachedEfficacy(a) ?? -1;
+        const effB = getCachedEfficacy(b) ?? -1;
         if (effB !== effA) return effB - effA;
         const daysA = getTrialControlDays(a);
         const daysB = getTrialControlDays(b);
@@ -492,8 +530,8 @@ export function useTrialsFilter(trials, {
         const daysA = getTrialControlDays(a);
         const daysB = getTrialControlDays(b);
         if (daysB !== daysA) return daysB - daysA;
-        const effA = getTrialCalculatedEfficacy(a, activeCategory) ?? -1;
-        const effB = getTrialCalculatedEfficacy(b, activeCategory) ?? -1;
+        const effA = getCachedEfficacy(a) ?? -1;
+        const effB = getCachedEfficacy(b) ?? -1;
         if (effB !== effA) return effB - effA;
         return getTimeFromDate(b.Date) - getTimeFromDate(a.Date);
       }

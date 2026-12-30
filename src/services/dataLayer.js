@@ -22,7 +22,6 @@ import {
 import { compressImage } from '../utils/photoUtils.js';
 import { hasAccess } from '../utils/categoryConfig.js';
 import { getUserIdentifiers, hasSharedEditAccess, isRecordOwnedByUser } from '../utils/permissions.js';
-import { syncIncrementalRecord } from './rag/ragEngine.js';
 import { logger } from '../utils/logger.js';
 import { loadOfflineData } from './offlineStorage.js';
 import { recordOfflineWrite, markOfflineWritesSynced } from './syncTracker.js';
@@ -35,19 +34,36 @@ async function runTrackedFirebaseWrite(fn) {
   return result;
 }
 
+// Lazy-load RAG engine on first write so startup doesn't eagerly download/parse
+// statsUtils, analysisUtils, hracSynergy, and the full RAG stack before first paint.
+let _ragEnginePromise = null;
+function loadRagEngine() {
+  if (!_ragEnginePromise) {
+    _ragEnginePromise = import('./rag/ragEngine.js').catch((err) => {
+      _ragEnginePromise = null;
+      throw err;
+    });
+  }
+  return _ragEnginePromise;
+}
+
 function triggerIncrementalRAGSync({ action = 'upsert', entityType = null, record = null, category = 'herbicide', getAppState }) {
   try {
     const st = typeof getAppState === 'function' ? (getAppState() || {}) : {};
-    syncIncrementalRecord({
-      action,
-      entityType,
-      record,
-      trials: st.trials || [],
-      formulations: st.formulations || [],
-      projects: st.projects || [],
-      ingredients: st.ingredients || [],
-      activeCategory: category,
-    }).catch((err) => logger.warn('[DataLayer] Non-blocking RAG index sync failed:', err?.message || err));
+    loadRagEngine()
+      .then(({ syncIncrementalRecord }) =>
+        syncIncrementalRecord({
+          action,
+          entityType,
+          record,
+          trials: st.trials || [],
+          formulations: st.formulations || [],
+          projects: st.projects || [],
+          ingredients: st.ingredients || [],
+          activeCategory: category,
+        })
+      )
+      .catch((err) => logger.warn('[DataLayer] Non-blocking RAG index sync failed:', err?.message || err));
   } catch {
     // non-blocking RAG sync
   }

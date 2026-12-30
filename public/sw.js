@@ -35,6 +35,16 @@ db.version(3).stores({
 db.version(4).stores({
   trash: 'id, entityType, category, deletedAt'
 });
+db.version(5).stores({
+  aiChatSessions: 'id, category, updatedAt, timestamp'
+});
+db.version(6).stores({
+  trials: 'ID, ProjectID, Date, LastModified, Category',
+  projects: 'ID, Category',
+  formulations: 'ID, Category',
+  ingredients: 'ID, Category',
+  blocks: 'ID, Category'
+});
 
 // Assets injected during build for full offline support and instant loading
 const STATIC_ASSETS = [

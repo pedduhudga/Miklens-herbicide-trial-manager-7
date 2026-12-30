@@ -75,12 +75,21 @@ export async function saveOfflineData(storeName, data) {
       if (targetCategories.size === 0) {
         targetCategories.add(activeCategory);
       }
+      const nextKeySet = new Set(normalizedItems.map(item => item.ID));
+      const catList = Array.from(targetCategories);
       await db.transaction('rw', table, async () => {
-        const existing = await table.toArray();
-        const keysToDelete = existing
-          .filter(row => targetCategories.has(row.Category || 'herbicide'))
-          .map(row => row.ID ?? row.id)
-          .filter(k => k !== undefined);
+        // Use indexed Category lookup when available instead of scanning the entire table
+        let existingKeys;
+        try {
+          existingKeys = await table.where('Category').anyOf(catList).primaryKeys();
+        } catch {
+          const existing = await table.toArray();
+          existingKeys = existing
+            .filter(row => targetCategories.has(row.Category || 'herbicide'))
+            .map(row => row.ID ?? row.id)
+            .filter(k => k !== undefined);
+        }
+        const keysToDelete = existingKeys.filter(k => !nextKeySet.has(String(k)));
         if (keysToDelete.length > 0) {
           await table.bulkDelete(keysToDelete);
         }

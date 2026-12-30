@@ -35,6 +35,15 @@ db.version(5).stores({
   aiChatSessions: 'id, category, updatedAt, timestamp'
 });
 
+// Add Category index to category-scoped stores for fast incremental offline saves (no full-table scan)
+db.version(6).stores({
+  trials: 'ID, ProjectID, Date, LastModified, Category',
+  projects: 'ID, Category',
+  formulations: 'ID, Category',
+  ingredients: 'ID, Category',
+  blocks: 'ID, Category'
+});
+
 /**
  * Migration helper to copy data from a raw legacy IndexedDB store into a Dexie table.
  */

@@ -10,6 +10,27 @@ import { getPhotoThumbnailSrc, resolvePhotoSrc } from '../utils/photoUtils.js';
 import { fetchWithTimeout } from '../utils/fetchWithTimeout.js';
 
 const PHOTO_CACHE_NAME = 'trial-photos-v3.1.0';
+const MAX_CACHED_PHOTOS = 250;
+
+/**
+ * Evict oldest cached entries when photo cache exceeds MAX_CACHED_PHOTOS
+ * so CacheStorage cannot grow indefinitely on mobile devices.
+ */
+async function prunePhotoCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_CACHED_PHOTOS) return;
+    const toDelete = keys.slice(0, keys.length - MAX_CACHED_PHOTOS);
+    await Promise.allSettled(
+      toDelete.map((req) => {
+        revokeCachedPhotoUrl(req.url);
+        return cache.delete(req);
+      })
+    );
+  } catch {
+    // Non-fatal pruning error
+  }
+}
 
 /**
  * Check if the browser supports CacheStorage API
@@ -36,6 +57,7 @@ export async function cachePhotoUrl(url) {
     const response = await fetchWithTimeout(url, { mode: 'cors' }, 15000);
     if (response && response.ok) {
       await cache.put(url, response.clone());
+      prunePhotoCache(cache);
       return true;
     }
     return false;

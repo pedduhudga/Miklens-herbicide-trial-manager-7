@@ -341,12 +341,31 @@ function AppLayout() {
             }
             const liveRole = String(liveProfile.Role || liveProfile.role || 'user').toLowerCase();
             const curUser = curAuth?.user || {};
+            const simpleEqual = (a, b) => {
+              if (a === b) return true;
+              if (a == null && b == null) return true;
+              if (a == null || b == null || typeof a !== typeof b || typeof a !== 'object') return false;
+              if (Array.isArray(a)) {
+                if (!Array.isArray(b) || a.length !== b.length) return false;
+                for (let i = 0; i < a.length; i++) if (!simpleEqual(a[i], b[i])) return false;
+                return true;
+              }
+              if (Array.isArray(b)) return false;
+              const ka = Object.keys(a);
+              const kb = Object.keys(b);
+              if (ka.length !== kb.length) return false;
+              for (let i = 0; i < ka.length; i++) {
+                const k = ka[i];
+                if (!Object.prototype.hasOwnProperty.call(b, k) || !simpleEqual(a[k], b[k])) return false;
+              }
+              return true;
+            };
             const profileChanged =
               curUser.role !== liveRole ||
-              JSON.stringify(curUser.categoryAccess || null) !== JSON.stringify(liveProfile.categoryAccess || null) ||
-              JSON.stringify(curUser.previousUids || null) !== JSON.stringify(liveProfile.previousUids || null) ||
-              JSON.stringify(curUser.viewableUsers || null) !== JSON.stringify(liveProfile.viewableUsers || null) ||
-              JSON.stringify(curUser.tabPermissions || null) !== JSON.stringify(liveProfile.tabPermissions || null);
+              !simpleEqual(curUser.categoryAccess, liveProfile.categoryAccess) ||
+              !simpleEqual(curUser.previousUids, liveProfile.previousUids) ||
+              !simpleEqual(curUser.viewableUsers, liveProfile.viewableUsers) ||
+              !simpleEqual(curUser.tabPermissions, liveProfile.tabPermissions);
             if (profileChanged) {
               dispatch({
                 type: 'SET_AUTH',

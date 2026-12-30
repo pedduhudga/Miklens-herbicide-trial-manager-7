@@ -2255,27 +2255,39 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
   const handleRecalcDAA = async () => {
     if (!activeProject) return;
     let updated = 0;
+    const modifiedTrials = [];
     const newTrials = (state.trials || []).map(t => {
       if (String(t.ProjectID) !== String(activeProject.ID) || !t.Date) return t;
       const eff = safeJsonParse(t.EfficacyDataJSON, []);
+      let changed = false;
       const recalculated = eff.map(obs => {
         if (!obs.date) return obs;
         const daa = calculateDAA(obs.date, t.Date);
-        return { ...obs, daa };
+        if (daa !== obs.daa) {
+          changed = true;
+          return { ...obs, daa };
+        }
+        return obs;
       });
-      const changed = JSON.stringify(recalculated) !== JSON.stringify(eff);
-      if (changed) updated++;
-      return { ...t, EfficacyDataJSON: JSON.stringify(recalculated) };
+      if (!changed) return t;
+      updated++;
+      const nextTrial = { ...t, EfficacyDataJSON: JSON.stringify(recalculated) };
+      modifiedTrials.push(nextTrial);
+      return nextTrial;
     });
-    
+
+    if (modifiedTrials.length === 0) {
+      toast('All observation DAAs are already up to date', 'info');
+      return;
+    }
+
     // Save to local state first
     updateState({ trials: newTrials });
-    
+
     try {
-      const modifiedTrials = newTrials.filter(t => String(t.ProjectID) === String(activeProject.ID));
       await addBatchTrials({ trials: modifiedTrials }, getAppState);
       toast(`Recalculated and saved DAA for ${updated} trial(s)`, 'success');
-      if (updated > 0) runAnalysis(postHocMethod);
+      runAnalysis(postHocMethod);
     } catch (err) {
       console.error(err);
       toast('Failed to save recalculated DAA to database.', 'error');

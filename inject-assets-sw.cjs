@@ -29,24 +29,38 @@ const ON_DEMAND_CHUNK_PREFIXES = [
   'vendor-excel',
   'vendor-pptx',
   'vendor-docx',
+  'vendor-ai',
+  'vendor-charts',
+  'vendor-qr',
   'pdfReportRenderer',
   'excelReportRenderer',
   'docxReportRenderer',
   'pptxReportRenderer',
   'institutionalReportRenderer',
+  'institutionalReportBridge',
   'trialReports',
   'advancedReportGenerator',
+  'largeScaleReportService',
+  'projectGreenhousePdf',
+  'compareReports',
+  'statsExporter',
+  'armExporter',
 ];
 
-// Filter out files we don't want to precache upfront (sourcemaps, sw.js, and heavy on-demand report/office/map chunks)
+const ON_DEMAND_FILES = new Set([
+  'field_banner.jpg',
+]);
+
+// Filter out files we don't want to precache upfront (sourcemaps, sw.js, and heavy on-demand report/AI/chart/QR chunks)
 const assetsToCache = allFiles
   .map(file => path.relative(distDir, file).replace(/\\/g, '/'))
   .filter(file => {
     // Don't cache sourcemaps or service worker itself
     if (file.endsWith('.map')) return false;
     if (file === 'sw.js') return false;
-    // Exclude heavy lazy report/office/map chunks from upfront SW precache (cached on first use by cacheFirstImmutable)
+    // Exclude heavy lazy report/office/AI/chart/QR chunks from upfront SW precache (cached on first use by cacheFirstImmutable)
     const baseName = path.posix.basename(file);
+    if (ON_DEMAND_FILES.has(baseName)) return false;
     if (ON_DEMAND_CHUNK_PREFIXES.some(prefix => baseName.startsWith(`${prefix}-`) || baseName.startsWith(`${prefix}.`))) {
       return false;
     }
