@@ -2,6 +2,7 @@
 // Standardized Multi-Harvest, Picking Logs, and Yield Extrapolations for scientific agronomic trials.
 
 import { safeJsonParse, getPlotAreaHectares } from './helpers.js';
+import { getLayoutRandomizationMeta } from './potLayoutUtils.js';
 
 export const HARVEST_YIELD_UNITS = [
   // ── Inhouse, Greenhouse & Small-Scale Trials (Primary Focus) ──
@@ -297,6 +298,13 @@ export function mergeHarvestPickingsWithEfficacy(trial = {}, basePickings = []) 
         fruitCount: toOptNum(obs.fruitCount),
         fruitWeight: toOptNum(obs.fruitWeight !== undefined && obs.fruitWeight !== null && obs.fruitWeight !== '' ? obs.fruitWeight : obs.totalFruitWeight),
         source: 'mass-observation',
+        ...(obs.isPooled === true ? {
+          isPooled: true,
+          ...(obs.harvestUnit ? { harvestUnit: obs.harvestUnit } : {}),
+          ...(obs.pooledTotal !== undefined && obs.pooledTotal !== null ? { pooledTotal: obs.pooledTotal } : {}),
+          ...(obs.plantsInUnit !== undefined && obs.plantsInUnit !== null ? { plantsInUnit: obs.plantsInUnit } : {}),
+          ...(obs.pooledTotalsByField && typeof obs.pooledTotalsByField === 'object' ? { pooledTotalsByField: obs.pooledTotalsByField } : {}),
+        } : {}),
         notes: obs.notes && obs.notes !== 'Mass observation entry' ? obs.notes : 'From Mass Observation (Flower & Fruit Yield)',
         photos: [],
       });
@@ -310,7 +318,7 @@ export function mergeHarvestPickingsWithEfficacy(trial = {}, basePickings = []) 
 /**
  * Aggregates harvest pickings and yield data across all sub-trials/plots in a project.
  */
-export function aggregateProjectHarvest(subTrials = []) {
+export function aggregateProjectHarvest(subTrials = [], project = null) {
   if (!Array.isArray(subTrials) || subTrials.length === 0) {
     return {
       treatments: [],
@@ -327,8 +335,12 @@ export function aggregateProjectHarvest(subTrials = []) {
       extrapolatedMeanYieldTHa: 0,
       avgBrix: 0,
       avgMoisture: 0,
+      isNonRandomizedStripe: false,
+      blocksAreRandomized: true,
     };
   }
+
+  const layoutMeta = getLayoutRandomizationMeta(project || {}, subTrials);
 
   const treatmentMap = {};
   const allPickings = [];
@@ -373,25 +385,64 @@ export function aggregateProjectHarvest(subTrials = []) {
     treatmentMap[tName].pickings.push(...normList);
 
     const totals = calculateHarvestTotals(normList, trialPlotAreaM2 > 0 ? trialPlotAreaM2 : null);
-    let repKey = rep;
-    if (treatmentMap[tName].reps[repKey]) {
-      let suffix = 2;
-      while (treatmentMap[tName].reps[`${rep}#${suffix}`]) suffix += 1;
-      repKey = `${rep}#${suffix}`;
+    const hasExplicitPool = normList.length > 0 && normList.every(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'));
+    const unitAxisProp = hasExplicitPool
+      ? (normList[0].harvestUnit === 'col' ? 'PotCol' : 'PotRow')
+      : (layoutMeta.isNonRandomizedStripe && layoutMeta.unitAxis ? layoutMeta.unitAxis : null);
+    const physicalUnitVal = unitAxisProp ? (trial[unitAxisProp] ?? trial[unitAxisProp === 'PotCol' ? 'potCol' : 'potRow']) : null;
+    const isPooledCandidate = hasExplicitPool || (layoutMeta.isNonRandomizedStripe && physicalUnitVal !== null && physicalUnitVal !== undefined && String(physicalUnitVal).trim() !== '');
+
+    let repKey = isPooledCandidate && physicalUnitVal !== null && physicalUnitVal !== undefined && String(physicalUnitVal).trim() !== ''
+      ? `unit_${String(physicalUnitVal).trim()}`
+      : rep;
+
+    if (isPooledCandidate && treatmentMap[tName].reps[repKey]) {
+      // Collapse duplicate subsampled pots inside the same physical row/col unit (prevents inflated n & shrunk SD/SE/CV)
+      // Verify within-unit equality for unflagged legacy records; keep separate only if genuinely different per-plant totals exist
+      const existing = treatmentMap[tName].reps[repKey];
+      const mNow = totals.actualMarketableWeight || 0;
+      if (hasExplicitPool || Math.abs((existing.marketable || 0) - mNow) <= 1e-4) {
+        existing.plantsInUnit = (existing.plantsInUnit || 1) + 1;
+        existing.pooled = true;
+      } else {
+        let suffix = 2;
+        while (treatmentMap[tName].reps[`${rep}#${suffix}`]) suffix += 1;
+        repKey = `${rep}#${suffix}`;
+        treatmentMap[tName].reps[repKey] = {
+          trialId: trial.ID,
+          plotNumber: trial.PlotNumber || '',
+          marketable: mNow,
+          unmarketable: totals.actualUnmarketableWeight || 0,
+          total: totals.cumulativeTotalYield || 0,
+          fruitCount: totals.actualFruitCount || 0,
+          marketablePct: totals.marketablePct,
+          extrapolatedKgHa: totals.extrapolatedKgHa,
+          extrapolatedQHa: totals.extrapolatedQHa,
+          extrapolatedTHa: totals.extrapolatedTHa,
+          pickingsCount: normList.length,
+        };
+      }
+    } else {
+      if (treatmentMap[tName].reps[repKey]) {
+        let suffix = 2;
+        while (treatmentMap[tName].reps[`${rep}#${suffix}`]) suffix += 1;
+        repKey = `${rep}#${suffix}`;
+      }
+      treatmentMap[tName].reps[repKey] = {
+        trialId: trial.ID,
+        plotNumber: trial.PlotNumber || '',
+        marketable: totals.actualMarketableWeight || 0,
+        unmarketable: totals.actualUnmarketableWeight || 0,
+        total: totals.cumulativeTotalYield || 0,
+        fruitCount: totals.actualFruitCount || 0,
+        marketablePct: totals.marketablePct,
+        extrapolatedKgHa: totals.extrapolatedKgHa,
+        extrapolatedQHa: totals.extrapolatedQHa,
+        extrapolatedTHa: totals.extrapolatedTHa,
+        pickingsCount: normList.length,
+        ...(isPooledCandidate ? { plantsInUnit: 1, pooled: true } : {}),
+      };
     }
-    treatmentMap[tName].reps[repKey] = {
-      trialId: trial.ID,
-      plotNumber: trial.PlotNumber || '',
-      marketable: totals.actualMarketableWeight || 0,
-      unmarketable: totals.actualUnmarketableWeight || 0,
-      total: totals.cumulativeTotalYield || 0,
-      fruitCount: totals.actualFruitCount || 0,
-      marketablePct: totals.marketablePct,
-      extrapolatedKgHa: totals.extrapolatedKgHa,
-      extrapolatedQHa: totals.extrapolatedQHa,
-      extrapolatedTHa: totals.extrapolatedTHa,
-      pickingsCount: normList.length,
-    };
 
     normList.forEach(p => {
       allPickings.push({
@@ -400,6 +451,8 @@ export function aggregateProjectHarvest(subTrials = []) {
         replication: rep,
         plotNumber: trial.PlotNumber || '',
         trialId: trial.ID,
+        potRow: trial.PotRow ?? p.potRow ?? null,
+        potCol: trial.PotCol ?? p.potCol ?? null,
       });
     });
   });
@@ -478,8 +531,9 @@ export function aggregateProjectHarvest(subTrials = []) {
   let plotsWithHarvest = 0;
   subTrials.forEach(t => {
     const hData = safeJsonParse(t.HarvestDataJSON, {});
-    const pList = Array.isArray(hData.pickings) ? hData.pickings : [];
-    if (pList.length > 0 || parseFloat(t.Yield || t.YieldValue) > 0) {
+    const rawPickings = Array.isArray(hData.pickings) ? hData.pickings : [];
+    const mergedPickings = mergeHarvestPickingsWithEfficacy(t, rawPickings);
+    if (mergedPickings.length > 0 || parseFloat(t.Yield || t.YieldValue) > 0) {
       plotsWithHarvest++;
     }
   });
@@ -522,6 +576,9 @@ export function aggregateProjectHarvest(subTrials = []) {
     extrapolatedMeanYieldQHa,
     avgBrix,
     avgMoisture,
+    isNonRandomizedStripe: layoutMeta.isNonRandomizedStripe,
+    blocksAreRandomized: layoutMeta.allowBlockFactor,
+    designMode: layoutMeta.design,
   };
 }
 

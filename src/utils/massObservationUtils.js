@@ -195,6 +195,13 @@ export function buildRecordedDatesHistory(trialsList = [], firebaseMassObsList =
         rating: obs.rating || '',
         notes: obs.notes && obs.notes !== 'Mass observation entry' ? obs.notes : '',
         daa: obs.daa,
+        ...(obs.isPooled ? {
+          isPooled: true,
+          ...(obs.harvestUnit ? { harvestUnit: obs.harvestUnit } : {}),
+          ...(obs.pooledTotal !== undefined && obs.pooledTotal !== null ? { pooledTotal: obs.pooledTotal } : {}),
+          ...(obs.plantsInUnit !== undefined && obs.plantsInUnit !== null ? { plantsInUnit: obs.plantsInUnit } : {}),
+          ...(obs.pooledTotalsByField ? { pooledTotalsByField: obs.pooledTotalsByField } : {}),
+        } : {}),
       };
     });
   });
@@ -285,6 +292,11 @@ export function mergePlotObservationForDate({
   flowerWeight = null,
   fruitCount = null,
   fruitWeight = null,
+  harvestUnit = null,
+  isPooled = false,
+  pooledTotal = null,
+  plantsInUnit = null,
+  pooledTotalsByField = null,
   rating,
   entryNotes,
   generalNotes,
@@ -327,6 +339,19 @@ export function mergePlotObservationForDate({
     if (hasFruitWeight) {
       obs.fruitWeight = fruitWeight;
       obs.totalFruitWeight = fruitWeight;
+    }
+    if (isPooled === true) {
+      obs.isPooled = true;
+      if (harvestUnit) obs.harvestUnit = harvestUnit;
+      if (pooledTotal !== null && pooledTotal !== undefined && Number.isFinite(Number(pooledTotal))) {
+        obs.pooledTotal = Number(pooledTotal);
+      }
+      if (plantsInUnit !== null && plantsInUnit !== undefined && Number.isFinite(Number(plantsInUnit))) {
+        obs.plantsInUnit = Number(plantsInUnit);
+      }
+      if (pooledTotalsByField && typeof pooledTotalsByField === 'object') {
+        obs.pooledTotalsByField = { ...(obs.pooledTotalsByField || {}), ...pooledTotalsByField };
+      }
     }
     if (trialCat === 'herbicide' && hasValue) {
       obs.weedCover = numVal;
@@ -372,6 +397,13 @@ export function mergePlotObservationForDate({
       ...(hasFlowerWeight ? { flowerWeight } : {}),
       ...(hasFruitCount ? { fruitCount } : {}),
       ...(hasFruitWeight ? { fruitWeight, totalFruitWeight: fruitWeight } : {}),
+      ...(isPooled === true ? {
+        isPooled: true,
+        ...(harvestUnit ? { harvestUnit } : {}),
+        ...(pooledTotal !== null && pooledTotal !== undefined && Number.isFinite(Number(pooledTotal)) ? { pooledTotal: Number(pooledTotal) } : {}),
+        ...(plantsInUnit !== null && plantsInUnit !== undefined && Number.isFinite(Number(plantsInUnit)) ? { plantsInUnit: Number(plantsInUnit) } : {}),
+        ...(pooledTotalsByField && typeof pooledTotalsByField === 'object' ? { pooledTotalsByField: { ...pooledTotalsByField } } : {}),
+      } : {}),
       ...(hasValue ? { [primaryField]: numVal } : {}),
       ...(trialCat === 'herbicide' && hasValue ? {
         weedCover: numVal,
@@ -451,6 +483,13 @@ export function buildMassObservationPayload({
       fruitWeight: frWt,
       rating: entry.rating || '',
       notes: (entry.notes || '').trim(),
+      ...(entry.isPooled === true ? {
+        isPooled: true,
+        ...(entry.harvestUnit ? { harvestUnit: entry.harvestUnit } : {}),
+        ...(entry.pooledTotal !== undefined && entry.pooledTotal !== null ? { pooledTotal: Number(entry.pooledTotal) } : {}),
+        ...(entry.plantsInUnit !== undefined && entry.plantsInUnit !== null ? { plantsInUnit: Number(entry.plantsInUnit) } : {}),
+        ...(entry.pooledTotalsByField ? { pooledTotalsByField: { ...entry.pooledTotalsByField } } : {}),
+      } : {}),
     };
   });
 
@@ -493,7 +532,20 @@ export function buildMassObservationPayload({
  */
 export function syncYieldObsToHarvestData(
   existingHarvestData,
-  { date, daa = null, flowerCount = null, flowerWeight = null, fruitCount = null, fruitWeight = null, notes = '' } = {}
+  {
+    date,
+    daa = null,
+    flowerCount = null,
+    flowerWeight = null,
+    fruitCount = null,
+    fruitWeight = null,
+    harvestUnit = null,
+    isPooled = false,
+    pooledTotal = null,
+    plantsInUnit = null,
+    pooledTotalsByField = null,
+    notes = '',
+  } = {}
 ) {
   const parsed = (existingHarvestData && typeof existingHarvestData === 'object')
     ? existingHarvestData
@@ -527,6 +579,13 @@ export function syncYieldObsToHarvestData(
     fruitCount: frCnt > 0 ? frCnt : (fruitCount === 0 ? 0 : null),
     fruitWeight: frWt > 0 ? frWt : (fruitWeight === 0 ? 0 : null),
     source: 'mass-observation',
+    ...(isPooled === true ? {
+      isPooled: true,
+      ...(harvestUnit ? { harvestUnit } : {}),
+      ...(pooledTotal !== null && pooledTotal !== undefined && Number.isFinite(Number(pooledTotal)) ? { pooledTotal: Number(pooledTotal) } : {}),
+      ...(plantsInUnit !== null && plantsInUnit !== undefined && Number.isFinite(Number(plantsInUnit)) ? { plantsInUnit: Number(plantsInUnit) } : {}),
+      ...(pooledTotalsByField && typeof pooledTotalsByField === 'object' ? { pooledTotalsByField: { ...pooledTotalsByField } } : {}),
+    } : {}),
     notes: (notes || (matchIdx >= 0 ? existingPickings[matchIdx].notes : '') || 'Synced from Mass Obs & Height').trim(),
     photos: matchIdx >= 0 && Array.isArray(existingPickings[matchIdx].photos) ? existingPickings[matchIdx].photos : [],
   };

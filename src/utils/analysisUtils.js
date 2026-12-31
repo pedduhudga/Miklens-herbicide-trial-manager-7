@@ -3,6 +3,7 @@ import { safeJsonParse, extractMetricValue, formatSignificance, getPlotAreaHecta
 import { getPrimaryObservationField, getObservationPrimaryValue, getCategoryConfig } from './categoryConfig.js';
 import { normalizeObservation } from './categoryObservationUtils.js';
 import { mergeHarvestPickingsWithEfficacy } from './harvestUtils.js';
+import { getLayoutRandomizationMeta } from './potLayoutUtils.js';
 import jStat from 'jstat';
 import { apiCall } from '../services/db.js';
 import {
@@ -1085,12 +1086,58 @@ export class AnalysisEngine {
                     let potLayout = 'stripe';
                     const startDateRef = this.project?.StartDate || this.trials[0]?.Date || null;
                     if (isPotTrial) {
-                        potLayout = this.project?.PotLayout || this.trials[0]?.PotLayout || 'stripe';
+                        const layoutMeta = getLayoutRandomizationMeta(this.project, this.trials);
+                        potLayout = layoutMeta.potLayout || 'stripe';
                         const repCount = new Set(this.trials.map(t => t.Replication).filter(Boolean)).size;
-                        if (potLayout === 'crd' || repCount < 2) {
-                            anovaResults = performANOVA(this.trials, { metric, species, daa, design: 'CRD', trialStartDate: startDateRef, includeBaseline: !!options.includeBaseline });
-                        } else {
+                        if (layoutMeta.isNonRandomizedStripe) {
+                            // Non-randomized stripe PotTrial: suppress inferential RCBD/CRD ANOVA by default; return descriptive stats only
+                            const descMeans = {};
+                            const descStats = {};
+                            treatments.forEach(t => {
+                                const vals = (dataMap[t]?.values || []).filter(v => typeof v === 'number' && Number.isFinite(v));
+                                descMeans[t] = vals.length > 0 ? jStat.mean(vals) : null;
+                                const sorted = [...vals].sort((a, b) => a - b);
+                                const n = vals.length;
+                                const median = n === 0 ? null : (n % 2 === 1 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2);
+                                const sd = n > 1 ? jStat.stdev(vals, true) : 0;
+                                const se = n > 1 ? sd / Math.sqrt(n) : 0;
+                                const cv = (n > 0 && descMeans[t] > 0) ? (sd / descMeans[t]) * 100 : null;
+                                descStats[t] = { n, mean: descMeans[t], median, sd, se, min: n ? sorted[0] : null, max: n ? sorted[n - 1] : null, cv };
+                            });
+                            const stripeLimitation = 'Inferential ANOVA, F-values, p-values, and LSD grouping letters omitted: PotTrial stripe layout is non-randomized. Spatial rows/columns are systematic stripes, not randomized blocks. Descriptive statistics only.';
+                            return {
+                                means: descMeans,
+                                descriptiveStats: descStats,
+                                efficacy: {},
+                                anova: {
+                                    error: 'NOT ANALYSED – Non-randomized stripe layout (descriptive statistics only)',
+                                    ineligible: true,
+                                    ineligibleReason: 'non_randomized_stripe',
+                                    eligibilityReason: 'non_randomized_stripe',
+                                    limitations: stripeLimitation,
+                                    descriptiveOnly: true,
+                                    ssTreat: null, ssBlock: null, ssError: null, ssTotal: null,
+                                    dfTreat: null, dfBlock: null, dfError: null, dfTotal: null,
+                                    msTreat: null, msBlock: null, msError: null,
+                                    fVal: null, pVal: null, grandMean: null, cv: null
+                                },
+                                postHoc: { letters: {}, method: 'none', value: null },
+                                grouping: [],
+                                raw: dataMap,
+                                balance: { isBalanced: false, counts: {} },
+                                ineligible: true,
+                                ineligibleReason: 'non_randomized_stripe',
+                                eligibilityReason: 'non_randomized_stripe',
+                                limitations: stripeLimitation,
+                                descriptiveOnly: true,
+                                error: 'NOT ANALYSED – Non-randomized stripe layout (descriptive statistics only)',
+                                timestamp: new Date().toISOString(),
+                                metric
+                            };
+                        } else if (potLayout === 'rcbd-pot' && repCount >= 2) {
                             anovaResults = performANOVA(this.trials, { metric, species, daa, design: 'RCBD', trialStartDate: startDateRef, includeBaseline: !!options.includeBaseline });
+                        } else {
+                            anovaResults = performANOVA(this.trials, { metric, species, daa, design: 'CRD', trialStartDate: startDateRef, includeBaseline: !!options.includeBaseline });
                         }
                     } else if (isTwoWay) {
                         anovaResults = performTwoWayANOVA(this.trials, {

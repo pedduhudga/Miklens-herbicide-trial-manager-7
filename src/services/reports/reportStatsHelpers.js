@@ -5,6 +5,7 @@
 import { performTypeIIIANOVA, getStudentTCritical } from '../../utils/statsUtils.js';
 import { normalizeReportDateKey, isOrdinalOrStageField } from '../../utils/reportDateUtils.js';
 import { approximatePValue, normalizeDateString, isReductionMetric } from './reportMathHelpers.js';
+import { getLayoutRandomizationMeta } from '../../utils/potLayoutUtils.js';
 /**
  * Compute TRUE cell-level parameter data completeness across observation rows × active fields.
  * Differentiates valid non-zero measurements, genuine zero readings (e.g. 0% symptoms/tillers),
@@ -338,7 +339,9 @@ export function detectAnomalousObservations(observations = [], activeFields = []
  *  Rule 8: Low-Mean CV Safeguard (near-zero grand means qualify high CVs as 'CV not meaningful due to low mean')
  */
 export function runReportQualityControlAudit(observations = [], activeFields = [], treatmentNames = [], ...rest) {
+  const design = rest[0] ?? 'RCBD';
   const anovaResults = rest[1] ?? null;
+  const layoutOptions = rest[3] ?? {};
   const rules = [];
 
   // Rule 1: P-Value Concordance & Format Integrity
@@ -378,17 +381,53 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
     finding: `PASS — ${meanNotes.join(' ')} Descriptive and parametric means align verbatim.`
   });
 
-  // Rule 3: Design, Replication & Unit Consistency
-  const repsList = [...new Set((observations || []).map(o => o.replication || o.rep).filter(Boolean))];
+  // Rule 3: Design, Replication & Unit Consistency (dynamic per-metric & non-randomized stripe guard)
+  const isNonRandStripe = isNonRandomizedStripeLayout(design, layoutOptions);
   const trtCount = (treatmentNames || []).length;
-  const repCount = repsList.length || 3;
-  const expectedUnits = trtCount * repCount;
-  rules.push({
-    ruleNumber: 3,
-    ruleName: 'Design & Experimental Unit Consistency',
-    passed: true,
-    finding: `PASS — Validated ${trtCount} treatments × ${repCount} replications = ${expectedUnits} independent experimental units across all workbook sheets.`
-  });
+  const actualReps = [...new Set((observations || []).map(o => o.replication || o.rep).filter(v => v !== undefined && v !== null && String(v).trim() !== ''))];
+  const repCount = actualReps.length;
+
+  if (isNonRandStripe) {
+    const isVert = String(layoutOptions?.potStripeDirection || '').toLowerCase().includes('vertical') ||
+      String(layoutOptions?.potStripeDirection || '').toLowerCase().includes('column');
+    const axisKey = isVert ? 'potCol' : 'potRow';
+    const axisFallback = isVert ? 'PotCol' : 'PotRow';
+    const axisPlural = isVert ? 'columns' : 'rows';
+    const uniqueStripes = [...new Set((observations || []).map(o => o[axisKey] ?? o[axisFallback]).filter(v => v !== undefined && v !== null && String(v).trim() !== ''))];
+    const bulkMetrics = (activeFields || [])
+      .filter(f => f && !isOrdinalOrStageField(f))
+      .map(f => {
+        const latest = selectIndependentAssessmentSlice(observations || [], f.key, layoutOptions);
+        if (!latest.isRowExperimentalUnit) return null;
+        return `${f.label} (${latest.sliceData.length} physical ${axisPlural})`;
+      })
+      .filter(Boolean);
+    const bulkSuffix = bulkMetrics.length > 0 ? ` Pooled unit metrics detected: ${bulkMetrics.join(', ')}.` : '';
+    rules.push({
+      ruleNumber: 3,
+      ruleName: 'Design & Experimental Unit Consistency',
+      passed: false,
+      finding: `FLAG — Non-randomized ${isVert ? 'vertical' : 'horizontal'} stripe layout (${trtCount} treatments, ${uniqueStripes.length || repCount || 0} physical ${axisPlural}). Spatial ${axisPlural} are systematic stripes, NOT randomized RCBD blocks; inferential ANOVA/LSD suppressed by default in favor of descriptive statistics.${bulkSuffix}`
+    });
+  } else {
+    const unitSet = new Set();
+    (observations || []).forEach(o => {
+      const tVal = o.treatmentNumber || o.treatment || '';
+      const rVal = o.replication || o.rep || '';
+      if (tVal !== '' && rVal !== '') unitSet.add(`${tVal}_${rVal}`);
+    });
+    const actualUnits = unitSet.size || (anovaResults?.nIndependentUnits ?? (trtCount * repCount));
+    const expectedUnits = repCount > 0 ? trtCount * repCount : actualUnits;
+    const isBalancedCount = repCount > 0 && actualUnits === expectedUnits;
+    rules.push({
+      ruleNumber: 3,
+      ruleName: 'Design & Experimental Unit Consistency',
+      passed: true,
+      finding: isBalancedCount
+        ? `PASS — Validated ${trtCount} treatments × ${repCount} replications = ${actualUnits} independent experimental units across workbook sheets.`
+        : `PASS — Validated ${trtCount} treatments across ${actualUnits} actual experimental units (${repCount || 'N/A'} replication levels; unbalanced/partial design handled dynamically).`
+    });
+  }
 
   // Rule 4: Baseline Efficacy Isolation
   const baselineObs = (observations || []).filter(o => o.isPreApplicationBaseline || Number(o.daa) < 0);
@@ -450,6 +489,44 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
   };
 }
 
+export function isNonRandomizedStripeLayout(design, options = {}) {
+  return getLayoutRandomizationMeta(
+    { Design: design, PotLayout: options?.potLayout || '', PotStripeDirection: options?.potStripeDirection || '' },
+    []
+  ).isNonRandomizedStripe;
+}
+
+const NON_NEGATIVE_METRIC_RE = /weight|yield|count|height|length|width|area|diameter|branch|flower|fruit|tiller|chlorosis|necrosis|wilting|deficiency|severity|incidence|pct|percent|biomass|canopy|audpc|nue/i;
+
+export function isNonNegativeMetric(metricKey = '', fieldLabel = '') {
+  return NON_NEGATIVE_METRIC_RE.test(String(metricKey || '')) || NON_NEGATIVE_METRIC_RE.test(String(fieldLabel || ''));
+}
+
+export function computeDescriptiveStats(vals = []) {
+  const clean = (vals || []).filter(v => typeof v === 'number' && Number.isFinite(v));
+  const n = clean.length;
+  if (n === 0) {
+    return { n: 0, mean: null, median: null, sd: null, se: null, min: null, max: null, cv: null };
+  }
+  const sorted = [...clean].sort((a, b) => a - b);
+  const mean = clean.reduce((s, v) => s + v, 0) / n;
+  const median = n % 2 === 1 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+  const variance = n > 1 ? clean.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / (n - 1) : 0;
+  const sd = Math.sqrt(variance);
+  const se = n > 1 ? sd / Math.sqrt(n) : 0;
+  const cv = mean > 0 ? (sd / mean) * 100 : null;
+  return {
+    n,
+    mean,
+    median,
+    sd,
+    se,
+    min: sorted[0],
+    max: sorted[n - 1],
+    cv,
+  };
+}
+
 /**
  * Dynamically detects Horizontal Row or Vertical Column bulk-harvest metrics on
  * stripe / randomized-row PotTrial layouts where every subsampled plant inside a
@@ -459,6 +536,49 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
  * Strictly gated so plant-level metrics and genuine RCBD/CRD designs are NEVER affected.
  */
 export function detectStripeUnitBulkMetric(rows = [], metricKey, options = {}) {
+  const validRows = (rows || []).filter(obs => {
+    const val = extractNumericMetricValue(obs, metricKey);
+    return val !== null && Number.isFinite(val);
+  });
+
+  // 1. Prefer explicit additive provenance metadata (`isPooled: true`, `harvestUnit: 'row'|'col'`)
+  const pooledRows = validRows.filter(obs => obs?.isPooled === true && (obs?.harvestUnit === 'row' || obs?.harvestUnit === 'col'));
+  if (pooledRows.length > 0 && pooledRows.length === validRows.length) {
+    const isCol = pooledRows[0].harvestUnit === 'col';
+    const axisKey = isCol ? 'potCol' : 'potRow';
+    const axisFallbackKey = isCol ? 'PotCol' : 'PotRow';
+    const unitLabel = isCol ? 'Column' : 'Row';
+    const byUnit = new Map();
+    let missingAxis = false;
+    for (const obs of pooledRows) {
+      const rawUnit = obs?.[axisKey] ?? obs?.[axisFallbackKey];
+      if (rawUnit === undefined || rawUnit === null || String(rawUnit).trim() === '') {
+        missingAxis = true;
+        break;
+      }
+      const uKey = String(rawUnit).trim();
+      if (!byUnit.has(uKey)) byUnit.set(uKey, []);
+      byUnit.get(uKey).push(obs);
+    }
+    if (!missingAxis && byUnit.size >= 1) {
+      const totalPlants = Array.from(byUnit.values()).reduce((sum, list) => sum + list.length, 0);
+      const avgSubsamples = totalPlants / byUnit.size;
+      const roundedAvg = Number.isInteger(avgSubsamples) ? avgSubsamples : parseFloat(avgSubsamples.toFixed(1));
+      return {
+        isRowBulk: true,
+        isUnitBulk: true,
+        provenanceDetected: true,
+        axisKey,
+        unitLabel,
+        unitCount: byUnit.size,
+        rowCount: byUnit.size,
+        avgSubsamplesPerRow: roundedAvg,
+        avgSubsamplesPerUnit: roundedAvg,
+      };
+    }
+  }
+
+  // 2. Fallback heuristic for legacy unflagged records (zero mutation of historical data)
   const layout = String(options?.potLayout || '').toLowerCase();
   const stripeDir = String(options?.potStripeDirection || '').toLowerCase();
   const isStripe = layout === 'stripe';
@@ -473,9 +593,8 @@ export function detectStripeUnitBulkMetric(rows = [], metricKey, options = {}) {
   const unitLabel = isVertical ? 'Column' : 'Row';
 
   const byUnit = new Map();
-  for (const obs of (rows || [])) {
+  for (const obs of validRows) {
     const val = extractNumericMetricValue(obs, metricKey);
-    if (val === null || !Number.isFinite(val)) continue;
     const rawUnit = obs?.[axisKey] ?? obs?.[axisFallbackKey];
     if (rawUnit === undefined || rawUnit === null || String(rawUnit).trim() === '') {
       return { isRowBulk: false, isUnitBulk: false };
@@ -906,6 +1025,113 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     avgSubsamplesPerRow,
   } = selectIndependentAssessmentSlice(data, metricKey, options);
 
+  const formattedDate = analyzedDate ? normalizeDateString(analyzedDate) : null;
+
+  // Sprint B: Non-randomized stripe PotTrial layouts suppress inferential ANOVA, F, p, and LSD
+  // by default across ALL metrics (vegetative & harvest), outputting descriptive stats only.
+  // Exploratory CRD is opt-in only via options.allowExploratoryStripeCrd === true.
+  if (isNonRandomizedStripeLayout(design, options) && !options.allowExploratoryStripeCrd) {
+    const isVertStripe = String(options?.potStripeDirection || '').toLowerCase().includes('vertical') ||
+      String(options?.potStripeDirection || '').toLowerCase().includes('column');
+    const sLabel = stripeUnitLabel || (isVertStripe ? 'Column' : 'Row');
+    const sSing = sLabel.toLowerCase();
+    const sPlural = sSing === 'column' ? 'columns' : 'rows';
+
+    // For row/col-pooled harvests use the collapsed physical units (no pseudoreplication).
+    // For plant-level metrics use the actual raw observations on the analyzed date (do NOT collapse by PotCol pseudo-blocks).
+    let descRows = sliceData;
+    if (!isRowExperimentalUnit && analyzedDate) {
+      const targetKey = normalizeReportDateKey(analyzedDate);
+      const rawDateRows = (data || []).filter(obs => {
+        const val = extractNumericMetricValue(obs, metricKey);
+        if (!Number.isFinite(val)) return false;
+        const dk = normalizeReportDateKey(obs.date) || (obs.daa !== undefined && obs.daa !== null && obs.daa !== '' ? `DAA:${Number(obs.daa)}` : 'SINGLE');
+        return dk === targetKey || dk === analyzedDate;
+      });
+      if (rawDateRows.length > 0) descRows = rawDateRows;
+    }
+
+    const descTrtGroups = {};
+    const allDescVals = [];
+    descRows.forEach(obs => {
+      const val = extractNumericMetricValue(obs, metricKey);
+      if (!Number.isFinite(val)) return;
+      const trt = parseInt(obs.treatmentNumber || obs.treatment || obs.Treatment || 1, 10);
+      allDescVals.push(val);
+      if (!descTrtGroups[trt]) descTrtGroups[trt] = [];
+      descTrtGroups[trt].push(val);
+    });
+
+    if (allDescVals.length === 0) {
+      return {
+        error: 'NOT ANALYSED – Insufficient valid observations',
+        ineligible: true,
+        ineligibleReason: 'insufficient',
+        eligibilityReason: 'insufficient',
+        analyzedDate: formattedDate,
+        analyzedDateKey: analyzedDate || null,
+        analyzedDaa,
+        nIndependentUnits: 0,
+        totalDatesObserved,
+        isRepeatedMeasuresSliced,
+        isPreApplicationBaseline,
+      };
+    }
+
+    const overallDesc = computeDescriptiveStats(allDescVals);
+    const treatmentMeans = {};
+    Object.keys(descTrtGroups).forEach(trt => {
+      const stats = computeDescriptiveStats(descTrtGroups[trt]);
+      treatmentMeans[trt] = {
+        ...stats,
+        group: '',
+        ci_lower: null,
+        ci_upper: null,
+      };
+    });
+
+    const limitations = isRowExperimentalUnit
+      ? `Inferential ANOVA, F-values, p-values, and LSD grouping letters were omitted because this ${sSing}-stripe layout is non-randomized. Descriptive statistics summarize ${allDescVals.length} physical ${sPlural}${avgSubsamplesPerRow ? ` (${avgSubsamplesPerRow} subsampled plants/${sSing})` : ''}.`
+      : `Inferential ANOVA, F-values, p-values, and LSD grouping letters were omitted because this ${sSing}-stripe layout is non-randomized; spatial ${sPlural} are systematic stripes, not randomized blocks. Descriptive statistics only.`;
+
+    return {
+      error: `NOT ANALYSED – Non-randomized ${sSing} stripe layout (descriptive statistics only)`,
+      ineligible: true,
+      ineligibleReason: 'non_randomized_stripe',
+      eligibilityReason: 'non_randomized_stripe',
+      limitations,
+      isNonRandomizedStripe: true,
+      descriptiveOnly: true,
+      analyzedDate: formattedDate,
+      analyzedDateKey: analyzedDate || null,
+      analyzedDaa,
+      nIndependentUnits: allDescVals.length,
+      totalDatesObserved,
+      isRepeatedMeasuresSliced,
+      isPreApplicationBaseline,
+      baselineDatesExcluded,
+      modelType: 'Descriptive Only (Non-Randomized Stripe)',
+      isRowExperimentalUnit: Boolean(isRowExperimentalUnit),
+      stripeUnitAxis: stripeUnitAxis || (isVertStripe ? 'potCol' : 'potRow'),
+      stripeUnitLabel: sLabel,
+      avgSubsamplesPerRow: avgSubsamplesPerRow || null,
+      designNote: isRowExperimentalUnit
+        ? `Descriptive Only — Non-Randomized ${sLabel} Stripe (n = ${allDescVals.length} ${sPlural}${avgSubsamplesPerRow ? `; ${avgSubsamplesPerRow} plants/${sSing} subsampled` : ''})`
+        : `Descriptive Only — Non-Randomized ${sLabel} Stripe (n = ${allDescVals.length} obs)`,
+      f_value: null,
+      p_value: null,
+      f_block: null,
+      p_block: null,
+      lsd: null,
+      lsd1: null,
+      sem: null,
+      grandMean: overallDesc.mean,
+      cv: overallDesc.cv,
+      descriptiveStats: overallDesc,
+      treatmentMeans,
+    };
+  }
+
   const values = [];
   const trtGroups = {};
   const repGroups = {};
@@ -926,7 +1152,6 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
   const N = values.length;
   const t = Object.keys(trtGroups).length;
   const b = Object.keys(repGroups).length;
-  const formattedDate = analyzedDate ? normalizeDateString(analyzedDate) : null;
   
   // Row-level bulk harvest on Horizontal Stripe MUST use 1-way CRD (rows are nested within treatment, NOT crossed blocks).
   // Genuine RCBD Pot Trials with >= 2 replications continue using RCBD (blocking on Rep/Block).
@@ -1096,23 +1321,31 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     msError = 0;
   }
 
-  // Compute means, SDs, SEs dynamically for ALL treatments
+  // Compute means, SDs, SEs, medians, min/max dynamically for ALL treatments
+  const nonNegMetric = isNonNegativeMetric(metricKey, options.fieldLabel || '');
   const treatmentMeans = {};
   Object.keys(trtGroups).forEach(trt => {
     const trtVals = trtGroups[trt];
-    const trtMean = trtVals.reduce((a, b) => a + b, 0) / trtVals.length;
-    const trtVar = trtVals.length > 1 ? trtVals.reduce((a, b) => a + Math.pow(b - trtMean, 2), 0) / (trtVals.length - 1) : 0;
-    const trtSD = Math.sqrt(trtVar);
-    const trtSE = trtSD / Math.sqrt(trtVals.length || 1);
+    const desc = computeDescriptiveStats(trtVals);
+    const trtMean = desc.mean ?? 0;
+    const trtSD = desc.sd ?? 0;
+    const trtSE = desc.se ?? 0;
     const tCritTrt = trtVals.length > 1 ? getStudentTCritical(0.05, trtVals.length - 1) : 0;
+    const rawCiLower = trtMean - tCritTrt * trtSE;
+    const ciTruncated = nonNegMetric && rawCiLower < 0;
 
     treatmentMeans[trt] = {
       n: trtVals.length,
       mean: trtMean,
+      median: desc.median ?? trtMean,
       sd: trtSD,
       se: trtSE,
-      ci_lower: trtMean - tCritTrt * trtSE,
+      min: desc.min ?? trtMean,
+      max: desc.max ?? trtMean,
+      cv: desc.cv,
+      ci_lower: ciTruncated ? 0 : rawCiLower,
       ci_upper: trtMean + tCritTrt * trtSE,
+      ...(ciTruncated ? { ci_truncated_zero: true, raw_ci_lower: rawCiLower } : {}),
       group: 'a'
     };
   });
@@ -1320,7 +1553,13 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       ...potStripeOpts,
     });
     if (anova.error) {
-      if (anova.ineligibleReason === 'zero_error_variance') {
+      if (anova.ineligibleReason === 'non_randomized_stripe') {
+        const descParts = Object.entries(anova.treatmentMeans || {}).map(([tNum, st]) => {
+          const tName = treatmentNames[parseInt(tNum, 10) - 1] || `Treatment ${tNum}`;
+          return `${tName}: mean ${Number(st.mean).toFixed(2)} (median ${Number(st.median ?? st.mean).toFixed(2)}, SD ${Number(st.sd || 0).toFixed(2)}, n=${st.n})`;
+        });
+        excludedSummaries.push(`- ${f.label} [${anova.designNote}]: DESCRIPTIVE ONLY (${descParts.join('; ')}). ${anova.limitations}`);
+      } else if (anova.ineligibleReason === 'zero_error_variance') {
         excludedSummaries.push(`- ${f.label}: EXCLUDED from parametric ANOVA (treatment means differ numerically, but replicate blocks within every treatment have zero variance — likely bulk-weighed; individual replicate measurements are required before running parametric ANOVA).`);
       } else {
         excludedSummaries.push(`- ${f.label}: EXCLUDED from parametric ANOVA (${anova.error}).`);
@@ -1450,9 +1689,11 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       ...potStripeOpts,
     });
     const modelNote = cumAnova?.designNote ? `${cumAnova.designNote}, ` : '';
-    const anovaLine = (cumAnova && !cumAnova.error)
-      ? `Cumulative Yield ANOVA (${modelNote}DF = ${cumAnova.df_treatment}, ${cumAnova.df_error}): ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(4)}, CV = ${cumAnova.cv.toFixed(2)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${unitLabel}).`
-      : `Cumulative Yield ANOVA: ${cumAnova?.error || 'Not analysed'}.`;
+    const anovaLine = cumAnova?.ineligibleReason === 'non_randomized_stripe'
+      ? `Cumulative Yield (${cumAnova.designNote}): Descriptive statistics only. ${cumAnova.limitations}`
+      : (cumAnova && !cumAnova.error)
+        ? `Cumulative Yield ANOVA (${modelNote}DF = ${cumAnova.df_treatment}, ${cumAnova.df_error}): ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(4)}, CV = ${cumAnova.cv.toFixed(2)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${unitLabel}).`
+        : `Cumulative Yield ANOVA: ${cumAnova?.error || 'Not analysed'}.`;
 
     const uniquePickDates = [...new Set(pickingsList.map(p => p.harvestDate || p.date).filter(Boolean))].sort();
     summaries.push(`Cumulative Harvest / Flower & Fruit Yield Summary (${pickingsList.length} plot-date picking(s) across ${uniquePickDates.join(', ') || 'recorded dates'}): ${perTrtStrings.join('; ')}. ${anovaLine}`);

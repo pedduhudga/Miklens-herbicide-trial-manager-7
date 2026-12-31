@@ -23,6 +23,9 @@ import {
 } from '../utils/analysisUtils.js';
 import { performANOVA, getStudentTCritical } from '../utils/statsUtils.js';
 import { planInPlacePotLayoutUpdate } from '../utils/potLayoutUtils.js';
+import { buildReportData } from '../services/reportDataBuilder.js';
+import { generateProjectExcel } from '../services/excelReportRenderer.js';
+import { aggregateProjectHarvest } from '../utils/harvestUtils.js';
 import { formatDate, formatDateTime, parseCustomDate, calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 
 /**
@@ -50,7 +53,7 @@ function buildComprehensiveChilliFixture() {
     Design: 'PotTrial',
     PotRows: 5,
     PotCols: 4,
-    PotLayout: 'stripe',
+    PotLayout: 'rcbd-pot',
     Metric: 'Yield Improvement',
     StartDate: '2026-11-13'
   };
@@ -476,8 +479,8 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     const trialInfoRows = getWorksheetRows(gen.workbook.getWorksheet('Trial Information'));
     const metaMap = Object.fromEntries(trialInfoRows.filter(r => r.length >= 2).map(r => [String(r[0]), r[1]]));
 
-    expect(ctx.designLabel).toBe('Pot Trial (Vertical Stripe Layout — Non-Randomized)');
-    expect(metaMap['Design Type']).toBe('Pot Trial (Vertical Stripe Layout — Non-Randomized)');
+    expect(ctx.designLabel).toBe('RCBD Pot Trial');
+    expect(metaMap['Design Type']).toBe('RCBD Pot Trial');
     expect(ctx.location).toBe('12.9716, 77.5946');
     expect(metaMap['Location']).toBe('12.9716, 77.5946');
     expect(ctx.effectiveBlocks).toBe(5);
@@ -1212,51 +1215,116 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     await gen.createAOVMeansTable();
     await gen.createANOVASummarySheet();
 
-    // Verify exact cumulative means & 1-way CRD ANOVA (n = 8 rows, DF = 3, 4)
+    // Verify exact cumulative means, collapsed Section 1 (1 row per physical Row × Date), and deduplicated Section 2 sums
     const phRows = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest'));
+    const sec1Idx = phRows.findIndex(r => String(r[0] || '').includes('1. SEQUENTIAL HARVEST PICKINGS LOG'));
+    expect(String(phRows[sec1Idx][0])).toContain('Collapsed to 1 Row per Physical Row × Date');
     const sec2Idx = phRows.findIndex(r => String(r[0] || '').includes('2. CUMULATIVE HARVEST YIELD SUMMARY'));
+    // 8 rows × 3 dates = 24 unit-date rows (NOT 96 duplicated plot rows)
+    const sec1DataRows = phRows.slice(sec1Idx + 2, sec2Idx).filter(r => String(r[0] || '').startsWith('Picking '));
+    expect(sec1DataRows.length).toBe(24);
+    expect(Number(sec1DataRows[0][4])).toBe(4); // dynamic Plants Harvested
+    expect(Number(sec1DataRows[0][5])).toBeCloseTo(177.0, 2); // Row 1 pooled total (44.25 × 4)
+    expect(Number(sec1DataRows[0][6])).toBeCloseTo(44.25, 2); // Derived mean / plant
+
     const sec2Rows = phRows.slice(sec2Idx + 2, sec2Idx + 6);
+    const unitsByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[1])]));
     const meanByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[5])]));
+    const sumDerivedByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[8])]));
+    const pooledAllPlantsByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[9])]));
+    expect(unitsByTrt['Untreated Control']).toBe(2); // 2 physical rows, NOT 8 duplicated plots
     expect(meanByTrt['Untreated Control']).toBeCloseTo(83.50, 3);
     expect(meanByTrt['NPK POWDER NEW ( with U)']).toBeCloseTo(84.125, 3);
     expect(meanByTrt['NPK POWDER OLD']).toBeCloseTo(86.75, 3);
     expect(meanByTrt['NPK POWDER NEW ( without U)']).toBeCloseTo(87.375, 3);
+    expect(sumDerivedByTrt['Untreated Control']).toBeCloseTo(167.00, 2); // NO 4× duplication!
+    expect(pooledAllPlantsByTrt['Untreated Control']).toBeCloseTo(668.00, 2); // actual physical scale total across 8 plants
 
-    const sec2bIdx = phRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD ANOVA'));
+    // Default on non-randomized stripe suppresses inferential ANOVA, F, p, LSD, and Split-Plot-in-Time
+    const sec2bIdx = phRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD DESCRIPTIVE SUMMARY'));
     expect(sec2bIdx).toBeGreaterThan(-1);
-    expect(String(phRows[sec2bIdx][0])).toContain('CRD — Row Experimental Units');
-    const crdTrtRow = phRows[sec2bIdx + 2];
-    const crdErrRow = phRows[sec2bIdx + 3];
-    expect(Number(crdTrtRow[1])).toBe(3); // DF_Trt
-    expect(Number(crdErrRow[1])).toBe(4); // DF_Err
-    expect(Number(crdTrtRow[4])).toBeCloseTo(0.0177, 3); // F
-    expect(parseFloat(String(crdTrtRow[5]))).toBeCloseTo(0.9963, 3); // p
-    expect(Number(crdTrtRow[6])).toBeCloseTo(56.36, 1); // LSD(0.05)
-    expect(parseFloat(String(crdTrtRow[7]))).toBeCloseTo(23.76, 1); // CV%
+    expect(String(phRows[sec2bIdx][0])).toContain('Descriptive Only — Non-Randomized Row Stripe');
+    expect(phRows.findIndex(r => String(r[0] || '').includes('2c. SPLIT-PLOT-IN-TIME'))).toBe(-1);
 
-    // 4. Split-Plot-in-Time Repeated-Harvest ANOVA (24 row-date obs) exact verification
-    const sec2cIdx = phRows.findIndex(r => String(r[0] || '').includes('2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA'));
-    expect(sec2cIdx).toBeGreaterThan(-1);
-    const spTrtRow = phRows[sec2cIdx + 2];
-    const spDateRow = phRows[sec2cIdx + 4];
-    const spIntRow = phRows[sec2cIdx + 5];
-    const spTotRow = phRows[sec2cIdx + 7];
-    expect(Number(spTrtRow[4])).toBeCloseTo(0.0177, 3); // Whole-plot F_Trt matches CRD
-    expect(parseFloat(String(spTrtRow[5]))).toBeCloseTo(0.9963, 3);
-    expect(Number(spDateRow[1])).toBe(2);
-    expect(Number(spDateRow[4])).toBeCloseTo(12.6133, 3); // Harvest Date F(2,8)
-    expect(parseFloat(String(spDateRow[5]))).toBeCloseTo(0.0034, 3);
-    expect(Number(spIntRow[1])).toBe(6);
-    expect(Number(spIntRow[4])).toBeCloseTo(0.3722, 3); // Trt × Date F(6,8)
-    expect(parseFloat(String(spIntRow[5]))).toBeCloseTo(0.8775, 3);
-    expect(Number(spTotRow[1])).toBe(23); // DF Total = 24 - 1
+    // Non-randomized stripe suppresses inferential ANOVA for BOTH vegetative (plantHeight) and bulk harvest (flowerWeight)
+    const defaultFl = calculateAnovaRCB(gen.observations, 'flowerWeight', 'nutrition', 'PotTrial', {
+      ...stripeOpts, expectedTreatments: 4, fieldLabel: 'Flower Weight (g)'
+    });
+    expect(defaultFl.ineligible).toBe(true);
+    expect(defaultFl.ineligibleReason).toBe('non_randomized_stripe');
+    expect(defaultFl.eligibilityReason).toBe('non_randomized_stripe');
+    expect(defaultFl.f_value).toBeNull();
+    expect(defaultFl.p_value).toBeNull();
+    expect(defaultFl.lsd).toBeNull();
+    expect(defaultFl.limitations).toMatch(/non-randomized/i);
+    expect(defaultFl.treatmentMeans[1].median).toBeDefined();
+    expect(defaultFl.treatmentMeans[1].min).toBeDefined();
+    expect(defaultFl.treatmentMeans[1].max).toBeDefined();
+    expect(defaultFl.treatmentMeans[1].group).toBe('');
+
+    const defaultHt = calculateAnovaRCB(gen.observations, 'plantHeight', 'nutrition', 'PotTrial', {
+      ...stripeOpts, expectedTreatments: 4, fieldLabel: 'Plant Height (cm)'
+    });
+    expect(defaultHt.ineligibleReason).toBe('non_randomized_stripe');
+    expect(defaultHt.f_value).toBeNull();
+    expect(defaultHt.p_value).toBeNull();
+    expect(defaultHt.lsd).toBeNull();
+
+    // AnalysisEngine (analysisUtils.js) aligns: suppresses RCBD/CRD ANOVA on non-randomized stripe
+    const appState = { projects: [project], blocks: [{ ID: 'BLK-1', ProjectID: project.ID }], trials };
+    const stripeEngine = new AnalysisEngine(project.ID, appState, () => appState);
+    const engineRes = await stripeEngine.analyze('plantHeight', null, null, { persist: false });
+    expect(engineRes.ineligibleReason).toBe('non_randomized_stripe');
+    expect(engineRes.anova.fVal).toBeNull();
+    expect(engineRes.anova.pVal).toBeNull();
+    expect(engineRes.postHoc.letters).toEqual({});
+    expect(Object.keys(engineRes.means).length).toBeGreaterThanOrEqual(4);
+
+    // Explicit opt-in exploratory CRD still reproduces exact 1-way CRD math & truncates negative lower CI at 0
+    const cumRowsOptIn = [];
+    const byPlot = new Map();
+    gen.harvestPickings.forEach(p => {
+      const k = `${p.treatmentNumber}_${p.plotNumber}_${p.rep}`;
+      if (!byPlot.has(k)) {
+        byPlot.set(k, { treatment: p.treatmentName, treatmentNumber: p.treatmentNumber, rep: p.rep, plot: p.plotNumber, potRow: p.potRow, potCol: p.potCol, date: 'CUMULATIVE', daa: 999, cumulativeYield: 0 });
+      }
+      byPlot.get(k).cumulativeYield += Number(p.flowerWeight || 0);
+    });
+    byPlot.forEach(v => cumRowsOptIn.push(v));
+    const optInCrd = calculateAnovaRCB(cumRowsOptIn, 'cumulativeYield', 'nutrition', 'PotTrial', {
+      ...stripeOpts, expectedTreatments: 4, fieldLabel: 'Cumulative Yield (g)', allowExploratoryStripeCrd: true
+    });
+    expect(optInCrd.df_treatment).toBe(3);
+    expect(optInCrd.df_error).toBe(4);
+    expect(optInCrd.f_value).toBeCloseTo(0.0177, 3);
+    expect(optInCrd.p_value).toBeCloseTo(0.9963, 3);
+    expect(optInCrd.lsd).toBeCloseTo(56.36, 1);
+    expect(optInCrd.cv).toBeCloseTo(23.76, 1);
+    expect(optInCrd.treatmentMeans[1].ci_lower).toBe(0);
+    expect(optInCrd.treatmentMeans[1].ci_truncated_zero).toBe(true);
+
+    // Split-Plot-in-Time math helper still verifies exact conservation independently
+    const spRecords = gen.harvestPickings.map(p => ({
+      unitKey: p.potRow, dateKey: p.harvestDate, treatmentNumber: p.treatmentNumber, pickYield: Number(p.flowerWeight || 0)
+    }));
+    const spAnova = calculateSplitPlotInTimeANOVA(spRecords, 'pickYield');
+    expect(spAnova.conservationVerified).toBe(true);
+    expect(spAnova.treatment.f).toBeCloseTo(0.0177, 3);
+    expect(spAnova.treatment.p).toBeCloseTo(0.9963, 3);
+    expect(spAnova.date.df).toBe(2);
+    expect(spAnova.date.f).toBeCloseTo(12.6133, 3);
+    expect(spAnova.date.p).toBeCloseTo(0.0034, 3);
+    expect(spAnova.treatmentByDate.df).toBe(6);
+    expect(spAnova.treatmentByDate.f).toBeCloseTo(0.3722, 3);
+    expect(spAnova.treatmentByDate.p).toBeCloseTo(0.8775, 3);
+    expect(spAnova.df_total).toBe(23);
 
     // 5. Zero stale "Control" strings in Assessment Data Summary (only "Untreated Control")
     const dataRows = getWorksheetRows(gen.workbook.getWorksheet('Assessment Data Summary')).slice(1);
     expect(dataRows.some(r => String(r[5]) === 'Control')).toBe(false);
     expect(dataRows.length).toBe(gen.observations.length); // All raw plant records preserved!
 
-    // 6. Accurate non-randomized stripe design label (NEVER "RCBD Pot Trial")
+    // 6. Accurate non-randomized stripe design label (NEVER "RCBD Pot Trial") & DESCRIPTIVE ONLY in ANOVA Summary
     const narrText = getWorksheetRows(gen.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
     const infoText = getWorksheetRows(gen.workbook.getWorksheet('Trial Information')).flat().map(String).join(' | ');
     const anovaText = getWorksheetRows(gen.workbook.getWorksheet('ANOVA Summary')).flat().map(String).join(' | ');
@@ -1264,9 +1332,10 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(narrText).not.toContain('RCBD Pot Trial');
     expect(infoText).toContain('Pot Trial (Horizontal Stripe Layout — Non-Randomized)');
     expect(infoText).not.toContain('RCBD Pot Trial');
-    expect(anovaText).toContain('CRD — Row Experimental Units');
+    expect(anovaText).toContain('DESCRIPTIVE ONLY');
+    expect(anovaText).not.toContain('LSD=0.7548');
 
-    // 7. compileAgronomicInterpretation receives layout options and reports CRD row-unit ANOVA (no zero_error_variance contradiction)
+    // 7. compileAgronomicInterpretation reports descriptive stats & non-randomized limitation (no F/p/LSD, no zero_error_variance contradiction)
     const interp = compileAgronomicInterpretation(
       gen.observations,
       gen.activeFields,
@@ -1277,13 +1346,16 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
       gen.harvestPickings,
       stripeOpts
     );
-    expect(interp).toContain('CRD — Row Experimental Units');
+    expect(interp).toContain('DESCRIPTIVE ONLY');
+    expect(interp).toMatch(/non-randomized/i);
     expect(interp).not.toContain('zero variance');
 
-    // 8. QC Audit Rule 3 passes
-    const qcAudit = runReportQualityControlAudit(gen.observations, gen.activeFields, gen.treatmentNames, gen.design, null, gen.trial);
+    // 8. QC Audit Rule 3 dynamically FLAGS non-randomized stripe layout (NEVER hardcoded PASS — 16)
+    const qcAudit = runReportQualityControlAudit(gen.observations, gen.activeFields, gen.treatmentNames, gen.design, null, gen.trial, stripeOpts);
     const rule3 = qcAudit.rules.find(r => r.ruleNumber === 3);
-    expect(rule3.passed).toBe(true);
+    expect(rule3.passed).toBe(false);
+    expect(rule3.finding).toContain('FLAG — Non-randomized horizontal stripe layout');
+    expect(rule3.finding).toContain('8 physical rows');
 
     // 9. planInPlacePotLayoutUpdate syncs stale obs.treatment & picking.treatmentName
     const oldRow8 = [{
@@ -1365,14 +1437,12 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
 
     await vGen.createPostHarvestSheet();
     const vPhRows = getWorksheetRows(vGen.workbook.getWorksheet('Post-Harvest'));
-    const v2b = vPhRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD ANOVA'));
-    expect(String(vPhRows[v2b][0])).toContain('CRD — Column Experimental Units');
-    expect(Number(vPhRows[v2b + 2][1])).toBe(3); // DF_Trt
-    expect(Number(vPhRows[v2b + 3][1])).toBe(4); // DF_Err
-    expect(Number(vPhRows[v2b + 2][4])).toBeCloseTo(0.0177, 3);
-    const v2c = vPhRows.findIndex(r => String(r[0] || '').includes('2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA'));
-    expect(v2c).toBeGreaterThan(-1);
-    expect(String(vPhRows[v2c][0])).toContain('8 Columns × 3 Dates = 24 Column-Date Units');
+    const v1 = vPhRows.findIndex(r => String(r[0] || '').includes('1. SEQUENTIAL HARVEST PICKINGS LOG'));
+    expect(String(vPhRows[v1][0])).toContain('Collapsed to 1 Row per Physical Column × Date');
+    const v2b = vPhRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD DESCRIPTIVE SUMMARY'));
+    expect(v2b).toBeGreaterThan(-1);
+    expect(String(vPhRows[v2b][0])).toContain('Descriptive Only — Non-Randomized Column Stripe');
+    expect(vPhRows.findIndex(r => String(r[0] || '').includes('2c. SPLIT-PLOT-IN-TIME'))).toBe(-1);
 
     // 2. balanced-pot, rcbd-pot, RCBD, CRD design labels & ANOVA execution
     const fieldTrials = [];
@@ -1411,5 +1481,142 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     const crdRes = calculateAnovaRCB(crdGen.observations, 'plantHeight', 'nutrition', 'CRD', { expectedTreatments: 3 });
     expect(crdRes.modelType).toBe('CRD');
     expect(crdRes.df_error).toBe(6);
+  });
+
+  it('Sprint D: cross-renderer parity across AnalysisEngine, reportDataBuilder, excelReportRenderer, and advancedReportGenerator (stripe, rcbd-pot, RCBD, unequal pooled rows, legacy)', async () => {
+    // 1. Non-randomized Horizontal Stripe with unequal row sizes (Row 1 = 4, Row 2 = 3, Row 3 = 2, Row 4 = 3 plants)
+    const stripeProj = {
+      ID: 'P-SPRINT-D-STRIPE',
+      Name: 'Sprint D Stripe Parity Trial',
+      Category: 'nutrition',
+      Crop: 'Marigold',
+      Design: 'PotTrial',
+      PotLayout: 'stripe',
+      PotStripeDirection: 'Horizontal Rows',
+      PotRows: 4,
+      PotCols: 4,
+      StartDate: '2026-11-01',
+    };
+    const rowSpecs = [
+      { row: 1, trt: 'Untreated Control', isCtrl: true, plants: 4, total: 177, vig: [7, 8, 7, 8] }, // 44.25/plant
+      { row: 2, trt: 'Untreated Control', isCtrl: true, plants: 3, total: 90, vig: [6, 7, 7] },     // 30.00/plant
+      { row: 3, trt: 'NPK Test', isCtrl: false, plants: 2, total: 100, vig: [8, 9] },               // 50.00/plant
+      { row: 4, trt: 'NPK Test', isCtrl: false, plants: 3, total: 120, vig: [9, 8, 9] },            // 40.00/plant
+    ];
+    const stripeTrials = [];
+    rowSpecs.forEach(({ row, trt, isCtrl, plants, total, vig }) => {
+      const perPlant = parseFloat((total / plants).toFixed(4));
+      for (let c = 1; c <= plants; c++) {
+        stripeTrials.push({
+          ID: `SD-R${row}C${c}`,
+          ProjectID: stripeProj.ID,
+          BlockID: 'BLK-SD',
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: trt,
+          IsControl: isCtrl,
+          PotRow: row,
+          PotCol: c,
+          Replication: String(c),
+          PlotNumber: String(row * 100 + c),
+          PotLabel: `R${row}C${c}`,
+          Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-11-15', daa: 14, visualVigor: vig[c - 1], flowerWeight: perPlant, isPooled: true, harvestUnit: 'row', pooledTotal: total, plantsInUnit: plants },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+
+    const stripeState = { projects: [stripeProj], blocks: [{ ID: 'BLK-SD', ProjectID: stripeProj.ID }], trials: stripeTrials, activeCategory: 'nutrition' };
+    const reportDataStripe = await buildReportData(stripeProj.ID, stripeTrials, { project: stripeProj, category: 'nutrition', includePhotos: false, includeWeather: false }, stripeState);
+    expect(reportDataStripe.meta.isNonRandomizedStripe).toBe(true);
+    expect(reportDataStripe.meta.analysisModel).toBe('Descriptive Only (Non-Randomized Stripe)');
+    expect(reportDataStripe.harvestPooledMeta.isPooledHarvest).toBe(true);
+
+    // excelReportRenderer Sheet 6 renders Descriptive Summary (no F/p/Blocks) and Sheet 2 collapses pooled pickings to 4 rows
+    const wbStripe = await generateProjectExcel(reportDataStripe, { returnWorkbook: true });
+    const s6Text = getWorksheetRows(wbStripe.getWorksheet('ANOVA Table')).flat().map(String).join(' | ');
+    expect(s6Text).toContain('Descriptive Summary (Non-Randomized Stripe Layout)');
+    expect(s6Text).not.toContain('(CRD model)');
+    expect(s6Text).not.toContain('Blocks');
+    expect(s6Text).toMatch(/non-randomized/i);
+
+    const s2Text = getWorksheetRows(wbStripe.getWorksheet('Trial Info')).flat().map(String).join(' | ');
+    expect(s2Text).toContain('Collapsed to 1 Row per Physical Row × Date');
+
+    // harvestUtils aggregateProjectHarvest collapses duplicate pots per physical row (2 rows per trt, NOT 7/5 plants)
+    const aggStripe = aggregateProjectHarvest(stripeTrials, stripeProj);
+    const ctlAgg = aggStripe.cumulativeTable.find(r => r.treatmentName === 'Untreated Control');
+    const npkAgg = aggStripe.cumulativeTable.find(r => r.treatmentName === 'NPK Test');
+    expect(ctlAgg.replicationsCount).toBe(2);
+    expect(npkAgg.replicationsCount).toBe(2);
+    expect(ctlAgg.meanMarketable).toBeCloseTo(37.13, 2); // (44.25 + 30.0) / 2 = 37.125 rounded to 2 dp
+    expect(npkAgg.meanMarketable).toBeCloseTo((50.0 + 40.0) / 2, 2);
+
+    // advancedReportGenerator: Treatments & Map has NO "RCB Grid", Narrative A6 never says evaluating "Untreated Control", Post-Harvest collapses to 4 unequal rows
+    const advStripe = new AdvancedReportGenerator(stripeTrials, 'nutrition', stripeProj);
+    await advStripe.createNarrativeSheet();
+    await advStripe.createTreatmentListSheet();
+    await advStripe.createPostHarvestSheet();
+    const narrText = getWorksheetRows(advStripe.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
+    expect(narrText).not.toContain('evaluating "Untreated Control"');
+    const mapText = getWorksheetRows(advStripe.workbook.getWorksheet('Treatments & Map')).flat().map(String).join(' | ');
+    expect(mapText).not.toContain('RCB Grid');
+    expect(mapText).toContain('Horizontal Stripes — Non-Randomized');
+    expect(mapText).toContain('Row 1 [Untreated Control]');
+
+    const phRows = getWorksheetRows(advStripe.workbook.getWorksheet('Post-Harvest'));
+    const s1Idx = phRows.findIndex(r => String(r[0] || '').includes('1. SEQUENTIAL HARVEST PICKINGS LOG'));
+    const s2Idx = phRows.findIndex(r => String(r[0] || '').includes('2. CUMULATIVE HARVEST YIELD SUMMARY'));
+    const s1Data = phRows.slice(s1Idx + 2, s2Idx).filter(r => String(r[0] || '').startsWith('Picking '));
+    expect(s1Data).toHaveLength(4);
+    expect(s1Data.map(r => Number(r[4]))).toEqual([4, 3, 2, 3]); // dynamic unequal Plants Harvested!
+    expect(s1Data.map(r => Number(r[5]))).toEqual([177, 90, 100, 120]); // exact Pooled Unit Totals
+    const ctlSec2 = phRows.slice(s2Idx + 2, s2Idx + 4).find(r => r[0] === 'Untreated Control');
+    expect(Number(ctlSec2[1])).toBe(2); // 2 physical rows
+    expect(Number(ctlSec2[8])).toBeCloseTo(74.25, 2); // 44.25 + 30.00 (no duplication!)
+    expect(Number(ctlSec2[9])).toBeCloseTo(267, 2);   // 177 + 90 actual physical biomass
+
+    // 2. Field RCBD parity: reportDataBuilder & excelReportRenderer Sheet 6 never print "(CRD model)" above a 4-row RCBD table
+    const rcbdProj = { ID: 'P-SPRINT-D-RCBD', Name: 'Field RCBD Trial', Category: 'nutrition', Crop: 'Rice', Design: 'RCBD', StartDate: '2026-11-01' };
+    const rcbdTrials = [];
+    ['Untreated Control', 'Trt 1', 'Trt 2'].forEach((tName, tIdx) => {
+      for (let rep = 1; rep <= 3; rep++) {
+        rcbdTrials.push({
+          ID: `RCBD-${tIdx}-${rep}`,
+          ProjectID: rcbdProj.ID,
+          BlockID: `B-${rep}`,
+          Category: 'nutrition',
+          TrialDesign: 'RCBD',
+          FormulationName: tName,
+          IsControl: tIdx === 0,
+          Replication: String(rep),
+          PlotNumber: String(rep * 100 + tIdx + 1),
+          Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([{ date: '2026-11-15', daa: 14, visualVigor: 5 + tIdx * 1.5 + rep * 0.4 + ((tIdx * rep) % 2) * 0.2 }]),
+        });
+      }
+    });
+    const rcbdState = { projects: [rcbdProj], blocks: [{ ID: 'B-1', ProjectID: rcbdProj.ID }, { ID: 'B-2', ProjectID: rcbdProj.ID }, { ID: 'B-3', ProjectID: rcbdProj.ID }], trials: rcbdTrials, activeCategory: 'nutrition' };
+    const reportDataRcbd = await buildReportData(rcbdProj.ID, rcbdTrials, { project: rcbdProj, category: 'nutrition', includePhotos: false, includeWeather: false }, rcbdState);
+    expect(reportDataRcbd.meta.analysisModel).toBe('RCBD');
+    expect(reportDataRcbd.primaryParameter.anova.source).toEqual(['Treatments', 'Blocks', 'Error', 'Total']);
+    const wbRcbd = await generateProjectExcel(reportDataRcbd, { returnWorkbook: true });
+    const rcbdS6 = getWorksheetRows(wbRcbd.getWorksheet('ANOVA Table'));
+    expect(String(rcbdS6[0][0])).not.toContain('(CRD model)');
+    expect(rcbdS6.some(r => r[0] === 'Blocks')).toBe(true);
+
+    // 3. Legacy PotTrial with missing PotLayout exports cleanly without crashing or false stripe blocking
+    const legacyProj = { ID: 'P-LEGACY', Name: 'Legacy Pot Project', Category: 'nutrition', Design: 'PotTrial', StartDate: '2026-11-01' };
+    const legacyTrials = rcbdTrials.map(t => ({ ...t, ProjectID: legacyProj.ID, TrialDesign: 'PotTrial' }));
+    const legacyState = { projects: [legacyProj], blocks: rcbdState.blocks, trials: legacyTrials, activeCategory: 'nutrition' };
+    const legacyData = await buildReportData(legacyProj.ID, legacyTrials, { project: legacyProj, category: 'nutrition', includePhotos: false, includeWeather: false }, legacyState);
+    expect(legacyData.meta.isNonRandomizedStripe).toBe(false);
+    const wbLegacy = await generateProjectExcel(legacyData, { returnWorkbook: true });
+    const legacyS6Title = String(getWorksheetRows(wbLegacy.getWorksheet('ANOVA Table'))[0][0]);
+    const legacyHasBlocks = legacyData.primaryParameter.anova?.source?.includes('Blocks');
+    if (legacyHasBlocks) expect(legacyS6Title).not.toContain('(CRD model)');
   });
 });

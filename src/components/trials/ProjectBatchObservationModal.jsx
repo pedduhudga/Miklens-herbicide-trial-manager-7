@@ -18,7 +18,7 @@ import {
   buildRecordedDatesHistory,
 } from '../../utils/massObservationUtils.js';
 import { toastService } from '../../services/toastService.js';
-import { computeBulkDividedUnitWeights } from '../../utils/potLayoutUtils.js';
+import { computeBulkDividedUnitProvenance } from '../../utils/potLayoutUtils.js';
 
 export default function ProjectBatchObservationModal({
   isOpen,
@@ -90,7 +90,7 @@ export default function ProjectBatchObservationModal({
       [groupKey]: { ...(prev[groupKey] || {}), [field]: rawValue },
     }));
     const totalsByGroup = { [groupKey]: rawValue };
-    const divided = computeBulkDividedUnitWeights(trialsList, {
+    const dividedProv = computeBulkDividedUnitProvenance(trialsList, {
       groupAxis: bulkGroupAxis,
       totalsByGroup,
     });
@@ -99,17 +99,42 @@ export default function ProjectBatchObservationModal({
       setPlotEntries((prev) => {
         const next = { ...prev };
         targetIds.forEach((id) => {
-          if (next[id]) next[id] = { ...next[id], [field]: '' };
+          if (!next[id]) return;
+          const prevPooledMap = { ...(next[id].pooledTotalsByField || {}) };
+          delete prevPooledMap[field];
+          const remainingKeys = Object.keys(prevPooledMap);
+          next[id] = {
+            ...next[id],
+            [field]: '',
+            pooledTotalsByField: remainingKeys.length > 0 ? prevPooledMap : undefined,
+            ...(remainingKeys.length === 0 ? {
+              harvestUnit: undefined,
+              isPooled: undefined,
+              pooledTotal: undefined,
+              plantsInUnit: undefined,
+            } : {}),
+          };
         });
         return next;
       });
       return;
     }
-    if (Object.keys(divided).length > 0) {
+    if (Object.keys(dividedProv).length > 0) {
       setPlotEntries((prev) => {
         const next = { ...prev };
-        Object.entries(divided).forEach(([trialId, perPlantVal]) => {
-          next[trialId] = { ...(next[trialId] || {}), [field]: perPlantVal };
+        Object.entries(dividedProv).forEach(([trialId, info]) => {
+          const prevEntry = next[trialId] || {};
+          const prevPooledMap = { ...(prevEntry.pooledTotalsByField || {}) };
+          prevPooledMap[field] = info.pooledTotal;
+          next[trialId] = {
+            ...prevEntry,
+            [field]: info.perPlant,
+            harvestUnit: info.harvestUnit,
+            isPooled: true,
+            pooledTotal: info.pooledTotal,
+            plantsInUnit: info.plantsInUnit,
+            pooledTotalsByField: prevPooledMap,
+          };
         });
         return next;
       });

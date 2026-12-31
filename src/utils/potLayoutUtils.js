@@ -261,7 +261,23 @@ function getTrialPositionKey(t) {
  * Returns `{ [trialId]: roundedPerPlantString }`.
  */
 export function computeBulkDividedUnitWeights(trials = [], { groupAxis = 'PotRow', totalsByGroup = {} } = {}) {
+  const provenance = computeBulkDividedUnitProvenance(trials, { groupAxis, totalsByGroup });
   const result = {};
+  Object.entries(provenance).forEach(([id, info]) => {
+    result[id] = info.perPlant;
+  });
+  return result;
+}
+
+/**
+ * Computes both per-plant divided weights AND additive backward-compatible
+ * provenance metadata (`harvestUnit`, `isPooled`, `pooledTotal`, `plantsInUnit`)
+ * for each trial inside a physical row/column bulk harvest.
+ * Plant counts are derived dynamically per physical group (supports unequal row lengths).
+ */
+export function computeBulkDividedUnitProvenance(trials = [], { groupAxis = 'PotRow', totalsByGroup = {} } = {}) {
+  const result = {};
+  const harvestUnit = groupAxis === 'PotCol' ? 'col' : 'row';
   const byGroup = new Map();
   (Array.isArray(trials) ? trials : []).forEach((t) => {
     if (!t || !t.ID) return;
@@ -276,14 +292,52 @@ export function computeBulkDividedUnitWeights(trials = [], { groupAxis = 'PotRow
     const rawTotal = totalsByGroup[gKey];
     if (rawTotal === undefined || rawTotal === null || String(rawTotal).trim() === '') return;
     const totalNum = parseFloat(rawTotal);
-    if (!Number.isFinite(totalNum) || groupTrials.length === 0) return;
-    const perPlant = parseFloat((totalNum / groupTrials.length).toFixed(4));
+    const plantsInUnit = groupTrials.length;
+    if (!Number.isFinite(totalNum) || plantsInUnit === 0) return;
+    const perPlant = parseFloat((totalNum / plantsInUnit).toFixed(4));
     groupTrials.forEach((t) => {
-      result[t.ID] = String(perPlant);
+      result[t.ID] = {
+        perPlant: String(perPlant),
+        harvestUnit,
+        isPooled: true,
+        pooledTotal: totalNum,
+        plantsInUnit,
+      };
     });
   });
 
   return result;
+}
+
+/**
+ * Single source of truth for design randomization metadata.
+ * Decouples physical grid position (PotRow / PotCol) from statistical Block / Replication
+ * WITHOUT mutating any existing saved `Replication` values on historical projects.
+ */
+export function getLayoutRandomizationMeta(project = {}, trials = []) {
+  const firstTrial = Array.isArray(trials) && trials.length > 0 ? trials[0] : {};
+  const design = project?.Design || project?.TrialDesign || firstTrial?.TrialDesign || 'RCBD';
+  const potLayout = String(project?.PotLayout || firstTrial?.PotLayout || '').toLowerCase();
+  const rawDir = String(project?.PotStripeDirection || firstTrial?.PotStripeDirection || '').toLowerCase();
+  const stripeDirection = potLayout === 'stripe' || potLayout === 'randomized-row'
+    ? (rawDir.includes('vertical') || rawDir.includes('column') ? 'vertical' : 'horizontal')
+    : null;
+  const isPotTrial = design === 'PotTrial';
+  const isNonRandomizedStripe = (isPotTrial || potLayout === 'stripe') && potLayout === 'stripe';
+  const isRandomizedBlockDesign = (isPotTrial && potLayout === 'rcbd-pot') || (!isPotTrial && design === 'RCBD');
+  const unitAxis = stripeDirection === 'vertical' ? 'PotCol' : stripeDirection === 'horizontal' ? 'PotRow' : null;
+  const allowBlockFactor = isRandomizedBlockDesign;
+
+  return {
+    design,
+    potLayout,
+    stripeDirection,
+    isPotTrial,
+    isNonRandomizedStripe,
+    isRandomizedBlockDesign,
+    unitAxis,
+    allowBlockFactor,
+  };
 }
 
 /**
@@ -419,6 +473,7 @@ export function resolvePotGridMeta({
     return validRep ? String(trial.Replication) : String(isHorizontal ? c : r);
   };
 
+  const meta = getLayoutRandomizationMeta(activeProject, projectTrials);
   return {
     isHorizontal,
     blocksCount,
@@ -426,5 +481,8 @@ export function resolvePotGridMeta({
     unitCount,
     obsModeLabel,
     getRepLabel,
+    isNonRandomizedStripe: meta.isNonRandomizedStripe,
+    isRandomizedBlockDesign: meta.isRandomizedBlockDesign,
+    allowBlockFactor: meta.allowBlockFactor,
   };
 }

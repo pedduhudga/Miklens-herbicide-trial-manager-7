@@ -9,9 +9,18 @@ import {
   planInPlacePotLayoutUpdate,
   planInPlaceLayoutUpdate,
   computeBulkDividedUnitWeights,
+  computeBulkDividedUnitProvenance,
+  getLayoutRandomizationMeta,
   getDynamicTreatmentColor,
   resolvePotGridMeta,
 } from '../utils/potLayoutUtils.js';
+import {
+  mergePlotObservationForDate,
+  syncYieldObsToHarvestData,
+  buildMassObservationPayload,
+} from '../utils/massObservationUtils.js';
+import { mergeHarvestPickingsWithEfficacy, aggregateProjectHarvest } from '../utils/harvestUtils.js';
+import { detectStripeUnitBulkMetric } from '../services/reports/reportStatsHelpers.js';
 import { AnalysisEngine, resolveProjectAnalysisContext } from '../utils/analysisUtils.js';
 
 describe('Dynamic Pot Layout, Grid Metadata, Color Palette, Yield Status & Firebase Guard', () => {
@@ -332,5 +341,145 @@ describe('Dynamic Pot Layout, Grid Metadata, Color Palette, Yield Status & Fireb
     expect(JSON.parse(updated[0].EfficacyDataJSON)[0].weedCover).toBe(30);
     expect(JSON.parse(updated[0].HarvestDataJSON).pickings[0].treatmentName).toBe('Untreated Control');
     expect(updated[0].PhotoURLs).toBe(existingField[0].PhotoURLs);
+  });
+
+  it('Sprint C: writes dynamic additive provenance for unequal plant counts per row and preserves legacy unflagged fallback', () => {
+    // Unequal row sizes: Row 1 = 4 plants (177 g -> 44.25), Row 2 = 3 plants (150 g -> 50), Row 3 = 5 plants (200 g -> 40)
+    const trials = [
+      { ID: 'r1c1', PotRow: 1, PotCol: 1, Replication: '1', FormulationName: 'Untreated Control', IsControl: true, PlotNumber: '101' },
+      { ID: 'r1c2', PotRow: 1, PotCol: 2, Replication: '2', FormulationName: 'Untreated Control', IsControl: true, PlotNumber: '102' },
+      { ID: 'r1c3', PotRow: 1, PotCol: 3, Replication: '3', FormulationName: 'Untreated Control', IsControl: true, PlotNumber: '103' },
+      { ID: 'r1c4', PotRow: 1, PotCol: 4, Replication: '4', FormulationName: 'Untreated Control', IsControl: true, PlotNumber: '104' },
+      { ID: 'r2c1', PotRow: 2, PotCol: 1, Replication: '1', FormulationName: 'Trt A', IsControl: false, PlotNumber: '201' },
+      { ID: 'r2c2', PotRow: 2, PotCol: 2, Replication: '2', FormulationName: 'Trt A', IsControl: false, PlotNumber: '202' },
+      { ID: 'r2c3', PotRow: 2, PotCol: 3, Replication: '3', FormulationName: 'Trt A', IsControl: false, PlotNumber: '203' },
+      { ID: 'r3c1', PotRow: 3, PotCol: 1, Replication: '1', FormulationName: 'Trt B', IsControl: false, PlotNumber: '301' },
+      { ID: 'r3c2', PotRow: 3, PotCol: 2, Replication: '2', FormulationName: 'Trt B', IsControl: false, PlotNumber: '302' },
+      { ID: 'r3c3', PotRow: 3, PotCol: 3, Replication: '3', FormulationName: 'Trt B', IsControl: false, PlotNumber: '303' },
+      { ID: 'r3c4', PotRow: 3, PotCol: 4, Replication: '4', FormulationName: 'Trt B', IsControl: false, PlotNumber: '304' },
+      { ID: 'r3c5', PotRow: 3, PotCol: 5, Replication: '5', FormulationName: 'Trt B', IsControl: false, PlotNumber: '305' },
+    ];
+
+    const prov = computeBulkDividedUnitProvenance(trials, {
+      groupAxis: 'PotRow',
+      totalsByGroup: { 1: '177', 2: '150', 3: '200' },
+    });
+
+    expect(prov.r1c1).toEqual({ perPlant: '44.25', harvestUnit: 'row', isPooled: true, pooledTotal: 177, plantsInUnit: 4 });
+    expect(prov.r2c1).toEqual({ perPlant: '50', harvestUnit: 'row', isPooled: true, pooledTotal: 150, plantsInUnit: 3 });
+    expect(prov.r3c5).toEqual({ perPlant: '40', harvestUnit: 'row', isPooled: true, pooledTotal: 200, plantsInUnit: 5 });
+
+    // Round-trip through mergePlotObservationForDate, syncYieldObsToHarvestData, buildMassObservationPayload, and mergeHarvestPickingsWithEfficacy
+    const eff = mergePlotObservationForDate({
+      trial: trials[0],
+      efficacyData: [],
+      date: '2026-12-04',
+      daa: 21,
+      flowerWeight: 44.25,
+      harvestUnit: prov.r1c1.harvestUnit,
+      isPooled: prov.r1c1.isPooled,
+      pooledTotal: prov.r1c1.pooledTotal,
+      plantsInUnit: prov.r1c1.plantsInUnit,
+      pooledTotalsByField: { flowerWeight: 177 },
+      primaryField: 'visualVigor',
+      trialCat: 'nutrition',
+    });
+    expect(eff[0].isPooled).toBe(true);
+    expect(eff[0].harvestUnit).toBe('row');
+    expect(eff[0].pooledTotal).toBe(177);
+    expect(eff[0].plantsInUnit).toBe(4);
+    expect(eff[0].pooledTotalsByField).toEqual({ flowerWeight: 177 });
+
+    const harvestObj = syncYieldObsToHarvestData('{}', {
+      date: '2026-12-04',
+      daa: 21,
+      flowerWeight: 44.25,
+      harvestUnit: 'row',
+      isPooled: true,
+      pooledTotal: 177,
+      plantsInUnit: 4,
+      pooledTotalsByField: { flowerWeight: 177 },
+    });
+    expect(harvestObj.pickings[0].isPooled).toBe(true);
+    expect(harvestObj.pickings[0].harvestUnit).toBe('row');
+    expect(harvestObj.pickings[0].pooledTotal).toBe(177);
+    expect(harvestObj.pickings[0].plantsInUnit).toBe(4);
+
+    const bridged = mergeHarvestPickingsWithEfficacy({ ID: 'r1c1', EfficacyDataJSON: JSON.stringify(eff) }, []);
+    expect(bridged[0].isPooled).toBe(true);
+    expect(bridged[0].harvestUnit).toBe('row');
+    expect(bridged[0].pooledTotal).toBe(177);
+    expect(bridged[0].plantsInUnit).toBe(4);
+
+    // Non-pooled observation remains completely clean (no spurious provenance keys)
+    const cleanEff = mergePlotObservationForDate({
+      trial: trials[0],
+      efficacyData: [],
+      date: '2026-12-10',
+      daa: 27,
+      flowerWeight: 22.5,
+      primaryField: 'visualVigor',
+      trialCat: 'nutrition',
+    });
+    expect(cleanEff[0].isPooled).toBeUndefined();
+    expect(cleanEff[0].harvestUnit).toBeUndefined();
+
+    // buildMassObservationPayload forwards provenance metadata when pooled
+    const massPayload = buildMassObservationPayload({
+      project: { ID: 'P-C', Category: 'nutrition' },
+      trialsList: trials,
+      date: '2026-12-04',
+      daa: 21,
+      plotEntries: { r1c1: { flowerWeight: '44.25', harvestUnit: 'row', isPooled: true, pooledTotal: 177, plantsInUnit: 4 } },
+      primaryField: 'visualVigor',
+      mode: 'yield',
+      activeCategory: 'nutrition',
+    });
+    expect(massPayload.Entries.r1c1.isPooled).toBe(true);
+    expect(massPayload.Entries.r1c1.plantsInUnit).toBe(4);
+
+    // detectStripeUnitBulkMetric reads explicit provenance first AND still handles legacy unflagged records
+    const flaggedObs = trials.map((t) => ({
+      potRow: t.PotRow,
+      potCol: t.PotCol,
+      flowerWeight: Number(prov[t.ID].perPlant),
+      isPooled: true,
+      harvestUnit: 'row',
+      pooledTotal: prov[t.ID].pooledTotal,
+      plantsInUnit: prov[t.ID].plantsInUnit,
+    }));
+    const detFlagged = detectStripeUnitBulkMetric(flaggedObs, 'flowerWeight', {});
+    expect(detFlagged.isUnitBulk).toBe(true);
+    expect(detFlagged.provenanceDetected).toBe(true);
+    expect(detFlagged.unitCount).toBe(3);
+
+    const legacyObs = [
+      { potRow: 1, potCol: 1, flowerWeight: 44.25 },
+      { potRow: 1, potCol: 2, flowerWeight: 44.25 },
+      { potRow: 2, potCol: 1, flowerWeight: 50 },
+      { potRow: 2, potCol: 2, flowerWeight: 50 },
+    ];
+    const detLegacy = detectStripeUnitBulkMetric(legacyObs, 'flowerWeight', { potLayout: 'stripe', potStripeDirection: 'Horizontal Rows' });
+    expect(detLegacy.isUnitBulk).toBe(true);
+    expect(detLegacy.provenanceDetected).toBeUndefined();
+    expect(detLegacy.unitCount).toBe(2);
+
+    // Decouple physical position from statistical Block/Replication WITHOUT mutating saved Replication values
+    const stripeProj = { ID: 'P-STRIPE', Design: 'PotTrial', PotLayout: 'stripe', PotStripeDirection: 'Horizontal Rows' };
+    const rcbdPotProj = { ID: 'P-RCBD', Design: 'PotTrial', PotLayout: 'rcbd-pot' };
+    expect(getLayoutRandomizationMeta(stripeProj, trials).isNonRandomizedStripe).toBe(true);
+    expect(getLayoutRandomizationMeta(stripeProj, trials).allowBlockFactor).toBe(false);
+    expect(getLayoutRandomizationMeta(rcbdPotProj, trials).isRandomizedBlockDesign).toBe(true);
+    expect(getLayoutRandomizationMeta(rcbdPotProj, trials).allowBlockFactor).toBe(true);
+
+    const agg = aggregateProjectHarvest(
+      trials.slice(0, 4).map(t => ({ ...t, EfficacyDataJSON: JSON.stringify(eff), HarvestDataJSON: '{}' })),
+      stripeProj
+    );
+    expect(agg.isNonRandomizedStripe).toBe(true);
+    expect(agg.blocksAreRandomized).toBe(false);
+    expect(agg.plotsWithHarvest).toBe(4); // includes bridged EfficacyDataJSON pickings!
+    expect(trials[0].Replication).toBe('1'); // historical Replication value untouched
+    expect(trials[3].Replication).toBe('4');
   });
 });

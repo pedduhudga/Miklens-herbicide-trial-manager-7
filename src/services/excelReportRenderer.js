@@ -235,35 +235,85 @@ function buildSheet2TrialInfo(wb, reportData) {
     });
   }
 
-  // Multi-Harvest Pickings Table
+  // Multi-Harvest Pickings Table (collapses to 1 row per physical unit × date when pooled)
   const pickings = reportData.harvestPickings || [];
   if (pickings.length > 0) {
     ws.addRow([]);
-    const harvestLabel = ws.addRow(['Sequential Harvest Pickings & Yield Log']);
-    harvestLabel.getCell(1).font = { bold: true, size: 11, color: { argb: 'FF2C3E50' } };
-    ws.mergeCells(`A${harvestLabel.number}:J${harvestLabel.number}`);
-    const hHead = ws.addRow(['Pick #', 'Harvest Date', 'Treatment Name', 'Plot #', 'Marketable Yield', 'Unmarketable Yield', 'Total Yield', 'Marketable %', 'Fruit Count', 'Quality Notes']);
-    hHead.eachCell({ includeEmpty: true }, cell => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF27AE60' } }; cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; });
-    pickings.forEach((p, idx) => {
-      const unit = p.yieldUnit || 'kg/plot';
-      const mStr = p.actualMarketableWeight ? `${p.actualMarketableWeight} ${unit}` : '—';
-      const uStr = p.actualUnmarketableWeight ? `${p.actualUnmarketableWeight} ${unit}` : '—';
-      const totStr = p.totalWeight ? `${p.totalWeight} ${unit}` : '—';
-      const notes = [p.cullReason, p.notes].filter(Boolean).join(' | ') || '—';
-      const row = ws.addRow([
-        p.pickingNumber ?? (idx + 1),
-        p.harvestDate || '',
-        p.treatmentName || '—',
-        p.plotNumber || '—',
-        mStr,
-        uStr,
-        totStr,
-        p.marketableRatio || p.marketablePct || '—',
-        p.actualFruitCount ?? '—',
-        notes
-      ]);
-      if (idx % 2 === 0) row.eachCell({ includeEmpty: true }, cell => { cell.fill = ALT_FILL; });
-    });
+    const pooledMeta = reportData.harvestPooledMeta || {};
+    const isPooled = Boolean(pooledMeta.isPooledHarvest) || pickings.every(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'));
+
+    if (isPooled) {
+      const axisKey = pooledMeta.axisKey || (pickings[0]?.harvestUnit === 'col' ? 'potCol' : 'potRow');
+      const axisFallback = axisKey === 'potCol' ? 'PotCol' : 'PotRow';
+      const unitLabel = pooledMeta.unitLabel || (axisKey === 'potCol' ? 'Column' : 'Row');
+      const harvestLabel = ws.addRow([`Sequential Harvest Pickings Log (Collapsed to 1 Row per Physical ${unitLabel} × Date)`]);
+      harvestLabel.getCell(1).font = { bold: true, size: 11, color: { argb: 'FF2C3E50' } };
+      ws.mergeCells(`A${harvestLabel.number}:J${harvestLabel.number}`);
+      const hHead = ws.addRow(['Pick #', 'Harvest Date', `Physical ${unitLabel}`, 'Treatment Name', 'Plants Harvested', 'Pooled Unit Total', 'Derived Mean / Plant', 'Unmarketable', 'Source', 'Quality Notes']);
+      hHead.eachCell({ includeEmpty: true }, cell => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF27AE60' } }; cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; });
+
+      const grouped = new Map();
+      pickings.forEach(p => {
+        const dKey = String(p.harvestDate || p.date || '').slice(0, 10);
+        const uKey = String(p[axisKey] ?? p[axisFallback] ?? '').trim();
+        const k = `${dKey}__${uKey}`;
+        if (!grouped.has(k)) grouped.set(k, { dKey, uKey, items: [] });
+        grouped.get(k).items.push(p);
+      });
+      const sortedDates = [...new Set(Array.from(grouped.values()).map(g => g.dKey))].sort();
+      const sortedGroups = Array.from(grouped.values()).sort((a, b) => {
+        if (a.dKey !== b.dKey) return a.dKey.localeCompare(b.dKey);
+        return (parseInt(a.uKey, 10) || 0) - (parseInt(b.uKey, 10) || 0);
+      });
+      sortedGroups.forEach((g, idx) => {
+        const plantsHarvested = g.items.length;
+        const repP = g.items[0];
+        const unit = repP.yieldUnit || 'g/pot';
+        const pooledTotal = g.items.reduce((s, p) => s + (parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0), 0);
+        const unmarkTotal = g.items.reduce((s, p) => s + (parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0), 0);
+        const meanPerPlant = plantsHarvested > 0 ? pooledTotal / plantsHarvested : 0;
+        const pickNum = sortedDates.indexOf(g.dKey) + 1;
+        const row = ws.addRow([
+          pickNum,
+          g.dKey,
+          `${unitLabel} ${g.uKey}`,
+          repP.treatmentName || '—',
+          plantsHarvested,
+          `${parseFloat(pooledTotal.toFixed(2))} ${unit.split('/')[0]}`,
+          `${parseFloat(meanPerPlant.toFixed(3))} ${unit}`,
+          unmarkTotal > 0 ? `${parseFloat(unmarkTotal.toFixed(2))} ${unit.split('/')[0]}` : '0',
+          repP.source === 'mass-observation' ? 'Mass Obs (Pooled)' : 'Harvest Log (Pooled)',
+          [repP.cullReason, repP.notes].filter(Boolean).join(' | ') || '—',
+        ]);
+        if (idx % 2 === 0) row.eachCell({ includeEmpty: true }, cell => { cell.fill = ALT_FILL; });
+      });
+    } else {
+      const harvestLabel = ws.addRow(['Sequential Harvest Pickings & Yield Log']);
+      harvestLabel.getCell(1).font = { bold: true, size: 11, color: { argb: 'FF2C3E50' } };
+      ws.mergeCells(`A${harvestLabel.number}:J${harvestLabel.number}`);
+      const hHead = ws.addRow(['Pick #', 'Harvest Date', 'Treatment Name', 'Plot #', 'Marketable Yield', 'Unmarketable Yield', 'Total Yield', 'Marketable %', 'Fruit Count', 'Quality Notes']);
+      hHead.eachCell({ includeEmpty: true }, cell => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF27AE60' } }; cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; });
+      pickings.forEach((p, idx) => {
+        const unit = p.yieldUnit || 'kg/plot';
+        const mStr = p.actualMarketableWeight ? `${p.actualMarketableWeight} ${unit}` : '—';
+        const uStr = p.actualUnmarketableWeight ? `${p.actualUnmarketableWeight} ${unit}` : '—';
+        const totStr = p.totalWeight ? `${p.totalWeight} ${unit}` : '—';
+        const notes = [p.cullReason, p.notes].filter(Boolean).join(' | ') || '—';
+        const row = ws.addRow([
+          p.pickingNumber ?? (idx + 1),
+          p.harvestDate || '',
+          p.treatmentName || '—',
+          p.plotNumber || '—',
+          mStr,
+          uStr,
+          totStr,
+          p.marketableRatio || p.marketablePct || '—',
+          p.actualFruitCount ?? '—',
+          notes
+        ]);
+        if (idx % 2 === 0) row.eachCell({ includeEmpty: true }, cell => { cell.fill = ALT_FILL; });
+      });
+    }
   }
 
   // PI-5: LargeScale sector summary table
@@ -482,9 +532,49 @@ function buildSheet6Anova(wb, reportData) {
   const anova = param.anova || null;
   const meta  = reportData.meta || {};
 
-  // PI-3: include analysis model in sheet title for Pot Trial / CRD
-  const modelNote = meta.analysisModel && meta.analysisModel !== 'RCBD'
-    ? ` (${meta.analysisModel} model)`
+  const isStripeDesc = Boolean(meta.isNonRandomizedStripe || param.eligibilityReason === 'non_randomized_stripe');
+  if (isStripeDesc) {
+    const titleRow = ws.addRow([`Descriptive Summary (Non-Randomized Stripe Layout) — ${param.label || param.key || 'Primary Parameter'}`]);
+    titleRow.getCell(1).font = { bold: true, size: 12, color: { argb: 'FF2C3E50' } };
+    ws.mergeCells(`A${titleRow.number}:H${titleRow.number}`);
+    titleRow.height = 22;
+
+    addHeaderRow(ws, ['Treatment', 'n', 'Mean', 'Median', 'SD', 'SE', 'Min', 'Max']);
+    const descMap = param.descriptiveStats || {};
+    const meansMap = param.means || {};
+    const trtNames = [...new Set([...Object.keys(descMap), ...Object.keys(meansMap)])];
+    trtNames.forEach((tName, idx) => {
+      const ds = descMap[tName] || meansMap[tName] || {};
+      const row = ws.addRow([
+        tName,
+        ds.n ?? '—',
+        typeof ds.mean === 'number' ? parseFloat(ds.mean.toFixed(2)) : (typeof ds === 'number' ? parseFloat(ds.toFixed(2)) : '—'),
+        typeof ds.median === 'number' ? parseFloat(ds.median.toFixed(2)) : '—',
+        typeof ds.sd === 'number' ? parseFloat(ds.sd.toFixed(2)) : '—',
+        typeof ds.se === 'number' ? parseFloat(ds.se.toFixed(2)) : '—',
+        typeof ds.min === 'number' ? parseFloat(ds.min.toFixed(2)) : '—',
+        typeof ds.max === 'number' ? parseFloat(ds.max.toFixed(2)) : '—',
+      ]);
+      if (idx % 2 === 0) row.eachCell({ includeEmpty: true }, cell => { cell.fill = ALT_FILL; });
+    });
+
+    ws.addRow([]);
+    const limRow = ws.addRow([
+      `Limitation: ${param.limitations || 'Inferential ANOVA, F-values, p-values, and LSD grouping letters were omitted because this stripe layout is non-randomized. Descriptive statistics only.'}`
+    ]);
+    limRow.getCell(1).font = { italic: true, size: 10, color: { argb: 'FF7F8C8D' } };
+    ws.mergeCells(`A${limRow.number}:H${limRow.number}`);
+    autoColumnWidths(ws);
+    return;
+  }
+
+  // Derive header model strictly from the actual ANOVA source rows when present (never print "(CRD model)" above a 4-row RCBD table!)
+  let headerModel = meta.analysisModel || '';
+  if (anova && Array.isArray(anova.source)) {
+    headerModel = anova.source.includes('Blocks') ? 'RCBD' : 'CRD';
+  }
+  const modelNote = headerModel && headerModel !== 'RCBD'
+    ? ` (${headerModel} model)`
     : '';
 
   // Title row
@@ -1147,7 +1237,7 @@ function buildSheet14Correlation(wb, reportData) {
     });
     if (rowIdx % 2 === 0) {
       row.eachCell({ includeEmpty: false }, (c, cn) => {
-        if (cn > 1 && !c.fill.fgColor?.argb?.includes('D4')) {
+        if (cn > 1 && !c.fill?.fgColor?.argb?.includes('D4')) {
           c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FAF8' } };
         }
       });
@@ -1285,6 +1375,8 @@ export async function generateProjectExcel(reportData, options = {}) {
   buildSheet14AuditTrail(wb, reportData);
   buildSheet14Correlation(wb, reportData);
   buildSheet15TidyData(wb, reportData);
+
+  if (options.returnWorkbook) return wb;
 
   // Write to buffer and trigger download
   const buffer = await wb.xlsx.writeBuffer();

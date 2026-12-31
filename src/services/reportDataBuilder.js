@@ -23,6 +23,8 @@ import {
 } from '../utils/categoryConfig.js';
 import { safeJsonParse, formatInvestigatorName } from '../utils/helpers.js';
 import { mergeHarvestPickingsWithEfficacy, calculateHarvestTotals } from '../utils/harvestUtils.js';
+import { getLayoutRandomizationMeta } from '../utils/potLayoutUtils.js';
+import { detectStripeUnitBulkMetric } from './reports/reportStatsHelpers.js';
 import { performDoseResponseAnalysis } from '../utils/doseResponseUtils.js';
 import {
   calculateResidualsDiagnostics,
@@ -1542,6 +1544,10 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
       unit:           fieldMeta.unit  || '',
       means:          meansObj,
       anova:          buildAnovaShape(ar),
+      descriptiveOnly: Boolean(ar?.descriptiveOnly),
+      descriptiveStats: ar?.descriptiveStats || null,
+      eligibilityReason: ar?.eligibilityReason || ar?.ineligibleReason || null,
+      limitations:    ar?.limitations || null,
       postHocMethod:  options.postHoc || 'lsd',
       transformation: options.transformation || 'none',
       efficacyExcluded: isExcludedFromEfficacy,
@@ -1719,15 +1725,15 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
 
   const design = project?.Design || project?.TrialDesign || 'RCBD';
 
-  // PI-3 FIX: Determine the actual statistical model used for Pot Trials so
-  // renderers can display the correct ANOVA model in the report header.
-  const potLayout = project?.PotLayout || subTrials[0]?.PotLayout || 'stripe';
-  const isPotTrial = design === 'PotTrial';
-  // Pot Trial with stripe/randomized-row layout → CRD model
-  // Pot Trial with rcbd-pot layout → RCBD model
-  const analysisModel = isPotTrial
-    ? (potLayout === 'rcbd-pot' ? 'RCBD' : 'CRD')
-    : /CRD/i.test(design)
+  // Single source of truth for design randomization metadata (shared with AnalysisEngine & reportStatsHelpers)
+  const layoutMeta = getLayoutRandomizationMeta(project, subTrials);
+  const potLayout = layoutMeta.potLayout || '';
+  const isPotTrial = layoutMeta.isPotTrial;
+  const analysisModel = layoutMeta.isNonRandomizedStripe
+    ? 'Descriptive Only (Non-Randomized Stripe)'
+    : layoutMeta.isRandomizedBlockDesign
+    ? 'RCBD'
+    : /CRD/i.test(design) || isPotTrial
     ? 'CRD'
     : /FACTORIAL|TWO[- ]?WAY|2WAY/i.test(design)
     ? 'Two-Way Factorial'
@@ -1738,7 +1744,13 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   const designLabels = {
     RCBD:          'Randomized Complete Block Design',
     CRD:           'Completely Randomized Design',
-    PotTrial:      'Pot Trial',
+    PotTrial:      layoutMeta.isNonRandomizedStripe
+      ? (layoutMeta.stripeDirection === 'vertical'
+          ? 'Pot Trial (Vertical Stripe Layout — Non-Randomized)'
+          : 'Pot Trial (Horizontal Stripe Layout — Non-Randomized)')
+      : potLayout === 'rcbd-pot'
+      ? 'RCBD Pot Trial'
+      : 'Pot Trial',
     Factorial:     'Factorial Design',
     'Split-Plot':  'Split-Plot Design',
     LargeScale:    'Large-Scale Field Trial',
@@ -1813,8 +1825,11 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     reportDate:    new Date().toISOString().split('T')[0],
     design,
     designLabel:   designLabels[design] || design,
-    // PI-3: expose the actual statistical model for renderers
+    // PI-3: expose the actual statistical model & randomization metadata for renderers
     analysisModel,
+    isNonRandomizedStripe: layoutMeta.isNonRandomizedStripe,
+    blocksAreRandomized: layoutMeta.allowBlockFactor,
+    layoutMeta,
     // PI-5: LargeScale spatial fields
     isLargeScale,
     largescaleSectors,
@@ -1978,6 +1993,8 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
         treatmentName: trial.FormulationName || '',
         plotNumber: trial.PlotNumber || '',
         replication: trial.Replication || '',
+        potRow: trial.PotRow ?? p.potRow ?? null,
+        potCol: trial.PotCol ?? p.potCol ?? null,
         yieldUnit: p.yieldUnit || hData.yieldUnit || trial.YieldUnit || 'g/pot',
         moisturePct: p.moisturePct ?? '',
         brixScore: p.brixScore ?? '',
@@ -1985,6 +2002,45 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
         extrapolatedYieldKgHa: p.extrapolatedYieldKgHa || '',
       }));
     }),
+    harvestPooledMeta: (() => {
+      const allPicks = subTrials.flatMap(trial => {
+        const hData = safeJsonParse(trial.HarvestDataJSON, {});
+        const raw = Array.isArray(hData.pickings) ? [...hData.pickings] : [];
+        return mergeHarvestPickingsWithEfficacy(trial, raw).map(p => ({
+          ...p,
+          potRow: trial.PotRow ?? p.potRow ?? null,
+          potCol: trial.PotCol ?? p.potCol ?? null,
+        }));
+      });
+      if (allPicks.length === 0) return { isPooledHarvest: false };
+      const metricKey = allPicks.some(p => Number.isFinite(parseFloat(p.flowerWeight)))
+        ? 'flowerWeight'
+        : allPicks.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
+          ? 'fruitWeight'
+          : 'actualMarketableWeight';
+      const byDate = new Map();
+      allPicks.forEach(p => {
+        const dk = String(p.harvestDate || p.date || 'UNSPECIFIED').slice(0, 10);
+        if (!byDate.has(dk)) byDate.set(dk, []);
+        byDate.get(dk).push(p);
+      });
+      const stripeOpts = { potLayout: layoutMeta.potLayout, potStripeDirection: project?.PotStripeDirection || '' };
+      let axisKey = null;
+      let unitLabel = 'Row';
+      let allPooled = true;
+      for (const dPicks of byDate.values()) {
+        const chk = detectStripeUnitBulkMetric(dPicks, metricKey, stripeOpts);
+        if (!chk.isRowBulk) {
+          allPooled = false;
+          break;
+        }
+        axisKey = chk.axisKey;
+        unitLabel = chk.unitLabel || 'Row';
+      }
+      return allPooled && axisKey
+        ? { isPooledHarvest: true, axisKey, unitLabel }
+        : { isPooledHarvest: false };
+    })(),
     harvestSummary: (() => {
       const summary = {};
       for (const key of treatmentKeys) {

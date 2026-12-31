@@ -1369,6 +1369,11 @@ export default function Trials({ onMenuClick }) {
             flowerWeight: hasFlowerWeight ? parseFloat(entry.flowerWeight) : null,
             fruitCount: hasFruitCount ? parseFloat(entry.fruitCount) : null,
             fruitWeight: hasFruitWeight ? parseFloat(entry.fruitWeight) : null,
+            harvestUnit: entry.harvestUnit || null,
+            isPooled: entry.isPooled === true,
+            pooledTotal: entry.pooledTotal ?? null,
+            plantsInUnit: entry.plantsInUnit ?? null,
+            pooledTotalsByField: entry.pooledTotalsByField || null,
             rating: entry.rating || '',
             entryNotes: entry.notes || '',
             generalNotes: generalNotes || '',
@@ -1389,6 +1394,11 @@ export default function Trials({ onMenuClick }) {
             flowerWeight: hasFlowerWeight ? parseFloat(entry.flowerWeight) : null,
             fruitCount: hasFruitCount ? parseFloat(entry.fruitCount) : null,
             fruitWeight: hasFruitWeight ? parseFloat(entry.fruitWeight) : null,
+            harvestUnit: entry.harvestUnit || null,
+            isPooled: entry.isPooled === true,
+            pooledTotal: entry.pooledTotal ?? null,
+            plantsInUnit: entry.plantsInUnit ?? null,
+            pooledTotalsByField: entry.pooledTotalsByField || null,
             notes: entry.notes || generalNotes || '',
           }))
         : null;

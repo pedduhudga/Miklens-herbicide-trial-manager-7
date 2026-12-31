@@ -1247,11 +1247,22 @@ export class AdvancedReportGenerator {
     if (!findingsText) {
       const isSig = anovaResults && !anovaResults.error && anovaResults.p_value < 0.05;
       const metricsText = this.activeFields.map(f => f.label).join(', ');
-      findingsText = `The trial evaluating "${this.trial.FormulationName || 'test formulation'}" on crop "${this.trial.CropCrop || this.trial.Crop || this.project?.Crop || 'N/A'}" (Design: ${this.trial.TrialDesign || this.trial.Design || this.design}, Category: ${this.category}) was successfully conducted. Observations were recorded for key parameters including ${metricsText}. `;
+      const cropLabel = this.trial.CropCrop || this.trial.Crop || this.project?.Crop || 'N/A';
+      const rawFormName = String(this.trial.FormulationName || '').trim();
+      const isCtrlTitle = /^(untreated|control|utc|check)/i.test(rawFormName);
+      if (this.isProjectWide || isCtrlTitle) {
+        const projTitle = String(this.project?.Name || this.project?.Title || '').trim();
+        const nonCtrlTrts = this.treatmentNames.filter(n => !/^(untreated\s*control|control|utc|negative\s*control)/i.test(String(n || '').trim()));
+        const evaluatedLabel = nonCtrlTrts.length > 0 ? nonCtrlTrts.join(', ') : this.treatmentNames.join(', ');
+        const studyHeader = projTitle ? `The trial "${projTitle}"` : 'This multi-treatment trial';
+        findingsText = `${studyHeader} on crop "${cropLabel}" (Design: ${this.getDesignLabel('short')}, Category: ${this.category}) evaluated ${this.treatmentNames.length} treatment(s) (${evaluatedLabel}). Observations were recorded for key parameters including ${metricsText}. `;
+      } else {
+        findingsText = `The trial evaluating "${rawFormName || 'test formulation'}" on crop "${cropLabel}" (Design: ${this.getDesignLabel('short')}, Category: ${this.category}) was successfully conducted. Observations were recorded for key parameters including ${metricsText}. `;
+      }
       if (isSig) {
         findingsText += `Statistical analysis (ANOVA) confirmed significant treatment differences (p < 0.05) across the primary evaluation parameters, demonstrating significant efficacy of the applied formulation over the control replicates.`;
       } else {
-        findingsText += `Statistical analysis (ANOVA) showed no statistically significant differences (p > 0.05) between the test formulation and the control replicates under the observed conditions; no evidence of treatment difference was detected.`;
+        findingsText += `Statistical analysis (ANOVA) showed no statistically significant differences (p > 0.05) between the evaluated treatments and the control under the observed conditions; no evidence of treatment difference was detected.`;
       }
     }
     
@@ -1607,11 +1618,30 @@ export class AdvancedReportGenerator {
       ? String(minPotsInfo)
       : `${minPotsInfo}–${maxPotsInfo}`;
 
-    // Read real observation mode from the project
+    // Read real observation mode and layout randomization status from the project
+    const rawLayout = proj?.PotLayout || '';
+    const rawLayoutLower = String(rawLayout).toLowerCase();
+    const isNonRandStripe = this.design === 'PotTrial' && rawLayoutLower === 'stripe';
+    const isHorizStripe = String(proj?.PotStripeDirection || '').toLowerCase().includes('horizontal');
+    const stripeAxisLabel = isHorizStripe ? 'Row' : 'Column';
     const rawObsMode = proj?.PotObsMode || '';
     let obsMode = 'N/A';
     let expUnit = 'Treatment × Replication';
-    if (rawObsMode === 'column-wise') {
+    if (isNonRandStripe) {
+      if (rawObsMode === 'column-wise') {
+        obsMode = 'Treatment Column-wise';
+        expUnit = 'Physical Column (Non-Randomized Vertical Stripe)';
+      } else if (rawObsMode === 'row-wise') {
+        obsMode = 'Row-wise';
+        expUnit = 'Physical Row (Non-Randomized Horizontal Stripe)';
+      } else if (rawObsMode === 'plant-wise' || rawObsMode === 'pot-wise') {
+        obsMode = 'Plant-wise (Individual Pot)';
+        expUnit = `Individual Pot within Physical ${stripeAxisLabel} (Non-Randomized Stripe)`;
+      } else {
+        obsMode = isHorizStripe ? 'Row-wise' : 'Treatment Column-wise';
+        expUnit = `Physical ${stripeAxisLabel} (Non-Randomized Stripe)`;
+      }
+    } else if (rawObsMode === 'column-wise') {
       obsMode = 'Treatment Column-wise';
       expUnit = 'Treatment Column within Block';
     } else if (rawObsMode === 'row-wise') {
@@ -1628,9 +1658,16 @@ export class AdvancedReportGenerator {
       expUnit = 'Treatment × Block';
     }
 
-    // Build methodology note from real data
+    // Build methodology note from real data (honestly distinguishing non-randomized stripe layouts)
     let unitText;
-    if (maxPotsInfo > 1 && minPotsInfo !== maxPotsInfo) {
+    if (isNonRandStripe) {
+      const stripeCount = isHorizStripe
+        ? (potRows || new Set((this.trials || []).map(t => t.PotRow).filter(v => v !== undefined && v !== null && v !== '')).size)
+        : (potCols || new Set((this.trials || []).map(t => t.PotCol).filter(v => v !== undefined && v !== null && v !== '')).size);
+      const axisPlural = isHorizStripe ? 'rows' : 'columns';
+      const gridDimsText = (potRows && potCols) ? `${potRows} rows × ${potCols} columns` : `${stripeCount || computedReplications} ${axisPlural}`;
+      unitText = `Non-randomized ${isHorizStripe ? 'horizontal' : 'vertical'} stripe pot layout (${gridDimsText} = ${totalPots} pots). Spatial ${axisPlural} are systematic stripes rather than randomized RCBD blocks; row/column-pooled metrics are collapsed to physical ${axisPlural} as experimental units.`;
+    } else if (maxPotsInfo > 1 && minPotsInfo !== maxPotsInfo) {
       unitText = `Statistical analysis was performed using ${independentUnits} experimental units (${expUnit} means), while observations were collected from ${totalPots} pots (${minPotsInfo}–${maxPotsInfo} pots per treatment × block; unbalanced subsampling collapsed to ${independentUnits} block-treatment experimental units).`;
     } else if (maxPotsInfo > 1) {
       unitText = `Statistical analysis was performed using ${independentUnits} experimental units (${expUnit} means), while observations were collected from ${totalPots} pots (${maxPotsInfo} pots per experimental unit).`;
@@ -1639,12 +1676,19 @@ export class AdvancedReportGenerator {
     }
 
     // Read pot layout from project accurately (reserve "RCBD Pot Trial" strictly for rcbd-pot)
-    const rawLayout = proj?.PotLayout || '';
     let layoutLabel = '';
     if (rawLayout === 'rcbd-pot') layoutLabel = 'RCBD Pot Trial';
     else if (rawLayout === 'stripe') layoutLabel = this.getDesignLabel('short');
     else if (rawLayout === 'randomized-row') layoutLabel = 'Pot Trial (Randomized Row Layout)';
     else if (rawLayout) layoutLabel = rawLayout;
+
+    const randomizationStatus = isNonRandStripe
+      ? 'Non-Randomized (Systematic Stripe)'
+      : (rawLayoutLower === 'rcbd-pot' || this.design === 'RCBD')
+        ? 'Randomized Complete Block'
+        : this.design === 'CRD'
+          ? 'Completely Randomized'
+          : 'Randomized';
 
     const exportTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
@@ -1659,6 +1703,7 @@ export class AdvancedReportGenerator {
       ['Irrigation Method', this.trial.IrrigationMethod],
       ['Plant Population (plants/ha)', this.trial.PlantPopulation],
       ['Design Type', designLabel],
+      ['Randomization Status', randomizationStatus],
       ['Pot Layout', layoutLabel],
       ['Pot Grid Dimensions', (potRows && potCols) ? `${potRows} rows × ${potCols} columns` : ''],
       ['Treatments', trtCount],
@@ -1752,7 +1797,8 @@ export class AdvancedReportGenerator {
       this.treatmentNames,
       this.design,
       primaryAnova,
-      this.trial
+      this.trial,
+      this.getPotStripeOptions()
     );
 
     vRow += 2;
@@ -1804,11 +1850,25 @@ export class AdvancedReportGenerator {
       ];
     });
 
+    const proj = this.project;
+    const rawLayout = String(proj?.PotLayout || '').toLowerCase();
+    const isNonRandStripe = this.design === 'PotTrial' && rawLayout === 'stripe';
+    const isHorizStripe = String(proj?.PotStripeDirection || '').toLowerCase().includes('horizontal');
+
     const mapStartRow = 5 + this.treatmentNames.length;
-    ws.getCell(`A${mapStartRow}`).value = 'Field Trial Layout Map (RCB Grid)';
+    let mapHeading = 'Field Trial Layout Map (RCB Grid)';
+    if (isNonRandStripe) {
+      mapHeading = `Pot Trial Layout Map (${isHorizStripe ? 'Horizontal Stripes' : 'Vertical Stripes'} — Non-Randomized)`;
+    } else if (this.design === 'PotTrial' && rawLayout === 'rcbd-pot') {
+      mapHeading = 'Pot Trial Layout Map (RCBD Pot Grid)';
+    } else if (this.design === 'PotTrial') {
+      mapHeading = `Pot Trial Layout Map (${this.getDesignLabel('short')})`;
+    } else if (this.design === 'CRD') {
+      mapHeading = 'Field Trial Layout Map (CRD Layout)';
+    }
+    ws.getCell(`A${mapStartRow}`).value = mapHeading;
     ws.getCell(`A${mapStartRow}`).font = { bold: true, size: 12 };
 
-    const proj = this.project;
     const repsList = [...new Set(this.observations.map(o => o.replication || o.rep).filter(Boolean))];
     const computedReplications = repsList.length > 0
       ? repsList.length
@@ -1826,8 +1886,43 @@ export class AdvancedReportGenerator {
     const independentUnits = trtCount * computedReplications;
     const totalPots = (potRows && potCols) ? potRows * potCols : (this.isProjectWide ? (this.trials || []).length : this.observations.length);
 
-    let layoutText = `Replications: ${computedReplications}${gridInfo}\nPlots layout:\n`;
-    if (this.isProjectWide && this.trials) {
+    let layoutText = '';
+    let stripeGroupCount = 0;
+    if (isNonRandStripe && this.isProjectWide && Array.isArray(this.trials) && this.trials.length > 0) {
+      const axisProp = isHorizStripe ? 'PotRow' : 'PotCol';
+      const innerProp = isHorizStripe ? 'PotCol' : 'PotRow';
+      const axisLabel = isHorizStripe ? 'Row' : 'Col';
+      const axisPlural = isHorizStripe ? 'rows' : 'columns';
+      const stripeGroups = {};
+      this.trials.forEach(t => {
+        const gKey = t[axisProp] !== undefined && t[axisProp] !== null && String(t[axisProp]).trim() !== ''
+          ? String(t[axisProp]).trim()
+          : '1';
+        if (!stripeGroups[gKey]) stripeGroups[gKey] = [];
+        stripeGroups[gKey].push(t);
+      });
+      const sortedStripeKeys = Object.keys(stripeGroups).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+      stripeGroupCount = sortedStripeKeys.length;
+      layoutText = `Layout Basis: ${stripeGroupCount} physical ${axisPlural}${gridInfo} — Non-Randomized ${isHorizStripe ? 'Horizontal' : 'Vertical'} Stripe\nPlots layout:\n`;
+      sortedStripeKeys.forEach(gKey => {
+        const ordered = [...stripeGroups[gKey]].sort((a, b) => {
+          const ia = parseInt(a[innerProp], 10);
+          const ib = parseInt(b[innerProp], 10);
+          if (Number.isFinite(ia) && Number.isFinite(ib) && ia !== ib) return ia - ib;
+          return (parseInt(a.PlotNumber, 10) || 0) - (parseInt(b.PlotNumber, 10) || 0);
+        });
+        const uniqueRowTrts = [...new Set(ordered.map(t => t.FormulationName || 'Untreated Control'))];
+        const plots = ordered.map(t => {
+          const trtName = t.FormulationName || 'Untreated Control';
+          let trtNum = this.treatmentNames.indexOf(trtName) + 1;
+          if (trtNum === 0) trtNum = 1;
+          return `Plot ${t.PlotNumber || t.PotLabel || 'N/A'} (Trt ${trtNum})`;
+        }).join(' | ');
+        const trtSummary = uniqueRowTrts.length === 1 ? ` [${uniqueRowTrts[0]}]` : '';
+        layoutText += `${axisLabel} ${gKey}${trtSummary}: ${plots}\n`;
+      });
+    } else if (this.isProjectWide && this.trials) {
+      layoutText = `Replications: ${computedReplications}${gridInfo}\nPlots layout:\n`;
       const repGroups = {};
       this.trials.forEach(t => {
         const rep = t.Replication || 1;
@@ -1836,7 +1931,8 @@ export class AdvancedReportGenerator {
       });
 
       Object.keys(repGroups).sort((a,b)=>parseInt(a)-parseInt(b)).forEach(rep => {
-        const plots = repGroups[rep].map(t => {
+        const ordered = [...repGroups[rep]].sort((a, b) => (parseInt(a.PlotNumber, 10) || 0) - (parseInt(b.PlotNumber, 10) || 0));
+        const plots = ordered.map(t => {
           const trtName = t.FormulationName || 'Untreated Control';
           let trtNum = this.treatmentNames.indexOf(trtName) + 1;
           if (trtNum === 0) trtNum = 1;
@@ -1845,6 +1941,7 @@ export class AdvancedReportGenerator {
         layoutText += `Rep ${rep}: ${plots}\n`;
       });
     } else {
+      layoutText = `Replications: ${computedReplications}${gridInfo}\nPlots layout:\n`;
       // Generate dynamic layout from treatment names and computed replications
       for (let r = 1; r <= computedReplications; r++) {
         const plots = this.treatmentNames.map((name, idx) => {
@@ -1855,15 +1952,23 @@ export class AdvancedReportGenerator {
       }
     }
 
-    ws.mergeCells(`A${mapStartRow + 1}:F${mapStartRow + 6}`);
+    const mapLines = layoutText.trim().split('\n').length;
+    const mapEndRow = mapStartRow + Math.max(6, Math.min(20, mapLines));
+    ws.mergeCells(`A${mapStartRow + 1}:F${mapEndRow}`);
     ws.getCell(`A${mapStartRow + 1}`).value = layoutText;
     ws.getCell(`A${mapStartRow + 1}`).alignment = { wrapText: true, vertical: 'top' };
 
     // Add summary metadata below the layout map
-    const summaryStartRow = mapStartRow + 8;
-    ws.getCell(`A${summaryStartRow}`).value = 'Experimental Units';
-    ws.getCell(`A${summaryStartRow}`).font = { bold: true };
-    ws.getCell(`B${summaryStartRow}`).value = independentUnits;
+    const summaryStartRow = mapEndRow + 2;
+    if (isNonRandStripe && stripeGroupCount > 0) {
+      ws.getCell(`A${summaryStartRow}`).value = `Physical ${isHorizStripe ? 'Rows' : 'Columns'} (Stripes)`;
+      ws.getCell(`A${summaryStartRow}`).font = { bold: true };
+      ws.getCell(`B${summaryStartRow}`).value = stripeGroupCount;
+    } else {
+      ws.getCell(`A${summaryStartRow}`).value = 'Experimental Units';
+      ws.getCell(`A${summaryStartRow}`).font = { bold: true };
+      ws.getCell(`B${summaryStartRow}`).value = independentUnits;
+    }
 
     ws.getCell(`A${summaryStartRow + 1}`).value = 'Total Pots';
     ws.getCell(`A${summaryStartRow + 1}`).font = { bold: true };
@@ -2090,12 +2195,19 @@ export class AdvancedReportGenerator {
           .map(o => o.date || 'N/A'))]
       : [];
 
+    const rawLayoutLower = String(proj?.PotLayout || '').toLowerCase();
+    const isNonRandStripe = this.design === 'PotTrial' && rawLayoutLower === 'stripe';
+    const isHorizStripe = String(proj?.PotStripeDirection || '').toLowerCase().includes('horizontal');
+    const defaultExpUnit = isNonRandStripe
+      ? (isHorizStripe ? 'Physical Row (Non-Randomized Horizontal Stripe)' : 'Physical Column (Non-Randomized Vertical Stripe)')
+      : (rawObsMode === 'column-wise' ? 'Treatment Column within Block' : 'Treatment × Block');
+
     const overviewRows = [
       ['Total Treatments', this.treatmentNames.length],
       ['Total Replications / Blocks', computedReplications],
       ['Total Pots / Experimental Units', totalPots],
       ['Observation Mode', obsMode],
-      ['Experimental Units', proj?.ExperimentalUnit || (rawObsMode === 'column-wise' ? 'Treatment Column within Block' : 'Treatment × Block')],
+      ['Experimental Units', proj?.ExperimentalUnit || defaultExpUnit],
       ['Assessment Dates Count', dates.length],
       ['Plot-Date Records Logged', this.observations.length],
       ['DAA Range Covered', daaRange],
@@ -2678,7 +2790,41 @@ export class AdvancedReportGenerator {
         return;
       }
 
-      const lastB = validBuckets[validBuckets.length - 1];
+      // Exclude trailing single-plot (n=1) date buckets whose observation(s) are flagged anomalies
+      // (raw data remains preserved in Assessment Data Summary and QC Audit Trail)
+      const trendAnomalies = detectAnomalousObservations(this.observations, [f]);
+      const isFlaggedSingleBucket = (b) => {
+        if (b.vals.length > 1) return false;
+        const bKey = b.normDate || b.key;
+        return trendAnomalies.some(a => {
+          const aKey = normalizeReportDateKey(a.date) || a.date;
+          return a.fieldKey === f.key && aKey === bKey && Math.abs(Number(a.value) - b.vals[0]) <= 1e-6;
+        });
+      };
+      const eligibleEndBuckets = [...validBuckets];
+      const excludedTrailingAnomalies = [];
+      while (eligibleEndBuckets.length > 1 && isFlaggedSingleBucket(eligibleEndBuckets[eligibleEndBuckets.length - 1])) {
+        excludedTrailingAnomalies.push(eligibleEndBuckets.pop());
+      }
+      const excludedNote = excludedTrailingAnomalies.length > 0
+        ? `; excluded flagged single-plot anomaly on ${excludedTrailingAnomalies.map(b => `${b.displayDate} (DAA ${formatDaaLabel(b.daa)}, n=1)`).join(', ')}`
+        : '';
+
+      if (eligibleEndBuckets.length < 2) {
+        ws.getRow(curRow).values = [
+          f.label,
+          firstLabel,
+          parseFloat(firstMean.toFixed(2)),
+          '—',
+          'N/A',
+          'N/A',
+          `Single valid assessment date only (No temporal trend${excludedNote})`
+        ];
+        curRow++;
+        return;
+      }
+
+      const lastB = eligibleEndBuckets[eligibleEndBuckets.length - 1];
       const lastMean = lastB.vals.reduce((s, v) => s + v, 0) / lastB.vals.length;
       const lastLabel = `${lastB.displayDate} (DAA ${formatDaaLabel(lastB.daa)}, n=${lastB.vals.length})`;
 
@@ -2699,7 +2845,7 @@ export class AdvancedReportGenerator {
           lastLabel,
           parseFloat(lastMean.toFixed(2)),
           'N/A',
-          `Insufficient paired observations / Incomplete longitudinal coverage (paired n=${pairedUnits})`
+          `Insufficient paired observations / Incomplete longitudinal coverage (paired n=${pairedUnits})${excludedNote}`
         ];
         ws.getCell(curRow, 7).font = { name: 'Calibri', color: { rgb: '7F8C8D' }, italic: true };
         curRow++;
@@ -2720,7 +2866,7 @@ export class AdvancedReportGenerator {
         lastLabel,
         parseFloat(lastMean.toFixed(2)),
         parseFloat(netChange.toFixed(2)),
-        trend
+        `${trend}${excludedNote}`
       ];
 
       curRow++;
@@ -2913,93 +3059,280 @@ export class AdvancedReportGenerator {
         return String(a.plotNumber || '').localeCompare(String(b.plotNumber || ''));
       });
 
-      ws.getCell(`A${curRow}`).value = '1. SEQUENTIAL HARVEST PICKINGS LOG';
-      ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
-      curRow++;
+      // Dynamically detect row/column-pooled harvests so Section 1 collapses to 1 row per physical unit × date
+      // (never duplicating pooled weights across individual plot rows, never hardcoding plants/row!)
+      const stripeOpts = this.getPotStripeOptions();
+      const pickMetricKey = sortedPickings.some(p => Number.isFinite(parseFloat(p.flowerWeight)))
+        ? 'flowerWeight'
+        : sortedPickings.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
+          ? 'fruitWeight'
+          : 'actualMarketableWeight';
+      const dateGroups = new Map();
+      sortedPickings.forEach(p => {
+        const dKey = normalizeReportDateKey(p.harvestDate || p.date) || p.harvestDate || 'UNSPECIFIED';
+        if (!dateGroups.has(dKey)) dateGroups.set(dKey, []);
+        dateGroups.get(dKey).push(p);
+      });
+      let pooledUnitAxis = null;
+      let pooledUnitLabel = 'Row';
+      let isPooledHarvest = false;
+      if (dateGroups.size > 0) {
+        let allDatesPooled = true;
+        for (const dPickings of dateGroups.values()) {
+          const check = detectStripeUnitBulkMetric(dPickings, pickMetricKey, stripeOpts);
+          if (!check.isRowBulk) {
+            allDatesPooled = false;
+            break;
+          }
+          pooledUnitAxis = check.axisKey;
+          pooledUnitLabel = check.unitLabel || 'Row';
+        }
+        isPooledHarvest = allDatesPooled && Boolean(pooledUnitAxis);
+      }
 
-      const pickingHeaders = [
-        'Picking #',
-        'Harvest Date',
-        'Treatment Name',
-        'Plot #',
-        'Flower Count',
-        'Flower Weight (g)',
-        'Fruit Count',
-        'Fruit Weight (g)',
-        `Marketable Yield (${weightUnitLabel})`,
-        `Unmarketable Yield (${weightUnitLabel})`,
-        `Total Yield (${weightUnitLabel})`,
-        'Marketable %',
-        'Source',
-        'Quality Notes'
-      ];
-      ws.getRow(curRow).values = pickingHeaders;
-      ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
-      ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '27AE60' } };
-      curRow++;
+      const collapsedUnits = [];
+      if (isPooledHarvest) {
+        const axisFallback = pooledUnitAxis === 'potCol' ? 'PotCol' : 'PotRow';
+        const sortedDates = Array.from(dateGroups.keys()).sort();
+        sortedDates.forEach((dKey, dateIdx) => {
+          const dPickings = dateGroups.get(dKey);
+          const byUnit = new Map();
+          dPickings.forEach(p => {
+            const uKey = String(p[pooledUnitAxis] ?? p[axisFallback] ?? '').trim();
+            if (!byUnit.has(uKey)) byUnit.set(uKey, []);
+            byUnit.get(uKey).push(p);
+          });
+          const sortedUnits = Array.from(byUnit.keys()).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+          sortedUnits.forEach(uKey => {
+            const group = byUnit.get(uKey);
+            const plantsHarvested = group.length;
+            const sumMarketable = group.reduce((s, p) => s + (parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0), 0);
+            const sumUnmarketable = group.reduce((s, p) => s + (parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0), 0);
+            const hasFlWt = group.some(p => p.flowerWeight !== null && p.flowerWeight !== undefined && p.flowerWeight !== '');
+            const hasFrWt = group.some(p => p.fruitWeight !== null && p.fruitWeight !== undefined && p.fruitWeight !== '');
+            const sumFlWt = hasFlWt ? group.reduce((s, p) => s + (parseFloat(p.flowerWeight ?? 0) || 0), 0) : null;
+            const sumFrWt = hasFrWt ? group.reduce((s, p) => s + (parseFloat(p.fruitWeight ?? 0) || 0), 0) : null;
+            const repP = group[0];
+            collapsedUnits.push({
+              pickingNumber: dateIdx + 1,
+              harvestDate: repP.harvestDate || dKey,
+              dateKey: dKey,
+              unitKey: uKey,
+              unitDisplay: `${pooledUnitLabel} ${uKey}`,
+              treatmentName: repP.treatmentName || '—',
+              treatmentNumber: repP.treatmentNumber,
+              plantsHarvested,
+              pooledFlowerWt: sumFlWt,
+              meanFlowerWt: sumFlWt !== null ? sumFlWt / plantsHarvested : null,
+              pooledFruitWt: sumFrWt,
+              meanFruitWt: sumFrWt !== null ? sumFrWt / plantsHarvested : null,
+              pooledUnitTotal: sumMarketable,
+              meanPerPlant: sumMarketable / plantsHarvested,
+              unmarketableTotal: sumUnmarketable,
+              source: repP.source === 'mass-observation' ? 'Mass Obs (Pooled)' : 'Harvest Log (Pooled)',
+              notes: repP.notes || '—',
+            });
+          });
+        });
+      }
 
-      sortedPickings.forEach((p, pIdx) => {
-        const mYield = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
-        const uYield = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
-        const totYield = mYield + uYield;
-        const mPct = totYield > 0 ? ((mYield / totYield) * 100).toFixed(1) + '%' : (mYield > 0 ? '100%' : '—');
-        const flCnt = p.flowerCount !== null && p.flowerCount !== undefined && p.flowerCount !== '' ? p.flowerCount : '—';
-        const flWt = p.flowerWeight !== null && p.flowerWeight !== undefined && p.flowerWeight !== '' ? parseFloat(Number(p.flowerWeight).toFixed(2)) : '—';
-        const frCnt = p.fruitCount !== null && p.fruitCount !== undefined && p.fruitCount !== '' ? p.fruitCount : '—';
-        const frWt = p.fruitWeight !== null && p.fruitWeight !== undefined && p.fruitWeight !== '' ? parseFloat(Number(p.fruitWeight).toFixed(2)) : '—';
+      if (isPooledHarvest) {
+        ws.getCell(`A${curRow}`).value = `1. SEQUENTIAL HARVEST PICKINGS LOG (Collapsed to 1 Row per Physical ${pooledUnitLabel} × Date — No Duplicate Plot Rows)`;
+        ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
+        curRow++;
 
         ws.getRow(curRow).values = [
-          `Picking ${p.pickingNumber || (pIdx + 1)}`,
-          p.harvestDate || '—',
-          p.treatmentName || '—',
-          p.plotNumber || '—',
-          flCnt,
-          flWt,
-          frCnt,
-          frWt,
-          mYield > 0 ? parseFloat(mYield.toFixed(2)) : (p.actualMarketableWeight ?? '—'),
-          uYield > 0 ? parseFloat(uYield.toFixed(2)) : (p.actualUnmarketableWeight ?? '—'),
-          totYield > 0 ? parseFloat(totYield.toFixed(2)) : '—',
-          mPct,
-          p.source === 'mass-observation' ? 'Mass Obs' : 'Harvest Log',
-          p.notes || '—'
+          'Picking #',
+          'Harvest Date',
+          `Physical ${pooledUnitLabel}`,
+          'Treatment Name',
+          'Plants Harvested',
+          `Pooled Unit Total (${weightUnitLabel})`,
+          `Derived Mean / Plant (${weightUnitLabel})`,
+          `Pooled Flower Wt (${weightUnitLabel})`,
+          `Derived Flower / Plant (${weightUnitLabel})`,
+          `Pooled Fruit Wt (${weightUnitLabel})`,
+          `Derived Fruit / Plant (${weightUnitLabel})`,
+          `Unmarketable (${weightUnitLabel})`,
+          'Source',
+          'Notes'
         ];
-        if (pIdx % 2 === 1) {
-          ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
-        }
+        ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
+        ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '27AE60' } };
         curRow++;
-      });
+
+        collapsedUnits.forEach((u, uIdx) => {
+          ws.getRow(curRow).values = [
+            `Picking ${u.pickingNumber}`,
+            u.harvestDate,
+            u.unitDisplay,
+            u.treatmentName,
+            u.plantsHarvested,
+            parseFloat(u.pooledUnitTotal.toFixed(2)),
+            parseFloat(u.meanPerPlant.toFixed(3)),
+            u.pooledFlowerWt !== null ? parseFloat(u.pooledFlowerWt.toFixed(2)) : '—',
+            u.meanFlowerWt !== null ? parseFloat(u.meanFlowerWt.toFixed(3)) : '—',
+            u.pooledFruitWt !== null ? parseFloat(u.pooledFruitWt.toFixed(2)) : '—',
+            u.meanFruitWt !== null ? parseFloat(u.meanFruitWt.toFixed(3)) : '—',
+            u.unmarketableTotal > 0 ? parseFloat(u.unmarketableTotal.toFixed(2)) : 0,
+            u.source,
+            u.notes
+          ];
+          if (uIdx % 2 === 1) {
+            ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
+          }
+          curRow++;
+        });
+      } else {
+        ws.getCell(`A${curRow}`).value = '1. SEQUENTIAL HARVEST PICKINGS LOG';
+        ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
+        curRow++;
+
+        const pickingHeaders = [
+          'Picking #',
+          'Harvest Date',
+          'Treatment Name',
+          'Plot #',
+          'Flower Count',
+          'Flower Weight (g)',
+          'Fruit Count',
+          'Fruit Weight (g)',
+          `Marketable Yield (${weightUnitLabel})`,
+          `Unmarketable Yield (${weightUnitLabel})`,
+          `Total Yield (${weightUnitLabel})`,
+          'Marketable %',
+          'Source',
+          'Quality Notes'
+        ];
+        ws.getRow(curRow).values = pickingHeaders;
+        ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
+        ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '27AE60' } };
+        curRow++;
+
+        sortedPickings.forEach((p, pIdx) => {
+          const mYield = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+          const uYield = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
+          const totYield = mYield + uYield;
+          const mPct = totYield > 0 ? ((mYield / totYield) * 100).toFixed(1) + '%' : (mYield > 0 ? '100%' : '—');
+          const flCnt = p.flowerCount !== null && p.flowerCount !== undefined && p.flowerCount !== '' ? p.flowerCount : '—';
+          const flWt = p.flowerWeight !== null && p.flowerWeight !== undefined && p.flowerWeight !== '' ? parseFloat(Number(p.flowerWeight).toFixed(2)) : '—';
+          const frCnt = p.fruitCount !== null && p.fruitCount !== undefined && p.fruitCount !== '' ? p.fruitCount : '—';
+          const frWt = p.fruitWeight !== null && p.fruitWeight !== undefined && p.fruitWeight !== '' ? parseFloat(Number(p.fruitWeight).toFixed(2)) : '—';
+
+          ws.getRow(curRow).values = [
+            `Picking ${p.pickingNumber || (pIdx + 1)}`,
+            p.harvestDate || '—',
+            p.treatmentName || '—',
+            p.plotNumber || '—',
+            flCnt,
+            flWt,
+            frCnt,
+            frWt,
+            mYield > 0 ? parseFloat(mYield.toFixed(2)) : (p.actualMarketableWeight ?? '—'),
+            uYield > 0 ? parseFloat(uYield.toFixed(2)) : (p.actualUnmarketableWeight ?? '—'),
+            totYield > 0 ? parseFloat(totYield.toFixed(2)) : '—',
+            mPct,
+            p.source === 'mass-observation' ? 'Mass Obs' : 'Harvest Log',
+            p.notes || '—'
+          ];
+          if (pIdx % 2 === 1) {
+            ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
+          }
+          curRow++;
+        });
+      }
 
       curRow += 2;
 
-      // 2. Cumulative Treatment Yield Summary (plot-normalized means to prevent unbalanced plot-count bias!)
+      // 2. Cumulative Treatment Yield Summary (unit-normalized to prevent unbalanced count & pooled-row duplication bias!)
       ws.getCell(`A${curRow}`).value = '2. CUMULATIVE HARVEST YIELD SUMMARY BY TREATMENT';
       ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
       curRow++;
 
-      const summaryHeaders = [
-        'Treatment Name',
-        'Plots (n)',
-        'Total Pickings',
-        'Mean Flower Weight / Plot (g)',
-        'Mean Fruit Weight / Plot (g)',
-        `Mean Cumulative Yield / Plot (${weightUnitLabel}/plot)`,
-        'Total Flower Count',
-        'Total Fruit Count',
-        `Raw Summed Marketable (${weightUnitLabel})`,
-        `Raw Summed Unmarketable (${weightUnitLabel})`,
-        `Raw Summed Total (${weightUnitLabel})`,
-        'Overall Marketable %',
-        '% Yield Gain vs Control (Per Plot)'
-      ];
+      const summaryHeaders = isPooledHarvest
+        ? [
+            'Treatment Name',
+            `Harvest Units (n ${pooledUnitLabel}s)`,
+            'Unit-Date Pickings',
+            'Mean Flower Wt / Plant (g)',
+            'Mean Fruit Wt / Plant (g)',
+            `Mean Cumulative Yield / Plant (${weightUnitLabel}/plant)`,
+            'Total Flower Count',
+            'Total Fruit Count',
+            `Sum of Unit Derived Means (${weightUnitLabel})`,
+            `Total Pooled Harvest — All Plants (${weightUnitLabel})`,
+            `Raw Summed Unmarketable (${weightUnitLabel})`,
+            'Overall Marketable %',
+            '% Yield Gain vs Control (Per Plant)'
+          ]
+        : [
+            'Treatment Name',
+            'Plots (n)',
+            'Total Pickings',
+            'Mean Flower Weight / Plot (g)',
+            'Mean Fruit Weight / Plot (g)',
+            `Mean Cumulative Yield / Plot (${weightUnitLabel}/plot)`,
+            'Total Flower Count',
+            'Total Fruit Count',
+            `Raw Summed Marketable (${weightUnitLabel})`,
+            `Raw Summed Unmarketable (${weightUnitLabel})`,
+            `Raw Summed Total (${weightUnitLabel})`,
+            'Overall Marketable %',
+            '% Yield Gain vs Control (Per Plot)'
+          ];
       ws.getRow(curRow).values = summaryHeaders;
       ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
       ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '34495E' } };
       curRow++;
 
-      // Compute cumulative per unique plot first, then average per plot per treatment
+      // Compute cumulative per unique physical unit (pooled) or unique plot (individual)
       const trtSummaries = this.treatmentNames.map((tName, tIdx) => {
         const trtNum = tIdx + 1;
+        if (isPooledHarvest) {
+          const trtUnits = collapsedUnits.filter(u => {
+            if (u.treatmentName && String(u.treatmentName).trim().toLowerCase() === String(tName).trim().toLowerCase()) return true;
+            if (u.treatmentNumber && Number(u.treatmentNumber) === trtNum) return true;
+            return tIdx === 0 && !u.treatmentName;
+          });
+          const unitBuckets = new Map();
+          let cumUnitMean = 0;
+          let cumPooledAllPlants = 0;
+          let cumUnmarketable = 0;
+          let cumFlowerMean = 0;
+          let cumFruitMean = 0;
+          trtUnits.forEach(u => {
+            cumUnitMean += u.meanPerPlant;
+            cumPooledAllPlants += u.pooledUnitTotal;
+            cumUnmarketable += u.unmarketableTotal;
+            cumFlowerMean += u.meanFlowerWt || 0;
+            cumFruitMean += u.meanFruitWt || 0;
+            unitBuckets.set(u.unitKey, (unitBuckets.get(u.unitKey) || 0) + u.meanPerPlant);
+          });
+          const unitCount = unitBuckets.size;
+          const meanYieldPerPlot = unitCount > 0 ? cumUnitMean / unitCount : 0;
+          const meanFlowerWtPerPlot = unitCount > 0 ? cumFlowerMean / unitCount : 0;
+          const meanFruitWtPerPlot = unitCount > 0 ? cumFruitMean / unitCount : 0;
+          const cumTotal = cumPooledAllPlants + cumUnmarketable;
+          const cumPct = cumTotal > 0 ? ((cumPooledAllPlants / cumTotal) * 100).toFixed(1) + '%' : (cumPooledAllPlants > 0 ? '100%' : '—');
+          return {
+            treatmentName: tName,
+            plotCount: unitCount,
+            pickingsCount: trtUnits.length,
+            meanFlowerWtPerPlot,
+            meanFruitWtPerPlot,
+            meanYieldPerPlot,
+            cumFlowerCount: 0,
+            cumFruitCount: 0,
+            cumFlowerWeight: cumFlowerMean,
+            cumFruitWeight: cumFruitMean,
+            cumMarketable: cumUnitMean,
+            cumPooledAllPlants,
+            cumUnmarketable,
+            cumTotal,
+            cumPct,
+          };
+        }
+
         const trtPickings = sortedPickings.filter(p => {
           if (p.treatmentName && String(p.treatmentName).trim().toLowerCase() === String(tName).trim().toLowerCase()) return true;
           if (p.treatmentNumber && Number(p.treatmentNumber) === trtNum) return true;
@@ -3054,10 +3387,11 @@ export class AdvancedReportGenerator {
           meanFruitWtPerPlot,
           meanYieldPerPlot,
           cumFlowerCount,
-          cumFlowerWeight,
           cumFruitCount,
+          cumFlowerWeight,
           cumFruitWeight,
           cumMarketable,
+          cumPooledAllPlants: cumMarketable,
           cumUnmarketable,
           cumTotal,
           cumPct,
@@ -3078,21 +3412,37 @@ export class AdvancedReportGenerator {
           diffStr = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
         }
 
-        ws.getRow(curRow).values = [
-          s.treatmentName,
-          s.plotCount,
-          s.pickingsCount,
-          s.cumFlowerWeight > 0 ? parseFloat(s.meanFlowerWtPerPlot.toFixed(3)) : '—',
-          s.cumFruitWeight > 0 ? parseFloat(s.meanFruitWtPerPlot.toFixed(3)) : '—',
-          parseFloat(s.meanYieldPerPlot.toFixed(3)),
-          s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
-          s.cumFruitCount > 0 ? s.cumFruitCount : '—',
-          parseFloat(s.cumMarketable.toFixed(2)),
-          parseFloat(s.cumUnmarketable.toFixed(2)),
-          parseFloat(s.cumTotal.toFixed(2)),
-          s.cumPct,
-          diffStr
-        ];
+        ws.getRow(curRow).values = isPooledHarvest
+          ? [
+              s.treatmentName,
+              s.plotCount,
+              s.pickingsCount,
+              s.cumFlowerWeight > 0 ? parseFloat(s.meanFlowerWtPerPlot.toFixed(3)) : '—',
+              s.cumFruitWeight > 0 ? parseFloat(s.meanFruitWtPerPlot.toFixed(3)) : '—',
+              parseFloat(s.meanYieldPerPlot.toFixed(3)),
+              s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
+              s.cumFruitCount > 0 ? s.cumFruitCount : '—',
+              parseFloat(s.cumMarketable.toFixed(2)),
+              parseFloat(s.cumPooledAllPlants.toFixed(2)),
+              parseFloat(s.cumUnmarketable.toFixed(2)),
+              s.cumPct,
+              diffStr
+            ]
+          : [
+              s.treatmentName,
+              s.plotCount,
+              s.pickingsCount,
+              s.cumFlowerWeight > 0 ? parseFloat(s.meanFlowerWtPerPlot.toFixed(3)) : '—',
+              s.cumFruitWeight > 0 ? parseFloat(s.meanFruitWtPerPlot.toFixed(3)) : '—',
+              parseFloat(s.meanYieldPerPlot.toFixed(3)),
+              s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
+              s.cumFruitCount > 0 ? s.cumFruitCount : '—',
+              parseFloat(s.cumMarketable.toFixed(2)),
+              parseFloat(s.cumUnmarketable.toFixed(2)),
+              parseFloat(s.cumTotal.toFixed(2)),
+              s.cumPct,
+              diffStr
+            ];
         if (sIdx % 2 === 1) {
           ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
         }
@@ -3136,13 +3486,43 @@ export class AdvancedReportGenerator {
         fieldLabel: `Cumulative Yield (${weightUnitLabel})`,
         ...this.getPotStripeOptions(),
       });
-      const cumSubtitle = cumAnova?.designNote
-        ? `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — ${cumAnova.designNote})`
-        : `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — All Picking Dates Summed per Plot)`;
+      const cumSubtitle = cumAnova?.ineligibleReason === 'non_randomized_stripe'
+        ? `2b. CUMULATIVE YIELD DESCRIPTIVE SUMMARY (${weightUnitLabel} — ${cumAnova.designNote})`
+        : cumAnova?.designNote
+          ? `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — ${cumAnova.designNote})`
+          : `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — All Picking Dates Summed per Plot)`;
       ws.getCell(`A${curRow}`).value = cumSubtitle;
       ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
       curRow++;
-      if (cumAnova && !cumAnova.error) {
+      if (cumAnova?.ineligibleReason === 'non_randomized_stripe') {
+        ws.getRow(curRow).values = ['Treatment', 'n (Units)', `Mean (${weightUnitLabel})`, `Median (${weightUnitLabel})`, 'Std Dev', 'SE', 'Min', 'Max', 'CV (%)'];
+        ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
+        ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '34495E' } };
+        curRow++;
+        Object.keys(cumAnova.treatmentMeans || {}).forEach((trtKey, mIdx) => {
+          const tm = cumAnova.treatmentMeans[trtKey];
+          const trtLabel = this.treatmentNames[parseInt(trtKey, 10) - 1] || `Treatment ${trtKey}`;
+          ws.getRow(curRow).values = [
+            trtLabel,
+            tm.n,
+            tm.mean !== null ? parseFloat(Number(tm.mean).toFixed(3)) : '—',
+            tm.median !== null ? parseFloat(Number(tm.median).toFixed(3)) : '—',
+            tm.sd !== null ? parseFloat(Number(tm.sd).toFixed(2)) : '—',
+            tm.se !== null ? parseFloat(Number(tm.se).toFixed(2)) : '—',
+            tm.min !== null ? parseFloat(Number(tm.min).toFixed(2)) : '—',
+            tm.max !== null ? parseFloat(Number(tm.max).toFixed(2)) : '—',
+            tm.cv !== null ? `${Number(tm.cv).toFixed(2)}%` : '—',
+          ];
+          if (mIdx % 2 === 1) {
+            ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
+          }
+          curRow++;
+        });
+        ws.mergeCells(`A${curRow}:I${curRow}`);
+        ws.getCell(`A${curRow}`).value = `Limitation: ${cumAnova.limitations}`;
+        ws.getCell(`A${curRow}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
+        curRow++;
+      } else if (cumAnova && !cumAnova.error) {
         ws.getRow(curRow).values = ['Source', 'DF', 'SS', 'MS', 'F-Value', 'Pr > F', 'LSD (0.05)', 'CV (%)', 'Grand Mean'];
         ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
         ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '2C3E50' } };
@@ -3225,6 +3605,12 @@ export class AdvancedReportGenerator {
             }
             curRow++;
           });
+          if (Object.values(cumAnova.treatmentMeans).some(tm => tm.ci_truncated_zero)) {
+            ws.mergeCells(`A${curRow}:H${curRow}`);
+            ws.getCell(`A${curRow}`).value = '* Lower 95% CI truncated at 0 for non-negative weight/yield metrics (symmetric Student-t lower bound < 0 due to small n).';
+            ws.getCell(`A${curRow}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
+            curRow++;
+          }
         }
       } else {
         ws.getCell(`A${curRow}`).value = cumAnova?.error || 'NOT ANALYSED – Insufficient valid cumulative yield observations across treatments/blocks';
@@ -3234,8 +3620,8 @@ export class AdvancedReportGenerator {
 
       curRow += 2;
 
-      // 2c. Verified Split-Plot-in-Time Repeated-Harvest ANOVA (only on row/column bulk harvests when balanced & F_Trt matches CRD)
-      if (cumAnova?.isRowExperimentalUnit) {
+      // 2c. Verified Split-Plot-in-Time Repeated-Harvest ANOVA (only for eligible randomized designs — NEVER non-randomized stripes)
+      if (!cumAnova?.ineligibleReason && cumAnova?.isRowExperimentalUnit) {
         const spAxisKey = cumAnova.stripeUnitAxis || 'potRow';
         const spAxisFallback = spAxisKey === 'potCol' ? 'PotCol' : 'PotRow';
         const spUnitLabel = cumAnova.stripeUnitLabel || 'Row';
@@ -3364,6 +3750,38 @@ export class AdvancedReportGenerator {
 
     this.activeFields.forEach(f => {
       const anova = calculateAnovaRCB(currentObs, f.key, this.category, this.design, aovOpts);
+      if (anova.ineligibleReason === 'non_randomized_stripe') {
+        const descTitle = anova.designNote || this.getDesignLabel('short');
+        ws.mergeCells(`A${r}:I${r}`);
+        ws.getCell(`A${r}`).value = `DESCRIPTIVE SUMMARY: ${f.label} (${descTitle}${anova.analyzedDate ? ` — ${anova.analyzedDate}, DAA ${formatDaaLabel(anova.analyzedDaa)}` : ''})`;
+        ws.getCell(`A${r}`).font = { bold: true, color: { rgb: 'FFFFFF' } };
+        ws.getCell(`A${r}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '34495E' } };
+        r++;
+        ws.getRow(r).values = ['Treatment', 'n', 'Mean', 'Median', 'Std Dev', 'SE', 'Min', 'Max', 'CV (%)'];
+        ws.getRow(r).font = { bold: true };
+        r++;
+        Object.keys(anova.treatmentMeans || {}).forEach(trtNum => {
+          const ts = anova.treatmentMeans[trtNum];
+          const trtName = this.treatmentNames[parseInt(trtNum, 10) - 1] || `Treatment ${trtNum}`;
+          ws.getRow(r).values = [
+            trtName,
+            ts.n ?? 0,
+            ts.mean !== null ? parseFloat(Number(ts.mean).toFixed(2)) : '—',
+            ts.median !== null ? parseFloat(Number(ts.median).toFixed(2)) : '—',
+            ts.sd !== null ? parseFloat(Number(ts.sd).toFixed(2)) : '—',
+            ts.se !== null ? parseFloat(Number(ts.se).toFixed(2)) : '—',
+            ts.min !== null ? parseFloat(Number(ts.min).toFixed(2)) : '—',
+            ts.max !== null ? parseFloat(Number(ts.max).toFixed(2)) : '—',
+            ts.cv !== null ? `${Number(ts.cv).toFixed(2)}%` : '—',
+          ];
+          r++;
+        });
+        ws.mergeCells(`A${r}:I${r}`);
+        ws.getCell(`A${r}`).value = `Limitation: ${anova.limitations}`;
+        ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
+        r += 2;
+        return;
+      }
       if (anova.error) {
         ws.getCell(`A${r}`).value = `ANOVA for ${f.label}: ${anova.error}`;
         ws.getCell(`A${r}`).font = { italic: true, color: { rgb: '7F8C8D' } };
@@ -3468,6 +3886,12 @@ export class AdvancedReportGenerator {
       ];
       ws.getRow(r).font = { bold: true, italic: true };
       r++;
+      if (Object.values(anova.treatmentMeans || {}).some(tm => tm.ci_truncated_zero)) {
+        ws.mergeCells(`A${r}:H${r}`);
+        ws.getCell(`A${r}`).value = '* Lower 95% CI truncated at 0 for non-negative metric (symmetric Student-t lower bound < 0 due to small n).';
+        ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
+        r++;
+      }
 
       // Efficacy row for each non-control treatment compared to control (Trt 1)
       for (let i = 1; i < this.treatmentNames.length; i++) {
@@ -3883,8 +4307,15 @@ export class AdvancedReportGenerator {
 
     ws.getCell('D3').value = 'Statistical Independence Rule:';
     ws.getCell('D3').font = { bold: true };
+    const rawLayoutLower = String(this.project?.PotLayout || '').toLowerCase();
+    const isNonRandStripe = this.design === 'PotTrial' && rawLayoutLower === 'stripe';
+    const isRcbdModel = this.design === 'RCBD' || (this.design === 'PotTrial' && rawLayoutLower === 'rcbd-pot');
     ws.mergeCells('E3:N3');
-    ws.getCell('E3').value = 'One independent observation per experimental unit (Treatment × Block) on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates.';
+    ws.getCell('E3').value = isNonRandStripe
+      ? 'One observation per unit on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates. Non-randomized stripe layout: row/column-pooled metrics use physical stripe units (CRD).'
+      : isRcbdModel
+        ? 'One independent observation per experimental unit (Treatment × Block) on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates.'
+        : 'One independent observation per experimental unit on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates.';
     ws.getCell('E3').font = { italic: true, color: { rgb: '34495E' } };
 
     ws.getRow(5).values = [
@@ -3907,25 +4338,34 @@ export class AdvancedReportGenerator {
     ws.getRow(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'ECF0F1' } };
 
     let r = 6;
+    let hasEligibleAnova = false;
+    let hasZeroVarAnalyzed = false;
+    let hasRowUnitAnova = false;
     const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
     this.activeFields.forEach(f => {
       if (f.key === 'nue') return;
       const anova = calculateAnovaRCB(this.observations, f.key, this.category, this.design, summaryAnovaOpts);
       if (anova.error) {
+        const isStripeDesc = anova.ineligibleReason === 'non_randomized_stripe';
         // NEVER emit fake 0.00 / F=0 / P=1.000 / LSD=0 / CV=0% / All Treatments: a for ineligible or constant parameters!
         ws.getRow(r).values = [
           f.label,
           anova.analyzedDate ? `${anova.analyzedDate}${anova.analyzedDaa !== null && anova.analyzedDaa !== undefined ? ` (DAA ${formatDaaLabel(anova.analyzedDaa)})` : ''}` : 'N/A',
-          'NOT ANALYSED',
-          '—', '—', '—', '—', '—', '—', '—', '—',
+          isStripeDesc ? 'DESCRIPTIVE ONLY' : 'NOT ANALYSED',
+          '—', '—', '—', '—', '—', '—', '—',
+          isStripeDesc && anova.cv !== null ? `${Number(anova.cv).toFixed(2)}%` : '—',
+          isStripeDesc && anova.grandMean !== null ? parseFloat(Number(anova.grandMean).toFixed(2)) : '—',
           '—',
-          '—',
-          anova.error
+          isStripeDesc ? (anova.limitations || anova.error) : anova.error
         ];
         ws.getRow(r).font = { italic: true, color: { rgb: '7F8C8D' } };
         r++;
         return;
       }
+
+      hasEligibleAnova = true;
+      if (anova.isRowExperimentalUnit) hasRowUnitAnova = true;
+      if (Number(anova.f_value) === 0 && Number(anova.p_value) >= 0.9999) hasZeroVarAnalyzed = true;
 
       const sig = anova.p_value < 0.01 ? '**' : anova.p_value < 0.05 ? '*' : 'ns';
       
@@ -4125,35 +4565,61 @@ export class AdvancedReportGenerator {
       });
     }
 
-    r += 2;
-    ws.mergeCells(`A${r}:N${r}`);
-    ws.getCell(`A${r}`).value = '* Note: Baseline pre-application assessments (DAA < 0) represent experimental unit comparability prior to treatment; baseline differences reflect initial field/pot variation and MUST NOT be interpreted as post-application fertilizer efficacy.';
-    ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '1B4F72' }, bold: true };
-    r++;
+    const hasBaselineObs = this.observations.some(o => o.isPreApplicationBaseline || (o.daa !== undefined && o.daa !== null && o.daa !== '' && Number(o.daa) < 0));
+    const hasNueField = this.activeFields.some(f =>
+      f.key === 'nue' && this.observations.some(o => o.nue !== undefined && o.nue !== null && o.nue !== '')
+    );
 
-    r += 2;
-    ws.mergeCells(`A${r}:N${r}`);
-    ws.getCell(`A${r}`).value = '* Note: Repeated observations from the same experimental plots across multiple dates are NEVER pooled as independent replicates. Primary ANOVA evaluates 1 observation per independent experimental unit (Treatment × Block) on the latest valid assessment date.';
-    ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '2C3E50' }, bold: true };
-    r++;
+    const footnotes = [];
+    if (hasBaselineObs) {
+      footnotes.push({
+        text: '* Note: Baseline pre-application assessments (DAA < 0) represent experimental unit comparability prior to treatment; baseline differences reflect initial field/pot variation and MUST NOT be interpreted as post-application efficacy.',
+        font: { italic: true, size: 9, color: { rgb: '1B4F72' }, bold: true },
+        gapBefore: 2,
+      });
+    }
+    footnotes.push({
+      text: (isNonRandStripe || hasRowUnitAnova)
+        ? '* Note: Repeated observations from the same experimental units across multiple dates are NEVER pooled as independent replicates. Primary ANOVA evaluates 1 observation per experimental unit on the latest valid assessment date; row/column-pooled metrics use physical stripe units.'
+        : isRcbdModel
+          ? '* Note: Repeated observations from the same experimental plots across multiple dates are NEVER pooled as independent replicates. Primary ANOVA evaluates 1 observation per independent experimental unit (Treatment × Block) on the latest valid assessment date.'
+          : '* Note: Repeated observations from the same experimental plots across multiple dates are NEVER pooled as independent replicates. Primary ANOVA evaluates 1 observation per independent experimental unit on the latest valid assessment date.',
+      font: { italic: true, size: 9, color: { rgb: '2C3E50' }, bold: true },
+      gapBefore: 2,
+    });
+    if (hasEligibleAnova) {
+      footnotes.push({
+        text: '* Note: Treatments sharing the same LSD letter are not significantly different at α = 0.05.',
+        font: { italic: true, size: 9, color: { rgb: '7F8C8D' }, bold: true },
+        gapBefore: 1,
+      });
+      footnotes.push({
+        text: '* Note: Percentage efficacy values are descriptive only and should not be interpreted as statistically significant unless supported by the corresponding ANOVA results.',
+        font: { italic: true, size: 9, color: { rgb: '7F8C8D' } },
+        gapBefore: 1,
+      });
+    }
+    if (hasZeroVarAnalyzed) {
+      footnotes.push({
+        text: '* Note: F-value of 0.00 and P-value of 1.00 indicate identical measurements across all treatments and replicates (zero variance within and between groups).',
+        font: { italic: true, size: 9, color: { rgb: '7F8C8D' } },
+        gapBefore: 1,
+      });
+    }
+    if (hasNueField) {
+      footnotes.push({
+        text: '* Note: Nutrient Use Efficiency (NUE) values are derived/calculated from observed crop yield and nitrogen application rates, rather than directly measured physiological parameters.',
+        font: { italic: true, size: 9, color: { rgb: '7F8C8D' } },
+        gapBefore: 1,
+      });
+    }
 
-    ws.mergeCells(`A${r}:N${r}`);
-    ws.getCell(`A${r}`).value = '* Note: Treatments sharing the same LSD letter are not significantly different at α = 0.05.';
-    ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' }, bold: true };
-    r++;
-
-    ws.mergeCells(`A${r}:N${r}`);
-    ws.getCell(`A${r}`).value = '* Note: Percentage efficacy values are descriptive only and should not be interpreted as statistically significant unless supported by the corresponding ANOVA results.';
-    ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
-    r++;
-
-    ws.mergeCells(`A${r}:N${r}`);
-    ws.getCell(`A${r}`).value = '* Note: F-value of 0.00 and P-value of 1.00 indicate identical measurements across all treatments and replicates (zero variance within and between groups).';
-    ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
-    r++;
-
-    ws.mergeCells(`A${r}:N${r}`);
-    ws.getCell(`A${r}`).value = '* Note: Nutrient Use Efficiency (NUE) values are derived/calculated from observed crop yield and nitrogen application rates, rather than directly measured physiological parameters.';
-    ws.getCell(`A${r}`).font = { italic: true, size: 9, color: { rgb: '7F8C8D' } };
+    footnotes.forEach((fn) => {
+      r += fn.gapBefore;
+      ws.mergeCells(`A${r}:N${r}`);
+      ws.getCell(`A${r}`).value = fn.text;
+      ws.getCell(`A${r}`).font = fn.font;
+      r++;
+    });
   }
 }
