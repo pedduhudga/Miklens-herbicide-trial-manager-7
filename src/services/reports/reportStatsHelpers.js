@@ -451,6 +451,240 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
 }
 
 /**
+ * Dynamically detects Horizontal Stripe bulk-harvest metrics where every column/plant
+ * inside a physical PotRow holds the identical value (zero within-row variance, e.g.
+ * row-total harvest weight divided by plants/row) while physical rows differ.
+ * Strictly gated on PotLayout === 'stripe' + Horizontal Rows so plant-level metrics
+ * and genuine RCBD/CRD/Vertical designs are NEVER affected.
+ */
+export function detectRowLevelBulkMetric(rows = [], metricKey, options = {}) {
+  const layout = String(options?.potLayout || '').toLowerCase();
+  const stripeDir = String(options?.potStripeDirection || '').toLowerCase();
+  if (layout !== 'stripe' || !stripeDir.includes('horizontal')) {
+    return { isRowBulk: false };
+  }
+
+  const byRow = new Map();
+  for (const obs of (rows || [])) {
+    const val = extractNumericMetricValue(obs, metricKey);
+    if (val === null || !Number.isFinite(val)) continue;
+    const rawRow = obs?.potRow ?? obs?.PotRow;
+    if (rawRow === undefined || rawRow === null || String(rawRow).trim() === '') {
+      return { isRowBulk: false };
+    }
+    const rowKey = String(rawRow).trim();
+    if (!byRow.has(rowKey)) byRow.set(rowKey, []);
+    byRow.get(rowKey).push(val);
+  }
+
+  if (byRow.size < 2) return { isRowBulk: false };
+
+  let maxSubsamples = 0;
+  let totalSubsamples = 0;
+  const rowMeans = [];
+  for (const vals of byRow.values()) {
+    if (vals.length > maxSubsamples) maxSubsamples = vals.length;
+    totalSubsamples += vals.length;
+    if (vals.length >= 2) {
+      const rMin = Math.min(...vals);
+      const rMax = Math.max(...vals);
+      if (rMax - rMin > 1e-6) {
+        return { isRowBulk: false };
+      }
+    }
+    rowMeans.push(vals.reduce((s, v) => s + v, 0) / vals.length);
+  }
+
+  if (maxSubsamples < 2) return { isRowBulk: false };
+  if (Math.max(...rowMeans) - Math.min(...rowMeans) <= 1e-6) {
+    return { isRowBulk: false };
+  }
+
+  const avgSubsamples = totalSubsamples / byRow.size;
+  return {
+    isRowBulk: true,
+    rowCount: byRow.size,
+    avgSubsamplesPerRow: Number.isInteger(avgSubsamples) ? avgSubsamples : parseFloat(avgSubsamples.toFixed(1)),
+  };
+}
+
+/**
+ * Exact balanced Split-Plot-in-Time Repeated-Harvest ANOVA for row-level experimental units.
+ * Whole-plot factor: Treatment (vs Error(a) = Row(Treatment))
+ * Sub-plot factor:   Harvest Date & Treatment × Date (vs Error(b) = Date × Row(Treatment))
+ * Returns null unless balanced completeness AND SS/DF conservation checks pass.
+ */
+export function calculateSplitPlotInTimeANOVA(rowDateRecords = [], valueKey = 'flowerWeight') {
+  if (!Array.isArray(rowDateRecords) || rowDateRecords.length < 6) return null;
+
+  // Deduplicate to 1 value per (rowKey, dateKey)
+  const cellMap = new Map();
+  const trts = new Set();
+  const dates = new Set();
+  const rowToTrt = new Map();
+  const trtRows = new Map();
+
+  for (const rec of rowDateRecords) {
+    const val = parseFloat(rec?.[valueKey]);
+    if (!Number.isFinite(val)) continue;
+    const rowKey = String(rec.rowKey ?? rec.potRow ?? rec.PotRow ?? '').trim();
+    const dateKey = String(rec.dateKey ?? normalizeReportDateKey(rec.date) ?? rec.date ?? '').trim();
+    const trtNum = Number(rec.treatmentNumber);
+    if (!rowKey || !dateKey || !Number.isFinite(trtNum)) continue;
+
+    if (rowToTrt.has(rowKey) && rowToTrt.get(rowKey) !== trtNum) return null;
+    rowToTrt.set(rowKey, trtNum);
+    trts.add(trtNum);
+    dates.add(dateKey);
+    if (!trtRows.has(trtNum)) trtRows.set(trtNum, new Set());
+    trtRows.get(trtNum).add(rowKey);
+
+    const cKey = `${rowKey}__${dateKey}`;
+    if (!cellMap.has(cKey)) cellMap.set(cKey, []);
+    cellMap.get(cKey).push(val);
+  }
+
+  const t = trts.size;
+  const k = dates.size;
+  if (t < 2 || k < 2) return null;
+
+  const repCounts = Array.from(trtRows.values()).map(s => s.size);
+  const r = repCounts[0];
+  if (r < 2 || !repCounts.every(c => c === r)) return null;
+
+  const N_wp = t * r;
+  const N_tot = N_wp * k;
+  const trtList = Array.from(trts).sort((a, b) => a - b);
+  const dateList = Array.from(dates).sort();
+
+  // Build balanced matrix y[trtNum][rowKey][dateKey]
+  const y = new Map();
+  let sumAll = 0;
+  for (const trtNum of trtList) {
+    for (const rowKey of trtRows.get(trtNum)) {
+      for (const dKey of dateList) {
+        const vals = cellMap.get(`${rowKey}__${dKey}`);
+        if (!vals || vals.length === 0) return null;
+        const avg = vals.reduce((s, v) => s + v, 0) / vals.length;
+        y.set(`${trtNum}__${rowKey}__${dKey}`, avg);
+        sumAll += avg;
+      }
+    }
+  }
+
+  const grandMean = sumAll / N_tot;
+  let ssTotal = 0;
+  const trtMean = new Map();
+  const dateMean = new Map();
+  const rowMean = new Map();
+  const trtDateMean = new Map();
+
+  for (const trtNum of trtList) {
+    let sTrt = 0;
+    for (const rowKey of trtRows.get(trtNum)) {
+      let sRow = 0;
+      for (const dKey of dateList) {
+        const v = y.get(`${trtNum}__${rowKey}__${dKey}`);
+        ssTotal += (v - grandMean) ** 2;
+        sTrt += v;
+        sRow += v;
+        dateMean.set(dKey, (dateMean.get(dKey) || 0) + v);
+        const tdKey = `${trtNum}__${dKey}`;
+        trtDateMean.set(tdKey, (trtDateMean.get(tdKey) || 0) + v);
+      }
+      rowMean.set(rowKey, sRow / k);
+    }
+    trtMean.set(trtNum, sTrt / (r * k));
+  }
+  for (const dKey of dateList) {
+    dateMean.set(dKey, dateMean.get(dKey) / N_wp);
+  }
+  for (const [tdKey, s] of trtDateMean.entries()) {
+    trtDateMean.set(tdKey, s / r);
+  }
+
+  let ssTrt = 0;
+  for (const trtNum of trtList) {
+    ssTrt += r * k * (trtMean.get(trtNum) - grandMean) ** 2;
+  }
+
+  let ssErrA = 0;
+  for (const trtNum of trtList) {
+    const tM = trtMean.get(trtNum);
+    for (const rowKey of trtRows.get(trtNum)) {
+      ssErrA += k * (rowMean.get(rowKey) - tM) ** 2;
+    }
+  }
+
+  let ssDate = 0;
+  for (const dKey of dateList) {
+    ssDate += N_wp * (dateMean.get(dKey) - grandMean) ** 2;
+  }
+
+  let ssTrtDate = 0;
+  for (const trtNum of trtList) {
+    const tM = trtMean.get(trtNum);
+    for (const dKey of dateList) {
+      const dM = dateMean.get(dKey);
+      const tdM = trtDateMean.get(`${trtNum}__${dKey}`);
+      ssTrtDate += r * (tdM - tM - dM + grandMean) ** 2;
+    }
+  }
+
+  let ssErrB = 0;
+  for (const trtNum of trtList) {
+    const tM = trtMean.get(trtNum);
+    for (const rowKey of trtRows.get(trtNum)) {
+      const rM = rowMean.get(rowKey);
+      for (const dKey of dateList) {
+        const tdM = trtDateMean.get(`${trtNum}__${dKey}`);
+        const v = y.get(`${trtNum}__${rowKey}__${dKey}`);
+        ssErrB += (v - rM - tdM + tM) ** 2;
+      }
+    }
+  }
+
+  const dfTrt = t - 1;
+  const dfErrA = t * (r - 1);
+  const dfDate = k - 1;
+  const dfTrtDate = (t - 1) * (k - 1);
+  const dfErrB = t * (r - 1) * (k - 1);
+  const dfTotal = N_tot - 1;
+
+  // Conservation checks
+  if (dfTrt + dfErrA + dfDate + dfTrtDate + dfErrB !== dfTotal) return null;
+  const ssSum = ssTrt + ssErrA + ssDate + ssTrtDate + ssErrB;
+  if (Math.abs(ssSum - ssTotal) > 1e-6 * Math.max(1, ssTotal)) return null;
+
+  const msTrt = ssTrt / dfTrt;
+  const msErrA = ssErrA / dfErrA;
+  const msDate = ssDate / dfDate;
+  const msTrtDate = ssTrtDate / dfTrtDate;
+  const msErrB = ssErrB / dfErrB;
+
+  const fTrt = msErrA > 1e-9 ? msTrt / msErrA : null;
+  const fDate = msErrB > 1e-9 ? msDate / msErrB : null;
+  const fTrtDate = msErrB > 1e-9 ? msTrtDate / msErrB : null;
+
+  const pTrt = fTrt !== null ? approximatePValue(fTrt, dfTrt, dfErrA) : null;
+  const pDate = fDate !== null ? approximatePValue(fDate, dfDate, dfErrB) : null;
+  const pTrtDate = fTrtDate !== null ? approximatePValue(fTrtDate, dfTrtDate, dfErrB) : null;
+
+  return {
+    t, r, k, nRows: N_wp, nTotal: N_tot, grandMean,
+    ss_total: ssTotal, df_total: dfTotal,
+    treatment: { df: dfTrt, ss: ssTrt, ms: msTrt, f: fTrt, p: pTrt },
+    errorA: { df: dfErrA, ss: ssErrA, ms: msErrA },
+    date: { df: dfDate, ss: ssDate, ms: msDate, f: fDate, p: pDate },
+    treatmentByDate: { df: dfTrtDate, ss: ssTrtDate, ms: msTrtDate, f: fTrtDate, p: pTrtDate },
+    errorB: { df: dfErrB, ss: ssErrB, ms: msErrB },
+    conservationVerified: true,
+    dateKeys: dateList,
+  };
+}
+
+
+/**
  * Prevent statistical pseudoreplication:
  * Repeated measurements of the same experimental plots across multiple assessment dates
  * MUST NOT be pooled as independent replicates in a single RCBD/CRD ANOVA.
@@ -565,12 +799,15 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
       sortedBuckets[0];
   }
 
-  // Collapse any duplicate sub-samples per experimental unit (treatment × replication) on that date
+// Collapse any duplicate sub-samples per experimental unit (treatment × replication) on that date
+  const rowBulkInfo = detectRowLevelBulkMetric(chosenBucket.rows, metricKey, options);
   const unitMap = new Map();
   chosenBucket.rows.forEach(obs => {
     const trt = parseInt(obs.treatmentNumber || obs.treatment || obs.Treatment || 1);
     const rep = parseInt(obs.replication || obs.rep || obs.Replication || 1);
-    const unitKey = `${trt}_${rep}`;
+    const unitKey = rowBulkInfo.isRowBulk
+      ? `row_${String(obs.potRow ?? obs.PotRow).trim()}`
+      : `${trt}_${rep}`;
     if (!unitMap.has(unitKey)) {
       unitMap.set(unitKey, { obs, vals: [] });
     }
@@ -579,6 +816,7 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
 
   const sliceData = Array.from(unitMap.values()).map(({ obs, vals }) => ({
     ...obs,
+    ...(rowBulkInfo.isRowBulk ? { replication: obs.potRow ?? obs.PotRow, rep: obs.potRow ?? obs.PotRow } : {}),
     [metricKey]: vals.reduce((s, v) => s + v, 0) / vals.length
   }));
 
@@ -589,7 +827,9 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
     totalDatesObserved,
     isRepeatedMeasuresSliced: totalDatesObserved > 1,
     isPreApplicationBaseline: Boolean(chosenBucket.isBaseline),
-    baselineDatesExcluded
+    baselineDatesExcluded,
+    isRowExperimentalUnit: rowBulkInfo.isRowBulk,
+    avgSubsamplesPerRow: rowBulkInfo.avgSubsamplesPerRow || null,
   };
 }
 
@@ -636,7 +876,9 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     totalDatesObserved,
     isRepeatedMeasuresSliced,
     isPreApplicationBaseline,
-    baselineDatesExcluded
+    baselineDatesExcluded,
+    isRowExperimentalUnit,
+    avgSubsamplesPerRow,
   } = selectIndependentAssessmentSlice(data, metricKey, options);
 
   const values = [];
@@ -661,9 +903,9 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
   const b = Object.keys(repGroups).length;
   const formattedDate = analyzedDate ? normalizeDateString(analyzedDate) : null;
   
-  // RCBD Pot Trials with >= 2 replications MUST be analyzed as RCBD (blocking on Rep/Row),
-  // matching both the experimental design metadata and Regulatory PDF DF (e.g. Trt=3, Blk=4, Err=12, Total=19).
-  const isCrd = design === 'CRD' || b < 2;
+  // Row-level bulk harvest on Horizontal Stripe MUST use 1-way CRD (rows are nested within treatment, NOT crossed blocks).
+  // Genuine RCBD Pot Trials with >= 2 replications continue using RCBD (blocking on Rep/Block).
+  const isCrd = isRowExperimentalUnit || design === 'CRD' || b < 2;
 
   // Strict statistical eligibility validation before ANOVA:
   // 1) Require >= 2 treatments (and all expected treatments represented if expectedTreatments >= 2)
@@ -976,6 +1218,11 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     isPreApplicationBaseline,
     baselineDatesExcluded,
     modelType: isCrd ? 'CRD' : 'RCBD',
+    isRowExperimentalUnit: Boolean(isRowExperimentalUnit),
+    avgSubsamplesPerRow: avgSubsamplesPerRow || null,
+    designNote: isRowExperimentalUnit
+      ? `CRD — Row Experimental Units (n = ${N} rows; ${avgSubsamplesPerRow || ''} plants/row subsampled)`.replace(';  plants/row', '; plants/row')
+      : null,
     controlBaselineZero: cMean <= 0,
 
     cv,
@@ -1025,15 +1272,20 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
 }
 
 // Compile structured statistical interpretations to feed the AI prompt
-export function compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trialStartDate = null, harvestPickings = []) {
+export function compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trialStartDate = null, harvestPickings = [], layoutOptions = {}) {
   const analyzedSummaries = [];
   const excludedSummaries = [];
+  const potStripeOpts = {
+    potLayout: layoutOptions?.potLayout || '',
+    potStripeDirection: layoutOptions?.potStripeDirection || '',
+  };
   
   activeFields.forEach(f => {
     const anova = calculateAnovaRCB(observations, f.key, category, design, {
       trialStartDate,
       expectedTreatments: treatmentNames.length,
-      fieldLabel: f.label
+      fieldLabel: f.label,
+      ...potStripeOpts,
     });
     if (anova.error) {
       if (anova.ineligibleReason === 'zero_error_variance') {
@@ -1077,7 +1329,9 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       (anova.cv > 50 && anova.grandMean < 10.0);
     const cvRating = anova.cv < 10 ? 'Excellent' : anova.cv <= 20 ? 'Good' : anova.cv <= 30 ? 'Acceptable' : 'Moderate';
     const cvInfo = !isMeanNearZero ? ` (CV: ${anova.cv.toFixed(1)}% - ${cvRating} precision)` : ' (CV not meaningful due to low mean)';
-    const sliceContext = `[Latest Post-App ${anova.modelType} ANOVA on ${anova.analyzedDate || 'latest date'}, DAA ${anova.analyzedDaa ?? 'N/A'}, n=${anova.nIndependentUnits} independent units, DF=${anova.df_treatment},${anova.df_error}]`;
+    const sliceContext = anova.isRowExperimentalUnit
+      ? `[${anova.designNote} on ${anova.analyzedDate || 'latest date'}, DAA ${anova.analyzedDaa ?? 'N/A'}, DF=${anova.df_treatment},${anova.df_error}]`
+      : `[Latest Post-App ${anova.modelType} ANOVA on ${anova.analyzedDate || 'latest date'}, DAA ${anova.analyzedDaa ?? 'N/A'}, n=${anova.nIndependentUnits} independent units, DF=${anova.df_treatment},${anova.df_error}]`;
 
     if (anova.f_value === 0 && anova.p_value === 1) {
       const meansArr = Object.values(anova.treatmentMeans || {}).map(m => m.mean);
@@ -1138,6 +1392,8 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
           treatmentNumber: tNum,
           rep,
           plot,
+          potRow: p.potRow ?? p.PotRow ?? null,
+          potCol: p.potCol ?? p.PotCol ?? null,
           date: 'CUMULATIVE',
           daa: 999,
           cumulativeYield: 0,
@@ -1159,9 +1415,11 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       trialStartDate: null,
       expectedTreatments: treatmentNames.length,
       fieldLabel: `Cumulative Yield (${unitLabel})`,
+      ...potStripeOpts,
     });
+    const modelNote = cumAnova?.designNote ? `${cumAnova.designNote}, ` : '';
     const anovaLine = (cumAnova && !cumAnova.error)
-      ? `Cumulative Yield ANOVA: ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(2)}, CV = ${cumAnova.cv.toFixed(1)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${unitLabel}).`
+      ? `Cumulative Yield ANOVA (${modelNote}DF = ${cumAnova.df_treatment}, ${cumAnova.df_error}): ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(4)}, CV = ${cumAnova.cv.toFixed(2)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${unitLabel}).`
       : `Cumulative Yield ANOVA: ${cumAnova?.error || 'Not analysed'}.`;
 
     const uniquePickDates = [...new Set(pickingsList.map(p => p.harvestDate || p.date).filter(Boolean))].sort();

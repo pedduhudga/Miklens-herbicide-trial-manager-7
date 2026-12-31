@@ -2085,9 +2085,21 @@ export function resolveProjectAnalysisContext(project, pTrials = [], pBlocks = [
 
   const analyzedMetricLabel = findFieldLabel(analyzedMetricKey);
   const uniqueTreatments = [...new Set(trials.map(t => t?.FormulationName).filter(Boolean))];
-  const designLabel = project?.Design === 'PotTrial'
-    ? 'RCBD Pot Trial'
-    : (project?.Design || 'RCBD');
+  const designLabel = (() => {
+    if (project?.Design === 'PotTrial') {
+      const rawLayout = String(project?.PotLayout || '').toLowerCase();
+      const isHoriz = String(project?.PotStripeDirection || '').toLowerCase().includes('horizontal');
+      if (rawLayout === 'rcbd-pot') return 'RCBD Pot Trial';
+      if (rawLayout === 'stripe') {
+        return isHoriz
+          ? 'Pot Trial (Horizontal Stripe Layout — Non-Randomized)'
+          : 'Pot Trial (Vertical Stripe Layout — Non-Randomized)';
+      }
+      if (rawLayout === 'randomized-row') return 'Pot Trial (Randomized Row Layout)';
+      return 'Pot Trial';
+    }
+    return project?.Design || 'RCBD';
+  })();
   const isCleanLoc = (val) => val && !/^(various|n\/a|not specified|unknown|—|-)$/i.test(String(val).trim());
   const location = isCleanLoc(project?.Location)
     ? String(project.Location).trim()

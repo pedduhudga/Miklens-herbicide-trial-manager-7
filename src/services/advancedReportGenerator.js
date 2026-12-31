@@ -84,15 +84,16 @@ function buildGuardedObsSummary(observations, activeFields) {
 }
 
 // Helper to generate dynamic scientific narrative using Gemini AI
-async function generateNarrativeWithAI(trial, category, observations, activeFields, treatmentNames, design, anovaResults, harvestPickings = []) {
+async function generateNarrativeWithAI(trial, category, observations, activeFields, treatmentNames, design, anovaResults, harvestPickings = [], layoutOptions = {}) {
   try {
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
-    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings);
+    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
+    const designNoteForPrompt = layoutOptions?.designLabel || design;
 
     const prompt = `You are a professional agronomist. Write a concise, executive-level scientific narrative (2 paragraphs) summarizing the results of this trial.
 Trial: ${trial.FormulationName || 'Test formulation'} on crop ${trial.CropCrop || trial.Crop || 'N/A'}.
 Category: ${category}
-Design: ${design}
+Design: ${designNoteForPrompt}
 Treatments Evaluated: ${treatmentNames.join(', ')}
 ANOVA Results / Efficacy: ${JSON.stringify(anovaResults || {})}
 Detailed Agronomic Interpretation:
@@ -108,7 +109,7 @@ CRITICAL INSTRUCTION:
 4. Never infer that the experiment lacked sufficient data, inadequate replication, or inadequate statistical power unless those conditions are explicitly supported by the statistical output. Do NOT claim the trial has "insufficient data" (it has multiple replication blocks and pots).
 5. Do NOT mention "Completely Randomized Design" or "CRD" unless the selected design is explicitly CRD.
 9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."
-10. If the design is PotTrial, refer to it consistently as "Randomized Complete Block Pot Trial (RCBD Pot Trial)".
+10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes and row-level bulk-harvest analyses use CRD row experimental units.
 11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
 12. Do NOT use the word "variance" when describing percentage differences between treatment means (e.g. do not write "20% numerical variance"). Instead, use "higher/lower numerical mean" (e.g. "20% higher numerical mean").
 13. Avoid using terms like "colorimetric indices". Instead, use "visual and physiological observations" (such as leaf color, SPAD, vigor, plant height).
@@ -128,15 +129,16 @@ Do NOT use markdown headers or lists. Keep it strictly scientific, professional,
 }
 
 // Helper to generate dynamic conclusions using Gemini AI
-async function generateConclusionsWithAI(trial, category, activeFields, observations, treatmentNames, design, anovaResults, harvestPickings = []) {
+async function generateConclusionsWithAI(trial, category, activeFields, observations, treatmentNames, design, anovaResults, harvestPickings = [], layoutOptions = {}) {
   try {
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
-    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings);
+    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
+    const designNoteForPrompt = layoutOptions?.designLabel || design;
 
     const prompt = `You are a senior agricultural scientist. Write a bulleted list of 3 scientific conclusions and practical grower recommendations based on this trial's statistical results.
 Trial: ${trial.FormulationName || 'Test treatment'}
 Category: ${category}
-Design: ${design}
+Design: ${designNoteForPrompt}
 Treatments Evaluated: ${treatmentNames.join(', ')}
 Observations summary: ${obsSummary}
 Detailed Agronomic Interpretation:
@@ -152,7 +154,7 @@ CRITICAL INSTRUCTION:
 7. Use neutral phrasing like: "Given the absence of statistically significant treatment differences..." instead of "lack of variance".
 8. ONLY when CV > 20% (Moderate/High variability), write: "The relatively high variability in [Parameter Name] measurements (CV = [Value]%) may have reduced the ability to detect small treatment effects." When CV <= 10%, describe trial precision as excellent and NEVER call it "relatively high variability". Do not reference "SPAD" or "chlorophyll" unless that metric is actually present in the dataset.
 9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."
-10. If the design is PotTrial, refer to it consistently as "Randomized Complete Block Pot Trial (RCBD Pot Trial)".
+10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes and row-level bulk-harvest analyses use CRD row experimental units.
 11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
 12. Do NOT use the word "variance" when describing percentage differences between treatment means (e.g. do not write "20% numerical variance"). Instead, use "higher/lower numerical mean" (e.g. "20% higher numerical mean").
 13. Avoid using terms like "colorimetric indices". Instead, use "visual and physiological observations" (such as leaf color, SPAD, vigor, plant height).
@@ -180,6 +182,8 @@ import {
   detectAnomalousObservations,
   runReportQualityControlAudit,
   selectIndependentAssessmentSlice,
+  detectRowLevelBulkMetric,
+  calculateSplitPlotInTimeANOVA,
   calculateAnovaRCB,
   compileAgronomicInterpretation,
 } from './reports/reportStatsHelpers.js';
@@ -189,6 +193,8 @@ export {
   detectAnomalousObservations,
   runReportQualityControlAudit,
   selectIndependentAssessmentSlice,
+  detectRowLevelBulkMetric,
+  calculateSplitPlotInTimeANOVA,
   calculateAnovaRCB,
   compileAgronomicInterpretation,
 };
@@ -416,11 +422,14 @@ export class AdvancedReportGenerator {
             date: normDateStr,
             daa: effectiveDaa,
             isPreApplicationBaseline: Number(effectiveDaa) < 0,
-            treatment: obs.treatment || trtName,
-            treatmentNumber: obs.treatmentNumber || trtNum,
+            // Prefer authoritative live trial FormulationName / index over any stale obs.treatment
+            treatment: trtName,
+            treatmentNumber: trtNum,
             plot: obs.plot || t.PlotNumber || 'N/A',
             plotNumber: obs.plotNumber || t.PlotNumber || '',
             potLabel: obs.potLabel || t.PotLabel || '',
+            potRow: t.PotRow ?? obs.potRow ?? obs.PotRow ?? null,
+            potCol: t.PotCol ?? obs.potCol ?? obs.PotCol ?? null,
             rep: obs.rep || t.Replication || 1
           });
         });
@@ -490,7 +499,9 @@ export class AdvancedReportGenerator {
           treatmentName: tName,
           treatmentNumber: trtNum > 0 ? trtNum : undefined,
           rep: t.Replication || t.Block || 1,
-          plotNumber: t.PlotNumber || t.PotLabel || '1'
+          plotNumber: t.PlotNumber || t.PotLabel || '1',
+          potRow: t.PotRow ?? p.potRow ?? null,
+          potCol: t.PotCol ?? p.potCol ?? null,
         }));
       });
 
@@ -721,6 +732,36 @@ export class AdvancedReportGenerator {
     if (potReplicatesCount > 0 && identicalPotReplicatesCount === potReplicatesCount) {
       this.duplicatePotWarning = true;
     }
+  }
+
+  getPotStripeOptions() {
+    return {
+      potLayout: this.project?.PotLayout || '',
+      potStripeDirection: this.project?.PotStripeDirection || '',
+    };
+  }
+
+  getDesignLabel(variant = 'long') {
+    if (this.design === 'CRD') return 'Completely Randomized Design (CRD)';
+    if (this.design === 'PotTrial') {
+      const rawLayout = String(this.project?.PotLayout || '').toLowerCase();
+      const isHoriz = String(this.project?.PotStripeDirection || '').toLowerCase().includes('horizontal');
+      if (rawLayout === 'rcbd-pot') {
+        return variant === 'short'
+          ? 'RCBD Pot Trial'
+          : 'Randomized Complete Block Pot Trial (RCBD Pot Trial)';
+      }
+      if (rawLayout === 'stripe') {
+        return isHoriz
+          ? 'Pot Trial (Horizontal Stripe Layout — Non-Randomized)'
+          : 'Pot Trial (Vertical Stripe Layout — Non-Randomized)';
+      }
+      if (rawLayout === 'randomized-row') {
+        return 'Pot Trial (Randomized Row Layout)';
+      }
+      return 'Pot Trial';
+    }
+    return 'Randomized Complete Block Design (RCBD)';
   }
 
   matchesTreatment(obs, trtNum, trtName) {
@@ -1056,7 +1097,8 @@ export class AdvancedReportGenerator {
       const primaryMetricKey = this.config.primaryMetric?.key || 'plantHeight';
       const anovaResults = calculateAnovaRCB(this.observations, primaryMetricKey, this.category, this.design, {
         trialStartDate: this.trial.Date,
-        expectedTreatments: this.treatmentNames.length
+        expectedTreatments: this.treatmentNames.length,
+        ...this.getPotStripeOptions(),
       });
 
       // 1. Build Narrative Sheet
@@ -1170,7 +1212,17 @@ export class AdvancedReportGenerator {
     
     let aiNarrativeFailed = false;
     if (!findingsText) {
-      const genNarrative = await generateNarrativeWithAI(this.trial, this.category, this.observations, this.activeFields, this.treatmentNames, this.design, anovaResults, this.harvestPickings);
+      const genNarrative = await generateNarrativeWithAI(
+        this.trial,
+        this.category,
+        this.observations,
+        this.activeFields,
+        this.treatmentNames,
+        this.design,
+        anovaResults,
+        this.harvestPickings,
+        { ...this.getPotStripeOptions(), designLabel: this.getDesignLabel('long') }
+      );
       if (isValidNarrativeConclusion(genNarrative)) {
         findingsText = genNarrative;
       } else {
@@ -1223,11 +1275,7 @@ export class AdvancedReportGenerator {
           ? parseInt(this.trial.Replication)
           : 3;
 
-    const designLabel = this.design === 'CRD' 
-      ? 'Completely Randomized Design (CRD)' 
-      : this.design === 'PotTrial' 
-        ? 'Randomized Complete Block Pot Trial (RCBD Pot Trial)' 
-        : 'Randomized Complete Block Design (RCBD)';
+    const designLabel = this.getDesignLabel('long');
 
     // Add real pot grid and exact min/max pots-per-unit distribution (handles unbalanced subsampling accurately)
     const potRows = proj?.PotRows ? parseInt(proj.PotRows) : null;
@@ -1277,7 +1325,11 @@ export class AdvancedReportGenerator {
     let methodologyText;
     if (this.design === 'PotTrial') {
       const trtCount = this.treatmentNames.length;
-      methodologyText = `Randomized Complete Block Pot Trial consisting of ${trtCount} treatments, ${computedReplications} blocks (replications), and ${totalPots} pots (${potsDistributionLabel}). Assessments spanned from pre-application baseline (DAA ${minDaa}${baselineDates.length > 0 ? `, ${baselineDates.join(', ')}` : ''}) through ${maxDaa} DAA (${uniqueObsDates.length} distinct observation timings).`;
+      const isRcbdPot = String(proj?.PotLayout || '').toLowerCase() === 'rcbd-pot';
+      const unitPhrase = isRcbdPot
+        ? `${computedReplications} blocks (replications), and ${totalPots} pots (${potsDistributionLabel})`
+        : `${totalPots} pots (${potRows ? `${potRows} rows` : `${computedReplications} groups`}${potCols ? ` × ${potCols} cols` : ''}; non-randomized layout)`;
+      methodologyText = `${designLabel} consisting of ${trtCount} treatments, ${unitPhrase}. Assessments spanned from pre-application baseline (DAA ${minDaa}${baselineDates.length > 0 ? `, ${baselineDates.join(', ')}` : ''}) through ${maxDaa} DAA (${uniqueObsDates.length} distinct observation timings).`;
     } else {
       methodParts.push(`Design: ${designLabel} with ${computedReplications} replicates`);
       if (this.trial.Dosage && this.trial.Dosage !== 'N/A') {
@@ -1302,7 +1354,7 @@ export class AdvancedReportGenerator {
     ws.getCell('A12').value = methodologyText;
     ws.getCell('A12').alignment = { wrapText: true, vertical: 'top' };
 
-    const anovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length };
+    const anovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
     const sigParams = [];
     this.activeFields.forEach(f => {
       const anova = calculateAnovaRCB(this.observations, f.key, this.category, this.design, anovaOpts);
@@ -1325,6 +1377,8 @@ export class AdvancedReportGenerator {
             treatmentNumber: p.treatmentNumber || (this.treatmentNames.indexOf(p.treatmentName) + 1) || 1,
             rep: p.rep || 1,
             plot: p.plotNumber || '1',
+            potRow: p.potRow ?? p.PotRow ?? null,
+            potCol: p.potCol ?? p.PotCol ?? null,
             date: 'CUMULATIVE',
             daa: 999,
             cumulativeYield: 0,
@@ -1336,6 +1390,7 @@ export class AdvancedReportGenerator {
         trialStartDate: null,
         expectedTreatments: this.treatmentNames.length,
         fieldLabel: 'Cumulative Yield',
+        ...this.getPotStripeOptions(),
       });
       if (cumAnova && !cumAnova.error && cumAnova.p_value < 0.05) {
         const isGram = this.harvestPickings.some(p => {
@@ -1355,7 +1410,17 @@ export class AdvancedReportGenerator {
 
     let conclusionText = (this.trial.Conclusion && isValidNarrativeConclusion(this.trial.Conclusion)) ? this.trial.Conclusion : null;
     if (!conclusionText && !aiNarrativeFailed) {
-      const genConclusion = await generateConclusionsWithAI(this.trial, this.category, this.activeFields, this.observations, this.treatmentNames, this.design, anovaResults, this.harvestPickings);
+      const genConclusion = await generateConclusionsWithAI(
+        this.trial,
+        this.category,
+        this.activeFields,
+        this.observations,
+        this.treatmentNames,
+        this.design,
+        anovaResults,
+        this.harvestPickings,
+        { ...this.getPotStripeOptions(), designLabel: this.getDesignLabel('long') }
+      );
       if (isValidNarrativeConclusion(genConclusion)) {
         conclusionText = genConclusion;
       }
@@ -1493,11 +1558,7 @@ export class AdvancedReportGenerator {
     header.fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '2C3E50' } };
     header.alignment = { horizontal: 'center' };
 
-    const designLabel = this.design === 'CRD' 
-      ? 'Completely Randomized Design (CRD)' 
-      : this.design === 'PotTrial' 
-        ? 'RCBD Pot Trial' 
-        : 'Randomized Complete Block Design (RCBD)';
+    const designLabel = this.getDesignLabel('short');
 
     // ── Derive design parameters from REAL project data ──
     const proj = this.project;
@@ -1562,12 +1623,12 @@ export class AdvancedReportGenerator {
       unitText = `Statistical analysis was performed using ${independentUnits} independent experimental units (${totalPots} total pots).`;
     }
 
-    // Read pot layout from project (aligned with RCBD statistical model)
+    // Read pot layout from project accurately (reserve "RCBD Pot Trial" strictly for rcbd-pot)
     const rawLayout = proj?.PotLayout || '';
     let layoutLabel = '';
     if (rawLayout === 'rcbd-pot') layoutLabel = 'RCBD Pot Trial';
-    else if (rawLayout === 'stripe') layoutLabel = computedReplications >= 2 ? 'RCBD Pot Trial (Stripe Grid)' : 'Stripe Layout';
-    else if (rawLayout === 'randomized-row') layoutLabel = computedReplications >= 2 ? 'RCBD Pot Trial (Randomized Row)' : 'Randomized Row';
+    else if (rawLayout === 'stripe') layoutLabel = this.getDesignLabel('short');
+    else if (rawLayout === 'randomized-row') layoutLabel = 'Pot Trial (Randomized Row Layout)';
     else if (rawLayout) layoutLabel = rawLayout;
 
     const exportTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
@@ -1667,7 +1728,7 @@ export class AdvancedReportGenerator {
     }
 
     // Automated Quality Control & Regulatory Integrity Audit Suite
-    const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length };
+    const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
     const primaryKey = this.config.primaryMetric?.key || (this.activeFields[0]?.key) || 'plantHeight';
     const primaryAnova = calculateAnovaRCB(this.observations, primaryKey, this.category, this.design, summaryAnovaOpts);
     const qcAudit = runReportQualityControlAudit(
@@ -2331,7 +2392,7 @@ export class AdvancedReportGenerator {
     ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '34495E' } };
     curRow++;
 
-    const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length };
+    const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
 
     const renderRankingRows = (fieldsList, isAdverse) => {
       fieldsList.forEach(f => {
@@ -3006,9 +3067,9 @@ export class AdvancedReportGenerator {
           s.treatmentName,
           s.plotCount,
           s.pickingsCount,
-          s.cumFlowerWeight > 0 ? parseFloat(s.meanFlowerWtPerPlot.toFixed(2)) : '—',
-          s.cumFruitWeight > 0 ? parseFloat(s.meanFruitWtPerPlot.toFixed(2)) : '—',
-          parseFloat(s.meanYieldPerPlot.toFixed(2)),
+          s.cumFlowerWeight > 0 ? parseFloat(s.meanFlowerWtPerPlot.toFixed(3)) : '—',
+          s.cumFruitWeight > 0 ? parseFloat(s.meanFruitWtPerPlot.toFixed(3)) : '—',
+          parseFloat(s.meanYieldPerPlot.toFixed(3)),
           s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
           s.cumFruitCount > 0 ? s.cumFruitCount : '—',
           parseFloat(s.cumMarketable.toFixed(2)),
@@ -3039,6 +3100,8 @@ export class AdvancedReportGenerator {
             treatmentNumber: p.treatmentNumber || (this.treatmentNames.indexOf(p.treatmentName) + 1) || 1,
             rep: p.rep || 1,
             plot: p.plotNumber || '1',
+            potRow: p.potRow ?? p.PotRow ?? null,
+            potCol: p.potCol ?? p.PotCol ?? null,
             date: 'CUMULATIVE',
             daa: 999,
             cumulativeYield: 0,
@@ -3056,8 +3119,12 @@ export class AdvancedReportGenerator {
         trialStartDate: null,
         expectedTreatments: this.treatmentNames.length,
         fieldLabel: `Cumulative Yield (${weightUnitLabel})`,
+        ...this.getPotStripeOptions(),
       });
-      ws.getCell(`A${curRow}`).value = `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — All Picking Dates Summed per Plot)`;
+      const cumSubtitle = cumAnova?.designNote
+        ? `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — ${cumAnova.designNote})`
+        : `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — All Picking Dates Summed per Plot)`;
+      ws.getCell(`A${curRow}`).value = cumSubtitle;
       ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
       curRow++;
       if (cumAnova && !cumAnova.error) {
@@ -3151,6 +3218,60 @@ export class AdvancedReportGenerator {
       }
 
       curRow += 2;
+
+      // 2c. Verified Split-Plot-in-Time Repeated-Harvest ANOVA (only on row-level bulk harvests when balanced & F_Trt matches CRD)
+      if (cumAnova?.isRowExperimentalUnit) {
+        const spRecords = sortedPickings
+          .map(p => {
+            const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+            const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+            const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+            const val = mWt > 0 ? mWt : (flWt + frWt);
+            return {
+              rowKey: p.potRow ?? p.PotRow ?? null,
+              dateKey: normalizeReportDateKey(p.harvestDate || p.date) || p.harvestDate || p.date,
+              treatmentNumber: p.treatmentNumber || (this.treatmentNames.indexOf(p.treatmentName) + 1) || 1,
+              pickYield: val,
+            };
+          })
+          .filter(rec => rec.rowKey !== null && Number.isFinite(rec.pickYield));
+
+        const splitAnova = calculateSplitPlotInTimeANOVA(spRecords, 'pickYield');
+        if (
+          splitAnova &&
+          splitAnova.conservationVerified &&
+          splitAnova.treatment.f !== null &&
+          Math.abs(splitAnova.treatment.f - (cumAnova.f_value ?? 0)) <= 1e-6
+        ) {
+          ws.getCell(`A${curRow}`).value = `2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA (${splitAnova.nRows} Rows × ${splitAnova.k} Dates = ${splitAnova.nTotal} Row-Date Units)`;
+          ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
+          curRow++;
+          ws.getRow(curRow).values = ['Source', 'DF', 'SS', 'MS', 'F-Value', 'Pr > F'];
+          ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
+          ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '2C3E50' } };
+          curRow++;
+          const spRows = [
+            ['Treatment (Whole-Plot)', splitAnova.treatment],
+            ['Error(a): Row(Treatment)', splitAnova.errorA],
+            ['Harvest Date (Sub-Plot)', splitAnova.date],
+            ['Treatment × Harvest Date', splitAnova.treatmentByDate],
+            ['Error(b): Date × Row(Treatment)', splitAnova.errorB],
+          ];
+          spRows.forEach(([label, obj]) => {
+            ws.getRow(curRow).values = [
+              label,
+              obj.df,
+              parseFloat(obj.ss.toFixed(4)),
+              parseFloat(obj.ms.toFixed(4)),
+              obj.f !== undefined && obj.f !== null ? parseFloat(obj.f.toFixed(4)) : '',
+              obj.p !== undefined && obj.p !== null ? `${obj.p.toFixed(4)} ${obj.p < 0.05 ? '*' : 'ns'}` : '',
+            ];
+            curRow++;
+          });
+          ws.getRow(curRow).values = ['Total', splitAnova.df_total, parseFloat(splitAnova.ss_total.toFixed(4)), '', '', ''];
+          curRow += 2;
+        }
+      }
     }
 
     // 3. Observation harvest fields if present (word-boundary \bloss\b so "leafGlossScore" never matches!)
@@ -3220,7 +3341,7 @@ export class AdvancedReportGenerator {
 
     let currentObs = this.observations;
     let r = 1;
-    const aovOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length };
+    const aovOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
 
     this.activeFields.forEach(f => {
       const anova = calculateAnovaRCB(currentObs, f.key, this.category, this.design, aovOpts);
@@ -3231,11 +3352,7 @@ export class AdvancedReportGenerator {
         return;
       }
 
-      const designTitle = this.design === 'CRD' 
-        ? 'Completely Randomized Design (CRD)' 
-        : this.design === 'PotTrial' 
-          ? 'RCBD Pot Trial' 
-          : 'Randomized Complete Block Design (RCBD)';
+      const designTitle = anova.designNote || this.getDesignLabel('short');
 
       ws.mergeCells(`A${r}:H${r}`);
       const sliceBadge = anova.analyzedDate
@@ -3743,7 +3860,7 @@ export class AdvancedReportGenerator {
 
     ws.getCell('A3').value = 'Project / Study Design:';
     ws.getCell('A3').font = { bold: true };
-    ws.getCell('B3').value = this.design === 'PotTrial' ? 'Randomized Complete Block Pot Trial (RCBD Pot Trial)' : this.design;
+    ws.getCell('B3').value = this.getDesignLabel('long');
 
     ws.getCell('D3').value = 'Statistical Independence Rule:';
     ws.getCell('D3').font = { bold: true };
@@ -3771,7 +3888,7 @@ export class AdvancedReportGenerator {
     ws.getRow(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'ECF0F1' } };
 
     let r = 6;
-    const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length };
+    const summaryAnovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
     this.activeFields.forEach(f => {
       if (f.key === 'nue') return;
       const anova = calculateAnovaRCB(this.observations, f.key, this.category, this.design, summaryAnovaOpts);
@@ -3827,7 +3944,7 @@ export class AdvancedReportGenerator {
       ws.getRow(r).values = [
         f.label,
         dateDisplay,
-        `${anova.modelType || (this.design === 'CRD' ? 'CRD' : 'RCBD')} (n=${anova.nIndependentUnits || 'N/A'})`,
+        anova.designNote || `${anova.modelType || (this.design === 'CRD' ? 'CRD' : 'RCBD')} (n=${anova.nIndependentUnits || 'N/A'})`,
         dfDisplay,
         safeFloatFixed(anova.ms_error),
         safeFloatFixed(anova.f_value),
@@ -3935,7 +4052,8 @@ export class AdvancedReportGenerator {
           if (f.key === 'nue') return;
           const dateAnova = calculateAnovaRCB(this.observations, f.key, this.category, this.design, {
             targetDateKey: dateKey,
-            expectedTreatments: this.treatmentNames.length
+            expectedTreatments: this.treatmentNames.length,
+            ...this.getPotStripeOptions(),
           });
           if (dateAnova.error) return;
           const sig = dateAnova.p_value < 0.01 ? '**' : dateAnova.p_value < 0.05 ? '*' : 'ns';

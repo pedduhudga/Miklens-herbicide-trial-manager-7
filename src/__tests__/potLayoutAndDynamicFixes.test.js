@@ -142,8 +142,12 @@ describe('Dynamic Pot Layout, Grid Metadata, Color Palette, Yield Status & Fireb
     expect(merged[0].FormulationName).toBe('Untreated Control');
     expect(merged[0].IsControl).toBe(true);
     expect(merged[0].Dosage).toBe('0 g/L');
-    expect(merged[0].EfficacyDataJSON).toBe(existing[0].EfficacyDataJSON);
-    expect(merged[0].HarvestDataJSON).toBe(existing[0].HarvestDataJSON);
+    expect(JSON.parse(merged[0].EfficacyDataJSON)).toEqual([
+      { date: '2026-12-04', flowerWeight: 22.5, treatment: 'Untreated Control' },
+    ]);
+    expect(JSON.parse(merged[0].HarvestDataJSON)).toEqual({
+      pickings: [{ harvestDate: '2026-12-04', flowerWeight: 22.5, treatmentName: 'Untreated Control' }],
+    });
     expect(merged[0].PhotoURLs).toBe(existing[0].PhotoURLs);
 
     // Mismatched dimensions must return null

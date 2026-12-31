@@ -289,6 +289,28 @@ export function planInPlacePotLayoutUpdate(existingTrials = [], generatedTrials 
     if (!old || usedExistingIds.has(old.ID)) return null;
 
     usedExistingIds.add(old.ID);
+
+    // Sync treatment name inside recorded observations & harvest pickings without modifying any measurements
+    const nextName = gen.FormulationName;
+    let syncedEfficacy = old.EfficacyDataJSON;
+    if (old.EfficacyDataJSON && nextName) {
+      const effArr = safeJsonParse(old.EfficacyDataJSON, null);
+      if (Array.isArray(effArr)) {
+        syncedEfficacy = JSON.stringify(effArr.map((obs) => (obs && typeof obs === 'object' ? { ...obs, treatment: nextName } : obs)));
+      }
+    }
+
+    let syncedHarvest = old.HarvestDataJSON;
+    if (old.HarvestDataJSON && nextName) {
+      const hObj = safeJsonParse(old.HarvestDataJSON, null);
+      if (hObj && typeof hObj === 'object' && Array.isArray(hObj.pickings)) {
+        syncedHarvest = JSON.stringify({
+          ...hObj,
+          pickings: hObj.pickings.map((p) => (p && typeof p === 'object' ? { ...p, treatmentName: nextName } : p)),
+        });
+      }
+    }
+
     merged.push({
       ...old,
       FormulationID: gen.FormulationID,
@@ -302,9 +324,9 @@ export function planInPlacePotLayoutUpdate(existingTrials = [], generatedTrials 
       PotCol: gen.PotCol,
       PotLabel: gen.PotLabel,
       TrialDesign: gen.TrialDesign,
-      // Explicitly preserve all recorded scientific data & media
-      EfficacyDataJSON: old.EfficacyDataJSON,
-      HarvestDataJSON: old.HarvestDataJSON,
+      // Explicitly preserve all recorded scientific data & media (only syncing live treatment name)
+      EfficacyDataJSON: syncedEfficacy,
+      HarvestDataJSON: syncedHarvest,
       PhotoURLs: old.PhotoURLs,
       WeedPhotosJSON: old.WeedPhotosJSON,
     });

@@ -3,6 +3,8 @@ import {
   AdvancedReportGenerator,
   calculateAnovaRCB,
   selectIndependentAssessmentSlice,
+  detectRowLevelBulkMetric,
+  calculateSplitPlotInTimeANOVA,
   computeDataCompleteness,
   detectAnomalousObservations,
   validateMeasurementScale,
@@ -19,6 +21,7 @@ import {
   extractLatestValidTrialMetric
 } from '../utils/analysisUtils.js';
 import { performANOVA, getStudentTCritical } from '../utils/statsUtils.js';
+import { planInPlacePotLayoutUpdate } from '../utils/potLayoutUtils.js';
 import { formatDate, formatDateTime, parseCustomDate, calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 
 /**
@@ -472,8 +475,8 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     const trialInfoRows = getWorksheetRows(gen.workbook.getWorksheet('Trial Information'));
     const metaMap = Object.fromEntries(trialInfoRows.filter(r => r.length >= 2).map(r => [String(r[0]), r[1]]));
 
-    expect(ctx.designLabel).toBe('RCBD Pot Trial');
-    expect(metaMap['Design Type']).toBe('RCBD Pot Trial');
+    expect(ctx.designLabel).toBe('Pot Trial (Vertical Stripe Layout — Non-Randomized)');
+    expect(metaMap['Design Type']).toBe('Pot Trial (Vertical Stripe Layout — Non-Randomized)');
     expect(ctx.location).toBe('12.9716, 77.5946');
     expect(metaMap['Location']).toBe('12.9716, 77.5946');
     expect(ctx.effectiveBlocks).toBe(5);
@@ -1122,5 +1125,185 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(flDateCols[0]).toContain('04-Dec');
     expect(flDateCols[1]).toContain('18-Dec');
     expect(flDateCols[2]).toContain('31-Dec');
+  });
+
+  it('Marigold 8-row × 3-picking Horizontal Stripe bulk harvest: row-unit 1-way CRD ANOVA, Split-Plot-in-Time exact match, stale name sync, non-randomized stripe label, and intact plant-level metrics', async () => {
+    const project = {
+      ID: 'PROJ-MARIGOLD-8R',
+      Name: 'Marigold Horizontal Stripe Trial',
+      Category: 'nutrition',
+      Design: 'PotTrial',
+      PotLayout: 'stripe',
+      PotStripeDirection: 'Horizontal Rows',
+      PotRows: 8,
+      PotCols: 4,
+      PotBlocks: 4,
+      StartDate: '2026-11-13',
+    };
+
+    const rowDefs = [
+      { row: 1, trt: 'Untreated Control', isCtrl: true, staleObsTrt: 'Untreated Control', picks: [44.25, 24.25, 29.50] },
+      { row: 2, trt: 'NPK POWDER NEW ( with U)', isCtrl: false, staleObsTrt: 'NPK POWDER NEW ( with U)', picks: [23.00, 23.50, 35.00] },
+      { row: 3, trt: 'NPK POWDER NEW ( with U)', isCtrl: false, staleObsTrt: 'NPK POWDER NEW ( with U)', picks: [32.75, 13.50, 40.50] },
+      { row: 4, trt: 'NPK POWDER OLD', isCtrl: false, staleObsTrt: 'NPK POWDER OLD', picks: [31.50, 11.00, 35.75] },
+      { row: 5, trt: 'NPK POWDER OLD', isCtrl: false, staleObsTrt: 'NPK POWDER OLD', picks: [42.00, 8.00, 45.25] },
+      { row: 6, trt: 'NPK POWDER NEW ( without U)', isCtrl: false, staleObsTrt: 'NPK POWDER NEW ( without U)', picks: [28.75, 12.50, 23.00] },
+      { row: 7, trt: 'NPK POWDER NEW ( without U)', isCtrl: false, staleObsTrt: 'NPK POWDER NEW ( without U)', picks: [40.25, 14.50, 55.75] },
+      // Row 8 deliberately carries stale obs.treatment = 'Control' while live FormulationName is 'Untreated Control'
+      { row: 8, trt: 'Untreated Control', isCtrl: true, staleObsTrt: 'Control', picks: [18.50, 10.00, 40.50] },
+    ];
+
+    const trials = [];
+    rowDefs.forEach(({ row, trt, isCtrl, staleObsTrt, picks }) => {
+      for (let col = 1; col <= 4; col++) {
+        trials.push({
+          ID: `M-R${row}C${col}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: trt,
+          IsControl: isCtrl,
+          PotRow: row,
+          PotCol: col,
+          Replication: String(col),
+          Block: col,
+          PlotNumber: String(row * 100 + col),
+          PotLabel: `R${row}C${col}`,
+          Date: '2026-11-13',
+          EfficacyDataJSON: JSON.stringify([
+            // Plant-level vegetative metric VARIES within row with realistic non-additive variation (must NOT be collapsed as bulk!)
+            { date: '2026-11-18', daa: 5, treatment: staleObsTrt, plantHeight: 50 + row + col * 2.5 + ((row * col) % 3) * 1.2 },
+            // Bulk-divided flower weight IDENTICAL across all 4 plants in each row
+            { date: '2026-12-04', daa: 21, treatment: staleObsTrt, flowerWeight: picks[0] },
+            { date: '2026-12-18', daa: 35, treatment: staleObsTrt, flowerWeight: picks[1] },
+            { date: '2026-12-31', daa: 48, treatment: staleObsTrt, flowerWeight: picks[2] },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+
+    const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    const stripeOpts = gen.getPotStripeOptions();
+
+    // 1. Live treatment names win over stale obs.treatment ('Control')
+    expect(gen.observations.some(o => o.treatment === 'Control')).toBe(false);
+    expect(gen.treatmentNames).not.toContain('Control');
+    expect(gen.observations.filter(o => o.potRow === 8).every(o => o.treatment === 'Untreated Control')).toBe(true);
+
+    // 2. Plant-level vegetative metric is NOT detected as row-bulk
+    expect(detectRowLevelBulkMetric(gen.observations, 'plantHeight', stripeOpts).isRowBulk).toBe(false);
+    // Bulk-divided flower weight IS detected as row-bulk (8 rows × 4 plants/row)
+    const flBulk = detectRowLevelBulkMetric(
+      gen.observations.filter(o => o.date === '31-Dec-2026'),
+      'flowerWeight',
+      stripeOpts
+    );
+    expect(flBulk.isRowBulk).toBe(true);
+    expect(flBulk.rowCount).toBe(8);
+    expect(flBulk.avgSubsamplesPerRow).toBe(4);
+
+    // 3. Build Narrative, Trial Information, Assessment Data Summary, Post-Harvest, AOV Means Table, ANOVA Summary
+    await gen.createNarrativeSheet();
+    await gen.createTrialInfoSheet();
+    await gen.createAssessmentDataSheet();
+    await gen.createPostHarvestSheet();
+    await gen.createAOVMeansTable();
+    await gen.createANOVASummarySheet();
+
+    // Verify exact cumulative means & 1-way CRD ANOVA (n = 8 rows, DF = 3, 4)
+    const phRows = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest'));
+    const sec2Idx = phRows.findIndex(r => String(r[0] || '').includes('2. CUMULATIVE HARVEST YIELD SUMMARY'));
+    const sec2Rows = phRows.slice(sec2Idx + 2, sec2Idx + 6);
+    const meanByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[5])]));
+    expect(meanByTrt['Untreated Control']).toBeCloseTo(83.50, 3);
+    expect(meanByTrt['NPK POWDER NEW ( with U)']).toBeCloseTo(84.125, 3);
+    expect(meanByTrt['NPK POWDER OLD']).toBeCloseTo(86.75, 3);
+    expect(meanByTrt['NPK POWDER NEW ( without U)']).toBeCloseTo(87.375, 3);
+
+    const sec2bIdx = phRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD ANOVA'));
+    expect(sec2bIdx).toBeGreaterThan(-1);
+    expect(String(phRows[sec2bIdx][0])).toContain('CRD — Row Experimental Units');
+    const crdTrtRow = phRows[sec2bIdx + 2];
+    const crdErrRow = phRows[sec2bIdx + 3];
+    expect(Number(crdTrtRow[1])).toBe(3); // DF_Trt
+    expect(Number(crdErrRow[1])).toBe(4); // DF_Err
+    expect(Number(crdTrtRow[4])).toBeCloseTo(0.0177, 3); // F
+    expect(parseFloat(String(crdTrtRow[5]))).toBeCloseTo(0.9963, 3); // p
+    expect(Number(crdTrtRow[6])).toBeCloseTo(56.36, 1); // LSD(0.05)
+    expect(parseFloat(String(crdTrtRow[7]))).toBeCloseTo(23.76, 1); // CV%
+
+    // 4. Split-Plot-in-Time Repeated-Harvest ANOVA (24 row-date obs) exact verification
+    const sec2cIdx = phRows.findIndex(r => String(r[0] || '').includes('2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA'));
+    expect(sec2cIdx).toBeGreaterThan(-1);
+    const spTrtRow = phRows[sec2cIdx + 2];
+    const spDateRow = phRows[sec2cIdx + 4];
+    const spIntRow = phRows[sec2cIdx + 5];
+    const spTotRow = phRows[sec2cIdx + 7];
+    expect(Number(spTrtRow[4])).toBeCloseTo(0.0177, 3); // Whole-plot F_Trt matches CRD
+    expect(parseFloat(String(spTrtRow[5]))).toBeCloseTo(0.9963, 3);
+    expect(Number(spDateRow[1])).toBe(2);
+    expect(Number(spDateRow[4])).toBeCloseTo(12.6133, 3); // Harvest Date F(2,8)
+    expect(parseFloat(String(spDateRow[5]))).toBeCloseTo(0.0034, 3);
+    expect(Number(spIntRow[1])).toBe(6);
+    expect(Number(spIntRow[4])).toBeCloseTo(0.3722, 3); // Trt × Date F(6,8)
+    expect(parseFloat(String(spIntRow[5]))).toBeCloseTo(0.8775, 3);
+    expect(Number(spTotRow[1])).toBe(23); // DF Total = 24 - 1
+
+    // 5. Zero stale "Control" strings in Assessment Data Summary (only "Untreated Control")
+    const dataRows = getWorksheetRows(gen.workbook.getWorksheet('Assessment Data Summary')).slice(1);
+    expect(dataRows.some(r => String(r[5]) === 'Control')).toBe(false);
+    expect(dataRows.length).toBe(gen.observations.length); // All raw plant records preserved!
+
+    // 6. Accurate non-randomized stripe design label (NEVER "RCBD Pot Trial")
+    const narrText = getWorksheetRows(gen.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
+    const infoText = getWorksheetRows(gen.workbook.getWorksheet('Trial Information')).flat().map(String).join(' | ');
+    const anovaText = getWorksheetRows(gen.workbook.getWorksheet('ANOVA Summary')).flat().map(String).join(' | ');
+    expect(narrText).toContain('Pot Trial (Horizontal Stripe Layout — Non-Randomized)');
+    expect(narrText).not.toContain('RCBD Pot Trial');
+    expect(infoText).toContain('Pot Trial (Horizontal Stripe Layout — Non-Randomized)');
+    expect(infoText).not.toContain('RCBD Pot Trial');
+    expect(anovaText).toContain('CRD — Row Experimental Units');
+
+    // 7. compileAgronomicInterpretation receives layout options and reports CRD row-unit ANOVA (no zero_error_variance contradiction)
+    const interp = compileAgronomicInterpretation(
+      gen.observations,
+      gen.activeFields,
+      gen.treatmentNames,
+      'nutrition',
+      'PotTrial',
+      project.StartDate,
+      gen.harvestPickings,
+      stripeOpts
+    );
+    expect(interp).toContain('CRD — Row Experimental Units');
+    expect(interp).not.toContain('zero variance');
+
+    // 8. QC Audit Rule 3 passes
+    const qcAudit = runReportQualityControlAudit(gen.observations, gen.activeFields, gen.treatmentNames, gen.design, null, gen.trial);
+    const rule3 = qcAudit.rules.find(r => r.ruleNumber === 3);
+    expect(rule3.passed).toBe(true);
+
+    // 9. planInPlacePotLayoutUpdate syncs stale obs.treatment & picking.treatmentName
+    const oldRow8 = [{
+      ID: 'old-r8c1', PotRow: 8, PotCol: 1, PlotNumber: '801',
+      FormulationID: '', FormulationName: 'Control', Dosage: '0', IsControl: true, IsStandardCheck: false, Replication: '1',
+      EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', treatment: 'Control', flowerWeight: 18.5 }]),
+      HarvestDataJSON: JSON.stringify({ pickings: [{ harvestDate: '2026-12-04', treatmentName: 'Control', flowerWeight: 18.5 }] }),
+      PhotoURLs: '[]', WeedPhotosJSON: '[]',
+    }];
+    const newRow8 = [{
+      ID: 'new-r8c1', PotRow: 8, PotCol: 1, PlotNumber: '801',
+      FormulationID: '', FormulationName: 'Untreated Control', Dosage: '0', IsControl: true, IsStandardCheck: false, Replication: '1',
+      RandomizationOrder: 1, PotLabel: 'R8C1', TrialDesign: 'PotTrial',
+    }];
+    const synced = planInPlacePotLayoutUpdate(oldRow8, newRow8);
+    expect(JSON.parse(synced[0].EfficacyDataJSON)[0].treatment).toBe('Untreated Control');
+    expect(JSON.parse(synced[0].EfficacyDataJSON)[0].flowerWeight).toBe(18.5);
+    expect(JSON.parse(synced[0].HarvestDataJSON).pickings[0].treatmentName).toBe('Untreated Control');
+
+    // 10. Backward compatibility: genuine rcbd-pot keeps "RCBD Pot Trial" label
+    const rcbdGen = new AdvancedReportGenerator(trials.slice(0, 4), 'nutrition', { ...project, PotLayout: 'rcbd-pot' });
+    expect(rcbdGen.getDesignLabel('short')).toBe('RCBD Pot Trial');
   });
 });
