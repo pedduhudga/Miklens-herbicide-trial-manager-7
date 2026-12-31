@@ -3811,9 +3811,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const hasExistingData = oldTrials.some(trialHasRecordedData);
 
     if (hasExistingData) {
-      const inPlaceUpdates = designType === 'PotTrial'
-        ? planInPlacePotLayoutUpdate(oldTrials, trialsToSave)
-        : null;
+      const inPlaceUpdates = planInPlacePotLayoutUpdate(oldTrials, trialsToSave);
 
       if (inPlaceUpdates) {
         const useInPlace = await confirm(

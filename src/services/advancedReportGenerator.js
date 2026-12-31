@@ -183,6 +183,7 @@ import {
   runReportQualityControlAudit,
   selectIndependentAssessmentSlice,
   detectRowLevelBulkMetric,
+  detectStripeUnitBulkMetric,
   calculateSplitPlotInTimeANOVA,
   calculateAnovaRCB,
   compileAgronomicInterpretation,
@@ -194,6 +195,7 @@ export {
   runReportQualityControlAudit,
   selectIndependentAssessmentSlice,
   detectRowLevelBulkMetric,
+  detectStripeUnitBulkMetric,
   calculateSplitPlotInTimeANOVA,
   calculateAnovaRCB,
   compileAgronomicInterpretation,
@@ -758,6 +760,9 @@ export class AdvancedReportGenerator {
       }
       if (rawLayout === 'randomized-row') {
         return 'Pot Trial (Randomized Row Layout)';
+      }
+      if (rawLayout === 'balanced-pot') {
+        return 'Pot Trial (Balanced Pot Randomization)';
       }
       return 'Pot Trial';
     }
@@ -3219,8 +3224,12 @@ export class AdvancedReportGenerator {
 
       curRow += 2;
 
-      // 2c. Verified Split-Plot-in-Time Repeated-Harvest ANOVA (only on row-level bulk harvests when balanced & F_Trt matches CRD)
+      // 2c. Verified Split-Plot-in-Time Repeated-Harvest ANOVA (only on row/column bulk harvests when balanced & F_Trt matches CRD)
       if (cumAnova?.isRowExperimentalUnit) {
+        const spAxisKey = cumAnova.stripeUnitAxis || 'potRow';
+        const spAxisFallback = spAxisKey === 'potCol' ? 'PotCol' : 'PotRow';
+        const spUnitLabel = cumAnova.stripeUnitLabel || 'Row';
+        const spUnitPlural = spUnitLabel === 'Column' ? 'Columns' : 'Rows';
         const spRecords = sortedPickings
           .map(p => {
             const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
@@ -3228,13 +3237,13 @@ export class AdvancedReportGenerator {
             const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
             const val = mWt > 0 ? mWt : (flWt + frWt);
             return {
-              rowKey: p.potRow ?? p.PotRow ?? null,
+              unitKey: p[spAxisKey] ?? p[spAxisFallback] ?? null,
               dateKey: normalizeReportDateKey(p.harvestDate || p.date) || p.harvestDate || p.date,
               treatmentNumber: p.treatmentNumber || (this.treatmentNames.indexOf(p.treatmentName) + 1) || 1,
               pickYield: val,
             };
           })
-          .filter(rec => rec.rowKey !== null && Number.isFinite(rec.pickYield));
+          .filter(rec => rec.unitKey !== null && Number.isFinite(rec.pickYield));
 
         const splitAnova = calculateSplitPlotInTimeANOVA(spRecords, 'pickYield');
         if (
@@ -3243,7 +3252,7 @@ export class AdvancedReportGenerator {
           splitAnova.treatment.f !== null &&
           Math.abs(splitAnova.treatment.f - (cumAnova.f_value ?? 0)) <= 1e-6
         ) {
-          ws.getCell(`A${curRow}`).value = `2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA (${splitAnova.nRows} Rows × ${splitAnova.k} Dates = ${splitAnova.nTotal} Row-Date Units)`;
+          ws.getCell(`A${curRow}`).value = `2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA (${splitAnova.nRows} ${spUnitPlural} × ${splitAnova.k} Dates = ${splitAnova.nTotal} ${spUnitLabel}-Date Units)`;
           ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
           curRow++;
           ws.getRow(curRow).values = ['Source', 'DF', 'SS', 'MS', 'F-Value', 'Pr > F'];
@@ -3252,10 +3261,10 @@ export class AdvancedReportGenerator {
           curRow++;
           const spRows = [
             ['Treatment (Whole-Plot)', splitAnova.treatment],
-            ['Error(a): Row(Treatment)', splitAnova.errorA],
+            [`Error(a): ${spUnitLabel}(Treatment)`, splitAnova.errorA],
             ['Harvest Date (Sub-Plot)', splitAnova.date],
             ['Treatment × Harvest Date', splitAnova.treatmentByDate],
-            ['Error(b): Date × Row(Treatment)', splitAnova.errorB],
+            [`Error(b): Date × ${spUnitLabel}(Treatment)`, splitAnova.errorB],
           ];
           spRows.forEach(([label, obj]) => {
             ws.getRow(curRow).values = [

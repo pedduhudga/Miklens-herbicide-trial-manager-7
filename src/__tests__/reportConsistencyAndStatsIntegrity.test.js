@@ -4,6 +4,7 @@ import {
   calculateAnovaRCB,
   selectIndependentAssessmentSlice,
   detectRowLevelBulkMetric,
+  detectStripeUnitBulkMetric,
   calculateSplitPlotInTimeANOVA,
   computeDataCompleteness,
   detectAnomalousObservations,
@@ -1305,5 +1306,110 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     // 10. Backward compatibility: genuine rcbd-pot keeps "RCBD Pot Trial" label
     const rcbdGen = new AdvancedReportGenerator(trials.slice(0, 4), 'nutrition', { ...project, PotLayout: 'rcbd-pot' });
     expect(rcbdGen.getDesignLabel('short')).toBe('RCBD Pot Trial');
+  });
+
+  it('supports Vertical Stripe column-bulk harvests, rcbd-pot, balanced-pot, RCBD, and CRD end-to-end', async () => {
+    // 1. Vertical Stripe column-bulk (4 treatments × 2 columns × 4 plants × 3 pickings)
+    const vProject = {
+      ID: 'PROJ-VSTRIPE',
+      Name: 'Vertical Stripe Bulk Test',
+      Category: 'nutrition',
+      Design: 'PotTrial',
+      PotLayout: 'stripe',
+      PotStripeDirection: 'Vertical Columns',
+      PotRows: 4,
+      PotCols: 8,
+      StartDate: '2026-11-13',
+    };
+    const colDefs = [
+      { col: 1, trt: 'Untreated Control', isCtrl: true, picks: [44.25, 24.25, 29.50] },
+      { col: 2, trt: 'Trt A', isCtrl: false, picks: [23.00, 23.50, 35.00] },
+      { col: 3, trt: 'Trt A', isCtrl: false, picks: [32.75, 13.50, 40.50] },
+      { col: 4, trt: 'Trt B', isCtrl: false, picks: [31.50, 11.00, 35.75] },
+      { col: 5, trt: 'Trt B', isCtrl: false, picks: [42.00, 8.00, 45.25] },
+      { col: 6, trt: 'Trt C', isCtrl: false, picks: [28.75, 12.50, 23.00] },
+      { col: 7, trt: 'Trt C', isCtrl: false, picks: [40.25, 14.50, 55.75] },
+      { col: 8, trt: 'Untreated Control', isCtrl: true, picks: [18.50, 10.00, 40.50] },
+    ];
+    const vTrials = [];
+    colDefs.forEach(({ col, trt, isCtrl, picks }) => {
+      for (let row = 1; row <= 4; row++) {
+        vTrials.push({
+          ID: `V-R${row}C${col}`,
+          ProjectID: vProject.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: trt,
+          IsControl: isCtrl,
+          PotRow: row,
+          PotCol: col,
+          Replication: String(row),
+          PlotNumber: String(row * 100 + col),
+          PotLabel: `R${row}C${col}`,
+          Date: '2026-11-13',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-12-04', daa: 21, flowerWeight: picks[0] },
+            { date: '2026-12-18', daa: 35, flowerWeight: picks[1] },
+            { date: '2026-12-31', daa: 48, flowerWeight: picks[2] },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+    const vGen = new AdvancedReportGenerator(vTrials, 'nutrition', vProject);
+    const vOpts = vGen.getPotStripeOptions();
+    const vBulk = detectStripeUnitBulkMetric(vGen.observations.filter(o => o.date === '31-Dec-2026'), 'flowerWeight', vOpts);
+    expect(vBulk.isUnitBulk).toBe(true);
+    expect(vBulk.axisKey).toBe('potCol');
+    expect(vBulk.unitLabel).toBe('Column');
+
+    await vGen.createPostHarvestSheet();
+    const vPhRows = getWorksheetRows(vGen.workbook.getWorksheet('Post-Harvest'));
+    const v2b = vPhRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD ANOVA'));
+    expect(String(vPhRows[v2b][0])).toContain('CRD — Column Experimental Units');
+    expect(Number(vPhRows[v2b + 2][1])).toBe(3); // DF_Trt
+    expect(Number(vPhRows[v2b + 3][1])).toBe(4); // DF_Err
+    expect(Number(vPhRows[v2b + 2][4])).toBeCloseTo(0.0177, 3);
+    const v2c = vPhRows.findIndex(r => String(r[0] || '').includes('2c. SPLIT-PLOT-IN-TIME REPEATED-HARVEST ANOVA'));
+    expect(v2c).toBeGreaterThan(-1);
+    expect(String(vPhRows[v2c][0])).toContain('8 Columns × 3 Dates = 24 Column-Date Units');
+
+    // 2. balanced-pot, rcbd-pot, RCBD, CRD design labels & ANOVA execution
+    const fieldTrials = [];
+    ['Untreated Control', 'Treatment A', 'Treatment B'].forEach((tName, tIdx) => {
+      for (let rep = 1; rep <= 3; rep++) {
+        fieldTrials.push({
+          ID: `FT-${tIdx}-${rep}`,
+          ProjectID: 'P-SWEEP',
+          Category: 'nutrition',
+          FormulationName: tName,
+          IsControl: tIdx === 0,
+          Replication: String(rep),
+          PlotNumber: String(rep * 10 + tIdx + 1),
+          Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-11-15', daa: 14, plantHeight: 40 + tIdx * 8 + rep * 2 + ((tIdx * rep) % 2) },
+          ]),
+        });
+      }
+    });
+
+    const balGen = new AdvancedReportGenerator(fieldTrials, 'nutrition', { ID: 'P-SWEEP', Category: 'nutrition', Design: 'PotTrial', PotLayout: 'balanced-pot' });
+    expect(balGen.getDesignLabel('short')).toBe('Pot Trial (Balanced Pot Randomization)');
+
+    const rcbdPotGen = new AdvancedReportGenerator(fieldTrials, 'nutrition', { ID: 'P-SWEEP', Category: 'nutrition', Design: 'PotTrial', PotLayout: 'rcbd-pot' });
+    expect(rcbdPotGen.getDesignLabel('short')).toBe('RCBD Pot Trial');
+
+    const rcbdGen = new AdvancedReportGenerator(fieldTrials, 'nutrition', { ID: 'P-SWEEP', Category: 'nutrition', Design: 'RCBD' });
+    expect(rcbdGen.getDesignLabel('short')).toBe('Randomized Complete Block Design (RCBD)');
+    const rcbdRes = calculateAnovaRCB(rcbdGen.observations, 'plantHeight', 'nutrition', 'RCBD', { expectedTreatments: 3 });
+    expect(rcbdRes.modelType).toBe('RCBD');
+    expect(rcbdRes.df_block).toBe(2);
+
+    const crdGen = new AdvancedReportGenerator(fieldTrials, 'nutrition', { ID: 'P-SWEEP', Category: 'nutrition', Design: 'CRD' });
+    expect(crdGen.getDesignLabel('short')).toBe('Completely Randomized Design (CRD)');
+    const crdRes = calculateAnovaRCB(crdGen.observations, 'plantHeight', 'nutrition', 'CRD', { expectedTreatments: 3 });
+    expect(crdRes.modelType).toBe('CRD');
+    expect(crdRes.df_error).toBe(6);
   });
 });

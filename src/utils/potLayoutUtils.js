@@ -248,10 +248,42 @@ function getTrialPositionKey(t) {
   if (hasRow && hasCol) return `rc:${Number(r)}_${Number(c)}`;
   if (hasRow) return `r:${Number(r)}`;
   if (hasCol) return `c:${Number(c)}`;
-  if (t.PlotNumber !== undefined && t.PlotNumber !== null && String(t.PlotNumber).trim() !== '') {
-    return `p:${String(t.PlotNumber).trim()}`;
-  }
+  const hasRep = t.Replication !== undefined && t.Replication !== null && String(t.Replication).trim() !== '';
+  const hasPlot = t.PlotNumber !== undefined && t.PlotNumber !== null && String(t.PlotNumber).trim() !== '';
+  if (hasRep && hasPlot) return `rp:${String(t.Replication).trim()}_${String(t.PlotNumber).trim()}`;
+  if (hasPlot) return `p:${String(t.PlotNumber).trim()}`;
   return null;
+}
+
+/**
+ * Pure helper to auto-divide a row/column bulk harvest total weight evenly
+ * across the exact number of pots in that physical row/column.
+ * Returns `{ [trialId]: roundedPerPlantString }`.
+ */
+export function computeBulkDividedUnitWeights(trials = [], { groupAxis = 'PotRow', totalsByGroup = {} } = {}) {
+  const result = {};
+  const byGroup = new Map();
+  (Array.isArray(trials) ? trials : []).forEach((t) => {
+    if (!t || !t.ID) return;
+    const rawKey = t[groupAxis] ?? t[groupAxis === 'PotCol' ? 'potCol' : 'potRow'];
+    if (rawKey === undefined || rawKey === null || String(rawKey).trim() === '') return;
+    const gKey = String(rawKey).trim();
+    if (!byGroup.has(gKey)) byGroup.set(gKey, []);
+    byGroup.get(gKey).push(t);
+  });
+
+  byGroup.forEach((groupTrials, gKey) => {
+    const rawTotal = totalsByGroup[gKey];
+    if (rawTotal === undefined || rawTotal === null || String(rawTotal).trim() === '') return;
+    const totalNum = parseFloat(rawTotal);
+    if (!Number.isFinite(totalNum) || groupTrials.length === 0) return;
+    const perPlant = parseFloat((totalNum / groupTrials.length).toFixed(4));
+    groupTrials.forEach((t) => {
+      result[t.ID] = String(perPlant);
+    });
+  });
+
+  return result;
 }
 
 /**
@@ -333,6 +365,11 @@ export function planInPlacePotLayoutUpdate(existingTrials = [], generatedTrials 
   }
 
   return merged;
+}
+
+// Alias covering both PotTrial and non-Pot field designs (RCBD, CRD, Split-Plot, Strip-Plot, Lattice)
+export function planInPlaceLayoutUpdate(existingTrials = [], generatedTrials = []) {
+  return planInPlacePotLayoutUpdate(existingTrials, generatedTrials);
 }
 
 /**

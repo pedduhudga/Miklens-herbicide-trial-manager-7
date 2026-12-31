@@ -18,6 +18,7 @@ import {
   buildRecordedDatesHistory,
 } from '../../utils/massObservationUtils.js';
 import { toastService } from '../../services/toastService.js';
+import { computeBulkDividedUnitWeights } from '../../utils/potLayoutUtils.js';
 
 export default function ProjectBatchObservationModal({
   isOpen,
@@ -54,6 +55,66 @@ export default function ProjectBatchObservationModal({
   const [bulkHeightValue, setBulkHeightValue] = useState('');
   const [bulkMetricValue, setBulkMetricValue] = useState('');
   const [bulkExcludeControls, setBulkExcludeControls] = useState(true);
+
+  // Row/Column bulk-weighing total entry (Flower & Fruit Yield tab — off by default)
+  const [bulkUnitMode, setBulkUnitMode] = useState(false);
+  const [bulkUnitTotals, setBulkUnitTotals] = useState({});
+
+  const isVerticalStripe = String(project?.PotStripeDirection || '').toLowerCase().includes('vertical')
+    || String(project?.PotStripeDirection || '').toLowerCase().includes('column');
+  const bulkGroupAxis = isVerticalStripe ? 'PotCol' : 'PotRow';
+  const bulkGroupLabel = isVerticalStripe ? 'Column' : 'Row';
+
+  const bulkGroups = useMemo(() => {
+    const map = new Map();
+    (trialsList || []).forEach((t) => {
+      if (!t || !t.ID) return;
+      const rawKey = t[bulkGroupAxis] ?? t[bulkGroupAxis === 'PotCol' ? 'potCol' : 'potRow'];
+      if (rawKey === undefined || rawKey === null || String(rawKey).trim() === '') return;
+      const key = String(rawKey).trim();
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(t);
+    });
+    return Array.from(map.entries())
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([key, gTrials]) => ({
+        key,
+        trials: gTrials,
+        trtName: gTrials[0]?.FormulationName || 'Treatment',
+      }));
+  }, [trialsList, bulkGroupAxis]);
+
+  const handleBulkUnitTotalChange = (groupKey, field, rawValue) => {
+    setBulkUnitTotals((prev) => ({
+      ...prev,
+      [groupKey]: { ...(prev[groupKey] || {}), [field]: rawValue },
+    }));
+    const totalsByGroup = { [groupKey]: rawValue };
+    const divided = computeBulkDividedUnitWeights(trialsList, {
+      groupAxis: bulkGroupAxis,
+      totalsByGroup,
+    });
+    if (String(rawValue).trim() === '') {
+      const targetIds = new Set((bulkGroups.find((g) => g.key === groupKey)?.trials || []).map((t) => t.ID));
+      setPlotEntries((prev) => {
+        const next = { ...prev };
+        targetIds.forEach((id) => {
+          if (next[id]) next[id] = { ...next[id], [field]: '' };
+        });
+        return next;
+      });
+      return;
+    }
+    if (Object.keys(divided).length > 0) {
+      setPlotEntries((prev) => {
+        const next = { ...prev };
+        Object.entries(divided).forEach(([trialId, perPlantVal]) => {
+          next[trialId] = { ...(next[trialId] || {}), [field]: perPlantVal };
+        });
+        return next;
+      });
+    }
+  };
 
   // Per plot data: { [trialId]: { plantHeight: string, metricValue: string, rating: string, notes: string } }
   const [plotEntries, setPlotEntries] = useState({});
@@ -805,6 +866,82 @@ export default function ProjectBatchObservationModal({
           </span>
         </div>
 
+        {/* Optional Row/Column Bulk-Weighing Total Entry (Flower & Fruit Yield tab only) */}
+        {isNonHerbicide && entryMode === 'yieldCounts' && isPotTrial && bulkGroups.length > 0 && (
+          <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 rounded-xl p-3 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={bulkUnitMode}
+                  onChange={(e) => setBulkUnitMode(e.target.checked)}
+                  className="rounded text-amber-600 focus:ring-amber-500"
+                />
+                <span>Enter as Row/Column Total (Auto-Divide by Plants)</span>
+              </label>
+              <span className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">
+                Grouping by {bulkGroupLabel} ({bulkGroups.length} {bulkGroupLabel.toLowerCase()}s) — individual pot records preserved
+              </span>
+            </div>
+            {bulkUnitMode && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                {bulkGroups.map((grp) => {
+                  const flTotal = bulkUnitTotals[grp.key]?.flowerWeight ?? '';
+                  const frTotal = bulkUnitTotals[grp.key]?.fruitWeight ?? '';
+                  const flPerPlant = flTotal !== '' && Number.isFinite(parseFloat(flTotal))
+                    ? (parseFloat(flTotal) / grp.trials.length).toFixed(2)
+                    : null;
+                  const frPerPlant = frTotal !== '' && Number.isFinite(parseFloat(frTotal))
+                    ? (parseFloat(frTotal) / grp.trials.length).toFixed(2)
+                    : null;
+                  return (
+                    <div key={grp.key} className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 rounded-lg p-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-extrabold text-slate-800 dark:text-slate-100">{bulkGroupLabel} {grp.key}</span>
+                        <span className="text-[10px] font-semibold text-slate-500 truncate max-w-[110px]" title={grp.trtName}>
+                          {grp.trtName} ({grp.trials.length}p)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="Flower total (g)"
+                            value={flTotal}
+                            onChange={(e) => handleBulkUnitTotalChange(grp.key, 'flowerWeight', e.target.value)}
+                            className="w-full px-1.5 py-1 border rounded text-[11px] bg-white dark:bg-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                          />
+                          {flPerPlant !== null && (
+                            <div className="text-[9px] text-amber-700 dark:text-amber-300 font-semibold mt-0.5">
+                              = {flPerPlant} g/plant
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="Fruit total (g)"
+                            value={frTotal}
+                            onChange={(e) => handleBulkUnitTotalChange(grp.key, 'fruitWeight', e.target.value)}
+                            className="w-full px-1.5 py-1 border rounded text-[11px] bg-white dark:bg-slate-800 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                          />
+                          {frPerPlant !== null && (
+                            <div className="text-[9px] text-rose-700 dark:text-rose-300 font-semibold mt-0.5">
+                              = {frPerPlant} g/plant
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Plots Data Entry Table */}
         <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden max-h-[420px] overflow-y-auto overflow-x-auto">
           <table className="w-full min-w-[700px] text-left text-xs border-collapse">
@@ -855,9 +992,19 @@ export default function ProjectBatchObservationModal({
                 const entry = plotEntries[trial.ID] || { plantHeight: '', metricValue: '', rating: '', notes: '' };
                 const isPot = !!trial.PotLabel || trial.TrialDesign === 'PotTrial' || trial.TrialDesign === 'rcbd-pot';
                 const plotLabel = isPot ? (trial.PotLabel || `Pot ${trial.PlotNumber}`) : (trial.PlotNumber || trial.Plot || `Plot ${idx + 1}`);
-                const repLabel = isPot && trial.PotCol
-                  ? `Col ${trial.PotCol} · Row ${trial.PotRow || trial.Replication}`
-                  : (trial.Replication && !String(trial.Replication).match(/^[1-9]\d{2,}$/) ? `Rep ${trial.Replication}` : (trial.Block ? `Block ${trial.Block}` : ''));
+                const repLabel = (() => {
+                  if (isPot) {
+                    const obsMode = String(project?.PotObsMode || '').toLowerCase();
+                    if (obsMode === 'row-wise' && trial.PotRow) return `Row ${trial.PotRow}`;
+                    if (obsMode === 'column-wise' && trial.PotCol) return `Col ${trial.PotCol}`;
+                    if (trial.PotCol && trial.PotRow) return `Col ${trial.PotCol} · Row ${trial.PotRow}`;
+                    if (trial.PotCol) return `Col ${trial.PotCol}`;
+                    if (trial.PotRow) return `Row ${trial.PotRow}`;
+                  }
+                  if (trial.Replication && !String(trial.Replication).match(/^[1-9]\d{2,}$/)) return `Rep ${trial.Replication}`;
+                  if (trial.Block) return `Block ${trial.Block}`;
+                  return '';
+                })();
 
                 const prevHeight = getPreviousHeight(trial);
                 const currentHNum = parseFloat(entry.plantHeight);

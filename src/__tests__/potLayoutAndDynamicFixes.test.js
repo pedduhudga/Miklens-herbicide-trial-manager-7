@@ -7,6 +7,8 @@ import {
   getPotRowAssignmentsMap,
   trialHasRecordedData,
   planInPlacePotLayoutUpdate,
+  planInPlaceLayoutUpdate,
+  computeBulkDividedUnitWeights,
   getDynamicTreatmentColor,
   resolvePotGridMeta,
 } from '../utils/potLayoutUtils.js';
@@ -232,5 +234,103 @@ describe('Dynamic Pot Layout, Grid Metadata, Color Palette, Yield Status & Fireb
     expect(modalSrc).toContain('bulkEditForm.FormulationName');
     expect(modalSrc).toContain('bulkEditForm.IsControl');
     expect(modalSrc).toContain("updates.FormulationID = ''");
+  });
+
+  it('computeBulkDividedUnitWeights divides row/column totals accurately by exact plant count', () => {
+    const trials = [
+      { ID: 'r1c1', PotRow: 1, PotCol: 1 },
+      { ID: 'r1c2', PotRow: 1, PotCol: 2 },
+      { ID: 'r1c3', PotRow: 1, PotCol: 3 },
+      { ID: 'r1c4', PotRow: 1, PotCol: 4 },
+      { ID: 'r2c1', PotRow: 2, PotCol: 1 },
+      { ID: 'r2c2', PotRow: 2, PotCol: 2 },
+      { ID: 'r2c3', PotRow: 2, PotCol: 3 },
+    ];
+    const byRow = computeBulkDividedUnitWeights(trials, {
+      groupAxis: 'PotRow',
+      totalsByGroup: { 1: '177', 2: '150' },
+    });
+    expect(Number(byRow.r1c1)).toBeCloseTo(44.25, 4);
+    expect(Number(byRow.r1c4)).toBeCloseTo(44.25, 4);
+    expect(Number(byRow.r2c1)).toBeCloseTo(50, 4);
+    expect(Number(byRow.r2c3)).toBeCloseTo(50, 4);
+
+    // Works identically for Vertical Columns (PotCol)
+    const byCol = computeBulkDividedUnitWeights(trials, {
+      groupAxis: 'PotCol',
+      totalsByGroup: { 1: '90' }, // 2 pots in Col 1
+    });
+    expect(Number(byCol.r1c1)).toBeCloseTo(45, 4);
+    expect(Number(byCol.r2c1)).toBeCloseTo(45, 4);
+    expect(byCol.r1c2).toBeUndefined();
+  });
+
+  it('planInPlaceLayoutUpdate supports non-Pot field designs (RCBD/CRD/Split-Plot/Strip-Plot/Lattice) matched by (Replication, PlotNumber)', () => {
+    const existingField = [
+      {
+        ID: 'f-1',
+        Replication: '1',
+        PlotNumber: '1',
+        FormulationID: 'OLD',
+        FormulationName: 'Old Check',
+        Dosage: '1 L/ha',
+        IsControl: false,
+        IsStandardCheck: false,
+        TrialDesign: 'RCBD',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-11-10', treatment: 'Old Check', weedCover: 30 }]),
+        HarvestDataJSON: JSON.stringify({ pickings: [{ harvestDate: '2026-12-01', treatmentName: 'Old Check', actualMarketableWeight: 12 }] }),
+        PhotoURLs: JSON.stringify(['https://example.com/field1.jpg']),
+        WeedPhotosJSON: '[]',
+      },
+      {
+        ID: 'f-2',
+        Replication: '1',
+        PlotNumber: '2',
+        FormulationID: 'F2',
+        FormulationName: 'Herb B',
+        Dosage: '2 L/ha',
+        IsControl: false,
+        IsStandardCheck: false,
+        TrialDesign: 'RCBD',
+        EfficacyDataJSON: '[]',
+        HarvestDataJSON: '{}',
+        PhotoURLs: '[]',
+        WeedPhotosJSON: '[]',
+      },
+    ];
+    const generatedField = [
+      {
+        ID: 'nf-1',
+        Replication: '1',
+        PlotNumber: '1',
+        FormulationID: '',
+        FormulationName: 'Untreated Control',
+        Dosage: '0',
+        IsControl: true,
+        IsStandardCheck: false,
+        RandomizationOrder: 1,
+        TrialDesign: 'RCBD',
+      },
+      {
+        ID: 'nf-2',
+        Replication: '1',
+        PlotNumber: '2',
+        FormulationID: 'F2',
+        FormulationName: 'Herb B Revised',
+        Dosage: '2.5 L/ha',
+        IsControl: false,
+        IsStandardCheck: true,
+        RandomizationOrder: 2,
+        TrialDesign: 'RCBD',
+      },
+    ];
+    const updated = planInPlaceLayoutUpdate(existingField, generatedField);
+    expect(updated).toHaveLength(2);
+    expect(updated[0].ID).toBe('f-1');
+    expect(updated[0].FormulationName).toBe('Untreated Control');
+    expect(JSON.parse(updated[0].EfficacyDataJSON)[0].treatment).toBe('Untreated Control');
+    expect(JSON.parse(updated[0].EfficacyDataJSON)[0].weedCover).toBe(30);
+    expect(JSON.parse(updated[0].HarvestDataJSON).pickings[0].treatmentName).toBe('Untreated Control');
+    expect(updated[0].PhotoURLs).toBe(existingField[0].PhotoURLs);
   });
 });

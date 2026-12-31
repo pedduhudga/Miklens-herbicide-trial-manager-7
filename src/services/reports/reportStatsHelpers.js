@@ -451,61 +451,80 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
 }
 
 /**
- * Dynamically detects Horizontal Stripe bulk-harvest metrics where every column/plant
- * inside a physical PotRow holds the identical value (zero within-row variance, e.g.
- * row-total harvest weight divided by plants/row) while physical rows differ.
- * Strictly gated on PotLayout === 'stripe' + Horizontal Rows so plant-level metrics
- * and genuine RCBD/CRD/Vertical designs are NEVER affected.
+ * Dynamically detects Horizontal Row or Vertical Column bulk-harvest metrics on
+ * stripe / randomized-row PotTrial layouts where every subsampled plant inside a
+ * physical PotRow (horizontal) or PotCol (vertical) holds the identical value
+ * (zero within-unit variance, e.g. row/column-total harvest weight divided by plants)
+ * while physical rows/columns differ.
+ * Strictly gated so plant-level metrics and genuine RCBD/CRD designs are NEVER affected.
  */
-export function detectRowLevelBulkMetric(rows = [], metricKey, options = {}) {
+export function detectStripeUnitBulkMetric(rows = [], metricKey, options = {}) {
   const layout = String(options?.potLayout || '').toLowerCase();
   const stripeDir = String(options?.potStripeDirection || '').toLowerCase();
-  if (layout !== 'stripe' || !stripeDir.includes('horizontal')) {
-    return { isRowBulk: false };
+  const isStripe = layout === 'stripe';
+  const isRandRow = layout === 'randomized-row';
+  if (!isStripe && !isRandRow) {
+    return { isRowBulk: false, isUnitBulk: false };
   }
 
-  const byRow = new Map();
+  const isVertical = stripeDir.includes('vertical') || stripeDir.includes('column');
+  const axisKey = isVertical ? 'potCol' : 'potRow';
+  const axisFallbackKey = isVertical ? 'PotCol' : 'PotRow';
+  const unitLabel = isVertical ? 'Column' : 'Row';
+
+  const byUnit = new Map();
   for (const obs of (rows || [])) {
     const val = extractNumericMetricValue(obs, metricKey);
     if (val === null || !Number.isFinite(val)) continue;
-    const rawRow = obs?.potRow ?? obs?.PotRow;
-    if (rawRow === undefined || rawRow === null || String(rawRow).trim() === '') {
-      return { isRowBulk: false };
+    const rawUnit = obs?.[axisKey] ?? obs?.[axisFallbackKey];
+    if (rawUnit === undefined || rawUnit === null || String(rawUnit).trim() === '') {
+      return { isRowBulk: false, isUnitBulk: false };
     }
-    const rowKey = String(rawRow).trim();
-    if (!byRow.has(rowKey)) byRow.set(rowKey, []);
-    byRow.get(rowKey).push(val);
+    const unitKey = String(rawUnit).trim();
+    if (!byUnit.has(unitKey)) byUnit.set(unitKey, []);
+    byUnit.get(unitKey).push(val);
   }
 
-  if (byRow.size < 2) return { isRowBulk: false };
+  if (byUnit.size < 2) return { isRowBulk: false, isUnitBulk: false };
 
   let maxSubsamples = 0;
   let totalSubsamples = 0;
-  const rowMeans = [];
-  for (const vals of byRow.values()) {
+  const unitMeans = [];
+  for (const vals of byUnit.values()) {
     if (vals.length > maxSubsamples) maxSubsamples = vals.length;
     totalSubsamples += vals.length;
     if (vals.length >= 2) {
-      const rMin = Math.min(...vals);
-      const rMax = Math.max(...vals);
-      if (rMax - rMin > 1e-6) {
-        return { isRowBulk: false };
+      const uMin = Math.min(...vals);
+      const uMax = Math.max(...vals);
+      if (uMax - uMin > 1e-6) {
+        return { isRowBulk: false, isUnitBulk: false };
       }
     }
-    rowMeans.push(vals.reduce((s, v) => s + v, 0) / vals.length);
+    unitMeans.push(vals.reduce((s, v) => s + v, 0) / vals.length);
   }
 
-  if (maxSubsamples < 2) return { isRowBulk: false };
-  if (Math.max(...rowMeans) - Math.min(...rowMeans) <= 1e-6) {
-    return { isRowBulk: false };
+  if (maxSubsamples < 2) return { isRowBulk: false, isUnitBulk: false };
+  if (Math.max(...unitMeans) - Math.min(...unitMeans) <= 1e-6) {
+    return { isRowBulk: false, isUnitBulk: false };
   }
 
-  const avgSubsamples = totalSubsamples / byRow.size;
+  const avgSubsamples = totalSubsamples / byUnit.size;
+  const roundedAvg = Number.isInteger(avgSubsamples) ? avgSubsamples : parseFloat(avgSubsamples.toFixed(1));
   return {
     isRowBulk: true,
-    rowCount: byRow.size,
-    avgSubsamplesPerRow: Number.isInteger(avgSubsamples) ? avgSubsamples : parseFloat(avgSubsamples.toFixed(1)),
+    isUnitBulk: true,
+    axisKey,
+    unitLabel,
+    unitCount: byUnit.size,
+    rowCount: byUnit.size,
+    avgSubsamplesPerRow: roundedAvg,
+    avgSubsamplesPerUnit: roundedAvg,
   };
+}
+
+// Backward-compatible alias
+export function detectRowLevelBulkMetric(rows = [], metricKey, options = {}) {
+  return detectStripeUnitBulkMetric(rows, metricKey, options);
 }
 
 /**
@@ -527,7 +546,7 @@ export function calculateSplitPlotInTimeANOVA(rowDateRecords = [], valueKey = 'f
   for (const rec of rowDateRecords) {
     const val = parseFloat(rec?.[valueKey]);
     if (!Number.isFinite(val)) continue;
-    const rowKey = String(rec.rowKey ?? rec.potRow ?? rec.PotRow ?? '').trim();
+    const rowKey = String(rec.unitKey ?? rec.rowKey ?? rec.colKey ?? rec.potRow ?? rec.PotRow ?? rec.potCol ?? rec.PotCol ?? '').trim();
     const dateKey = String(rec.dateKey ?? normalizeReportDateKey(rec.date) ?? rec.date ?? '').trim();
     const trtNum = Number(rec.treatmentNumber);
     if (!rowKey || !dateKey || !Number.isFinite(trtNum)) continue;
@@ -799,14 +818,16 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
       sortedBuckets[0];
   }
 
-// Collapse any duplicate sub-samples per experimental unit (treatment × replication) on that date
-  const rowBulkInfo = detectRowLevelBulkMetric(chosenBucket.rows, metricKey, options);
+// Collapse any duplicate sub-samples per experimental unit (treatment × replication, or stripe row/column) on that date
+  const rowBulkInfo = detectStripeUnitBulkMetric(chosenBucket.rows, metricKey, options);
+  const unitAxisKey = rowBulkInfo.axisKey || 'potRow';
+  const unitAxisFallback = unitAxisKey === 'potCol' ? 'PotCol' : 'PotRow';
   const unitMap = new Map();
   chosenBucket.rows.forEach(obs => {
     const trt = parseInt(obs.treatmentNumber || obs.treatment || obs.Treatment || 1);
     const rep = parseInt(obs.replication || obs.rep || obs.Replication || 1);
     const unitKey = rowBulkInfo.isRowBulk
-      ? `row_${String(obs.potRow ?? obs.PotRow).trim()}`
+      ? `${unitAxisKey}_${String(obs[unitAxisKey] ?? obs[unitAxisFallback]).trim()}`
       : `${trt}_${rep}`;
     if (!unitMap.has(unitKey)) {
       unitMap.set(unitKey, { obs, vals: [] });
@@ -816,7 +837,7 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
 
   const sliceData = Array.from(unitMap.values()).map(({ obs, vals }) => ({
     ...obs,
-    ...(rowBulkInfo.isRowBulk ? { replication: obs.potRow ?? obs.PotRow, rep: obs.potRow ?? obs.PotRow } : {}),
+    ...(rowBulkInfo.isRowBulk ? { replication: obs[unitAxisKey] ?? obs[unitAxisFallback], rep: obs[unitAxisKey] ?? obs[unitAxisFallback] } : {}),
     [metricKey]: vals.reduce((s, v) => s + v, 0) / vals.length
   }));
 
@@ -829,6 +850,8 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
     isPreApplicationBaseline: Boolean(chosenBucket.isBaseline),
     baselineDatesExcluded,
     isRowExperimentalUnit: rowBulkInfo.isRowBulk,
+    stripeUnitAxis: rowBulkInfo.axisKey || null,
+    stripeUnitLabel: rowBulkInfo.unitLabel || null,
     avgSubsamplesPerRow: rowBulkInfo.avgSubsamplesPerRow || null,
   };
 }
@@ -878,6 +901,8 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     isPreApplicationBaseline,
     baselineDatesExcluded,
     isRowExperimentalUnit,
+    stripeUnitAxis,
+    stripeUnitLabel,
     avgSubsamplesPerRow,
   } = selectIndependentAssessmentSlice(data, metricKey, options);
 
@@ -1219,9 +1244,16 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     baselineDatesExcluded,
     modelType: isCrd ? 'CRD' : 'RCBD',
     isRowExperimentalUnit: Boolean(isRowExperimentalUnit),
+    stripeUnitAxis: stripeUnitAxis || null,
+    stripeUnitLabel: stripeUnitLabel || null,
     avgSubsamplesPerRow: avgSubsamplesPerRow || null,
     designNote: isRowExperimentalUnit
-      ? `CRD — Row Experimental Units (n = ${N} rows; ${avgSubsamplesPerRow || ''} plants/row subsampled)`.replace(';  plants/row', '; plants/row')
+      ? (() => {
+          const uLabel = stripeUnitLabel || 'Row';
+          const uPlural = uLabel.toLowerCase() === 'column' ? 'columns' : 'rows';
+          const uSing = uLabel.toLowerCase();
+          return `CRD — ${uLabel} Experimental Units (n = ${N} ${uPlural}; ${avgSubsamplesPerRow || ''} plants/${uSing} subsampled)`.replace(';  plants/', '; plants/');
+        })()
       : null,
     controlBaselineZero: cMean <= 0,
 
