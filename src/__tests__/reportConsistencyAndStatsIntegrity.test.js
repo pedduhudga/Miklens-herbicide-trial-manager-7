@@ -744,6 +744,22 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(phText).not.toContain('Marketable Yield (kg)');
     expect(phText).toContain('CUMULATIVE YIELD ANOVA (g');
     expect(phText).toContain('Mass Obs');
+    expect(phText).toContain('Cumulative Yield Treatment Means & LSD Groupings');
+
+    // Verify Cumulative Yield ANOVA row uses actual snake_case keys (non-zero numeric DF, SS, MS, F-Value, LSD)
+    const anovaSecIdx = phRows.findIndex(r => String(r[0] || '').includes('2b. CUMULATIVE YIELD ANOVA'));
+    expect(anovaSecIdx).toBeGreaterThan(-1);
+    const trtAnovaRow = phRows[anovaSecIdx + 2];
+    expect(trtAnovaRow[0]).toBe('Treatment');
+    expect(Number(trtAnovaRow[1])).toBeGreaterThan(0); // DF
+    expect(Number(trtAnovaRow[2])).toBeGreaterThan(0); // SS
+    expect(Number(trtAnovaRow[3])).toBeGreaterThan(0); // MS
+    expect(Number(trtAnovaRow[4])).toBeGreaterThan(0); // F-Value
+    expect(Number.isFinite(Number(trtAnovaRow[6]))).toBe(true); // numeric LSD (0.05)
+    expect(Number(trtAnovaRow[6])).toBeGreaterThan(0);
+    expect(phRows.some(r => r[0] === 'Replications (Block)')).toBe(true);
+    expect(phRows.some(r => r[0] === 'Error')).toBe(true);
+    expect(phRows.some(r => r[0] === 'Total')).toBe(true);
 
     // 2. Chartwork columns sorted strictly chronologically and baseline suppresses % improvement
     const cwWs = gen.workbook.getWorksheet('Chartwork');
@@ -775,5 +791,68 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     );
     const rule5 = qcAudit.rules.find(r => r.ruleNumber === 5);
     expect(rule5.finding).not.toContain('Plot 103 = 0 cm');
+  });
+
+  it('computes Post-Harvest % Yield Gain vs Control per plot so unbalanced pot counts show +0.0% instead of +100.0%', async () => {
+    const project = {
+      ID: 'PROJ-UNBAL-1',
+      Name: 'Unbalanced Pot Yield',
+      Category: 'nutrition',
+      Design: 'PotTrial',
+      StartDate: '2026-11-13',
+      PotBlocks: 2,
+    };
+    const trials = [
+      // Control: 1 plot per block (2 plots total), each 50g cumulative flower weight
+      {
+        ID: 'C-1', ProjectID: project.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+        FormulationName: 'Untreated Control', IsControl: true, Replication: 1, Block: 1, PlotNumber: '101', Date: '2026-11-13',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', daa: 21, flowerWeight: 20 }, { date: '2026-12-18', daa: 35, flowerWeight: 30 }]),
+        HarvestDataJSON: '{}',
+      },
+      {
+        ID: 'C-2', ProjectID: project.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+        FormulationName: 'Untreated Control', IsControl: true, Replication: 2, Block: 2, PlotNumber: '102', Date: '2026-11-13',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', daa: 21, flowerWeight: 20 }, { date: '2026-12-18', daa: 35, flowerWeight: 30 }]),
+        HarvestDataJSON: '{}',
+      },
+      // Treated: 2 plots per block (4 plots total), identical 50g per plot cumulative flower weight
+      {
+        ID: 'T-1A', ProjectID: project.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+        FormulationName: 'NPK Balanced', IsControl: false, Replication: 1, Block: 1, PlotNumber: '201', Date: '2026-11-13',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', daa: 21, flowerWeight: 20 }, { date: '2026-12-18', daa: 35, flowerWeight: 30 }]),
+        HarvestDataJSON: '{}',
+      },
+      {
+        ID: 'T-1B', ProjectID: project.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+        FormulationName: 'NPK Balanced', IsControl: false, Replication: 1, Block: 1, PlotNumber: '202', Date: '2026-11-13',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', daa: 21, flowerWeight: 20 }, { date: '2026-12-18', daa: 35, flowerWeight: 30 }]),
+        HarvestDataJSON: '{}',
+      },
+      {
+        ID: 'T-2A', ProjectID: project.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+        FormulationName: 'NPK Balanced', IsControl: false, Replication: 2, Block: 2, PlotNumber: '203', Date: '2026-11-13',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', daa: 21, flowerWeight: 20 }, { date: '2026-12-18', daa: 35, flowerWeight: 30 }]),
+        HarvestDataJSON: '{}',
+      },
+      {
+        ID: 'T-2B', ProjectID: project.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+        FormulationName: 'NPK Balanced', IsControl: false, Replication: 2, Block: 2, PlotNumber: '204', Date: '2026-11-13',
+        EfficacyDataJSON: JSON.stringify([{ date: '2026-12-04', daa: 21, flowerWeight: 20 }, { date: '2026-12-18', daa: 35, flowerWeight: 30 }]),
+        HarvestDataJSON: '{}',
+      },
+    ];
+
+    const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    await gen.createPostHarvestSheet();
+    const phRows = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest'));
+    const sec2Idx = phRows.findIndex(r => String(r[0] || '').includes('2. CUMULATIVE HARVEST YIELD SUMMARY'));
+    expect(sec2Idx).toBeGreaterThan(-1);
+    const treatedRow = phRows.slice(sec2Idx + 2).find(r => r[0] === 'NPK Balanced');
+    expect(treatedRow).toBeDefined();
+    expect(treatedRow[1]).toBe(4); // 4 distinct plots
+    expect(treatedRow[5]).toBe(50); // Mean Cumulative Yield / Plot = 50g
+    expect(treatedRow[8]).toBe(200); // Raw summed marketable = 200g
+    expect(treatedRow[12]).toBe('+0.0%'); // NOT +100.0%!
   });
 });

@@ -1505,14 +1505,14 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   const buildYieldEntry = async () => {
     const getTrialYieldValue = (t) => {
       const hData = safeJsonParse(t.HarvestDataJSON, {});
-      const directVal = toNum(t.Yield || t.YieldValue || t.yieldKgPlot || hData.actualMarketableWeight || hData.cumulativeMarketableYield || hData.cumulativeTotalYield);
-      if (directVal !== null) return directVal;
+      // Always bridge pickings first so partial-migration trials never undercount older EfficacyDataJSON dates
       const bridgedPickings = mergeHarvestPickingsWithEfficacy(t, Array.isArray(hData.pickings) ? hData.pickings : []);
       if (bridgedPickings.length > 0) {
         const totals = calculateHarvestTotals(bridgedPickings);
-        return toNum(totals.cumulativeTotalYield || totals.totalMarketableWeight);
+        const bridgedVal = toNum(totals.cumulativeTotalYield || totals.totalMarketableWeight);
+        if (bridgedVal !== null) return bridgedVal;
       }
-      return null;
+      return toNum(t.Yield || t.YieldValue || t.yieldKgPlot || hData.actualMarketableWeight || hData.cumulativeMarketableYield || hData.cumulativeTotalYield);
     };
 
     const getTrialYieldUnit = (t) => {

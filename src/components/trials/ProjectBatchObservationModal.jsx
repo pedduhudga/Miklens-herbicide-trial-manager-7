@@ -550,7 +550,14 @@ export default function ProjectBatchObservationModal({
                           </span>
                         )}
                         <span className={`text-[10px] ${isSelected ? 'text-indigo-100' : 'text-slate-500'}`}>
-                          {item.avgHeight ? `Avg ${item.avgHeight} cm` : `${item.plotCount} plots`}
+                          {item.avgHeight
+                            ? `Avg ${item.avgHeight} cm`
+                            : (item.avgFlowerWeight || item.avgFruitWeight)
+                              ? [
+                                  item.avgFlowerWeight ? `🌸 Avg ${item.avgFlowerWeight}g` : null,
+                                  item.avgFruitWeight ? `🍅 Avg ${item.avgFruitWeight}g` : null,
+                                ].filter(Boolean).join(' • ')
+                              : `${item.plotCount} plots`}
                         </span>
                         {item.fromFirebaseCollection && (
                           <Cloud className={`w-3 h-3 ${isSelected ? 'text-indigo-200' : 'text-emerald-500'}`} title="Synced in Firebase massObservations collection" />
@@ -591,13 +598,20 @@ export default function ProjectBatchObservationModal({
                               const rec = d.entriesByTrialId[trial.ID];
                               const hStr = rec?.plantHeight != null ? `${rec.plantHeight} cm` : null;
                               const mStr = rec?.metricValue != null ? `${rec.metricValue}${primaryMetricUnit === '%' ? '%' : ''}` : null;
+                              const flStr = rec?.flowerWeight != null ? `🌸 ${rec.flowerWeight}g` : null;
+                              const frStr = rec?.fruitWeight != null ? `🍅 ${rec.fruitWeight}g` : null;
+                              const hasAny = Boolean(hStr || mStr || flStr || frStr);
                               return (
                                 <td key={d.date} className="py-1 px-2.5 text-center whitespace-nowrap">
-                                  {hStr || mStr ? (
-                                    <div className="inline-flex items-center gap-1">
+                                  {hasAny ? (
+                                    <div className="inline-flex items-center gap-1 flex-wrap justify-center">
                                       {hStr && <span className="font-bold text-emerald-700 dark:text-emerald-400">{hStr}</span>}
                                       {hStr && mStr && <span className="text-slate-300">|</span>}
                                       {mStr && <span className="font-semibold text-blue-700 dark:text-blue-400">{mStr}</span>}
+                                      {(hStr || mStr) && flStr && <span className="text-slate-300">|</span>}
+                                      {flStr && <span className="font-semibold text-pink-700 dark:text-pink-400">{flStr}</span>}
+                                      {(hStr || mStr || flStr) && frStr && <span className="text-slate-300">|</span>}
+                                      {frStr && <span className="font-semibold text-orange-700 dark:text-orange-400">{frStr}</span>}
                                     </div>
                                   ) : (
                                     <span className="text-slate-300 dark:text-slate-600">—</span>

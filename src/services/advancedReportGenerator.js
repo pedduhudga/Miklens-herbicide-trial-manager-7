@@ -2696,30 +2696,32 @@ export class AdvancedReportGenerator {
 
       curRow += 2;
 
-      // 2. Cumulative Treatment Yield Summary
+      // 2. Cumulative Treatment Yield Summary (plot-normalized means to prevent unbalanced plot-count bias!)
       ws.getCell(`A${curRow}`).value = '2. CUMULATIVE HARVEST YIELD SUMMARY BY TREATMENT';
       ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
       curRow++;
 
       const summaryHeaders = [
         'Treatment Name',
+        'Plots (n)',
         'Total Pickings',
+        'Mean Flower Weight / Plot (g)',
+        'Mean Fruit Weight / Plot (g)',
+        `Mean Cumulative Yield / Plot (${weightUnitLabel}/plot)`,
         'Total Flower Count',
-        'Cumulative Flower Weight (g)',
         'Total Fruit Count',
-        'Cumulative Fruit Weight (g)',
-        `Cumulative Marketable Yield (${weightUnitLabel})`,
-        `Cumulative Unmarketable Yield (${weightUnitLabel})`,
-        `Cumulative Total Yield (${weightUnitLabel})`,
+        `Raw Summed Marketable (${weightUnitLabel})`,
+        `Raw Summed Unmarketable (${weightUnitLabel})`,
+        `Raw Summed Total (${weightUnitLabel})`,
         'Overall Marketable %',
-        '% Yield Gain vs Control'
+        '% Yield Gain vs Control (Per Plot)'
       ];
       ws.getRow(curRow).values = summaryHeaders;
       ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
       ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '34495E' } };
       curRow++;
 
-      // Compute cumulative per treatment
+      // Compute cumulative per unique plot first, then average per plot per treatment
       const trtSummaries = this.treatmentNames.map((tName, tIdx) => {
         const trtNum = tIdx + 1;
         const trtPickings = sortedPickings.filter(p => {
@@ -2728,6 +2730,7 @@ export class AdvancedReportGenerator {
           return tIdx === 0 && !p.treatmentName;
         });
 
+        const plotBuckets = new Map();
         let cumMarketable = 0;
         let cumUnmarketable = 0;
         let cumFlowerCount = 0;
@@ -2735,19 +2738,45 @@ export class AdvancedReportGenerator {
         let cumFruitCount = 0;
         let cumFruitWeight = 0;
         trtPickings.forEach(p => {
-          cumMarketable += parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
-          cumUnmarketable += parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
-          cumFlowerCount += parseFloat(p.flowerCount ?? 0) || 0;
-          cumFlowerWeight += parseFloat(p.flowerWeight ?? 0) || 0;
-          cumFruitCount += parseFloat(p.fruitCount ?? 0) || 0;
-          cumFruitWeight += parseFloat(p.fruitWeight ?? 0) || 0;
+          const m = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+          const u = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
+          const flCnt = parseFloat(p.flowerCount ?? 0) || 0;
+          const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+          const frCnt = parseFloat(p.fruitCount ?? 0) || 0;
+          const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+
+          cumMarketable += m;
+          cumUnmarketable += u;
+          cumFlowerCount += flCnt;
+          cumFlowerWeight += flWt;
+          cumFruitCount += frCnt;
+          cumFruitWeight += frWt;
+
+          const pKey = `${p.plotNumber || '1'}_${p.rep || 1}`;
+          if (!plotBuckets.has(pKey)) {
+            plotBuckets.set(pKey, { total: 0, marketable: 0, flowerWt: 0, fruitWt: 0 });
+          }
+          const b = plotBuckets.get(pKey);
+          b.marketable += m;
+          b.total += m + u;
+          b.flowerWt += flWt;
+          b.fruitWt += frWt;
         });
+
+        const plotCount = plotBuckets.size;
+        const meanYieldPerPlot = plotCount > 0 ? cumMarketable / plotCount : 0;
+        const meanFlowerWtPerPlot = plotCount > 0 ? cumFlowerWeight / plotCount : 0;
+        const meanFruitWtPerPlot = plotCount > 0 ? cumFruitWeight / plotCount : 0;
         const cumTotal = cumMarketable + cumUnmarketable;
         const cumPct = cumTotal > 0 ? ((cumMarketable / cumTotal) * 100).toFixed(1) + '%' : (cumMarketable > 0 ? '100%' : '—');
 
         return {
           treatmentName: tName,
+          plotCount,
           pickingsCount: trtPickings.length,
+          meanFlowerWtPerPlot,
+          meanFruitWtPerPlot,
+          meanYieldPerPlot,
           cumFlowerCount,
           cumFlowerWeight,
           cumFruitCount,
@@ -2762,24 +2791,26 @@ export class AdvancedReportGenerator {
       const controlTrt = trtSummaries.find(s => /untreated|utc|negative\s*control/i.test(s.treatmentName))
         || trtSummaries.find(s => /control/i.test(s.treatmentName))
         || trtSummaries[0];
-      const ctlYield = controlTrt?.cumMarketable || 0;
+      const ctlYieldPerPlot = controlTrt?.meanYieldPerPlot || 0;
 
       trtSummaries.forEach((s, sIdx) => {
         let diffStr = '—';
         if (s === controlTrt) {
           diffStr = 'Control (Ref)';
-        } else if (ctlYield > 0 && s.cumMarketable > 0) {
-          const diff = ((s.cumMarketable - ctlYield) / ctlYield) * 100;
+        } else if (ctlYieldPerPlot > 0 && s.meanYieldPerPlot > 0) {
+          const diff = ((s.meanYieldPerPlot - ctlYieldPerPlot) / ctlYieldPerPlot) * 100;
           diffStr = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
         }
 
         ws.getRow(curRow).values = [
           s.treatmentName,
+          s.plotCount,
           s.pickingsCount,
+          s.cumFlowerWeight > 0 ? parseFloat(s.meanFlowerWtPerPlot.toFixed(2)) : '—',
+          s.cumFruitWeight > 0 ? parseFloat(s.meanFruitWtPerPlot.toFixed(2)) : '—',
+          parseFloat(s.meanYieldPerPlot.toFixed(2)),
           s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
-          s.cumFlowerWeight > 0 ? parseFloat(s.cumFlowerWeight.toFixed(2)) : '—',
           s.cumFruitCount > 0 ? s.cumFruitCount : '—',
-          s.cumFruitWeight > 0 ? parseFloat(s.cumFruitWeight.toFixed(2)) : '—',
           parseFloat(s.cumMarketable.toFixed(2)),
           parseFloat(s.cumUnmarketable.toFixed(2)),
           parseFloat(s.cumTotal.toFixed(2)),
@@ -2836,16 +2867,83 @@ export class AdvancedReportGenerator {
         curRow++;
         ws.getRow(curRow).values = [
           'Treatment',
-          cumAnova.dfTreatment,
-          parseFloat((cumAnova.ssTreatment || 0).toFixed(4)),
-          parseFloat((cumAnova.msTreatment || 0).toFixed(4)),
-          parseFloat((cumAnova.fValue || 0).toFixed(4)),
+          cumAnova.df_treatment,
+          parseFloat((cumAnova.ss_treatment ?? 0).toFixed(4)),
+          parseFloat((cumAnova.ms_treatment ?? 0).toFixed(4)),
+          parseFloat((cumAnova.f_value ?? 0).toFixed(4)),
           `${Number(cumAnova.p_value).toFixed(4)} ${cumAnova.p_value < 0.05 ? '*' : 'ns'}`,
-          cumAnova.lsd05 != null ? parseFloat(Number(cumAnova.lsd05).toFixed(4)) : '—',
+          cumAnova.lsd != null ? parseFloat(Number(cumAnova.lsd).toFixed(4)) : '—',
           cumAnova.cv != null ? `${Number(cumAnova.cv).toFixed(2)}%` : '—',
           cumAnova.grandMean != null ? parseFloat(Number(cumAnova.grandMean).toFixed(2)) : '—',
         ];
         curRow++;
+        if (cumAnova.df_block > 0) {
+          ws.getRow(curRow).values = [
+            'Replications (Block)',
+            cumAnova.df_block,
+            parseFloat((cumAnova.ss_block ?? 0).toFixed(4)),
+            parseFloat((cumAnova.ms_block ?? 0).toFixed(4)),
+            parseFloat((cumAnova.f_block ?? 0).toFixed(4)),
+            `${Number(cumAnova.p_block).toFixed(4)} ${cumAnova.p_block < 0.05 ? '*' : 'ns'}`,
+            '',
+            '',
+            '',
+          ];
+          curRow++;
+        }
+        ws.getRow(curRow).values = [
+          'Error',
+          cumAnova.df_error,
+          parseFloat((cumAnova.ss_error ?? 0).toFixed(4)),
+          parseFloat((cumAnova.ms_error ?? 0).toFixed(4)),
+          '',
+          '',
+          '',
+          '',
+          '',
+        ];
+        curRow++;
+        ws.getRow(curRow).values = [
+          'Total',
+          cumAnova.df_total,
+          parseFloat((cumAnova.ss_total ?? 0).toFixed(4)),
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ];
+        curRow += 2;
+
+        // Per-treatment Cumulative Yield Means + LSD Groupings sub-table
+        if (cumAnova.treatmentMeans && Object.keys(cumAnova.treatmentMeans).length > 0) {
+          ws.getCell(`A${curRow}`).value = 'Cumulative Yield Treatment Means & LSD Groupings';
+          ws.getCell(`A${curRow}`).font = { bold: true, size: 10, color: { rgb: '34495E' } };
+          curRow++;
+          ws.getRow(curRow).values = ['Treatment', 'n (Units)', `Mean (${weightUnitLabel})`, 'LSD Group', 'Std Dev', 'SE', '95% CI Lower', '95% CI Upper'];
+          ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
+          ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '34495E' } };
+          curRow++;
+          Object.keys(cumAnova.treatmentMeans).forEach((trtKey, mIdx) => {
+            const tm = cumAnova.treatmentMeans[trtKey];
+            const trtLabel = this.treatmentNames[parseInt(trtKey, 10) - 1] || `Treatment ${trtKey}`;
+            ws.getRow(curRow).values = [
+              trtLabel,
+              tm.n,
+              parseFloat(Number(tm.mean).toFixed(2)),
+              tm.group || 'a',
+              parseFloat(Number(tm.sd || 0).toFixed(2)),
+              parseFloat(Number(tm.se || 0).toFixed(2)),
+              parseFloat(Number(tm.ci_lower || 0).toFixed(2)),
+              parseFloat(Number(tm.ci_upper || 0).toFixed(2)),
+            ];
+            if (mIdx % 2 === 1) {
+              ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
+            }
+            curRow++;
+          });
+        }
       } else {
         ws.getCell(`A${curRow}`).value = cumAnova?.error || 'NOT ANALYSED – Insufficient valid cumulative yield observations across treatments/blocks';
         ws.getCell(`A${curRow}`).font = { italic: true, color: { rgb: '7F8C8D' } };
@@ -3116,13 +3214,6 @@ export class AdvancedReportGenerator {
       const kb = normalizeReportDateKey(b) || String(b);
       return ka.localeCompare(kb);
     });
-    const trialStartKey = normalizeReportDateKey(this.trial?.Date);
-    const isBaselineDate = (d) => {
-      const dk = normalizeReportDateKey(d);
-      if (trialStartKey && dk && dk < trialStartKey) return true;
-      const matching = this.observations.filter(o => (o.date || this.trial.Date || 'N/A') === d);
-      return matching.length > 0 && matching.every(o => o.isPreApplicationBaseline || (o.daa !== undefined && o.daa !== null && Number(o.daa) < 0));
-    };
     
     // We will render charts for active fields that have data
     let chartIndex = 0;
@@ -3253,6 +3344,12 @@ export class AdvancedReportGenerator {
       };
     });
 
+    const isGramUnit = this.harvestPickings.some(p => {
+      const u = String(p.yieldUnit || '').toLowerCase();
+      return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
+    });
+    const weightUnitLabel = isGramUnit ? 'g' : 'kg';
+
     if (typeof document !== 'undefined') {
       try {
         const canvas1 = document.createElement('canvas');
@@ -3266,7 +3363,7 @@ export class AdvancedReportGenerator {
             animation: false,
             responsive: false,
             plugins: {
-              title: { display: true, text: 'Recorded Marketable Yield per Picking (kg)' }
+              title: { display: true, text: `Recorded Marketable Yield per Picking (${weightUnitLabel})` }
             }
           }
         });
