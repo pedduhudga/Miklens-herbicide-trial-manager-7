@@ -1125,13 +1125,23 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
       'harvest', 'harvestnumber', 'samplecount', 'date', 'timestamp', 'isbaseline',
       'isinvalid', 'ispreapplicationbaseline', 'id', 'source', 'notes', 'status',
       'weedstatus', 'weedcovermode', 'label', 'potlabel', 'potrow', 'potcol', 'category',
+      'updatedat', 'recordedat', 'createdat',
+      'weathertemp', 'weatherhumidity', 'weatherwind', 'weatherrain',
+      'soiltemp', 'soilmoisture', 'cumulativerainsinceapp', 'gddsinceapp',
+      'weathertempatobs', 'weatherhumidityatobs', 'weatherwindatobs',
     ]);
+    const normalizeKey = (k) => String(k || '').toLowerCase().replace(/[\s_-]+/g, '');
+    const parseStrictObsNum = (raw) => {
+      if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+      const s = String(raw).trim();
+      return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+    };
     const keys = [];
     const seen = new Set();
     const pushKey = (k) => {
       if (!k) return;
-      const kl = String(k).toLowerCase();
-      if (META.has(kl) || seen.has(kl)) return;
+      const kl = normalizeKey(k);
+      if (!kl || META.has(kl) || seen.has(kl)) return;
       seen.add(kl);
       keys.push(k);
     };
@@ -1152,7 +1162,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
         Object.keys(o).forEach(k => {
           const raw = o[k];
           if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return;
-          if (Number.isFinite(parseFloat(raw))) pushKey(k);
+          if (Number.isFinite(parseStrictObsNum(raw))) pushKey(k);
         });
       });
     });

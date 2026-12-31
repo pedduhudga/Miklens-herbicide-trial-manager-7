@@ -170,7 +170,18 @@ const REPORT_METADATA_KEYS = new Set([
   'isinvalid', 'ispreapplicationbaseline', 'id', 'source', 'notes', 'status',
   'weedstatus', 'weedcovermode', 'label', 'potlabel', 'potrow', 'potcol',
   'category', 'totalfruitweight',
+  'updatedat', 'recordedat', 'createdat',
+  'weathertemp', 'weatherhumidity', 'weatherwind', 'weatherrain',
+  'soiltemp', 'soilmoisture', 'cumulativerainsinceapp', 'gddsinceapp',
+  'weathertempatobs', 'weatherhumidityatobs', 'weatherwindatobs',
 ]);
+
+const normalizeObsFieldKey = (k) => String(k || '').toLowerCase().replace(/[\s_-]+/g, '');
+const parseStrictObsNum = (raw) => {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  const s = String(raw).trim();
+  return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+};
 
 function labelToCamelKey(label) {
   const clean = String(label || '').replace(/[^a-zA-Z0-9\s]/g, '').trim();
@@ -195,8 +206,8 @@ export function getParametersWithData(subTrials, categoryId, project = null) {
   const seenLower = new Set();
   const pushCandidate = (k) => {
     if (!k) return;
-    const kl = String(k).toLowerCase();
-    if (REPORT_METADATA_KEYS.has(kl) || seenLower.has(kl)) return;
+    const kl = normalizeObsFieldKey(k);
+    if (!kl || REPORT_METADATA_KEYS.has(kl) || seenLower.has(kl)) return;
     seenLower.add(kl);
     candidateKeys.push(k);
   };
@@ -215,7 +226,7 @@ export function getParametersWithData(subTrials, categoryId, project = null) {
       for (const k of Object.keys(obs)) {
         const raw = obs[k];
         if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') continue;
-        if (toNum(raw) !== null) pushCandidate(k);
+        if (Number.isFinite(parseStrictObsNum(raw))) pushCandidate(k);
       }
     }
   }

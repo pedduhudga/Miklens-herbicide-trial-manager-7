@@ -206,4 +206,74 @@ describe('Part B — Universal Sparse Trial Report Wiring', () => {
     expect(confirmIdx).toBeGreaterThan(-1);
     expect(applyUpdateIdx).toBeGreaterThan(confirmIdx);
   });
+
+  it('rejects ISO timestamps, weather/soil metadata keys, and space/underscore key aliases during dynamic discovery', () => {
+    const noisyProject = { ID: 'PROJ-NOISY', Name: 'Noisy Pot Trial', Category: 'nutrition', Design: 'PotTrial' };
+    const noisyTrials = [
+      {
+        ID: 'NT-1',
+        ProjectID: noisyProject.ID,
+        Category: 'nutrition',
+        FormulationName: 'NPK Test',
+        Replication: 1,
+        PlotNumber: '1',
+        Date: '2026-12-01',
+        EfficacyDataJSON: JSON.stringify([
+          {
+            date: '2026-12-31',
+            daa: 30,
+            plantHeight: 65,
+            plant_height: 65,
+            'Plant Height': 65,
+            updatedAt: '2026-12-31T09:15:00.000Z',
+            recordedAt: '2026-12-31T09:10:00.000Z',
+            createdAt: '2026-12-01T08:00:00.000Z',
+            customTag: '2026-12-31T10:00:00Z',
+            weatherTemp: 28.5,
+            weatherHumidity: 62,
+            weatherWind: 5.2,
+            weatherRain: 0,
+            soilTemp: 24.1,
+            soilMoisture: 31,
+            cumulativeRainSinceApp: 14.5,
+            gddSinceApp: 420,
+            weatherTempAtObs: 29,
+            weatherHumidityAtObs: 58,
+            weatherWindAtObs: 4.5,
+            realCustomMetric: 12.4,
+          },
+        ]),
+      },
+    ];
+
+    const blocked = [
+      'plant_height', 'Plant Height', 'updatedAt', 'recordedAt', 'createdAt', 'customTag',
+      'weatherTemp', 'weatherHumidity', 'weatherWind', 'weatherRain',
+      'soilTemp', 'soilMoisture', 'cumulativeRainSinceApp', 'gddSinceApp',
+      'weatherTempAtObs', 'weatherHumidityAtObs', 'weatherWindAtObs',
+    ];
+
+    // 1. reportDataBuilder
+    const rdbParams = getParametersWithData(noisyTrials, 'nutrition', noisyProject);
+    expect(rdbParams).toContain('plantHeight');
+    expect(rdbParams).toContain('realCustomMetric');
+    blocked.forEach(k => expect(rdbParams).not.toContain(k));
+
+    // 2. institutionalReportBridge
+    const inst = buildInstitutionalReportData(noisyProject, {
+      projects: [noisyProject],
+      trials: noisyTrials,
+      activeCategory: 'nutrition',
+    });
+    expect(inst.discoveredParameters).toContain('plantHeight');
+    expect(inst.discoveredParameters).toContain('realCustomMetric');
+    blocked.forEach(k => expect(inst.discoveredParameters).not.toContain(k));
+
+    // 3. AdvancedReportGenerator
+    const gen = new AdvancedReportGenerator(noisyTrials, 'nutrition', noisyProject);
+    const argKeys = gen.activeFields.map(f => f.key);
+    expect(argKeys).toContain('plantHeight');
+    expect(argKeys).toContain('realCustomMetric');
+    blocked.forEach(k => expect(argKeys).not.toContain(k));
+  });
 });

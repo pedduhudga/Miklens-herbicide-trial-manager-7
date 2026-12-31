@@ -643,8 +643,18 @@ export class AdvancedReportGenerator {
       'isinvalid', 'ispreapplicationbaseline', 'id', 'source', 'notes', 'status',
       'weedstatus', 'weedcovermode', 'label', 'potlabel', 'potrow', 'potcol',
       'category', 'totalfruitweight', 'flowerstage',
+      'updatedat', 'recordedat', 'createdat',
+      'weathertemp', 'weatherhumidity', 'weatherwind', 'weatherrain',
+      'soiltemp', 'soilmoisture', 'cumulativerainsinceapp', 'gddsinceapp',
+      'weathertempatobs', 'weatherhumidityatobs', 'weatherwindatobs',
     ]);
-    const existingFieldKeysLower = new Set(this.activeFields.map(f => f.key.toLowerCase()));
+    const normalizeFieldKey = (k) => String(k || '').toLowerCase().replace(/[\s_-]+/g, '');
+    const parseStrictObsNum = (raw) => {
+      if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+      const s = String(raw).trim();
+      return /^-?\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+    };
+    const existingFieldKeysLower = new Set(this.activeFields.map(f => normalizeFieldKey(f.key)));
     const humanizeKey = (k) => k
       .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
       .replace(/[_-]+/g, ' ')
@@ -653,11 +663,11 @@ export class AdvancedReportGenerator {
     this.observations.forEach(obs => {
       if (!obs || typeof obs !== 'object') return;
       Object.keys(obs).forEach(k => {
-        const kl = k.toLowerCase();
-        if (META_OBS_KEYS.has(kl) || existingFieldKeysLower.has(kl)) return;
+        const kl = normalizeFieldKey(k);
+        if (!kl || META_OBS_KEYS.has(kl) || existingFieldKeysLower.has(kl)) return;
         const raw = obs[k];
         if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return;
-        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        const num = parseStrictObsNum(raw);
         if (!Number.isFinite(num)) return;
         existingFieldKeysLower.add(kl);
         this.activeFields.push({ key: k, label: humanizeKey(k) });
