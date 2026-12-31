@@ -11,51 +11,116 @@ import { getLayoutRandomizationMeta } from '../../utils/potLayoutUtils.js';
  * Differentiates valid non-zero measurements, genuine zero readings (e.g. 0% symptoms/tillers),
  * and unmeasured/missing cells. Never hardcodes 100% or counts only row presence.
  */
-export function computeDataCompleteness(observations = [], activeFields = []) {
+export function computeDataCompleteness(observations = [], activeFields = [], layoutOptions = {}) {
   const rows = Array.isArray(observations) ? observations : [];
   const fields = (Array.isArray(activeFields) ? activeFields : []).filter(
     f => f && f.key && !['nue', 'audpc', 'AUDPC', 'rootToShootRatio'].includes(f.key)
   );
-  const totalRows = rows.length;
-  const totalExpectedCells = totalRows * fields.length;
+  const baseTotalRows = rows.length;
 
+  let totalExpectedCells = 0;
   let validCells = 0;
   let trueZeroCells = 0;
+  let duplicatedDerivedCellsExcluded = 0;
   let parametersWithMissing = 0;
   const perParameter = {};
 
   fields.forEach(f => {
-    let validCount = 0;
-    let trueZeroCount = 0;
+    const isHeight = f.key.toLowerCase().replace(/\s/g, '') === 'plantheight';
+    const isStringStage = f.key === 'flowerStage' || f.key === 'fruitHealthNote';
+    let rawValidCount = 0;
+    const validByDate = new Map();
+
     rows.forEach(obs => {
       if (!obs) return;
-      if (f.key.toLowerCase().replace(/\s/g, '') === 'plantheight' && Array.isArray(obs.potHeights)) {
+      if (isHeight && Array.isArray(obs.potHeights)) {
         const validHeights = obs.potHeights.map(h => parseFloat(h)).filter(v => Number.isFinite(v));
         if (validHeights.length > 0) {
-          validCount++;
-          if (validHeights.every(v => v === 0)) trueZeroCount++;
+          rawValidCount++;
+          const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
+          if (!validByDate.has(dKey)) validByDate.set(dKey, []);
+          validByDate.get(dKey).push({ obs, isZero: validHeights.every(v => v === 0) });
           return;
         }
       }
       const raw = obs[f.key];
       if (raw === undefined || raw === null || raw === '') return;
-      if (f.key === 'flowerStage' || f.key === 'fruitHealthNote') {
+      if (isStringStage) {
         const s = String(raw).trim();
         if (s.length > 0) {
-          validCount++;
-          if (s === '0' || s.toLowerCase() === 'none') trueZeroCount++;
+          rawValidCount++;
+          const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
+          if (!validByDate.has(dKey)) validByDate.set(dKey, []);
+          validByDate.get(dKey).push({ obs, isZero: s === '0' || s.toLowerCase() === 'none' });
         }
         return;
       }
       const num = parseFloat(raw);
       if (!Number.isFinite(num)) return;
       if (f.key === 'fruitHealthScore' && num <= 0) return;
-      validCount++;
-      if (num === 0) trueZeroCount++;
+      rawValidCount++;
+      const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
+      if (!validByDate.has(dKey)) validByDate.set(dKey, []);
+      validByDate.get(dKey).push({ obs, isZero: num === 0 });
     });
 
-    const missingCount = Math.max(0, totalRows - validCount);
+    // Detect row/column-pooled metrics so repeated derived pot cells are NOT counted as independent pot observations
+    let isPooledField = false;
+    let axisKey = null;
+    let unitLabel = 'Row';
+    if (!isHeight && !isStringStage && validByDate.size > 0) {
+      let allDatesPooled = true;
+      for (const entries of validByDate.values()) {
+        const check = detectStripeUnitBulkMetric(entries.map(e => e.obs), f.key, layoutOptions);
+        if (!check.isRowBulk) {
+          allDatesPooled = false;
+          break;
+        }
+        axisKey = check.axisKey;
+        unitLabel = check.unitLabel || 'Row';
+      }
+      isPooledField = allDatesPooled && Boolean(axisKey);
+    }
+
+    let validCount = 0;
+    let trueZeroCount = 0;
+    let fieldTotalRows = baseTotalRows;
+
+    if (isPooledField && axisKey) {
+      const axisFallback = axisKey === 'potCol' ? 'PotCol' : 'PotRow';
+      const allUnitDateKeys = new Set(
+        rows.map(o => {
+          const uVal = String(o?.[axisKey] ?? o?.[axisFallback] ?? o?.plot ?? o?.plotNumber ?? '').trim();
+          const dKey = normalizeReportDateKey(o?.date) || String(o?.date || 'SINGLE');
+          return `${uVal}__${dKey}`;
+        })
+      );
+      fieldTotalRows = allUnitDateKeys.size || 0;
+      const seenUnitDate = new Set();
+      validByDate.forEach((entries, dKey) => {
+        entries.forEach(({ obs, isZero }) => {
+          const uVal = String(obs?.[axisKey] ?? obs?.[axisFallback] ?? obs?.plot ?? obs?.plotNumber ?? '').trim();
+          const uk = `${uVal}__${dKey}`;
+          if (seenUnitDate.has(uk)) return;
+          seenUnitDate.add(uk);
+          validCount++;
+          if (isZero) trueZeroCount++;
+        });
+      });
+      if (fieldTotalRows < validCount) fieldTotalRows = validCount;
+      duplicatedDerivedCellsExcluded += Math.max(0, rawValidCount - validCount);
+    } else {
+      validCount = rawValidCount;
+      validByDate.forEach((entries) => {
+        entries.forEach(({ isZero }) => {
+          if (isZero) trueZeroCount++;
+        });
+      });
+    }
+
+    const missingCount = Math.max(0, fieldTotalRows - validCount);
     if (missingCount > 0) parametersWithMissing++;
+    totalExpectedCells += fieldTotalRows;
     validCells += validCount;
     trueZeroCells += trueZeroCount;
 
@@ -66,8 +131,11 @@ export function computeDataCompleteness(observations = [], activeFields = []) {
       trueZeroCount,
       nonZeroCount: validCount - trueZeroCount,
       missingCount,
-      totalRows,
-      completenessPct: totalRows > 0 ? parseFloat(((validCount / totalRows) * 100).toFixed(1)) : 0
+      totalRows: fieldTotalRows,
+      isPooled: isPooledField,
+      unitLabel: isPooledField ? unitLabel : null,
+      duplicatedDerivedCells: isPooledField ? Math.max(0, rawValidCount - validCount) : 0,
+      completenessPct: fieldTotalRows > 0 ? parseFloat(((validCount / fieldTotalRows) * 100).toFixed(1)) : 0
     };
   });
 
@@ -78,13 +146,14 @@ export function computeDataCompleteness(observations = [], activeFields = []) {
     : 0;
 
   return {
-    totalRows,
+    totalRows: baseTotalRows,
     parameterCount: fields.length,
     totalExpectedCells,
     validCells,
     trueZeroCells,
     measuredNonZeroCells,
     missingCells,
+    duplicatedDerivedCellsExcluded,
     parametersWithMissing,
     completenessPct,
     perParameter
@@ -457,12 +526,15 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
   });
 
   // Rule 6: Zero-Coercion Protection
-  const completeness = computeDataCompleteness(observations, activeFields);
+  const completeness = computeDataCompleteness(observations, activeFields, layoutOptions);
+  const pooledExclusionNote = completeness.duplicatedDerivedCellsExcluded > 0
+    ? ` (excludes ${completeness.duplicatedDerivedCellsExcluded} repeated derived pooled-harvest pot cells)`
+    : '';
   rules.push({
     ruleNumber: 6,
     ruleName: 'Zero-Coercion & Missing Data Integrity',
     passed: true,
-    finding: `PASS — ${completeness.missingCells} unmeasured cells preserved as blank/null; ${completeness.trueZeroCells} genuine biological zero readings differentiated from missing records.`
+    finding: `PASS — ${completeness.missingCells} unmeasured cells preserved as blank/null; ${completeness.trueZeroCells} genuine biological zero readings differentiated from missing records${pooledExclusionNote}.`
   });
 
   // Rule 7: Regulatory Equivalence Safeguard
@@ -1608,7 +1680,28 @@ export function resolveHarvestWordingContext(harvestPickings = [], options = {})
   else if (isGramUnit) weightUnit = 'g';
   else if (isTonneUnit) weightUnit = 't';
 
-  const isPooled = Boolean(options.isPooled) || list.some(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'));
+  const pooledMetricKey = list.some(p => Number.isFinite(parseFloat(p?.flowerWeight)))
+    ? 'flowerWeight'
+    : list.some(p => Number.isFinite(parseFloat(p?.fruitWeight)))
+      ? 'fruitWeight'
+      : 'actualMarketableWeight';
+  const hasExplicitPooledFlag = list.some(p =>
+    p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col' || p?.harvestUnit === 'plot' || Number(p?.plantsInUnit) > 1)
+  );
+  const isPooledByStripeFallback = () => {
+    if (!options.potLayout || list.length === 0) return false;
+    const dGroups = new Map();
+    list.forEach(p => {
+      const dk = normalizeReportDateKey(p?.harvestDate || p?.date) || String(p?.harvestDate || p?.date || 'SINGLE');
+      if (!dGroups.has(dk)) dGroups.set(dk, []);
+      dGroups.get(dk).push(p);
+    });
+    const stripeOpts = { potLayout: options.potLayout, potStripeDirection: options.potStripeDirection || '' };
+    return dGroups.size > 0 && Array.from(dGroups.values()).every(rows => detectStripeUnitBulkMetric(rows, pooledMetricKey, stripeOpts).isRowBulk);
+  };
+  const isPooled = Boolean(options.isPooled)
+    || hasExplicitPooledFlag
+    || isPooledByStripeFallback();
 
   let unitNoun = 'plot';
   if (/\/ha/i.test(explicitUnit)) unitNoun = 'ha';
@@ -1619,9 +1712,11 @@ export function resolveHarvestWordingContext(harvestPickings = [], options = {})
 
   const rateUnit = isAreaUnit
     ? explicitUnit
-    : explicitUnit.includes('/')
-      ? (isPooled ? `${weightUnit}/plant` : explicitUnit)
-      : `${weightUnit}/${unitNoun}`;
+    : isPooled
+      ? `${weightUnit}/plant`
+      : explicitUnit.includes('/')
+        ? explicitUnit
+        : `${weightUnit}/${unitNoun}`;
 
   const nounTitle = unitNoun === 'm²' ? 'm²' : unitNoun.charAt(0).toUpperCase() + unitNoun.slice(1);
   const isYieldWord = metricLabel === 'Yield';
@@ -1777,9 +1872,15 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       : pickingsList.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
         ? 'fruitWeight'
         : 'actualMarketableWeight';
-    const isPooledPick = pickingsList.every(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'))
-      || detectStripeUnitBulkMetric(pickingsList, pickMetricKey, potStripeOpts).isRowBulk;
-    const hCtx = resolveHarvestWordingContext(pickingsList, { activeFields, isPooled: isPooledPick });
+    const pickDateGroupsInterp = new Map();
+    pickingsList.forEach(p => {
+      const dk = normalizeReportDateKey(p?.harvestDate || p?.date) || String(p?.harvestDate || p?.date || 'SINGLE');
+      if (!pickDateGroupsInterp.has(dk)) pickDateGroupsInterp.set(dk, []);
+      pickDateGroupsInterp.get(dk).push(p);
+    });
+    const isPooledPick = pickingsList.every(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col' || p?.harvestUnit === 'plot'))
+      || (pickDateGroupsInterp.size > 0 && Array.from(pickDateGroupsInterp.values()).every(rows => detectStripeUnitBulkMetric(rows, pickMetricKey, potStripeOpts).isRowBulk));
+    const hCtx = resolveHarvestWordingContext(pickingsList, { activeFields, isPooled: isPooledPick, ...potStripeOpts });
     const unitLabel = hCtx.weightUnit;
     const yieldRateUnit = hCtx.rateUnit;
     const unitPlural = hCtx.unitNoun === 'plant' ? 'plants' : hCtx.unitNoun === 'pot' ? 'pots' : hCtx.unitNoun === 'plot' ? 'plots' : hCtx.unitNoun;

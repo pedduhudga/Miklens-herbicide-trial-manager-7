@@ -2036,4 +2036,82 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(ySheetText).toContain('Mean Yield / ha (kg/ha)');
     expect(ySheetText).not.toContain('Cumulative Treatment Harvest Yield Summary');
   });
+
+  it('Sprint H: aligns pooled per-plant unit (g/plant vs g/pot) across Narrative/prompt/Post-Harvest and reconciles Assessment Summary Section 1 completeness with Section 2 sum (zero duplicated pooled cells)', async () => {
+    // 1. Non-pooled individual pot harvest MUST keep g/pot; pooled row/col/plot harvest MUST use g/plant even when raw yieldUnit is 'g/pot'
+    const indivPotPicks = [
+      { treatmentName: 'Control', treatmentNumber: 1, rep: 1, plotNumber: '101', harvestDate: '2026-12-04', actualMarketableWeight: 20, flowerWeight: 20, yieldUnit: 'g/pot' },
+      { treatmentName: 'Control', treatmentNumber: 1, rep: 2, plotNumber: '102', harvestDate: '2026-12-04', actualMarketableWeight: 24, flowerWeight: 24, yieldUnit: 'g/pot' },
+      { treatmentName: 'Trt A', treatmentNumber: 2, rep: 1, plotNumber: '201', harvestDate: '2026-12-04', actualMarketableWeight: 30, flowerWeight: 30, yieldUnit: 'g/pot' },
+      { treatmentName: 'Trt A', treatmentNumber: 2, rep: 2, plotNumber: '202', harvestDate: '2026-12-04', actualMarketableWeight: 36, flowerWeight: 36, yieldUnit: 'g/pot' },
+    ];
+    const indivInterp = compileAgronomicInterpretation(
+      indivPotPicks.map(p => ({ date: p.harvestDate, daa: 21, treatment: p.treatmentName, treatmentNumber: p.treatmentNumber, rep: p.rep, plot: p.plotNumber, flowerWeight: p.flowerWeight })),
+      [],
+      ['Control', 'Trt A'],
+      'nutrition',
+      'PotTrial',
+      '2026-11-13',
+      indivPotPicks
+    );
+    expect(indivInterp).toContain('g/pot');
+    expect(indivInterp).not.toContain('g/plant');
+
+    const pooledPotPicks = [
+      { treatmentName: 'Control', treatmentNumber: 1, rep: 1, potRow: 1, potCol: 1, plotNumber: '101', harvestDate: '2026-12-04', actualMarketableWeight: 25, flowerWeight: 25, yieldUnit: 'g/pot', isPooled: true, harvestUnit: 'row', plantsInUnit: 2 },
+      { treatmentName: 'Control', treatmentNumber: 1, rep: 2, potRow: 1, potCol: 2, plotNumber: '102', harvestDate: '2026-12-04', actualMarketableWeight: 25, flowerWeight: 25, yieldUnit: 'g/pot', isPooled: true, harvestUnit: 'row', plantsInUnit: 2 },
+      { treatmentName: 'Trt A', treatmentNumber: 2, rep: 1, potRow: 2, potCol: 1, plotNumber: '201', harvestDate: '2026-12-04', actualMarketableWeight: 40, flowerWeight: 40, yieldUnit: 'g/pot', isPooled: true, harvestUnit: 'row', plantsInUnit: 2 },
+      { treatmentName: 'Trt A', treatmentNumber: 2, rep: 2, potRow: 2, potCol: 2, plotNumber: '202', harvestDate: '2026-12-04', actualMarketableWeight: 40, flowerWeight: 40, yieldUnit: 'g/pot', isPooled: true, harvestUnit: 'row', plantsInUnit: 2 },
+    ];
+    const pooledRules = buildDynamicPromptRules({
+      category: 'nutrition', activeFields: [{ key: 'flowerWeight', label: 'Flower Weight (g)' }],
+      design: 'PotTrial', designLabel: 'Pot Trial (Horizontal Stripe Layout — Non-Randomized)',
+      potLayout: 'stripe', potStripeDirection: 'Horizontal Rows',
+      harvestPickings: pooledPotPicks, observations: [], treatmentNames: ['Control', 'Trt A'],
+    });
+    expect(pooledRules).toContain('g/plant');
+    expect(pooledRules).not.toContain('g/pot');
+
+    // 2. Legacy unflagged pooled stripe harvest also resolves to g/plant (via potLayout fallback) & Section 1 matches Section 2 sum exactly
+    const projH = { ID: 'SG-H', Name: 'Sprint H Completeness', Category: 'nutrition', Crop: 'Flower Crop', Design: 'PotTrial', PotLayout: 'stripe', PotStripeDirection: 'Horizontal Rows', PotRows: 4, PotCols: 4, StartDate: '2026-11-01' };
+    const trialsH = [];
+    [{ row: 1, trt: 'Untreated Control', ctrl: true, fl: [40, 20] }, { row: 2, trt: 'Untreated Control', ctrl: true, fl: [30, 15] }, { row: 3, trt: 'NPK Test', ctrl: false, fl: [50, 25] }, { row: 4, trt: 'NPK Test', ctrl: false, fl: [45, 30] }].forEach(({ row, trt, ctrl, fl }) => {
+      for (let col = 1; col <= 4; col++) {
+        trialsH.push({
+          ID: `SH-${row}-${col}`, ProjectID: projH.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+          FormulationName: trt, IsControl: ctrl, PotRow: row, PotCol: col, Replication: String(col), PlotNumber: String(row * 100 + col), Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-11-10', daa: 9, plantHeight: 30 + row + col, visualVigor: 7 },
+            { date: '2026-12-01', daa: 30, flowerWeight: fl[0] },
+            { date: '2026-12-15', daa: 44, flowerWeight: fl[1] },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+    const genH = new AdvancedReportGenerator(trialsH, 'nutrition', projH);
+    await genH.createNarrativeSheet();
+    await genH.createAssessmentSummarySheet();
+    const sumRowsH = getWorksheetRows(genH.workbook.getWorksheet('Assessment Summary'));
+    const sec1ValidRow = sumRowsH.find(r => String(r[0] || '') === 'Valid Recorded Observations');
+    const sec1TotalRow = sumRowsH.find(r => String(r[0] || '') === 'Total Matrix Cells Evaluated');
+    const sec1ValidNum = parseInt(String(sec1ValidRow[1]).split('/')[0].trim(), 10);
+    // 16 plantHeight + 16 visualVigor + 8 pooled row-date flowerWeight (NOT 32!) = 40
+    const sec2Start = sumRowsH.findIndex(r => String(r[0] || '').includes('2. OVERALL OBSERVATION STATISTICS'));
+    const sec2End = sumRowsH.findIndex(r => String(r[0] || '').includes('3.'));
+    const sec2ValidSum = sumRowsH
+      .slice(sec2Start + 2, sec2End)
+      .filter(r => r[0] && !String(r[0]).startsWith('↳') && !String(r[0]).startsWith('*'))
+      .reduce((s, r) => s + (Number(r[8]) || 0), 0);
+    expect(sec2ValidSum).toBe(40);
+    expect(sec1ValidNum).toBe(sec2ValidSum);
+    expect(String(sec1TotalRow[1])).toContain('excludes 24 repeated derived pooled-harvest pot cells');
+
+    const qcH = runReportQualityControlAudit(genH.observations, genH.activeFields, genH.treatmentNames, 'PotTrial', null, null, genH.getPotStripeOptions());
+    expect(qcH.rules.find(r => r.ruleNumber === 6).finding).toContain('excludes 24 repeated derived pooled-harvest pot cells');
+
+    const narrH = getWorksheetRows(genH.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
+    expect(narrH).toContain('g/plant');
+    expect(narrH).not.toContain('g/pot');
+  });
 });

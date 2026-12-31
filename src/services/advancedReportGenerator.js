@@ -91,6 +91,7 @@ export function buildDynamicPromptRules({
   design,
   designLabel,
   potLayout = '',
+  potStripeDirection = '',
   anovaResults = null,
   harvestPickings = [],
   observations = [],
@@ -114,7 +115,7 @@ export function buildDynamicPromptRules({
     ['yield', 'Yield', 'yieldKgPlot', 'flowerWeight', 'fruitWeight', 'totalFruitWeight', 'biomassWeight', 'grainWeight']
       .some(k => Number.isFinite(parseFloat(o?.[k])) && parseFloat(o[k]) > 0)
   );
-  const hCtx = resolveHarvestWordingContext(harvestPickings, { activeFields });
+  const hCtx = resolveHarvestWordingContext(harvestPickings, { activeFields, potLayout, potStripeDirection });
   const observedParamLabels = activeFields.map(f => f?.label || f?.key).filter(Boolean).join(', ') || 'recorded parameters';
 
   const rules = [
@@ -129,8 +130,8 @@ export function buildDynamicPromptRules({
     hasAnyYield
       ? (hCtx.isPooled
           ? (hCtx.isMultiPicking
-              ? `7. POOLED HARVEST WORDING: ${hCtx.metricYieldPhrase} data come from pooled units divided by plants per unit — NEVER describe them as "subsampled individual weights". Distinguish cumulative ${hCtx.metricLabel.toLowerCase()} yield (summed across all picking dates) from final-picking mean yield per ${hCtx.unitNoun}.`
-              : `7. POOLED HARVEST WORDING: ${hCtx.metricYieldPhrase} data come from a single pooled harvest divided by plants per unit — NEVER describe them as "subsampled individual weights", "cumulative", or "final-picking".`)
+              ? `7. POOLED HARVEST WORDING: ${hCtx.metricYieldPhrase} data come from pooled units divided by plants per unit — NEVER describe them as "subsampled individual weights". Distinguish cumulative ${hCtx.metricLabel.toLowerCase()} yield (summed across all picking dates, ${hCtx.rateUnit}) from final-picking mean yield per ${hCtx.unitNoun} (${hCtx.rateUnit}), keeping total pooled harvest (${hCtx.weightUnit}) clearly separate.`
+              : `7. POOLED HARVEST WORDING: ${hCtx.metricYieldPhrase} data come from a single pooled harvest divided by plants per unit (${hCtx.rateUnit}) — NEVER describe them as "subsampled individual weights", "cumulative", or "final-picking". Keep total pooled harvest (${hCtx.weightUnit}) clearly separate from per-${hCtx.unitNoun} means.`)
           : (hCtx.isMultiPicking
               ? `7. HARVEST WORDING: Refer accurately to ${hCtx.metricYieldPhrase} across ${hCtx.pickingDateCount} picking dates using exact unit "${hCtx.rateUnit}".`
               : `7. HARVEST WORDING: Only a single harvest date was recorded (${hCtx.metricYieldPhrase} in "${hCtx.rateUnit}") — do NOT describe it as "cumulative" or "final-picking".`))
@@ -167,6 +168,7 @@ async function generateNarrativeWithAI(trial, category, observations, activeFiel
       design,
       designLabel: designNoteForPrompt,
       potLayout: layoutOptions?.potLayout || '',
+      potStripeDirection: layoutOptions?.potStripeDirection || '',
       anovaResults,
       harvestPickings,
       observations,
@@ -207,6 +209,7 @@ async function generateConclusionsWithAI(trial, category, activeFields, observat
       design,
       designLabel: designNoteForPrompt,
       potLayout: layoutOptions?.potLayout || '',
+      potStripeDirection: layoutOptions?.potStripeDirection || '',
       anovaResults,
       harvestPickings,
       observations,
@@ -1518,7 +1521,20 @@ export class AdvancedReportGenerator {
           : this.harvestPickings.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
             ? 'fruitWeight'
             : 'actualMarketableWeight';
-        const narrPoolCheck = detectStripeUnitBulkMetric(this.harvestPickings, narrPickMetric, this.getPotStripeOptions());
+        const pDateGroupsN = new Map();
+        this.harvestPickings.forEach(p => {
+          const dk = normalizeReportDateKey(p.harvestDate || p.date) || String(p.harvestDate || p.date || 'SINGLE');
+          if (!pDateGroupsN.has(dk)) pDateGroupsN.set(dk, []);
+          pDateGroupsN.get(dk).push(p);
+        });
+        const stripeOptsN = this.getPotStripeOptions();
+        let narrAxisKey = null;
+        const narrAllDatesBulk = pDateGroupsN.size > 0 && Array.from(pDateGroupsN.values()).every(rows => {
+          const chk = detectStripeUnitBulkMetric(rows, narrPickMetric, stripeOptsN);
+          if (chk.isRowBulk) narrAxisKey = chk.axisKey;
+          return chk.isRowBulk;
+        });
+        const narrPoolCheck = { isRowBulk: narrAllDatesBulk, axisKey: narrAxisKey };
         if (narrPoolCheck.isRowBulk || this.harvestPickings.some(p => p?.isPooled)) {
           const hCtxN = resolveHarvestWordingContext(this.harvestPickings, { activeFields: this.activeFields, isPooled: true });
           const unitRateN = hCtxN.rateUnit;
@@ -2589,8 +2605,8 @@ export class AdvancedReportGenerator {
     const daas = [...new Set(this.observations.map(o => o.daa ?? 0))].sort((a,b)=>a-b);
     const daaRange = daas.length > 0 ? `${daas[0]} - ${daas[daas.length - 1]} DAA` : 'N/A';
 
-    // Real cell-level parameter completeness (NEVER hardcoded to 100%)
-    const completeness = computeDataCompleteness(this.observations, this.activeFields);
+    // Real cell-level parameter completeness (excludes repeated derived pooled-harvest pot cells!)
+    const completeness = computeDataCompleteness(this.observations, this.activeFields, this.getPotStripeOptions());
 
     // Identify any pre-trial baseline assessment dates
     const startKey = normalizeReportDateKey(this.trial.Date);
@@ -2631,7 +2647,9 @@ export class AdvancedReportGenerator {
       ['Plot-Date Records Logged', this.observations.length],
       ['DAA Range Covered', daaRange],
       ['Pre-Application Baseline Dates', baselineDates.length > 0 ? `${baselineDates.join(', ')} (before Trial Start ${this.trial.Date})` : 'None'],
-      ['Total Matrix Cells Evaluated', `${completeness.totalExpectedCells} (${this.observations.length} plot records × ${completeness.parameterCount} active parameters)`],
+      ['Total Matrix Cells Evaluated', completeness.duplicatedDerivedCellsExcluded > 0
+        ? `${completeness.totalExpectedCells} (excludes ${completeness.duplicatedDerivedCellsExcluded} repeated derived pooled-harvest pot cells)`
+        : `${completeness.totalExpectedCells} (${this.observations.length} plot records × ${completeness.parameterCount} active parameters)`],
       ['Valid Recorded Observations', `${completeness.validCells} / ${completeness.totalExpectedCells} (${completeness.completenessPct.toFixed(1)}% completeness)`],
       ['↳ Genuine Zero Measurements', `${completeness.trueZeroCells} cells (valid biological readings, e.g. 0% symptoms / clean foliage)`],
       ['↳ Measured Non-Zero Values', `${completeness.measuredNonZeroCells} cells`],
