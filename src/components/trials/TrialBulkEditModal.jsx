@@ -36,6 +36,28 @@ export default function TrialBulkEditModal({
         </p>
         <div className="space-y-3">
           <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Treatment / Formulation Name</label>
+            <input
+              type="text"
+              value={bulkEditForm.FormulationName || ''}
+              onChange={(e) => setBulkEditForm((p) => ({ ...p, FormulationName: e.target.value }))}
+              className="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-400"
+              placeholder="Leave blank to keep existing"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Control Role</label>
+            <select
+              value={bulkEditForm.IsControl ?? ''}
+              onChange={(e) => setBulkEditForm((p) => ({ ...p, IsControl: e.target.value }))}
+              className="w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+            >
+              <option value="">-- No Change --</option>
+              <option value="true">Untreated Control</option>
+              <option value="false">Experimental Treatment</option>
+            </select>
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">Investigator Name</label>
             <input
               type="text"
@@ -152,6 +174,13 @@ export default function TrialBulkEditModal({
                 return;
               }
               const updates = {};
+              if (bulkEditForm.FormulationName?.trim()) updates.FormulationName = bulkEditForm.FormulationName.trim();
+              if (bulkEditForm.IsControl === 'true') {
+                updates.IsControl = true;
+                updates.FormulationID = '';
+              } else if (bulkEditForm.IsControl === 'false') {
+                updates.IsControl = false;
+              }
               if (bulkEditForm.InvestigatorName.trim()) updates.InvestigatorName = bulkEditForm.InvestigatorName.trim();
               if (bulkEditForm.Location.trim()) updates.Location = bulkEditForm.Location.trim();
               if (bulkEditForm.Result) updates.Result = bulkEditForm.Result;
@@ -191,7 +220,7 @@ export default function TrialBulkEditModal({
                 });
                 return;
               }
-              setBulkEditForm({ InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
+              setBulkEditForm({ FormulationName: '', IsControl: '', InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
               onClose();
               clearBulk();
               toastService.show({ msg: `${successCount} trials updated`, type: 'success' });

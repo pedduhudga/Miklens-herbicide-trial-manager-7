@@ -26,6 +26,14 @@ import {
 } from 'lucide-react';
 import Chart from 'chart.js/auto';
 import { safeJsonParse } from '../utils/helpers.js';
+import {
+  getDynamicTreatmentColor,
+  dedupeProjectTreatments,
+  buildInitialRowOrder,
+  getPotRowAssignmentsMap,
+  trialHasRecordedData,
+  planInPlacePotLayoutUpdate,
+} from '../utils/potLayoutUtils.js';
 import { AnalysisEngine, validateEfficacyData, resolveProjectAnalysisContext, extractLatestValidTrialMetric } from '../utils/analysisUtils.js';
 const PlotMap = lazy(() => import('../components/PlotMap.jsx'));
 import { toDatetimeLocal, calculateDAA } from '../utils/dateUtils.js';
@@ -428,6 +436,7 @@ export default function Projects({ onMenuClick }) {
   });
   const [randomizeTreatments, setRandomizeTreatments] = useState([]);
   const [customColumnOrder, setCustomColumnOrder] = useState([]);
+  const [customRowOrder, setCustomRowOrder] = useState([]);
   const [lockedColumns, setLockedColumns] = useState({});
   const [customiseReportModalOpen, setCustomiseReportModalOpen] = useState(false);
   const [reportFieldSelection, setReportFieldSelection] = useState({});
@@ -458,40 +467,8 @@ export default function Projects({ onMenuClick }) {
 
   const getPotRowAssignments = useCallback((potRowsCount, treatmentsList) => {
     const pTrials = (state.trials || []).filter(t => activeProjectId && String(t.ProjectID) === String(activeProjectId));
-    const assignments = {};
-    for (let r = 1; r <= potRowsCount; r++) {
-      let matched = null;
-      if (pTrials.length > 0) {
-        const rowTrial = pTrials.find(t => String(t.PotRow) === String(r));
-        if (rowTrial) {
-          matched = treatmentsList.find(item => 
-            (rowTrial.FormulationID && String(item.formulationId) === String(rowTrial.FormulationID)) ||
-            item.name.trim().toLowerCase() === (rowTrial.FormulationName || '').trim().toLowerCase() ||
-            (item.role === 'control' && (String(rowTrial.IsControl).toLowerCase() === 'true' || (rowTrial.FormulationName && rowTrial.FormulationName.toLowerCase().includes('control'))))
-          );
-        }
-      }
-      if (!matched && treatmentsList.length > 0) {
-        const ctrlTrt = treatmentsList.find(t => t.role === 'control');
-        const expTrts = treatmentsList.filter(t => t.role !== 'control');
-        if (ctrlTrt && expTrts.length > 0 && potRowsCount >= 4 && (r === 1 || r === potRowsCount)) {
-          matched = ctrlTrt;
-        } else if (ctrlTrt && expTrts.length > 0 && potRowsCount >= 4) {
-          const innerRows = potRowsCount - 2;
-          const innerR = r - 2;
-          const rowsPerExp = Math.max(1, Math.floor(innerRows / expTrts.length));
-          const expIdx = Math.min(Math.floor(innerR / rowsPerExp), expTrts.length - 1);
-          matched = expTrts[expIdx];
-        } else {
-          const rowsPerTrt = Math.max(1, Math.floor(potRowsCount / treatmentsList.length));
-          const trtIdx = Math.min(Math.floor((r - 1) / rowsPerTrt), treatmentsList.length - 1);
-          matched = treatmentsList[trtIdx];
-        }
-      }
-      assignments[r] = matched?.id || treatmentsList[0]?.id;
-    }
-    return assignments;
-  }, [state.trials, activeProjectId]);
+    return getPotRowAssignmentsMap(potRowsCount, treatmentsList, customRowOrder, pTrials);
+  }, [state.trials, activeProjectId, customRowOrder]);
 
   const allocationPreview = useMemo(() => {
     if (randomizeForm.trialDesign !== 'PotTrial') return null;
@@ -2100,49 +2077,7 @@ export default function Projects({ onMenuClick }) {
   };
 
   const getTreatmentColor = (name, projectTreatments = []) => {
-    if (!name) return 'bg-slate-100 border-slate-300 text-slate-400';
-    const lower = name.toLowerCase();
-    
-    // Check standard hardcoded matches first
-    if (lower === 'c' || lower.includes('control') || lower.includes('utc')) {
-      return 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-600';
-    }
-    if (lower === 'l' || lower.includes('liquid') || lower.includes('liq')) {
-      return 'bg-sky-50 hover:bg-sky-100 border-sky-300 text-sky-700';
-    }
-    if (lower === 'p' || lower.includes('powder') || lower.includes('pwd')) {
-      return 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-700';
-    }
-    if (lower === 's' || lower.includes('synthetic') || lower.includes('syn')) {
-      return 'bg-purple-50 hover:bg-purple-100 border-purple-300 text-purple-700';
-    }
-
-    const colors = [
-      'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-700',
-      'bg-blue-50 hover:bg-blue-100 border-blue-300 text-blue-700',
-      'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-700',
-      'bg-pink-50 hover:bg-pink-100 border-pink-300 text-pink-700',
-      'bg-teal-50 hover:bg-teal-100 border-teal-300 text-teal-700',
-      'bg-orange-50 hover:bg-orange-100 border-orange-300 text-orange-700',
-      'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700',
-      'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 text-cyan-700',
-      'bg-lime-50 hover:bg-lime-100 border-lime-300 text-lime-700',
-      'bg-violet-50 hover:bg-violet-100 border-violet-300 text-violet-700'
-    ];
-
-    if (projectTreatments && projectTreatments.length > 0) {
-      const idx = projectTreatments.findIndex(t => t && t.toLowerCase() === lower);
-      if (idx !== -1) {
-        return colors[idx % colors.length];
-      }
-    }
-
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = name.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const index = Math.abs(hash) % colors.length;
-    return colors[index];
+    return getDynamicTreatmentColor(name, projectTreatments);
   };
 
   // ── Delete block ────────────────────────────────────────────────────────
@@ -2336,33 +2271,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const pBlocks = (state.blocks || []).filter(b => String(b.ProjectID) === String(activeProject.ID));
     const pTrials = (state.trials || []).filter(t => String(t.ProjectID) === String(activeProject.ID));
     
-    const initialTreatments = [];
-    
-    if (pTrials.length > 0) {
-      const seen = new Set();
-      let hasControl = false;
-      pTrials.forEach((t, idx) => {
-        const isCtrl = String(t.IsControl).toLowerCase() === 'true' || 
-          (t.FormulationName && /^(untreated\s*control|control|utc)$/i.test(t.FormulationName.trim()));
-
-        if (isCtrl && hasControl) {
-          return;
-        }
-
-        const key = isCtrl ? '__control__' : `${t.FormulationID || ''}_${t.FormulationName || ''}_${t.Dosage || ''}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          if (isCtrl) hasControl = true;
-          initialTreatments.push({
-            id: isCtrl ? 'trt_control' : (t.FormulationID ? `trt_${t.FormulationID}` : `trt_${idx}`),
-            name: isCtrl ? (t.FormulationName || 'Untreated Control') : (t.FormulationName || 'Unnamed'),
-            formulationId: t.FormulationID || '',
-            dosage: t.Dosage || '',
-            role: isCtrl ? 'control' : (String(t.IsStandardCheck).toLowerCase() === 'true' ? 'standard' : 'experimental')
-          });
-        }
-      });
-    }
+    const initialTreatments = pTrials.length > 0 ? dedupeProjectTreatments(pTrials) : [];
     
     if (initialTreatments.length === 0) {
       initialTreatments.push({
@@ -2375,6 +2284,15 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     }
     
     setRandomizeTreatments(initialTreatments);
+
+    const potRowsCount = parseInt(activeProject.PotRows || 9, 10);
+    const initialRowOrder = buildInitialRowOrder({
+      potRowsCount,
+      treatmentsList: initialTreatments,
+      savedRowAssignments: activeProject.PotRowAssignments,
+      existingTrials: pTrials,
+    });
+    setCustomRowOrder(initialRowOrder);
     
     const potColsCount = parseInt(activeProject.PotCols || initialTreatments.length || 4);
     let initialColOrder = [];
@@ -2470,6 +2388,51 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [randomizeTreatments, randomizeForm.potCols, isRandomizeModalOpen]);
+
+  // ── Sync customRowOrder whenever treatments change or potRows changes ──────
+  useEffect(() => {
+    if (!isRandomizeModalOpen) return;
+    const potRowsCount = parseInt(randomizeForm.potRows, 10) || 9;
+    const trtIds = randomizeTreatments.map(t => t.id);
+    if (!trtIds.length) return;
+
+    queueMicrotask(() => setCustomRowOrder(prev => {
+      return Array.from({ length: potRowsCount }, (_, i) => {
+        const existing = prev[i];
+        if (existing && trtIds.includes(existing)) return existing;
+        return trtIds[i % trtIds.length];
+      });
+    }));
+  }, [randomizeTreatments, randomizeForm.potRows, isRandomizeModalOpen]);
+
+  const assignRowTreatment = (rIdx, trtId) => {
+    setCustomRowOrder(prev => {
+      const potRowsCount = Math.max(parseInt(randomizeForm.potRows, 10) || 9, rIdx + 1);
+      const copy = Array.from({ length: potRowsCount }, (_, i) => prev[i] ?? randomizeTreatments[i % (randomizeTreatments.length || 1)]?.id ?? '');
+      copy[rIdx] = trtId;
+      return copy;
+    });
+  };
+
+  const moveRow = (rIdx, direction) => {
+    const targetIdx = direction === 'up' ? rIdx - 1 : rIdx + 1;
+    setCustomRowOrder(prev => {
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const temp = copy[rIdx];
+      copy[rIdx] = copy[targetIdx];
+      copy[targetIdx] = temp;
+      return copy;
+    });
+  };
+
+  const autoAssignRowsBalanced = () => {
+    const potRowsCount = parseInt(randomizeForm.potRows, 10) || 9;
+    const trtIds = randomizeTreatments.map(t => t.id);
+    if (!trtIds.length) return;
+    setCustomRowOrder(Array.from({ length: potRowsCount }, (_, i) => trtIds[i % trtIds.length]));
+    toast('Rows assigned in balanced sequence across treatments', 'success');
+  };
 
   const addColumn = () => {
     const currentCols = parseInt(randomizeForm.potCols) || 4;
@@ -2662,6 +2625,11 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         return prev.map(colId => (colId === id ? fallback : colId));
       }));
     }
+
+    queueMicrotask(() => setCustomRowOrder(prev => {
+      const fallback = remaining[0]?.id || null;
+      return prev.map(rowId => (rowId === id ? fallback : rowId));
+    }));
 
     setRandomizeTreatments(remaining);
     toast(`Deleted ${deletedName}`, 'info');
@@ -3713,6 +3681,9 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
       const sanitizedColumnOrder = Array.isArray(customColumnOrder)
         ? customColumnOrder.map(v => (v === undefined ? null : v))
         : null;
+      const sanitizedRowOrder = Array.isArray(customRowOrder)
+        ? customRowOrder.map(v => (v === undefined ? null : v))
+        : null;
       const sanitizedLockedColumns = lockedColumns && typeof lockedColumns === 'object'
         ? Object.fromEntries(Object.entries(lockedColumns).filter(([, v]) => v !== undefined))
         : null;
@@ -3730,6 +3701,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         PotIdentifierFormat: randomizeForm.potIdentifierFormat || 'row-col',
         PotAllocationMode: randomizeForm.potAllocationMode || 'randomly',
         ...(sanitizedColumnOrder && sanitizedColumnOrder.length > 0 ? { PotColumnAssignments: sanitizedColumnOrder } : {}),
+        ...(sanitizedRowOrder && sanitizedRowOrder.length > 0 ? { PotRowAssignments: sanitizedRowOrder } : {}),
         ...(sanitizedLockedColumns && Object.keys(sanitizedLockedColumns).length > 0 ? { PotLockedColumns: sanitizedLockedColumns } : {})
       }, getAppState);
 
@@ -3820,6 +3792,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
             PotBlocks: parseInt(randomizeForm.potBlocks) || 3,
             PotAllocationMode: randomizeForm.potAllocationMode || 'randomly',
             PotColumnAssignments: customColumnOrder,
+            PotRowAssignments: customRowOrder,
             PotLockedColumns: lockedColumns
           };
         } else {
@@ -3832,14 +3805,62 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
       return p;
     });
 
+    const oldBlocks = currentBlocks.filter(b => String(b.ProjectID) === String(activeProject.ID));
+    const oldTrials = currentTrials.filter(t => String(t.ProjectID) === String(activeProject.ID));
+    const hasExistingData = oldTrials.some(trialHasRecordedData);
+
+    if (hasExistingData) {
+      const inPlaceUpdates = designType === 'PotTrial'
+        ? planInPlacePotLayoutUpdate(oldTrials, trialsToSave)
+        : null;
+
+      if (inPlaceUpdates) {
+        const useInPlace = await confirm(
+          'Existing observations, photos, or harvest records were found in this project. Click "Update In-Place" to apply the new treatment/row/column metadata while keeping all recorded data intact.',
+          {
+            title: 'Preserve Existing Field Data',
+            confirmLabel: 'Update In-Place (Keep Data)',
+            cancelLabel: 'Other Options',
+          }
+        );
+
+        if (useInPlace) {
+          updateState({
+            projects: updatedProjects,
+            blocks: currentBlocks,
+            trials: [...otherTrials, ...inPlaceUpdates],
+          });
+          try {
+            await Promise.all(inPlaceUpdates.map(t => updateTrial(t, getAppState)));
+            toast('Layout metadata updated in-place — all observations & photos preserved!', 'success');
+            runAnalysis(postHocMethod);
+          } catch (err) {
+            console.error(err);
+            toast('Failed to save in-place layout update to database.', 'error');
+          }
+          return;
+        }
+      }
+
+      const confirmDestructive = await confirm(
+        'WARNING: This project has recorded observations, photos, or harvest records. Continuing with a full layout regeneration will PERMANENTLY REPLACE all existing trial records in this project.',
+        {
+          title: 'Confirm Destructive Reset',
+          confirmLabel: 'Replace & Wipe Data',
+          variant: 'danger',
+        }
+      );
+      if (!confirmDestructive) {
+        toast('Layout change cancelled — existing field data is untouched.', 'info');
+        return;
+      }
+    }
+
     updateState({
       projects: updatedProjects,
       blocks: [...otherBlocks, ...blocksToSave],
       trials: [...otherTrials, ...trialsToSave]
     });
-
-    const oldBlocks = currentBlocks.filter(b => String(b.ProjectID) === String(activeProject.ID));
-    const oldTrials = currentTrials.filter(t => String(t.ProjectID) === String(activeProject.ID));
 
     try {
       await Promise.all([
@@ -5110,6 +5131,10 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         blocksCount={blocksCount}
         config={config}
         customColumnOrder={customColumnOrder}
+        customRowOrder={customRowOrder}
+        assignRowTreatment={assignRowTreatment}
+        moveRow={moveRow}
+        autoAssignRowsBalanced={autoAssignRowsBalanced}
         deleteTreatmentRow={deleteTreatmentRow}
         formatRowRanges={formatRowRanges}
         generateFactorialCombinations={generateFactorialCombinations}

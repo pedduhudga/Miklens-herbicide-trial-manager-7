@@ -483,7 +483,7 @@ export default function Trials({ onMenuClick }) {
 
   // --- Bulk Edit modal ---
   const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
-  const [bulkEditForm, setBulkEditForm] = useState({ InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
+  const [bulkEditForm, setBulkEditForm] = useState({ FormulationName: '', IsControl: '', InvestigatorName: '', Location: '', Result: '', Notes: '', Date: '', Dosage: '', Replication: '', TrialDesign: '', MainFactor: '', SubFactor: '' });
 
   // --- Date range filter ---
   const [filterDateStart, setFilterDateStart] = useState('');

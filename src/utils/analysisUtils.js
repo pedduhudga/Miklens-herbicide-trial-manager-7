@@ -2,6 +2,7 @@ import { isMixedWeedPlaceholder, canonicalizeWeedSpecies, normalizeLifecycleSafe
 import { safeJsonParse, extractMetricValue, formatSignificance, getPlotAreaHectares } from './helpers.js';
 import { getPrimaryObservationField, getObservationPrimaryValue, getCategoryConfig } from './categoryConfig.js';
 import { normalizeObservation } from './categoryObservationUtils.js';
+import { mergeHarvestPickingsWithEfficacy } from './harvestUtils.js';
 import jStat from 'jstat';
 import { apiCall } from '../services/db.js';
 import {
@@ -2032,8 +2033,23 @@ export function resolveProjectAnalysisContext(project, pTrials = [], pBlocks = [
   }
   if (effectiveBlocks < 1 && trials.length > 0) effectiveBlocks = 1;
 
-  // 2. Yield presence check (strict — NEVER treats empty/missing yield as 0)
-  const hasYield = trials.some(t => extractLatestValidTrialMetric(t, 'yield', cat) !== null);
+  // 2. Yield presence check (strict — checks yield/flower/fruit obs fields AND bridged harvest pickings)
+  const YIELD_OBS_KEYS = ['yield', 'Yield', 'YieldValue', 'yieldKgPlot', 'flowerWeight', 'fruitWeight', 'totalFruitWeight'];
+  const hasYield = trials.some((t) => {
+    if (extractLatestValidTrialMetric(t, 'yield', cat) !== null) return true;
+    const eff = safeJsonParse(t?.EfficacyDataJSON, []);
+    if (Array.isArray(eff) && eff.some((o) => o && typeof o === 'object' && YIELD_OBS_KEYS.some((k) => {
+      const raw = o[k];
+      if (raw === undefined || raw === null || raw === '') return false;
+      const n = parseFloat(raw);
+      return Number.isFinite(n);
+    }))) {
+      return true;
+    }
+    const hData = safeJsonParse(t?.HarvestDataJSON, {});
+    const mergedPickings = mergeHarvestPickingsWithEfficacy(t, Array.isArray(hData?.pickings) ? hData.pickings : []);
+    return mergedPickings.length > 0;
+  });
 
   // 3. Determine actually analyzed metric key & human-readable label
   const defaultObsKey = getPrimaryObservationField(cat);

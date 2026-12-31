@@ -13,6 +13,10 @@ export default function ProjectRandomizeModal({
   blocksCount,
   config,
   customColumnOrder,
+  customRowOrder = [],
+  assignRowTreatment,
+  moveRow,
+  autoAssignRowsBalanced,
   deleteTreatmentRow,
   formatRowRanges,
   generateFactorialCombinations,
@@ -275,7 +279,7 @@ export default function ProjectRandomizeModal({
                 )}
               </select>
               {randomizeForm.potLayout === 'rcbd-pot' && randomizeForm.potObsMode === 'column-wise' && (
-                <p className="text-[9px] text-emerald-600 mt-1 font-semibold">ℹ️ Recommended: Simplifies observations into 12 units (Block × Treatment).</p>
+                <p className="text-[9px] text-emerald-600 mt-1 font-semibold">ℹ️ Recommended: Simplifies observations into {blocksCount * potCols} units (Block × Treatment).</p>
               )}
             </div>
             <div>
@@ -496,6 +500,79 @@ export default function ProjectRandomizeModal({
           </div>
         </div>
 
+        {/* Interactive Horizontal Row Assignment Bar (Stripe Layout) */}
+        {randomizeForm.trialDesign === 'PotTrial' &&
+          randomizeForm.potLayout === 'stripe' &&
+          String(randomizeForm.potStripeDirection).toLowerCase().includes('horizontal') && (
+            <div className="bg-white rounded-xl border border-emerald-200 p-3.5 space-y-2.5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <div>
+                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Row Assignment (Horizontal Stripe)
+                  </span>
+                  <p className="text-[10px] text-slate-500">
+                    Assign any treatment to any row (you can assign the same control or treatment to multiple rows, or reorder rows freely).
+                  </p>
+                </div>
+                {autoAssignRowsBalanced && (
+                  <button
+                    type="button"
+                    onClick={autoAssignRowsBalanced}
+                    className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 transition"
+                  >
+                    Balanced Auto-Assign
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {Array.from({ length: parseInt(randomizeForm.potRows, 10) || 1 }).map((_, rIdx) => {
+                  const rowAssignments = getPotRowAssignments(parseInt(randomizeForm.potRows, 10) || 1, randomizeTreatments);
+                  const assignedId = customRowOrder[rIdx] || rowAssignments[rIdx + 1] || randomizeTreatments[0]?.id || '';
+                  return (
+                    <div key={rIdx} className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-1.5">
+                      <span className="text-[11px] font-extrabold text-slate-700 w-12 shrink-0 pl-1">
+                        Row {rIdx + 1}
+                      </span>
+                      <select
+                        value={assignedId}
+                        onChange={(e) => assignRowTreatment && assignRowTreatment(rIdx, e.target.value)}
+                        className="flex-1 min-w-0 text-[11px] font-semibold py-1 px-1.5 bg-white border rounded-md focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      >
+                        {randomizeTreatments.map((t, tIdx) => (
+                          <option key={t.id || tIdx} value={t.id}>
+                            {t.name || `Treatment ${tIdx + 1}`}{t.dosage ? ` (${t.dosage})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      {moveRow && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => moveRow(rIdx, 'up')}
+                            disabled={rIdx === 0}
+                            className="px-1 py-0.5 rounded hover:bg-slate-200 disabled:opacity-25 text-[10px] font-bold"
+                            title="Move Row Up"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveRow(rIdx, 'down')}
+                            disabled={rIdx === (parseInt(randomizeForm.potRows, 10) || 1) - 1}
+                            className="px-1 py-0.5 rounded hover:bg-slate-200 disabled:opacity-25 text-[10px] font-bold"
+                            title="Move Row Down"
+                          >
+                            ▼
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
         {/* Layout Preview for all designs */}
         <div className="mt-4">
           {renderLayoutPreview()}
@@ -641,7 +718,7 @@ export default function ProjectRandomizeModal({
         )}
           
           <div className="bg-amber-50 border border-amber-100 rounded-lg p-3 text-xs text-amber-800">
-            <strong>Warning:</strong> Generating a new randomized layout will replace any existing plots/trials for this project.
+            <strong>Data Safety:</strong> If this project already has recorded observations, photos, or harvest data and grid dimensions are unchanged, you&apos;ll be prompted to update treatment/layout metadata in-place without losing any recorded data.
           </div>
           <div className="pt-4 flex justify-end gap-3 border-t">
             <button type="button" onClick={() => setIsRandomizeModalOpen(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium">Cancel</button>

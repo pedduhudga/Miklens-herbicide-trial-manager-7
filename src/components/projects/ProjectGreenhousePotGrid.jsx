@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Download } from 'lucide-react';
 import { safeJsonParse } from '../../utils/helpers.js';
 import { getCategoryConfig, getPrimaryObservationField, calculateEfficacy } from '../../utils/categoryConfig.js';
+import { resolvePotGridMeta } from '../../utils/potLayoutUtils.js';
 
 const ProjectGreenhousePotGrid = memo(function ProjectGreenhousePotGrid({
   activeProject,
@@ -33,8 +34,15 @@ const ProjectGreenhousePotGrid = memo(function ProjectGreenhousePotGrid({
   const uniqueTreatments = [...new Set(projectTrials.map((t) => t.FormulationName || 'Unnamed Treatment'))];
 
   const projectBlocks = (blocks || []).filter((b) => String(b.ProjectID) === String(activeProject.ID));
-  const blocksCount = projectBlocks.length || 3;
-  const rowsPerBlock = Math.floor(potRows / blocksCount) || 3;
+  const { blocksCount, rowsPerBlock, obsModeLabel, getRepLabel } = resolvePotGridMeta({
+    activeProject,
+    projectTrials,
+    projectBlocks,
+    potRows,
+    potCols,
+    potObsMode,
+    potStripeDirection,
+  });
 
   const allHeatmapVals = projectTrials
     .map((t) => {
@@ -201,8 +209,8 @@ const ProjectGreenhousePotGrid = memo(function ProjectGreenhousePotGrid({
               {trial && (
                 <span className="text-[8px] opacity-75 font-semibold mt-0.5 truncate max-w-full">
                   {potLayout === 'rcbd-pot'
-                    ? `Block ${trial.Replication && parseInt(trial.Replication, 10) <= 50 ? trial.Replication : trial.PotRow || '1'}`
-                    : `Col ${c} · Rep ${trial.PotRow || (trial.Replication && parseInt(trial.Replication, 10) <= 50 ? trial.Replication : r)}`}
+                    ? `Block ${getRepLabel(trial, r, c)}`
+                    : `Col ${c} · Rep ${getRepLabel(trial, r, c)}`}
                 </span>
               )}
               {trial && (
@@ -278,9 +286,7 @@ const ProjectGreenhousePotGrid = memo(function ProjectGreenhousePotGrid({
         </div>
         <div>
           <span className="block text-[10px] font-bold text-slate-400 uppercase">Observation Mode</span>
-          <span className="font-semibold text-slate-700">
-            {potObsMode === 'column-wise' ? 'Treatment Column-Wise (12 Units)' : 'Plant-Wise (36 Units)'}
-          </span>
+          <span className="font-semibold text-slate-700">{obsModeLabel}</span>
         </div>
         <div>
           <span className="block text-[10px] font-bold text-slate-400 uppercase">Blocks × Treatments</span>
