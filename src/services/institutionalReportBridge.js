@@ -27,6 +27,7 @@ import { performANOVA } from '../utils/statsUtils.js';
 import { calculateDAA, formatDate, parseCustomDate } from '../utils/dateUtils.js';
 import { deduplicatePhotoList } from '../utils/photoUtils.js';
 import { getObservationPrimaryValue } from '../utils/categoryConfig.js';
+import { mergeHarvestPickingsWithEfficacy } from '../utils/harvestUtils.js';
 
 /**
  * Strict product name sanitizer.
@@ -1050,7 +1051,8 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     return list;
   })();
 
-  // 12. Harvest Pickings & Yield Summary
+  // 12. Harvest Pickings & Yield Summary (with Mass-Obs Flower/Fruit bridge)
+  const rawHarvestByTrt = new Map();
   const harvestPickings = subTrials.flatMap(trial => {
     const hData = safeJsonParse(trial.HarvestDataJSON, {});
     let pList = Array.isArray(hData.pickings) ? [...hData.pickings] : [];
@@ -1062,20 +1064,34 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
         actualMarketableWeight: hData.actualMarketableWeight || trial.YieldValue || '',
         actualUnmarketableWeight: hData.actualUnmarketableWeight || '',
         actualFruitCount: hData.actualFruitCount || '',
-        yieldUnit: trial.YieldUnit || 'kg/plot',
+        yieldUnit: hData.yieldUnit || trial.YieldUnit || 'kg/plot',
         notes: hData.notes || '',
       }];
+    }
+    pList = mergeHarvestPickingsWithEfficacy(trial, pList);
+    const tName = trial.FormulationName || 'Treated';
+    if (pList.length > 0) {
+      if (!rawHarvestByTrt.has(tName)) rawHarvestByTrt.set(tName, { plots: new Map(), unit: null });
+      const bucket = rawHarvestByTrt.get(tName);
+      const plotKey = String(trial.ID || trial.PlotNumber || '1');
+      if (!bucket.plots.has(plotKey)) bucket.plots.set(plotKey, 0);
+      pList.forEach(p => {
+        const mVal = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+        const unit = p.yieldUnit || hData.yieldUnit || trial.YieldUnit || 'g/pot';
+        if (!bucket.unit) bucket.unit = unit;
+        bucket.plots.set(plotKey, bucket.plots.get(plotKey) + mVal);
+      });
     }
     return pList.map((p, pIdx) => {
       const mVal = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
       const uVal = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
       const tot = mVal + uVal;
       const mPct = tot > 0 ? ((mVal / tot) * 100).toFixed(1) + '%' : (mVal > 0 ? '100%' : '—');
-      const unit = p.yieldUnit || trial.YieldUnit || 'kg/plot';
+      const unit = p.yieldUnit || hData.yieldUnit || trial.YieldUnit || 'g/pot';
       return {
         pickingNumber: p.pickingNumber || (pIdx + 1),
         harvestDate: p.harvestDate || '—',
-        treatmentName: trial.FormulationName || 'Treated',
+        treatmentName: tName,
         plotNumber: trial.PlotNumber || '',
         marketableYield: mVal > 0 ? `${parseFloat(mVal.toFixed(2))} ${unit}` : (p.actualMarketableWeight ? `${p.actualMarketableWeight} ${unit}` : '—'),
         unmarketableYield: uVal > 0 ? `${parseFloat(uVal.toFixed(2))} ${unit}` : (p.actualUnmarketableWeight ? `${p.actualUnmarketableWeight} ${unit}` : '—'),
@@ -1091,6 +1107,58 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     });
   });
 
+  const harvestPerPlotSummary = {};
+  rawHarvestByTrt.forEach((bucket, tName) => {
+    const plotTotals = Array.from(bucket.plots.values());
+    const meanYieldPerPlot = plotTotals.length > 0 ? plotTotals.reduce((a, b) => a + b, 0) / plotTotals.length : 0;
+    harvestPerPlotSummary[tName] = {
+      plotsWithPickings: plotTotals.length,
+      meanYieldPerPlot,
+      yieldUnit: bucket.unit || 'g/pot',
+    };
+  });
+
+  // 13. Dynamic Parameter & Custom PotFields Discovery
+  const discoveredParameters = (() => {
+    const META = new Set([
+      'daa', 'rep', 'replication', 'plot', 'plotnumber', 'treatmentnumber', 'treatment',
+      'harvest', 'harvestnumber', 'samplecount', 'date', 'timestamp', 'isbaseline',
+      'isinvalid', 'ispreapplicationbaseline', 'id', 'source', 'notes', 'status',
+      'weedstatus', 'weedcovermode', 'label', 'potlabel', 'potrow', 'potcol', 'category',
+    ]);
+    const keys = [];
+    const seen = new Set();
+    const pushKey = (k) => {
+      if (!k) return;
+      const kl = String(k).toLowerCase();
+      if (META.has(kl) || seen.has(kl)) return;
+      seen.add(kl);
+      keys.push(k);
+    };
+    const potFields = project?.PotFields || subTrials?.[0]?.PotFields;
+    if (Array.isArray(potFields)) {
+      potFields.forEach(pf => {
+        const clean = String(pf || '').replace(/[^a-zA-Z0-9\s]/g, '').trim();
+        if (!clean) return;
+        const parts = clean.split(/\s+/);
+        pushKey(parts.map((p, idx) => (idx === 0 ? p.toLowerCase() : p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())).join(''));
+      });
+    }
+    subTrials.forEach(trial => {
+      const eff = safeJsonParse(trial?.EfficacyDataJSON, []);
+      if (!Array.isArray(eff)) return;
+      eff.forEach(o => {
+        if (!o || typeof o !== 'object') return;
+        Object.keys(o).forEach(k => {
+          const raw = o[k];
+          if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return;
+          if (Number.isFinite(parseFloat(raw))) pushKey(k);
+        });
+      });
+    });
+    return keys;
+  })();
+
   const metricLabel = (category === 'pesticide' ? 'Pest Count' : (category === 'fungicide' ? 'Disease Severity (%)' : (category === 'nutrition' || category === 'biostimulant' ? 'Chlorophyll / Vigor' : 'Plot Weed Cover (%)')));
   const controlLabel = (category === 'nutrition' || category === 'biostimulant') ? 'Growth Gain (%)' : (category === 'pesticide' ? 'Pest Suppression (%)' : (category === 'fungicide' ? 'Disease Control (%)' : 'Observed Control (%)'));
 
@@ -1098,6 +1166,8 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     category,
     applicationTimeline,
     harvestPickings,
+    harvestPerPlotSummary,
+    discoveredParameters,
     metricLabel,
     controlLabel,
     docControl,

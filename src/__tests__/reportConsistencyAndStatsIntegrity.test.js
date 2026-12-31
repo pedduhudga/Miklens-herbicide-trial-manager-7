@@ -672,16 +672,16 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
       }
     });
 
-    // 4. Assessment Summary sheet qualifies near-zero mean CVs
+    // 4. Assessment Summary sheet now dynamically discovers Chlorosis Incidence and qualifies constant-zero / near-zero mean CVs (never raw 210.82% or 0% Excellent)
     const summaryWs = gen.workbook.getWorksheet('Assessment Summary');
     const summaryRows = getWorksheetRows(summaryWs);
     const chlorosisSummaryRow = summaryRows.find(r =>
       String(r[0] || '').includes('Chlorosis Incidence')
     );
-    if (chlorosisSummaryRow) {
-      expect(String(chlorosisSummaryRow[6])).toContain('CV not meaningful due to low mean');
-      expect(String(chlorosisSummaryRow[11])).toContain('Low incidence / near-zero mean');
-    }
+    expect(chlorosisSummaryRow).toBeDefined();
+    expect(String(chlorosisSummaryRow[6])).not.toContain('210.82%');
+    expect(String(chlorosisSummaryRow[6])).toMatch(/N\/A – Constant observations|CV not meaningful due to low mean/);
+    expect(String(chlorosisSummaryRow[11])).toMatch(/N\/A – Constant observations|Low incidence \/ near-zero mean/);
   });
 
   it('bridges Flower & Fruit Yield from EfficacyDataJSON into Post-Harvest sheet (in grams), runs Cumulative Yield ANOVA, sorts Chartwork chronologically, and falls back to latest complete post-app date', async () => {

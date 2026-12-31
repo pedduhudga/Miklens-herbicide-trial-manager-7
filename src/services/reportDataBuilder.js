@@ -164,38 +164,81 @@ function isControlTreatment(name) {
 
 // ─── Exported helper: parameters with any non-null data ───────────────────────
 
+const REPORT_METADATA_KEYS = new Set([
+  'daa', 'rep', 'replication', 'plot', 'plotnumber', 'treatmentnumber', 'treatment',
+  'harvest', 'harvestnumber', 'samplecount', 'date', 'timestamp', 'isbaseline',
+  'isinvalid', 'ispreapplicationbaseline', 'id', 'source', 'notes', 'status',
+  'weedstatus', 'weedcovermode', 'label', 'potlabel', 'potrow', 'potcol',
+  'category', 'totalfruitweight',
+]);
+
+function labelToCamelKey(label) {
+  const clean = String(label || '').replace(/[^a-zA-Z0-9\s]/g, '').trim();
+  if (!clean) return '';
+  const parts = clean.split(/\s+/);
+  return parts.map((p, idx) => (idx === 0 ? p.toLowerCase() : p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())).join('');
+}
+
 /**
  * Returns observation field keys that have at least one non-null value across
- * all sub-trials for the given category.
+ * all sub-trials for the given category, including custom `project.PotFields`
+ * and dynamically discovered extra numeric keys from `EfficacyDataJSON`.
  *
  * @param {Array} subTrials
  * @param {string} categoryId
+ * @param {object|null} project
  * @returns {string[]} array of field keys
  */
-export function getParametersWithData(subTrials, categoryId) {
+export function getParametersWithData(subTrials, categoryId, project = null) {
   const config = getCategoryConfig(categoryId);
-  const fields = (config.observationFields || []).filter(f => f.type === 'number');
-  const result = [];
+  const candidateKeys = [];
+  const seenLower = new Set();
+  const pushCandidate = (k) => {
+    if (!k) return;
+    const kl = String(k).toLowerCase();
+    if (REPORT_METADATA_KEYS.has(kl) || seenLower.has(kl)) return;
+    seenLower.add(kl);
+    candidateKeys.push(k);
+  };
 
-  for (const field of fields) {
+  (config.observationFields || []).filter(f => f.type === 'number').forEach(f => pushCandidate(f.key));
+
+  const potFields = project?.PotFields || subTrials?.[0]?.PotFields;
+  if (Array.isArray(potFields)) {
+    potFields.forEach(pf => pushCandidate(labelToCamelKey(pf)));
+  }
+
+  for (const trial of (subTrials || [])) {
+    const efficacy = getValidReportObservations(trial, categoryId);
+    for (const obs of efficacy) {
+      if (!obs || typeof obs !== 'object') continue;
+      for (const k of Object.keys(obs)) {
+        const raw = obs[k];
+        if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') continue;
+        if (toNum(raw) !== null) pushCandidate(k);
+      }
+    }
+  }
+
+  const result = [];
+  for (const key of candidateKeys) {
     let found = false;
-    for (const trial of subTrials) {
+    for (const trial of (subTrials || [])) {
       const efficacy = getValidReportObservations(trial, categoryId);
-      if (field.key === 'fruitHealthScore') {
-        // Only include Fruit Health Score if fruit was actually observed (> 0)
+      if (key === 'fruitHealthScore') {
         if (efficacy.some(obs => {
-          const val = toNum(obs[field.key]);
+          const val = toNum(obs[key]);
           return val !== null && val > 0;
         })) {
           found = true;
           break;
         }
-      } else if (efficacy.some(obs => toNum(obs[field.key]) !== null)) {
+      } else if (efficacy.some(obs => toNum(obs[key]) !== null)) {
         found = true;
         break;
       }
     }
-    if (found) result.push(field.key);
+    if (found) result.push(key);
   }
 
   return result;
@@ -1241,7 +1284,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   }
 
   // ── 6. Identify parameters with data ───────────────────────────────────────
-  const paramsWithData = getParametersWithData(subTrials, category);
+  const paramsWithData = getParametersWithData(subTrials, category, project);
 
   // Warn if primary field has no data
   if (!paramsWithData.includes(primaryField) && subTrials.length > 0) {
@@ -1895,6 +1938,13 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
 
       return allApps;
     })(),
+    soilProfile: (() => {
+      const rawSoil = project?.SoilDataJSON || project?.SoilProfileJSON
+        || subTrials.find(t => t?.SoilDataJSON || t?.SoilProfileJSON)?.SoilDataJSON
+        || subTrials.find(t => t?.SoilDataJSON || t?.SoilProfileJSON)?.SoilProfileJSON
+        || null;
+      return rawSoil ? safeJsonParse(rawSoil, null) : null;
+    })(),
     harvestPickings: subTrials.flatMap(trial => {
       const hData = safeJsonParse(trial.HarvestDataJSON, {});
       let pList = Array.isArray(hData.pickings) ? [...hData.pickings] : [];
@@ -1906,17 +1956,18 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
           actualMarketableWeight: hData.actualMarketableWeight || trial.YieldValue || '',
           actualUnmarketableWeight: hData.actualUnmarketableWeight || '',
           actualFruitCount: hData.actualFruitCount || '',
-          yieldUnit: trial.YieldUnit || 'kg/plot',
+          yieldUnit: hData.yieldUnit || trial.YieldUnit || 'kg/plot',
           notes: hData.notes || '',
         }];
       }
+      pList = mergeHarvestPickingsWithEfficacy(trial, pList);
       return pList.map(p => ({
         ...p,
         trialID: trial.ID,
         treatmentName: trial.FormulationName || '',
         plotNumber: trial.PlotNumber || '',
         replication: trial.Replication || '',
-        yieldUnit: p.yieldUnit || trial.YieldUnit || 'kg/plot',
+        yieldUnit: p.yieldUnit || hData.yieldUnit || trial.YieldUnit || 'g/pot',
         moisturePct: p.moisturePct ?? '',
         brixScore: p.brixScore ?? '',
         cullReason: p.cullReason || '',
@@ -1931,19 +1982,28 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
         let cumUnmarketable = 0;
         let cumFruitCount = 0;
         let pickingsCount = 0;
+        let plotsWithPickings = 0;
+        let unitCandidate = null;
 
         tTrials.forEach(t => {
           const hData = safeJsonParse(t.HarvestDataJSON, {});
-          const pList = Array.isArray(hData.pickings) ? hData.pickings : [];
+          const rawPickings = Array.isArray(hData.pickings) ? [...hData.pickings] : [];
+          const pList = mergeHarvestPickingsWithEfficacy(t, rawPickings);
           if (pList.length > 0) {
+            plotsWithPickings += 1;
             pickingsCount += pList.length;
             pList.forEach(p => {
+              if (!unitCandidate && (p.yieldUnit || hData.yieldUnit || t.YieldUnit)) {
+                unitCandidate = p.yieldUnit || hData.yieldUnit || t.YieldUnit;
+              }
               cumMarketable += parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
               cumUnmarketable += parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
               cumFruitCount += parseFloat(p.actualFruitCount ?? p.fruitCount ?? 0) || 0;
             });
           } else if (hData.actualMarketableWeight || hData.cumulativeMarketableYield) {
+            plotsWithPickings += 1;
             pickingsCount += 1;
+            if (!unitCandidate) unitCandidate = hData.yieldUnit || t.YieldUnit || 'kg/plot';
             cumMarketable += parseFloat(hData.actualMarketableWeight || hData.cumulativeMarketableYield || 0) || 0;
             cumUnmarketable += parseFloat(hData.actualUnmarketableWeight || hData.cumulativeUnmarketableYield || 0) || 0;
             cumFruitCount += parseFloat(hData.actualFruitCount || hData.cumulativeFruitCount || 0) || 0;
@@ -1952,11 +2012,15 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
 
         const cumTotal = cumMarketable + cumUnmarketable;
         const marketablePct = cumTotal > 0 ? (cumMarketable / cumTotal) * 100 : (cumMarketable > 0 ? 100 : 0);
+        const meanYieldPerPlot = plotsWithPickings > 0 ? cumMarketable / plotsWithPickings : 0;
         summary[name] = {
           pickingsCount,
+          plotsWithPickings,
           cumMarketable,
           cumUnmarketable,
           cumTotal,
+          meanYieldPerPlot,
+          yieldUnit: unitCandidate || 'kg/plot',
           marketablePct,
           cumFruitCount,
         };

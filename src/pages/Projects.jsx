@@ -2752,6 +2752,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
     const numReps = parseInt(randomizeForm.replications) || 4;
     const blocksToSave = [];
     const trialsToSave = [];
+    let pendingProjectUpdate = null;
 
     if (designType === 'CRD') {
       const blockId = 'block_' + Date.now() + '_crd_' + Math.random().toString(36).substring(2, 7);
@@ -3688,7 +3689,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         ? Object.fromEntries(Object.entries(lockedColumns).filter(([, v]) => v !== undefined))
         : null;
 
-      await updateProject({
+      pendingProjectUpdate = {
         ID: activeProject.ID,
         Design: 'PotTrial',
         PotRows: potRows,
@@ -3703,7 +3704,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         ...(sanitizedColumnOrder && sanitizedColumnOrder.length > 0 ? { PotColumnAssignments: sanitizedColumnOrder } : {}),
         ...(sanitizedRowOrder && sanitizedRowOrder.length > 0 ? { PotRowAssignments: sanitizedRowOrder } : {}),
         ...(sanitizedLockedColumns && Object.keys(sanitizedLockedColumns).length > 0 ? { PotLockedColumns: sanitizedLockedColumns } : {})
-      }, getAppState);
+      };
 
     } else {
       for (let r = 1; r <= numReps; r++) {
@@ -3825,6 +3826,9 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         );
 
         if (useInPlace) {
+          if (pendingProjectUpdate) {
+            await updateProject(pendingProjectUpdate, getAppState);
+          }
           updateState({
             projects: updatedProjects,
             blocks: currentBlocks,
@@ -3854,6 +3858,10 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
         toast('Layout change cancelled — existing field data is untouched.', 'info');
         return;
       }
+    }
+
+    if (pendingProjectUpdate) {
+      await updateProject(pendingProjectUpdate, getAppState);
     }
 
     updateState({

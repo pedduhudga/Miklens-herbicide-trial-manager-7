@@ -21,6 +21,7 @@ import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryVal
 import { validateEfficacyData } from '../utils/analysisUtils.js';
 import { parseNonDeletedJson as safeJsonParse } from './reportDataBuilder.js';
 import { formatInvestigatorName } from '../utils/helpers.js';
+import { mergeHarvestPickingsWithEfficacy, calculateHarvestTotals } from '../utils/harvestUtils.js';
 import {
   performANOVA,
   performTukeyHSD,
@@ -893,8 +894,18 @@ export async function generateComprehensivePdf(trial, options = {}) {
   }
 
   // Harvest & Yield Report Section
-  const harvest = safeJsonParse(trial.HarvestDataJSON, null);
-  const pickingsList = harvest?.pickings && Array.isArray(harvest.pickings) ? harvest.pickings : [];
+  const rawHarvest = safeJsonParse(trial.HarvestDataJSON, {}) || {};
+  const rawPickingsList = Array.isArray(rawHarvest.pickings) ? rawHarvest.pickings : [];
+  const pickingsList = mergeHarvestPickingsWithEfficacy(trial, rawPickingsList);
+  const mergedTotals = pickingsList.length > 0 ? calculateHarvestTotals(pickingsList) : null;
+  const harvest = {
+    ...rawHarvest,
+    actualMarketableWeight: rawHarvest.actualMarketableWeight || mergedTotals?.cumulativeMarketableYield || '',
+    actualUnmarketableWeight: rawHarvest.actualUnmarketableWeight || mergedTotals?.cumulativeUnmarketableYield || '',
+    actualFruitCount: rawHarvest.actualFruitCount || mergedTotals?.cumulativeFruitCount || '',
+    harvestDate: rawHarvest.harvestDate || pickingsList[pickingsList.length - 1]?.harvestDate || '',
+    yieldUnit: rawHarvest.yieldUnit || pickingsList[0]?.yieldUnit || trial.YieldUnit || 'kg/plot',
+  };
   if (harvest && (harvest.actualFruitCount || harvest.actualMarketableWeight || harvest.actualUnmarketableWeight || harvest.notes || pickingsList.length > 0 || trial.YieldValue)) {
     y = secHeading(doc, `${nextSec++}. Harvest & Yield Report`, y, ph);
     const totalW = (parseFloat(harvest.actualMarketableWeight || 0) + parseFloat(harvest.actualUnmarketableWeight || 0));
@@ -1424,8 +1435,18 @@ export async function generateScientificReport(trial, options = {}) {
   }
 
   // Harvest & Yield Report Section
-  const harvest = safeJsonParse(trial.HarvestDataJSON, null);
-  const pickingsList = harvest?.pickings && Array.isArray(harvest.pickings) ? harvest.pickings : [];
+  const rawHarvest = safeJsonParse(trial.HarvestDataJSON, {}) || {};
+  const rawPickingsList = Array.isArray(rawHarvest.pickings) ? rawHarvest.pickings : [];
+  const pickingsList = mergeHarvestPickingsWithEfficacy(trial, rawPickingsList);
+  const mergedTotals = pickingsList.length > 0 ? calculateHarvestTotals(pickingsList) : null;
+  const harvest = {
+    ...rawHarvest,
+    actualMarketableWeight: rawHarvest.actualMarketableWeight || mergedTotals?.cumulativeMarketableYield || '',
+    actualUnmarketableWeight: rawHarvest.actualUnmarketableWeight || mergedTotals?.cumulativeUnmarketableYield || '',
+    actualFruitCount: rawHarvest.actualFruitCount || mergedTotals?.cumulativeFruitCount || '',
+    harvestDate: rawHarvest.harvestDate || pickingsList[pickingsList.length - 1]?.harvestDate || '',
+    yieldUnit: rawHarvest.yieldUnit || pickingsList[0]?.yieldUnit || trial.YieldUnit || 'kg/plot',
+  };
   if (harvest && (harvest.actualFruitCount || harvest.actualMarketableWeight || harvest.actualUnmarketableWeight || harvest.notes || pickingsList.length > 0 || trial.YieldValue)) {
     y = secHeading(doc, `${nextSec++}. Harvest & Yield Report`, y, ph);
     const totalW = (parseFloat(harvest.actualMarketableWeight || 0) + parseFloat(harvest.actualUnmarketableWeight || 0));
@@ -1743,7 +1764,7 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
   const masterPickings = [];
   subTrials.forEach(st => {
     const hData = safeJsonParse(st.HarvestDataJSON, {});
-    let pList = Array.isArray(hData.pickings) ? hData.pickings : [];
+    let pList = Array.isArray(hData.pickings) ? [...hData.pickings] : [];
     if (pList.length === 0 && (hData.actualMarketableWeight || hData.actualFruitCount || st.YieldValue)) {
       pList = [{
         pickingNumber: 1,
@@ -1751,10 +1772,11 @@ export async function generateMasterComprehensivePdf(project, subTrials, options
         actualMarketableWeight: hData.actualMarketableWeight || st.YieldValue || '',
         actualUnmarketableWeight: hData.actualUnmarketableWeight || '',
         actualFruitCount: hData.actualFruitCount || '',
-        yieldUnit: st.YieldUnit || 'kg/plot',
+        yieldUnit: hData.yieldUnit || st.YieldUnit || 'kg/plot',
         notes: hData.notes || '',
       }];
     }
+    pList = mergeHarvestPickingsWithEfficacy(st, pList);
     pList.forEach(p => {
       masterPickings.push({
         ...p,

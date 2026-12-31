@@ -290,22 +290,31 @@ export class AdvancedReportGenerator {
     // NOTE: These derived metrics are only included if actual data exists for them.
     // They are added tentatively here and pruned after observations are loaded (see end of constructor).
     if (this.category === 'biostimulant') {
-      this.activeFields.push({ key: 'rootToShootRatio', label: 'Root-to-Shoot Ratio' });
+      if (!this.activeFields.some(existing => existing.key === 'rootToShootRatio')) {
+        this.activeFields.push({ key: 'rootToShootRatio', label: 'Root-to-Shoot Ratio' });
+      }
     } else if (this.category === 'fungicide') {
-      this.activeFields.push({ key: 'audpc', label: 'AUDPC' });
+      if (!this.activeFields.some(existing => existing.key === 'AUDPC')) {
+        this.activeFields.push({ key: 'AUDPC', label: 'AUDPC' });
+      }
     } else if (this.category === 'nutrition') {
-      this.activeFields.push({ key: 'nue', label: 'Nutrient Use Efficiency (NUE)' });
+      if (!this.activeFields.some(existing => existing.key === 'nue')) {
+        this.activeFields.push({ key: 'nue', label: 'Nutrient Use Efficiency (NUE)' });
+      }
     }
 
-    // Visual/morphological indicators: tentatively supported across any treatment/category
-    if (!this.activeFields.some(f => f.key === 'leafGlossScore')) {
-      this.activeFields.push({ key: 'leafGlossScore', label: 'Leaf Gloss / Luster (0-10)' });
-    }
-    if (!this.activeFields.some(f => f.key === 'fruitHealthScore')) {
-      this.activeFields.push({ key: 'fruitHealthScore', label: 'Fruit Health Score (0-10)' });
-    }
-    if (!this.activeFields.some(f => f.key === 'flowerStage')) {
-      this.activeFields.push({ key: 'flowerStage', label: 'Flower Stage' });
+    // Visual/morphological indicators: only tentatively added for non-herbicide categories
+    // (For herbicide, dynamic discovery below includes them only if actually recorded.)
+    if (this.category !== 'herbicide') {
+      if (!this.activeFields.some(f => f.key === 'leafGlossScore')) {
+        this.activeFields.push({ key: 'leafGlossScore', label: 'Leaf Gloss / Luster (0-10)' });
+      }
+      if (!this.activeFields.some(f => f.key === 'fruitHealthScore')) {
+        this.activeFields.push({ key: 'fruitHealthScore', label: 'Fruit Health Score (0-10)' });
+      }
+      if (!this.activeFields.some(f => f.key === 'flowerStage')) {
+        this.activeFields.push({ key: 'flowerStage', label: 'Flower Stage' });
+      }
     }
 
     if (Array.isArray(trialOrTrials)) {
@@ -433,13 +442,26 @@ export class AdvancedReportGenerator {
         });
       });
 
-      this.applicationLog = trialOrTrials.flatMap(t => {
+      const projAppRaw = safeJsonParse(this.project?.ApplicationLogJSON || this.project?.AgronomicInputsJSON, []);
+      const projApps = (Array.isArray(projAppRaw) ? projAppRaw : []).map(a => ({
+        ...a,
+        treatmentName: a.treatmentName || a.appliedScope || 'All Treatments',
+        plotNumber: a.plotNumber || 'All Plots',
+      }));
+      const trialApps = trialOrTrials.flatMap(t => {
         const apps = safeJsonParse(t.ApplicationLogJSON, []);
-        return apps.map(a => ({
+        return (Array.isArray(apps) ? apps : []).map(a => ({
           ...a,
           treatmentName: t.FormulationName || 'Treated',
           plotNumber: t.PlotNumber || '1'
         }));
+      });
+      const seenAppKeys = new Set();
+      this.applicationLog = [...projApps, ...trialApps].filter(a => {
+        const k = [a.date || '', a.productName || a.product || '', a.dosage || '', a.plotNumber || '', a.treatmentName || ''].join('|').toLowerCase();
+        if (seenAppKeys.has(k)) return false;
+        seenAppKeys.add(k);
+        return true;
       });
 
       this.harvestPickings = trialOrTrials.flatMap(t => {
@@ -536,12 +558,26 @@ export class AdvancedReportGenerator {
         };
       });
 
+      const projAppSingle = safeJsonParse(this.project?.ApplicationLogJSON || this.project?.AgronomicInputsJSON, []);
       const apps = safeJsonParse(trialOrTrials.ApplicationLogJSON, []);
-      this.applicationLog = apps.map(a => ({
-        ...a,
-        treatmentName: currentTrt,
-        plotNumber: trialOrTrials.PlotNumber || '1'
-      }));
+      const seenSingleAppKeys = new Set();
+      this.applicationLog = [
+        ...(Array.isArray(projAppSingle) ? projAppSingle : []).map(a => ({
+          ...a,
+          treatmentName: a.treatmentName || a.appliedScope || 'All Treatments',
+          plotNumber: a.plotNumber || 'All Plots',
+        })),
+        ...(Array.isArray(apps) ? apps : []).map(a => ({
+          ...a,
+          treatmentName: currentTrt,
+          plotNumber: trialOrTrials.PlotNumber || '1'
+        })),
+      ].filter(a => {
+        const k = [a.date || '', a.productName || a.product || '', a.dosage || '', a.plotNumber || '', a.treatmentName || ''].join('|').toLowerCase();
+        if (seenSingleAppKeys.has(k)) return false;
+        seenSingleAppKeys.add(k);
+        return true;
+      });
 
       const hData = safeJsonParse(trialOrTrials.HarvestDataJSON, {});
       let pList = Array.isArray(hData.pickings) ? [...hData.pickings] : [];
@@ -587,9 +623,37 @@ export class AdvancedReportGenerator {
       this.soil = safeJsonParse(trialOrTrials.SoilDataJSON, null);
     }
 
+    // Dynamically discover any extra numeric observation keys (custom / ad-hoc measurements)
+    const META_OBS_KEYS = new Set([
+      'daa', 'rep', 'replication', 'plot', 'plotnumber', 'treatmentnumber', 'treatment',
+      'harvest', 'harvestnumber', 'samplecount', 'date', 'timestamp', 'isbaseline',
+      'isinvalid', 'ispreapplicationbaseline', 'id', 'source', 'notes', 'status',
+      'weedstatus', 'weedcovermode', 'label', 'potlabel', 'potrow', 'potcol',
+      'category', 'totalfruitweight', 'flowerstage',
+    ]);
+    const existingFieldKeysLower = new Set(this.activeFields.map(f => f.key.toLowerCase()));
+    const humanizeKey = (k) => k
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .trim();
+    this.observations.forEach(obs => {
+      if (!obs || typeof obs !== 'object') return;
+      Object.keys(obs).forEach(k => {
+        const kl = k.toLowerCase();
+        if (META_OBS_KEYS.has(kl) || existingFieldKeysLower.has(kl)) return;
+        const raw = obs[k];
+        if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return;
+        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        if (!Number.isFinite(num)) return;
+        existingFieldKeysLower.add(kl);
+        this.activeFields.push({ key: k, label: humanizeKey(k) });
+      });
+    });
+
     // Prune derived metrics (NUE, AUDPC, rootToShootRatio) that have zero actual data
     this.activeFields = this.activeFields.filter(f => {
-      const isDerived = ['nue', 'audpc', 'rootToShootRatio'].includes(f.key);
+      const isDerived = ['nue', 'AUDPC', 'audpc', 'rootToShootRatio'].includes(f.key);
       if (!isDerived) return true;
       return this.observations.some(obs => {
         const val = parseFloat(obs[f.key]);
@@ -691,20 +755,24 @@ export class AdvancedReportGenerator {
 
     // B. AUDPC for Fungicide trials (only if >= 2 dates have valid diseaseSeverity)
     if (this.category === 'fungicide') {
-      const plots = [...new Set(this.observations.map(o => o.plotNumber || o.plot || 1))];
-      plots.forEach(plotNum => {
-        const plotObs = this.observations.filter(o => (o.plotNumber || o.plot || 1) === plotNum);
+      const plotGroups = new Map();
+      this.observations.forEach(o => {
+        const groupKey = `${o.treatmentNumber || o.treatment || 1}_${o.plotNumber || o.plot || 1}_${o.rep || 1}`;
+        if (!plotGroups.has(groupKey)) plotGroups.set(groupKey, []);
+        plotGroups.get(groupKey).push(o);
+      });
+      plotGroups.forEach(plotObs => {
         const validSevCount = plotObs.filter(o => o.diseaseSeverity !== undefined && o.diseaseSeverity !== null && o.diseaseSeverity !== '' && !isNaN(parseFloat(o.diseaseSeverity))).length;
         if (validSevCount >= 2) {
           const audpcVal = calculateAUDPC(plotObs, 'diseaseSeverity');
           plotObs.forEach(o => {
-            o.audpc = audpcVal;
+            o.AUDPC = audpcVal;
           });
         }
       });
     }
 
-    // C. Nutrient Use Efficiency (NUE) for Nutrition trials — ONLY when actual yield was recorded
+    // C. Nutrient Use Efficiency (NUE) for Nutrition trials — per non-control treatment using its own dosage rate
     if (this.category === 'nutrition') {
       const hasActualYield = this.observations.some(o => {
         const raw = o.yield ?? o.yieldKgPlot;
@@ -723,22 +791,30 @@ export class AdvancedReportGenerator {
         };
 
         const cYields = this.observations
-          .filter(o => parseInt(o.treatmentNumber || o.treatment || 1) === 1)
-          .map(getYieldInKgHa).filter(v => v !== null);
-        const tYields = this.observations
-          .filter(o => parseInt(o.treatmentNumber || o.treatment || 1) === 2)
+          .filter(o => parseInt(o.treatmentNumber || 1, 10) === 1)
           .map(getYieldInKgHa).filter(v => v !== null);
 
-        if (cYields.length > 0 && tYields.length > 0) {
+        if (cYields.length > 0) {
           const cMeanYield = cYields.reduce((a, b) => a + b, 0) / cYields.length;
-          const tMeanYield = tYields.reduce((a, b) => a + b, 0) / tYields.length;
-          const appliedRate = parseFloat(this.trial.Dosage || 1);
-          const nueVal = calculateNUE(tMeanYield, cMeanYield, appliedRate);
-          if (nueVal !== null) {
-            this.observations.forEach(obs => {
-              obs.nue = nueVal;
-            });
-          }
+          const trtNums = [...new Set(this.observations.map(o => parseInt(o.treatmentNumber || 1, 10)).filter(n => n > 1))];
+          trtNums.forEach(trtNum => {
+            const trtObs = this.observations.filter(o => parseInt(o.treatmentNumber || 1, 10) === trtNum);
+            const tYields = trtObs.map(getYieldInKgHa).filter(v => v !== null);
+            if (tYields.length === 0) return;
+            const tMeanYield = tYields.reduce((a, b) => a + b, 0) / tYields.length;
+            const trtName = this.treatmentNames[trtNum - 1] || trtObs[0]?.treatment;
+            const matchingTrial = this.isProjectWide && Array.isArray(this.trials)
+              ? this.trials.find(t => String(t.FormulationName || '').trim().toLowerCase() === String(trtName || '').trim().toLowerCase())
+              : this.trial;
+            const parsedDose = parseFloat(matchingTrial?.Dosage ?? this.trial?.Dosage);
+            const appliedRate = Number.isFinite(parsedDose) && parsedDose > 0 ? parsedDose : 1;
+            const nueVal = calculateNUE(tMeanYield, cMeanYield, appliedRate);
+            if (nueVal !== null) {
+              trtObs.forEach(obs => {
+                obs.nue = nueVal;
+              });
+            }
+          });
         }
       }
     }

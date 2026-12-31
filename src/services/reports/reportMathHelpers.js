@@ -195,10 +195,19 @@ export function isReductionMetric(key, category) {
 
   const cleanKey = String(key).toLowerCase();
 
+  // Explicit higher-is-better exceptions even inside reduction categories (Pesticide / Fungicide)
+  const higherIsBetterExceptions = [
+    'beneficialcount', 'beneficial', 'greenleafarea', 'planthealthscore',
+  ];
+  if (higherIsBetterExceptions.some(ex => cleanKey.includes(ex))) {
+    return false;
+  }
+
+  // Explicit lower-is-better adverse metrics across ALL categories (including increase categories)
   const adverseKeywords = [
     'deficiency', 'severity', 'chlorosis', 'necrosis', 'pest', 'disease',
     'injury', 'mortality', 'weed', 'damage', 'incidence', 'phytotoxicity',
-    'infestation', 'score_deficiency', 'score_injury', 'control_fail',
+    'infestation', 'wilting', 'score_deficiency', 'score_injury', 'control_fail',
   ];
 
   if (adverseKeywords.some(keyword => cleanKey.includes(keyword))) {
