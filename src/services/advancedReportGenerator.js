@@ -30,6 +30,22 @@ export { sanitizeExcelNarrativeText, isValidNarrativeConclusion };
 
 // Pure column/narrative/math helpers extracted to ./reports/reportMathHelpers.js
 
+const REPORT_AI_OPTIONS = { timeoutMs: 8000, maxTotalMs: 12000, maxAttempts: 1, maxProviders: 2 };
+
+async function runReportAiWithBudget(prompt, systemInstruction) {
+  let timer;
+  try {
+    return await Promise.race([
+      generateTextWithAI(prompt, systemInstruction, null, REPORT_AI_OPTIONS),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Report AI narrative timed out (13s limit) — using built-in statistical summary.')), 13000);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // Helper to generate dynamic scientific narrative using Gemini AI
 async function generateNarrativeWithAI(trial, category, observations, activeFields, treatmentNames, design, anovaResults) {
   try {
@@ -91,7 +107,7 @@ CRITICAL INSTRUCTION:
 18. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
-    const text = await generateTextWithAI(prompt, 'You are a professional agronomist.');
+    const text = await runReportAiWithBudget(prompt, 'You are a professional agronomist.');
     return sanitizeExcelNarrativeText(text) || null;
   } catch (e) {
     console.warn('Failed to generate AI narrative during export:', e);
@@ -161,7 +177,7 @@ CRITICAL INSTRUCTION:
 19. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
-    const text = await generateTextWithAI(prompt, 'You are a senior agricultural scientist.');
+    const text = await runReportAiWithBudget(prompt, 'You are a senior agricultural scientist.');
     return sanitizeExcelNarrativeText(text) || null;
   } catch (e) {
     console.warn('Failed to generate AI conclusions during export:', e);
@@ -1073,10 +1089,13 @@ export class AdvancedReportGenerator {
         ? aiSaved.cover
         : null;
     
+    let aiNarrativeFailed = false;
     if (!findingsText) {
       const genNarrative = await generateNarrativeWithAI(this.trial, this.category, this.observations, this.activeFields, this.treatmentNames, this.design, anovaResults);
       if (isValidNarrativeConclusion(genNarrative)) {
         findingsText = genNarrative;
+      } else {
+        aiNarrativeFailed = true;
       }
     }
     if (!findingsText) {
@@ -1194,7 +1213,7 @@ export class AdvancedReportGenerator {
     ws.getCell('A16').fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F3F4F6' } };
 
     let conclusionText = (this.trial.Conclusion && isValidNarrativeConclusion(this.trial.Conclusion)) ? this.trial.Conclusion : null;
-    if (!conclusionText) {
+    if (!conclusionText && !aiNarrativeFailed) {
       const genConclusion = await generateConclusionsWithAI(this.trial, this.category, this.activeFields, this.observations, this.treatmentNames, this.design, anovaResults);
       if (isValidNarrativeConclusion(genConclusion)) {
         conclusionText = genConclusion;

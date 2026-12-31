@@ -1919,12 +1919,25 @@ export async function streamOpenAICompatibleChat({
   return null;
 }
 
-export async function generateTextWithAI(prompt, systemInstruction = '', onProgress = null) {
+export async function generateTextWithAI(prompt, systemInstruction = '', onProgress = null, options = {}) {
   let usage = loadUsage();
   const delay = ms => new Promise(res => setTimeout(res, ms));
-  const orderedProviders = getOrderedProviders();
+  const {
+    timeoutMs = 45000,
+    maxTotalMs = 0,
+    maxAttempts = 2,
+    maxProviders = 0,
+  } = options || {};
+  const startedAt = Date.now();
+  const isBudgetExceeded = () => maxTotalMs > 0 && (Date.now() - startedAt) >= maxTotalMs;
+  const allOrdered = getOrderedProviders();
+  const orderedProviders = maxProviders > 0 ? allOrdered.slice(0, maxProviders) : allOrdered;
 
   for (const provider of orderedProviders) {
+    if (isBudgetExceeded()) {
+      console.warn(`[AI Text] Total time budget (${maxTotalMs}ms) reached; stopping provider rotation.`);
+      break;
+    }
     if (providerBlockedUntil[provider.id] && Date.now() < providerBlockedUntil[provider.id]) {
       continue;
     }
@@ -1939,11 +1952,19 @@ export async function generateTextWithAI(prompt, systemInstruction = '', onProgr
     }
 
     for (const ki of keyIndices) {
-      if (skipProvider) break;
+      if (skipProvider || isBudgetExceeded()) break;
       if (isKeyBlocked(provider.id, keys[ki], ki)) continue;
       if (!hasQuota(provider, ki, usage)) continue;
 
-      for (let attempt = 1; attempt <= 2; attempt++) {
+      const effectiveTimeoutMs = maxTotalMs > 0
+        ? Math.max(1500, Math.min(timeoutMs, maxTotalMs - (Date.now() - startedAt)))
+        : timeoutMs;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (isBudgetExceeded()) {
+          skipProvider = true;
+          break;
+        }
         try {
           if (onProgress) onProgress(`Trying ${provider.name} (Key ${ki + 1}/${keys.length})${attempt > 1 ? ' (retry)' : ''}...`);
           let responseText = '';
@@ -1960,7 +1981,10 @@ export async function generateTextWithAI(prompt, systemInstruction = '', onProgr
               body.systemInstruction = { parts: [{ text: systemInstruction }] };
             }
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 45000);
+            const timeoutId = setTimeout(
+              () => controller.abort(new Error(`${provider.name} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s`)),
+              effectiveTimeoutMs
+            );
             let resp;
             try {
               resp = await fetch(`${provider.endpoint}?key=${apiKey}`, {
@@ -1987,7 +2011,10 @@ export async function generateTextWithAI(prompt, systemInstruction = '', onProgr
             }
             messages.push({ role: 'user', content: prompt });
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 45000);
+            const timeoutId = setTimeout(
+              () => controller.abort(new Error(`${provider.name} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s`)),
+              effectiveTimeoutMs
+            );
             let resp;
             try {
               resp = await fetch(provider.endpoint, {
@@ -2075,7 +2102,7 @@ export async function generateTextWithAI(prompt, systemInstruction = '', onProgr
             }
           }
 
-          if (attempt < 2) await delay(1500);
+          if (attempt < maxAttempts && !isBudgetExceeded()) await delay(1500);
         }
       }
     }
