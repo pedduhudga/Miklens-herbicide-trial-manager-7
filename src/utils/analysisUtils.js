@@ -774,8 +774,9 @@ export class AnalysisEngine {
                  * Fetch optimized analysis data from backend
                  */
                 async fetchBackendData() {
-                    if (!this.getAppState || !this.getAppState()?.settings?.scriptUrl) {
-                        // No getAppState or scriptUrl configured — skip backend, use local data silently
+                    const settings = this.getAppState?.()?.settings;
+                    if (!settings?.scriptUrl || settings?.firebaseEnabled) {
+                        // Firebase is active or no Apps Script URL configured — use live local state directly
                         return null;
                     }
                     try {
@@ -1316,7 +1317,8 @@ export class AnalysisEngine {
                     results.residualDiagnostics = statsCalculateResidualsDiagnostics(results);
 
                     // PERSIST RESULTS TO BACKEND (Asynchronously in background to keep UI fast!)
-                    if (options.persist !== false && this.getAppState && this.getAppState()?.settings?.scriptUrl) {
+                    const persistSettings = this.getAppState?.()?.settings;
+                    if (options.persist !== false && persistSettings?.scriptUrl && !persistSettings?.firebaseEnabled) {
                         Promise.resolve().then(async () => {
                             try {
                                 await apiCall('saveAnalysisResults', {
