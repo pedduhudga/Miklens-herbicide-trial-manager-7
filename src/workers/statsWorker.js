@@ -102,6 +102,10 @@ function getStudentTCritical(alpha, df) {
     if (df >= 20) return 2.09;
     if (df >= 10) return 2.23;
     if (df >= 5) return 2.57;
+    if (df === 4) return 2.776;
+    if (df === 3) return 3.182;
+    if (df === 2) return 4.303;
+    if (df === 1) return 12.706;
     return 2.78;
   }
   if (alpha === 0.01) {
@@ -207,12 +211,13 @@ function calculateAnovaRCB(data, metricKey) {
     const trtSD = Math.sqrt(trtVar);
     const trtSE = trtSD / Math.sqrt(trtVals.length || 1);
     
+    const tCritTrt = trtVals.length > 1 ? getStudentTCritical(0.05, trtVals.length - 1) : 0;
     treatmentMeans[trt] = {
       mean: trtMean,
       sd: trtSD,
       se: trtSE,
-      ci_lower: trtMean - 1.96 * trtSE,
-      ci_upper: trtMean + 1.96 * trtSE,
+      ci_lower: trtMean - tCritTrt * trtSE,
+      ci_upper: trtMean + tCritTrt * trtSE,
       group: 'a'
     };
   });

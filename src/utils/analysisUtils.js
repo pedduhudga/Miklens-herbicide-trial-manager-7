@@ -843,7 +843,7 @@ export class AnalysisEngine {
                         if (metric === 'yield') {
                             return extractStrictYield(trial, null);
                         }
-                        if (metric === 'audpc') {
+                        if (String(metric || '').toLowerCase() === 'audpc') {
                             return parseStrictNum(trial.audpc ?? trial.AUDPC);
                         }
                         if (metric === 'cover' || metric === primaryField) {
@@ -903,7 +903,7 @@ export class AnalysisEngine {
                         return parseStrictNum(obs[metric]);
                     };
 
-                    if (metric === 'audpc') {
+                    if (String(metric || '').toLowerCase() === 'audpc') {
                         const sortedObs = [...efficacy].sort((a, b) => (parseFloat(a.daa) || 0) - (parseFloat(b.daa) || 0));
                         let audpcVal = 0;
                         let validSegments = 0;
@@ -1198,7 +1198,7 @@ export class AnalysisEngine {
                         }
 
                         treatments.forEach(t => {
-                            if (metric === 'cover' || metric === primaryField || metric === 'audpc') {
+                            if (metric === 'cover' || metric === primaryField || String(metric || '').toLowerCase() === 'audpc') {
                                 if (this.category === 'nutrition' || this.category === 'biostimulant' || metric === 'nue') {
                                     efficacy[t] = ((means[t] - means[this.utcName]) / means[this.utcName]) * 100;
                                 } else if (canUseHendersonTilton && trtBaseMeans[t] > 0) {

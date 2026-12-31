@@ -449,6 +449,17 @@ export async function generateProjectDocx(reportData, options = {}) {
     ['Report Date', meta.reportDate || new Date().toISOString().slice(0, 10)],
     ['Target Species', meta.targetSpecies],
     ['GPS Coordinates', meta.gps],
+    ['Soil Profile', (() => {
+      const sp = reportData.soilProfile;
+      if (!sp || typeof sp !== 'object') return '';
+      const parts = [];
+      if (sp.ph ?? sp.SoilPH) parts.push(`pH ${sp.ph ?? sp.SoilPH}`);
+      if (sp.texture ?? sp.SoilTexture) parts.push(String(sp.texture ?? sp.SoilTexture));
+      if (sp.oc ?? sp.SoilOC) parts.push(`OC ${sp.oc ?? sp.SoilOC}%`);
+      if (sp.clay ?? sp.SoilClay) parts.push(`Clay ${sp.clay ?? sp.SoilClay}%`);
+      if (sp.sand ?? sp.SoilSand) parts.push(`Sand ${sp.sand ?? sp.SoilSand}%`);
+      return parts.join(' | ');
+    })()],
   ].filter(([, val]) => val !== null && val !== undefined && String(val).trim() !== '' && String(val).trim() !== '—');
 
   const metaPairs = [];
@@ -1075,6 +1086,28 @@ export async function generateProjectDocx(reportData, options = {}) {
       ),
       spacer()
     );
+    const hSumEntries = Object.entries(reportData.harvestSummary || {}).filter(([, s]) => s && (s.pickingsCount > 0 || s.cumMarketable > 0));
+    if (hSumEntries.length > 0) {
+      appLogElements.push(
+        heading('Cumulative Harvest Summary (Per-Plot Means)', HeadingLevel.HEADING_3),
+        spacer(),
+        makeTable(
+          ['Treatment', 'Pickings', 'Plots', 'Cumulative Marketable', 'Mean Yield / Plot', 'Marketable %'],
+          hSumEntries.map(([tName, s]) => {
+            const u = s.yieldUnit || 'kg/plot';
+            return [
+              tName,
+              String(s.pickingsCount ?? 0),
+              String(s.plotsWithPickings ?? '—'),
+              `${fmt(s.cumMarketable)} ${u}`,
+              s.meanYieldPerPlot !== undefined ? `${fmt(s.meanYieldPerPlot)} ${u}` : '—',
+              s.marketablePct !== undefined ? `${fmt(s.marketablePct, 1)}%` : '—',
+            ];
+          })
+        ),
+        spacer()
+      );
+    }
   }
 
   // ─── Task 44: Parameter Correlation Matrix ────────────────────────────────────

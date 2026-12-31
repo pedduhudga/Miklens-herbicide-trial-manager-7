@@ -28,6 +28,7 @@ import {
   performTwoWayANOVA,
   performDuncanMRT,
   performDunnettTest,
+  getStudentTCritical,
 } from '../utils/statsUtils.js';
 import { drawPageNumberFooter } from './pdfPrimitives.js';
 import {
@@ -139,8 +140,9 @@ function anovaTable(doc, stats, y, ph, trial, options = {}) {
       cv = mean > 0 ? (sd / mean) * 100 : 0;
       se = sd / Math.sqrt(n);
     }
-    const ci_lower = mean - (1.96 * se);
-    const ci_upper = mean + (1.96 * se);
+    const tCrit = n > 1 ? getStudentTCritical(0.05, n - 1) : 0;
+    const ci_lower = mean - (tCrit * se);
+    const ci_upper = mean + (tCrit * se);
 
     descRows.push({
       treatment: trt,
@@ -502,8 +504,9 @@ function yieldAnovaTable(doc, y, ph, trial) {
       cv = mean > 0 ? (sd / mean) * 100 : 0;
       se = sd / Math.sqrt(n);
     }
-    const ci_lower = mean - (1.96 * se);
-    const ci_upper = mean + (1.96 * se);
+    const tCrit = n > 1 ? getStudentTCritical(0.05, n - 1) : 0;
+    const ci_lower = mean - (tCrit * se);
+    const ci_upper = mean + (tCrit * se);
     descRows.push({
       treatment: trt,
       meanSE: `${mean.toFixed(2)} ± ${se.toFixed(2)}`,

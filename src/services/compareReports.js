@@ -2,7 +2,7 @@ import { safeJsonParse } from '../utils/helpers.js';
 import { formatDateTime } from '../utils/dateUtils.js';
 import { isTrialFinalized } from '../utils/trialLifecycle.js';
 import { getCategoryConfig, getPrimaryObservationField } from '../utils/categoryConfig.js';
-import { performANOVA, performTukeyHSD } from '../utils/statsUtils.js';
+import { performANOVA, performTukeyHSD, getStudentTCritical } from '../utils/statsUtils.js';
 
 function hexToRgb(hex) {
   if (!hex || hex.charAt(0) !== '#') return [13, 148, 136];
@@ -380,8 +380,9 @@ export async function exportComparisonPdf(trialSeries, allDaa, aiSummaryText, ac
       cv = mean > 0 ? (sd / mean) * 100 : 0;
       se = sd / Math.sqrt(n);
     }
-    const ci_lower = mean - (1.96 * se);
-    const ci_upper = mean + (1.96 * se);
+    const tCrit = n > 1 ? getStudentTCritical(0.05, n - 1) : 0;
+    const ci_lower = mean - (tCrit * se);
+    const ci_upper = mean + (tCrit * se);
 
     descRows.push({
       treatment: trt,

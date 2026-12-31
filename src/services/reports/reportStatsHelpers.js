@@ -13,7 +13,7 @@ import { approximatePValue, normalizeDateString, isReductionMetric } from './rep
 export function computeDataCompleteness(observations = [], activeFields = []) {
   const rows = Array.isArray(observations) ? observations : [];
   const fields = (Array.isArray(activeFields) ? activeFields : []).filter(
-    f => f && f.key && !['nue', 'audpc', 'rootToShootRatio'].includes(f.key)
+    f => f && f.key && !['nue', 'audpc', 'AUDPC', 'rootToShootRatio'].includes(f.key)
   );
   const totalRows = rows.length;
   const totalExpectedCells = totalRows * fields.length;
@@ -222,7 +222,7 @@ export function detectAnomalousObservations(observations = [], activeFields = []
   const anomalies = [];
   const rows = Array.isArray(observations) ? observations : [];
   const fields = (Array.isArray(activeFields) ? activeFields : []).filter(
-    f => f && f.key && !['nue', 'audpc', 'rootToShootRatio', 'fruitHealthNote'].includes(f.key) && !isOrdinalOrStageField(f)
+    f => f && f.key && !['nue', 'audpc', 'AUDPC', 'rootToShootRatio', 'fruitHealthNote'].includes(f.key) && !isOrdinalOrStageField(f)
   );
 
   fields.forEach(f => {

@@ -2,7 +2,7 @@ import { formatPhotoDate } from '../../utils/dateUtils.js';
 import { getCategoryConfig, getPrimaryObservationField, getObservationPrimaryValue } from '../../utils/categoryConfig.js';
 import { getTrialCalculatedEfficacy } from '../../utils/formulationTrialUtils.js';
 import { parseNonDeletedJson as safeJsonParse } from '../reportDataBuilder.js';
-import { performANOVA, performTukeyHSD, performDunnettTest } from '../../utils/statsUtils.js';
+import { performANOVA, performTukeyHSD, performDunnettTest, getStudentTCritical } from '../../utils/statsUtils.js';
 import { logger } from '../../utils/logger.js';
 import {
   getReportConfig,
@@ -954,8 +954,9 @@ export function exportHtmlReport(trial, projectName = '') {
           cv = mean > 0 ? (sd / mean) * 100 : 0;
           se = sd / Math.sqrt(n);
         }
-        const ci_lower = mean - (1.96 * se);
-        const ci_upper = mean + (1.96 * se);
+        const tCrit = n > 1 ? getStudentTCritical(0.05, n - 1) : 0;
+        const ci_lower = mean - (tCrit * se);
+        const ci_upper = mean + (tCrit * se);
         descRows.push({
           treatment: trt,
           meanSE: `${mean.toFixed(2)} ± ${se.toFixed(2)}`,
@@ -1068,8 +1069,9 @@ export function exportHtmlReport(trial, projectName = '') {
               cv = mean > 0 ? (sd / mean) * 100 : 0;
               se = sd / Math.sqrt(n);
             }
-            const ci_lower = mean - (1.96 * se);
-            const ci_upper = mean + (1.96 * se);
+            const tCritY = n > 1 ? getStudentTCritical(0.05, n - 1) : 0;
+            const ci_lower = mean - (tCritY * se);
+            const ci_upper = mean + (tCritY * se);
             yieldDescRows.push({
               treatment: trt,
               meanSE: `${mean.toFixed(2)} ± ${se.toFixed(2)}`,

@@ -867,6 +867,27 @@ export async function generateInstitutionalPDF(reportData, options = {}) {
       columnStyles: { 2: { halign: 'left' } },
     });
     y = doc.lastAutoTable.finalY + 7;
+
+    const perPlotEntries = Object.entries(reportData.harvestPerPlotSummary || {});
+    if (perPlotEntries.length > 0) {
+      if (y + 28 > ph - 18) { doc.addPage(); y = 20; }
+      autoTable(doc, {
+        startY: y,
+        margin: { left: 14, right: 14 },
+        tableWidth: contentW,
+        head: [['Treatment', 'Plots w/ Pickings', 'Mean Yield / Plot']],
+        body: perPlotEntries.map(([tName, s]) => [
+          tName,
+          String(s.plotsWithPickings ?? 0),
+          `${Number(s.meanYieldPerPlot || 0).toFixed(2)} ${s.yieldUnit || 'g/pot'}`,
+        ]),
+        theme: 'grid',
+        headStyles: { fillColor: HEADER_BG_RGB, textColor: TEXT_RGB, fontStyle: 'bold', fontSize: 8, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2 },
+        styles: { fontSize: 7.8, cellPadding: 2, halign: 'center', lineColor: BORDER_RGB, lineWidth: 0.2, textColor: TEXT_RGB },
+        columnStyles: { 0: { halign: 'left' } },
+      });
+      y = doc.lastAutoTable.finalY + 7;
+    }
   }
 
   // ── 6. Progression Chart ───────────────────────────────────────────────────
@@ -1305,6 +1326,32 @@ export async function generateInstitutionalDocx(reportData, options = {}) {
         ],
       })
     );
+    const perPlotEntriesDocx = Object.entries(reportData.harvestPerPlotSummary || {});
+    if (perPlotEntriesDocx.length > 0) {
+      children.push(
+        new Paragraph({
+          children: [new TextRun({ text: 'Mean Yield per Plot Summary', bold: true, size: 19, font: DOCX_FONT, color: HEX_TEXT })],
+          spacing: { before: 120, after: 60 },
+        }),
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              children: ['Treatment', 'Plots w/ Pickings', 'Mean Yield / Plot'].map((h, ci) =>
+                dCell(h, { isHeader: true, align: ci === 0 ? AlignmentType.LEFT : AlignmentType.CENTER })
+              ),
+            }),
+            ...perPlotEntriesDocx.map(([tName, s], idx) => new TableRow({
+              children: [
+                dCell(tName, { isAlt: idx % 2 === 1 }),
+                dCell(String(s.plotsWithPickings ?? 0), { align: AlignmentType.CENTER, isAlt: idx % 2 === 1 }),
+                dCell(`${Number(s.meanYieldPerPlot || 0).toFixed(2)} ${s.yieldUnit || 'g/pot'}`, { align: AlignmentType.CENTER, isAlt: idx % 2 === 1 }),
+              ],
+            })),
+          ],
+        })
+      );
+    }
   }
 
   // Observation Log

@@ -124,6 +124,16 @@ function buildSheet1Cover(wb, reportData) {
     ['Design',           meta.designLabel || meta.design || '—'],
     ['Report Date',      meta.reportDate || new Date().toISOString().slice(0, 10)],
   ];
+  if (reportData.soilProfile && typeof reportData.soilProfile === 'object') {
+    const sp = reportData.soilProfile;
+    const parts = [];
+    if (sp.ph ?? sp.SoilPH) parts.push(`pH ${sp.ph ?? sp.SoilPH}`);
+    if (sp.texture ?? sp.SoilTexture) parts.push(String(sp.texture ?? sp.SoilTexture));
+    if (sp.oc ?? sp.SoilOC) parts.push(`OC ${sp.oc ?? sp.SoilOC}%`);
+    if (sp.clay ?? sp.SoilClay) parts.push(`Clay ${sp.clay ?? sp.SoilClay}%`);
+    if (sp.sand ?? sp.SoilSand) parts.push(`Sand ${sp.sand ?? sp.SoilSand}%`);
+    if (parts.length > 0) metaRows.push(['Soil Profile', parts.join(' | ')]);
+  }
   metaRows.forEach(([label, value]) => {
     const row = ws.addRow([label, value]);
     row.getCell(1).font = BOLD_FONT;
@@ -759,9 +769,11 @@ function buildSheet10Yield(wb, reportData) {
       sec2.getCell(1).font = { bold: true, size: 11, color: { argb: 'FF2C3E50' } };
       ws.mergeCells(`A${sec2.number}:H${sec2.number}`);
 
+      const sumUnit = Object.values(harvestSummary).find(s => s?.yieldUnit)?.yieldUnit || 'kg/plot';
       const sumHead = ws.addRow([
-        'Treatment Name', 'Pickings Count', 'Cumulative Marketable (kg)',
-        'Cumulative Unmarketable (kg)', 'Cumulative Total (kg)', 'Overall Marketable %',
+        'Treatment Name', 'Pickings Count', `Cumulative Marketable (${sumUnit})`,
+        `Cumulative Unmarketable (${sumUnit})`, `Cumulative Total (${sumUnit})`,
+        `Mean Yield / Plot (${sumUnit})`, 'Overall Marketable %',
         'Total Fruit Count', '% Gain vs Control'
       ]);
       sumHead.eachCell({ includeEmpty: true }, cell => {
@@ -771,13 +783,16 @@ function buildSheet10Yield(wb, reportData) {
       });
 
       const ctlEntry = Object.entries(harvestSummary).find(([k]) => /control|untreated|check|utc/i.test(k));
-      const ctlYield = ctlEntry ? ctlEntry[1].cumMarketable : (Object.values(harvestSummary)[0]?.cumMarketable || 0);
+      const ctlYield = ctlEntry
+        ? (ctlEntry[1].meanYieldPerPlot ?? ctlEntry[1].cumMarketable)
+        : (Object.values(harvestSummary)[0]?.meanYieldPerPlot ?? Object.values(harvestSummary)[0]?.cumMarketable ?? 0);
 
       Object.entries(harvestSummary).forEach(([tName, s], sIdx) => {
         let diffStr = 'Control (Ref)';
+        const cmpVal = s.meanYieldPerPlot ?? s.cumMarketable;
         if (!/control|untreated|check|utc/i.test(tName)) {
-          if (ctlYield > 0 && s.cumMarketable > 0) {
-            const diff = ((s.cumMarketable - ctlYield) / ctlYield) * 100;
+          if (ctlYield > 0 && cmpVal > 0) {
+            const diff = ((cmpVal - ctlYield) / ctlYield) * 100;
             diffStr = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
           } else {
             diffStr = '—';
@@ -789,6 +804,7 @@ function buildSheet10Yield(wb, reportData) {
           parseFloat(fmt(s.cumMarketable)),
           parseFloat(fmt(s.cumUnmarketable)),
           parseFloat(fmt(s.cumTotal)),
+          s.meanYieldPerPlot !== undefined ? parseFloat(fmt(s.meanYieldPerPlot)) : '—',
           s.marketablePct !== null ? fmt(s.marketablePct, 1) + '%' : '—',
           s.cumFruitCount > 0 ? s.cumFruitCount : '—',
           diffStr

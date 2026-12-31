@@ -963,7 +963,39 @@ async function renderStandard(reportData, options = {}) {
       bodyStyles: { fontSize: 7.5 },
       margin: { left: 14, right: 14 },
     });
-    y = doc.lastAutoTable.finalY + 10;
+    y = doc.lastAutoTable.finalY + 8;
+
+    const hSummary = reportData.harvestSummary || {};
+    const hSummaryEntries = Object.entries(hSummary).filter(([, s]) => s && (s.pickingsCount > 0 || s.cumMarketable > 0));
+    if (hSummaryEntries.length > 0) {
+      y = checkPageBreak(doc, y, ph, 28);
+      doc.setFont(undefined, 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(30, 41, 59);
+      doc.text('Cumulative Harvest Summary (Per-Plot Means)', 14, y);
+      y += 4;
+      doc.setFont(undefined, 'normal');
+      autoTable(doc, {
+        startY: y,
+        head: [['Treatment', 'Pickings', 'Plots', 'Cumulative Marketable', 'Mean Yield / Plot', 'Marketable %']],
+        body: hSummaryEntries.map(([tName, s]) => {
+          const u = s.yieldUnit || 'kg/plot';
+          return [
+            tName,
+            String(s.pickingsCount ?? 0),
+            String(s.plotsWithPickings ?? '—'),
+            `${fmt(s.cumMarketable)} ${u}`,
+            s.meanYieldPerPlot !== undefined ? `${fmt(s.meanYieldPerPlot)} ${u}` : '—',
+            s.marketablePct !== undefined ? `${fmt(s.marketablePct, 1)}%` : '—',
+          ];
+        }),
+        theme: 'grid',
+        headStyles: { fillColor: color, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
+        bodyStyles: { fontSize: 8 },
+        margin: { left: 14, right: 14 },
+      });
+      y = doc.lastAutoTable.finalY + 10;
+    }
   }
 
   // ─── SECTION 9: Weather Conditions ───────────────────────────────────────
@@ -1371,8 +1403,11 @@ export function renderTrialDesignMethodology(doc, reportData, y) {
   }
 
   // ── Soil profile table ────────────────────────────────────────────────────
-  // Read from first trial's data via treatmentList[0] or rawMatrix first rep
+  // Prefer reportData.soilProfile when present, falling back to first trial entry / rawMatrix
   const soilSource = (() => {
+    if (reportData.soilProfile && typeof reportData.soilProfile === 'object') {
+      return reportData.soilProfile;
+    }
     if (treatmentList.length > 0) {
       const first = treatmentList[0];
       // Soil fields may be stored directly on the list item
@@ -1389,11 +1424,11 @@ export function renderTrialDesignMethodology(doc, reportData, y) {
   })();
 
   const soilFields = [
-    ['Soil pH',      soilSource.SoilPH      ?? soilSource.soilPH],
-    ['Clay (%)',     soilSource.SoilClay     ?? soilSource.soilClay],
-    ['Sand (%)',     soilSource.SoilSand     ?? soilSource.soilSand],
-    ['Organic C (%)',soilSource.SoilOC       ?? soilSource.soilOC],
-    ['Texture',      soilSource.SoilTexture  ?? soilSource.soilTexture],
+    ['Soil pH',       soilSource.SoilPH      ?? soilSource.soilPH      ?? soilSource.ph],
+    ['Clay (%)',      soilSource.SoilClay    ?? soilSource.soilClay    ?? soilSource.clay],
+    ['Sand (%)',      soilSource.SoilSand    ?? soilSource.soilSand    ?? soilSource.sand],
+    ['Organic C (%)', soilSource.SoilOC      ?? soilSource.soilOC      ?? soilSource.oc],
+    ['Texture',       soilSource.SoilTexture ?? soilSource.soilTexture ?? soilSource.texture],
   ].filter(([, v]) => v !== undefined && v !== null && v !== '' && v !== '—' && v !== '-' && v !== 'N/A');
 
   if (soilFields.length > 0) {
