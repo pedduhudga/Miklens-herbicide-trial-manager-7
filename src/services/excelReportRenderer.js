@@ -270,7 +270,12 @@ function buildSheet2TrialInfo(wb, reportData) {
         const repP = g.items[0];
         const unit = repP.yieldUnit || 'g/pot';
         const pooledTotal = g.items.reduce((s, p) => s + (parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0), 0);
-        const unmarkTotal = g.items.reduce((s, p) => s + (parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0), 0);
+        const explicitUnm = g.items
+          .map(p => p.actualUnmarketableWeight ?? p.unmarketableWeight)
+          .filter(v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)))
+          .map(Number);
+        const hasExplicitUnm = explicitUnm.length > 0;
+        const unmarkTotal = hasExplicitUnm ? explicitUnm.reduce((s, v) => s + v, 0) : null;
         const meanPerPlant = plantsHarvested > 0 ? pooledTotal / plantsHarvested : 0;
         const pickNum = sortedDates.indexOf(g.dKey) + 1;
         const row = ws.addRow([
@@ -281,7 +286,7 @@ function buildSheet2TrialInfo(wb, reportData) {
           plantsHarvested,
           `${parseFloat(pooledTotal.toFixed(2))} ${unit.split('/')[0]}`,
           `${parseFloat(meanPerPlant.toFixed(3))} ${unit}`,
-          unmarkTotal > 0 ? `${parseFloat(unmarkTotal.toFixed(2))} ${unit.split('/')[0]}` : '0',
+          hasExplicitUnm ? `${parseFloat(unmarkTotal.toFixed(2))} ${unit.split('/')[0]}` : 'Not Recorded',
           repP.source === 'mass-observation' ? 'Mass Obs (Pooled)' : 'Harvest Log (Pooled)',
           [repP.cullReason, repP.notes].filter(Boolean).join(' | ') || '—',
         ]);
@@ -814,17 +819,35 @@ function buildSheet10Yield(wb, reportData) {
   ws.mergeCells(`A${titleRow.number}:J${titleRow.number}`);
   titleRow.height = 24;
 
-  // 1. Multi-Harvest Sequential Pickings Log Table
+  // 1. Dynamic Harvest Pickings Log Table (respects unit, grading status & single vs multi-picking)
   if (harvestPickings.length > 0) {
+    const parseOptNum = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
+    const sumUnit = Object.values(harvestSummary).find(s => s?.yieldUnit)?.yieldUnit
+      || harvestPickings.find(p => p?.yieldUnit)?.yieldUnit
+      || 'kg/plot';
+    const isAreaPickUnit = /\/(ha|ac|acre|m2|m²|sq\.?\s*m)/i.test(sumUnit);
+    const pickWeightUnit = isAreaPickUnit ? sumUnit : (sumUnit.split('/')[0] || 'kg');
+    const unitDenomLabel = /\/ha/i.test(sumUnit) ? 'ha'
+      : /\/(ac|acre)/i.test(sumUnit) ? 'acre'
+      : /\/(m2|m²|sq\.?\s*m)/i.test(sumUnit) ? 'm²'
+      : /\/plant/i.test(sumUnit) ? 'Plant'
+      : /\/pot/i.test(sumUnit) ? 'Pot'
+      : 'Plot';
+    const uniquePickDates = [...new Set(harvestPickings.map(p => String(p.harvestDate || p.date || '').slice(0, 10)).filter(Boolean))];
+    const isMultiPick = uniquePickDates.length > 1;
+    const anyExplicitUnm = harvestPickings.some(p => parseOptNum(p.actualUnmarketableWeight ?? p.unmarketableWeight) !== null);
+
     ws.addRow([]);
-    const sec1 = ws.addRow(['1. Sequential Harvest Pickings Log']);
+    const sec1 = ws.addRow([isMultiPick ? '1. Sequential Harvest Pickings Log' : '1. Harvest Log (Single Picking)']);
     sec1.getCell(1).font = { bold: true, size: 11, color: { argb: 'FF2C3E50' } };
     ws.mergeCells(`A${sec1.number}:J${sec1.number}`);
 
     const pickHead = ws.addRow([
       'Picking #', 'Harvest Date', 'Treatment Name', 'Plot #',
-      'Marketable Yield (kg)', 'Unmarketable Yield (kg)', 'Total Yield (kg)',
-      'Marketable %', 'Fruit / Specimen Count', 'Quality Notes'
+      `${anyExplicitUnm ? 'Marketable' : 'Recorded'} Yield (${pickWeightUnit})`,
+      `Unmarketable Yield (${pickWeightUnit})`,
+      `Total Yield (${pickWeightUnit})`,
+      'Marketable %', 'Specimen Count', 'Quality Notes'
     ]);
     pickHead.eachCell({ includeEmpty: true }, cell => {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF27AE60' } };
@@ -834,37 +857,38 @@ function buildSheet10Yield(wb, reportData) {
 
     harvestPickings.forEach((p, idx) => {
       const mVal = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
-      const uVal = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
-      const tot = mVal + uVal;
-      const mPct = tot > 0 ? ((mVal / tot) * 100).toFixed(1) + '%' : (mVal > 0 ? '100%' : '—');
+      const rawU = parseOptNum(p.actualUnmarketableWeight ?? p.unmarketableWeight);
+      const hasU = rawU !== null;
+      const tot = hasU ? (mVal + rawU) : mVal;
+      const mPct = hasU ? (tot > 0 ? ((mVal / tot) * 100).toFixed(1) + '%' : '—') : 'Not Assessed';
       const row = ws.addRow([
         `Picking ${p.pickingNumber || (idx + 1)}`,
         p.harvestDate || '—',
         p.treatmentName || '—',
         p.plotNumber || '—',
         mVal > 0 ? parseFloat(fmt(mVal)) : (p.actualMarketableWeight ?? '—'),
-        uVal > 0 ? parseFloat(fmt(uVal)) : (p.actualUnmarketableWeight ?? '—'),
+        hasU ? parseFloat(fmt(rawU)) : 'Not Recorded',
         tot > 0 ? parseFloat(fmt(tot)) : '—',
         mPct,
-        p.actualFruitCount ?? p.fruitCount ?? '—',
+        p.actualFruitCount ?? p.fruitCount ?? p.flowerCount ?? '—',
         p.notes || '—'
       ]);
       if (idx % 2 === 0) row.eachCell({ includeEmpty: true }, cell => { cell.fill = ALT_FILL; });
     });
 
-    // 2. Cumulative Treatment Harvest Yield Summary
+    // 2. Treatment Harvest Yield Summary (adapts single vs multi-picking, unit & grading status)
     if (Object.keys(harvestSummary).length > 0) {
       ws.addRow([]);
-      const sec2 = ws.addRow(['2. Cumulative Treatment Harvest Yield Summary']);
+      const sec2 = ws.addRow([isMultiPick ? '2. Cumulative Treatment Harvest Yield Summary' : '2. Treatment Harvest Yield Summary']);
       sec2.getCell(1).font = { bold: true, size: 11, color: { argb: 'FF2C3E50' } };
       ws.mergeCells(`A${sec2.number}:H${sec2.number}`);
 
-      const sumUnit = Object.values(harvestSummary).find(s => s?.yieldUnit)?.yieldUnit || 'kg/plot';
+      const sumPrefix = isMultiPick ? 'Cumulative ' : '';
       const sumHead = ws.addRow([
-        'Treatment Name', 'Pickings Count', `Cumulative Marketable (${sumUnit})`,
-        `Cumulative Unmarketable (${sumUnit})`, `Cumulative Total (${sumUnit})`,
-        `Mean Yield / Plot (${sumUnit})`, 'Overall Marketable %',
-        'Total Fruit Count', '% Gain vs Control'
+        'Treatment Name', 'Pickings Count', `${sumPrefix}${anyExplicitUnm ? 'Marketable' : 'Recorded'} (${sumUnit})`,
+        `${sumPrefix}Unmarketable (${sumUnit})`, `${sumPrefix}Total (${sumUnit})`,
+        `Mean Yield / ${unitDenomLabel} (${sumUnit})`, 'Overall Marketable %',
+        'Total Count', '% Gain vs Control'
       ]);
       sumHead.eachCell({ includeEmpty: true }, cell => {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF34495E' } };
@@ -888,14 +912,15 @@ function buildSheet10Yield(wb, reportData) {
             diffStr = '—';
           }
         }
+        const rowHasU = s.hasExplicitUnmarketable === true || (s.hasExplicitUnmarketable === undefined && s.cumUnmarketable > 0);
         const row = ws.addRow([
           tName,
           s.pickingsCount,
           parseFloat(fmt(s.cumMarketable)),
-          parseFloat(fmt(s.cumUnmarketable)),
+          rowHasU && s.cumUnmarketable !== null ? parseFloat(fmt(s.cumUnmarketable)) : 'Not Recorded',
           parseFloat(fmt(s.cumTotal)),
           s.meanYieldPerPlot !== undefined ? parseFloat(fmt(s.meanYieldPerPlot)) : '—',
-          s.marketablePct !== null ? fmt(s.marketablePct, 1) + '%' : '—',
+          rowHasU && s.marketablePct !== null ? fmt(s.marketablePct, 1) + '%' : 'Not Assessed',
           s.cumFruitCount > 0 ? s.cumFruitCount : '—',
           diffStr
         ]);

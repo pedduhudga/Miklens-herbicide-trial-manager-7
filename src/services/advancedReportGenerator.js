@@ -83,52 +83,108 @@ function buildGuardedObsSummary(observations, activeFields) {
   return summaryParts.slice(0, 20).join('; ');
 }
 
+// Pure helper to assemble category-, design-, and harvest-method-aware AI prompt rules
+// (zero hardcoded SPAD / deficiency / weed / flower / blocks / cumulative assumptions).
+export function buildDynamicPromptRules({
+  category,
+  activeFields = [],
+  design,
+  designLabel,
+  potLayout = '',
+  anovaResults = null,
+  harvestPickings = [],
+  observations = [],
+  treatmentNames = [],
+  includeRecommendations = false,
+}) {
+  const fieldMeta = activeFields.map(f => `${f?.key || ''} ${f?.label || ''}`).join(' ');
+  const catLower = String(category || '').toLowerCase();
+  const isStripe = String(potLayout || '').toLowerCase() === 'stripe';
+  const isDemoOrCustom = /demo|custom/i.test(String(design || ''));
+  const hasInferential = !isStripe && !isDemoOrCustom && Boolean(anovaResults && !anovaResults.error && Number.isFinite(anovaResults.p_value));
+  const hasSpadOrChl = /spad|chlorophyll/i.test(fieldMeta);
+  const hasDeficiency = /deficien|chloros|necros/i.test(fieldMeta);
+  const hasLeafGloss = /leafgloss|luster/i.test(fieldMeta);
+  const hasFlowerStage = /flowerstage/i.test(fieldMeta);
+  const hasFruitHealth = /fruithealth/i.test(fieldMeta);
+  const hasWeed = catLower === 'herbicide' || /weed/i.test(fieldMeta);
+  const hasPhyto = catLower === 'herbicide' || /phyto|burn|injury/i.test(fieldMeta);
+  const hasNue = catLower === 'nutrition' && /\bnue\b/i.test(fieldMeta);
+  const hasAnyYield = (harvestPickings || []).length > 0 || (observations || []).some(o =>
+    ['yield', 'Yield', 'yieldKgPlot', 'flowerWeight', 'fruitWeight', 'totalFruitWeight', 'biomassWeight', 'grainWeight']
+      .some(k => Number.isFinite(parseFloat(o?.[k])) && parseFloat(o[k]) > 0)
+  );
+  const hCtx = resolveHarvestWordingContext(harvestPickings, { activeFields });
+  const observedParamLabels = activeFields.map(f => f?.label || f?.key).filter(Boolean).join(', ') || 'recorded parameters';
+
+  const rules = [
+    `1. Avoid causal physiological, biological, or metabolic claims unless those parameters were directly measured. Focus strictly on the actually recorded parameters (${observedParamLabels}).`,
+    hasInferential
+      ? '2. Differentiate clearly between numerical differences and statistically significant differences. Do NOT call observations "uniform" across replicates unless all replicate values are identical.'
+      : '2. Inferential testing was NOT performed (or was ineligible) for this trial. Describe reported means strictly as descriptive summaries and NEVER claim statistical significance, "p >= 0.05", or treatment superiority.',
+    `3. Refer to the experimental design strictly as "${designLabel}". NEVER mention "RCBD", "CRD", "Blocks", or "Replications" unless they apply to "${designLabel}".`,
+    '4. Do NOT infer inadequate sample size or statistical power unless explicitly supported by the statistical output.',
+    '5. Do NOT use the word "variance" when describing percentage differences between means; use "higher/lower numerical mean".',
+    '6. ZERO BIAS TOWARDS EXPERIMENTAL TREATMENTS: Untreated controls may equal or outperform experimental treatments; report such outcomes objectively.',
+    hasAnyYield
+      ? (hCtx.isPooled
+          ? (hCtx.isMultiPicking
+              ? `7. POOLED HARVEST WORDING: ${hCtx.metricYieldPhrase} data come from pooled units divided by plants per unit — NEVER describe them as "subsampled individual weights". Distinguish cumulative ${hCtx.metricLabel.toLowerCase()} yield (summed across all picking dates) from final-picking mean yield per ${hCtx.unitNoun}.`
+              : `7. POOLED HARVEST WORDING: ${hCtx.metricYieldPhrase} data come from a single pooled harvest divided by plants per unit — NEVER describe them as "subsampled individual weights", "cumulative", or "final-picking".`)
+          : (hCtx.isMultiPicking
+              ? `7. HARVEST WORDING: Refer accurately to ${hCtx.metricYieldPhrase} across ${hCtx.pickingDateCount} picking dates using exact unit "${hCtx.rateUnit}".`
+              : `7. HARVEST WORDING: Only a single harvest date was recorded (${hCtx.metricYieldPhrase} in "${hCtx.rateUnit}") — do NOT describe it as "cumulative" or "final-picking".`))
+      : '7. STRICT YIELD INTEGRITY: No harvest or yield observations were recorded. NEVER claim zero yield or no yield response; state clearly that yield has not yet been harvested/measured.',
+    '8. ONLY when CV > 20% write that relatively high variability may have reduced sensitivity to detect small differences; when CV <= 10%, describe precision as excellent.',
+    '9. P-VALUE & SCALE CLARITY: Format any reported p-values with a leading zero and decimal point (e.g. "p = 0.0421"; no LaTeX delimiters). Distinguish analysed parameters from excluded/descriptive ones.',
+    hasInferential
+      ? '10. STRICT REGULATORY EQUIVALENCE LANGUAGE: Non-significance (p >= 0.05) fails to reject H0 and does NOT prove biological or therapeutic equivalence.'
+      : '10. STRICT NON-INFERENTIAL LANGUAGE: Because no eligible inferential test ran, NEVER write "p >= 0.05", "failing to reject H0", "no statistically significant differences", or "equivalent performance".',
+  ];
+  if (hasDeficiency) rules.push('11. Only state that deficiency/chlorosis symptoms remained absent or minimal if recorded values are actually zero or near-zero.');
+  if (hasSpadOrChl) rules.push('12. Reference SPAD/chlorophyll readings strictly as recorded instrument values without unmeasured metabolic claims.');
+  if (hasLeafGloss) rules.push('13. If leaf gloss / luster (leafGlossScore) is analysed, interpret higher scores (>=7) as healthy foliar luster and lower scores (<=3) as dull/stressed foliage.');
+  if (hasFlowerStage) rules.push('14. If flower stage coding is mixed (e.g. BBCH mixed with 0/1 ordinal scores), report stage frequencies neutrally and flag scale verification before comparison.');
+  if (hasFruitHealth) rules.push('15. Describe recorded fruit health scores and any explicitly logged fruit disorders objectively.');
+  if (hasWeed) rules.push('16. Evaluate weed control/suppression strictly from recorded weed assessment parameters.');
+  if (hasPhyto) rules.push('17. Report crop phytotoxicity/safety findings strictly from recorded phytotoxicity/injury ratings.');
+  if (hasNue) rules.push('18. Note that Nutrient Use Efficiency (NUE) is a derived metric calculated from yield and nitrogen rate, not directly measured.');
+  if (includeRecommendations) {
+    rules.push(`19. Compare all evaluated treatments collectively using exact names (${treatmentNames.join(', ')}) and provide research-oriented recommendations only (no commercial claims).`);
+  }
+  return rules.join('\n');
+}
+
 // Helper to generate dynamic scientific narrative using Gemini AI
 async function generateNarrativeWithAI(trial, category, observations, activeFields, treatmentNames, design, anovaResults, harvestPickings = [], layoutOptions = {}) {
   try {
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
     const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
     const designNoteForPrompt = layoutOptions?.designLabel || design;
-
-    const isStripePrompt = String(layoutOptions?.potLayout || '').toLowerCase() === 'stripe';
-    const narrRule9 = isStripePrompt
-      ? '9. Because this stripe layout is NON-RANDOMIZED, NEVER write "no statistically significant differences", "p >= 0.05", or "failing to reject H0". State clearly that inferential comparisons were not performed due to the non-randomized layout, means are descriptive only, and statistical significance or treatment superiority cannot be established.'
-      : '9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."';
-    const narrRule10 = isStripePrompt
-      ? `10. Refer to the experimental design strictly as "${designNoteForPrompt}". NEVER mention "CRD" or "RCBD Pot Trial"; note that spatial rows/columns are systematic non-randomized stripes summarized descriptively.`
-      : `10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes.`;
-    const narrRule18 = isStripePrompt
-      ? '18. STRICT NON-RANDOMIZED LANGUAGE: Inferential testing was NOT performed. NEVER write "p >= 0.05", "no statistically significant treatment differences were detected", "equivalent performance", or "proved equivalent". State clearly that means are descriptive only and statistical significance or treatment superiority cannot be established.'
-      : '18. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."';
+    const dynamicRules = buildDynamicPromptRules({
+      category,
+      activeFields,
+      design,
+      designLabel: designNoteForPrompt,
+      potLayout: layoutOptions?.potLayout || '',
+      anovaResults,
+      harvestPickings,
+      observations,
+      treatmentNames,
+      includeRecommendations: false,
+    });
 
     const prompt = `You are a professional agronomist. Write a concise, executive-level scientific narrative (2 paragraphs) summarizing the results of this trial.
 Trial: ${trial.FormulationName || 'Test formulation'} on crop ${trial.CropCrop || trial.Crop || 'N/A'}.
 Category: ${category}
 Design: ${designNoteForPrompt}
 Treatments Evaluated: ${treatmentNames.join(', ')}
-ANOVA Results / Efficacy: ${JSON.stringify(anovaResults || {})}
+ANOVA / Statistical Summary: ${JSON.stringify(anovaResults || {})}
 Detailed Agronomic Interpretation:
 ${interpretation}
 Observations summary: ${obsSummary}
-CRITICAL INSTRUCTION: 
-1. Avoid all causal physiological, biological or metabolic claims (such as "nutrient uptake", "assimilation", "photosynthetic rate", "metabolic demand") unless those biological parameters were directly measured. Focus strictly on physical, visual, and statistical observations (e.g. height, vigor, leaf color, SPAD, yield).
-2. Differentiate clearly between numerical differences and statistically significant differences. Do NOT write that observations were "uniform" across replicates unless all replicate data values are identical; describe the numerical means observed for the treatments and state that the differences were not statistically significant.
-3. Only state that deficiency symptoms were not noted if the actual deficiency or chlorosis values in the data are zero or absent.
-14. If leaf gloss / luster data (leafGlossScore) is present, interpret higher scores (≥7) as an indicator of healthy cuticle wax development, foliar health, and positive treatment response across plots (whether from nutrition, foliar inputs, biostimulants, or other treatments); lower scores (≤3) indicate dull, matte, or stressed foliage. Attribute differences objectively to the treatments evaluated rather than assuming any single input type.
-15. If flower stage data is present, neutrally report the recorded stage distribution without claiming a single stage is dominant if coding scales are mixed (e.g. Stage 0: 12, Stage 1: 6, Stage 61: 1; Stage 0 is most frequent). Explain that mixed scales require verification before biological interpretation.
-16. If fruit health score data is present (fruitHealthScore > 0), describe the fruit condition and any visible disorders such as blossom-end-rot, cracking, or sunscald noted in the fruitHealthNote, and relate this to treatment efficacy if differences exist.
-4. Never infer that the experiment lacked sufficient data, inadequate replication, or inadequate statistical power unless those conditions are explicitly supported by the statistical output. Do NOT claim the trial has "insufficient data" (it has multiple replication blocks and pots).
-5. Do NOT mention "Completely Randomized Design" or "CRD" unless the selected design is explicitly CRD.
-${narrRule9}
-${narrRule10}
-11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
-12. Do NOT use the word "variance" when describing percentage differences between treatment means (e.g. do not write "20% numerical variance"). Instead, use "higher/lower numerical mean" (e.g. "20% higher numerical mean").
-13. Avoid using terms like "colorimetric indices". Instead, use "visual and physiological observations" (such as leaf color, SPAD, vigor, plant height).
-14. ZERO BIAS TOWARDS EXPERIMENTAL TREATMENTS: Do NOT presume that experimental treatments must outperform untreated controls. In agricultural trials, untreated controls may equal or outperform treatments (e.g. where treatments cause phytotoxicity, fertilizer burn, vegetative stunting, or delay flowering/fruiting). If untreated controls yield higher or have superior vigor/metrics, report this finding clearly, objectively, and without bias.
-15. STRICT YIELD & MISSING DATA INTEGRITY: If Yield / Harvest observations were NOT recorded in this dataset, NEVER state that treatments showed "zero yield", "no measurable yield response", or "no agronomic efficacy on yield". Explicitly state that yield has not yet been harvested/measured and restrict conclusions strictly to the parameters actually recorded.
-16. PARAMETER ELIGIBILITY & SCALE CLARITY: Explicitly distinguish parameters statistically analysed via latest post-application ANOVA from parameters excluded due to insufficient observations, constant values, or ordinal/mixed coding scales (such as Flower Stage when BBCH codes are mixed with 0/1 scores). Clearly distinguish overall multi-date descriptive summaries from latest post-application independent ANOVA means. Do NOT use LaTeX math symbols like $p = 0.5764$; write plain text "(p = 0.5764)".
-17. P-VALUE FORMATTING INTEGRITY: Always format all p-values with a leading zero and decimal point (e.g. write "p = 0.6181", "p = 0.5764"; NEVER omit the decimal point as "6181").
-${narrRule18}
+CRITICAL INSTRUCTION:
+${dynamicRules}
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
     const text = await runReportAiWithBudget(prompt, 'You are a professional agronomist.');
@@ -145,19 +201,20 @@ async function generateConclusionsWithAI(trial, category, activeFields, observat
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
     const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
     const designNoteForPrompt = layoutOptions?.designLabel || design;
+    const dynamicRules = buildDynamicPromptRules({
+      category,
+      activeFields,
+      design,
+      designLabel: designNoteForPrompt,
+      potLayout: layoutOptions?.potLayout || '',
+      anovaResults,
+      harvestPickings,
+      observations,
+      treatmentNames,
+      includeRecommendations: true,
+    });
 
-    const isStripeConc = String(layoutOptions?.potLayout || '').toLowerCase() === 'stripe';
-    const concRule9 = isStripeConc
-      ? '9. Because this stripe layout is NON-RANDOMIZED, NEVER write "no statistically significant differences", "p >= 0.05", or "failing to reject H0". State clearly that inferential comparisons were not performed due to the non-randomized layout, means are descriptive only, and statistical significance or treatment superiority cannot be established.'
-      : '9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."';
-    const concRule10 = isStripeConc
-      ? `10. Refer to the experimental design strictly as "${designNoteForPrompt}". NEVER mention "CRD" or "RCBD Pot Trial"; note that spatial rows/columns are systematic non-randomized stripes summarized descriptively.`
-      : `10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes.`;
-    const concRule19 = isStripeConc
-      ? '19. STRICT NON-RANDOMIZED LANGUAGE: Inferential testing was NOT performed. NEVER write "p >= 0.05", "no statistically significant treatment differences were detected", "equivalent performance", or "proved equivalent". Clearly state that means are descriptive only and statistical significance or treatment superiority cannot be established.'
-      : '19. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."';
-
-    const prompt = `You are a senior agricultural scientist. Write a bulleted list of 3 scientific conclusions and practical grower recommendations based on this trial's statistical results.
+    const prompt = `You are a senior agricultural scientist. Write a bulleted list of 3 scientific conclusions and practical grower recommendations based on this trial's results.
 Trial: ${trial.FormulationName || 'Test treatment'}
 Category: ${category}
 Design: ${designNoteForPrompt}
@@ -165,27 +222,9 @@ Treatments Evaluated: ${treatmentNames.join(', ')}
 Observations summary: ${obsSummary}
 Detailed Agronomic Interpretation:
 ${interpretation}
-ANOVA Results: ${JSON.stringify(anovaResults || {})}
-CRITICAL INSTRUCTION: 
-1. Avoid all causal physiological, biological or metabolic claims unless biological parameters were directly measured. Focus strictly on physical, visual, and statistical observations.
-2. Differentiate clearly between numerical differences and statistically significant differences. Do NOT write that observations were "uniform" across replicates unless all replicate data values are identical.
-3. Compare all treatment groups collectively: ${treatmentNames.join(', ')}. Use the exact treatment names.
-4. Never infer that the experiment lacked sufficient data, inadequate replication, or inadequate statistical power unless those conditions are explicitly supported by the statistical output.
-5. Do NOT mention "Completely Randomized Design" or "CRD" unless the selected design is CRD.
-6. Provide research-oriented recommendations, such as: repeating the trial under additional agro-climatic conditions, evaluating across multiple seasons, or validating under commercial farming conditions. Do NOT recommend business-oriented actions.
-7. Use neutral phrasing like: "Given the absence of statistically significant treatment differences..." instead of "lack of variance".
-8. ONLY when CV > 20% (Moderate/High variability), write: "The relatively high variability in [Parameter Name] measurements (CV = [Value]%) may have reduced the ability to detect small treatment effects." When CV <= 10%, describe trial precision as excellent and NEVER call it "relatively high variability". Do not reference "SPAD" or "chlorophyll" unless that metric is actually present in the dataset.
-${concRule9}
-${concRule10}
-11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
-12. Do NOT use the word "variance" when describing percentage differences between treatment means (e.g. do not write "20% numerical variance"). Instead, use "higher/lower numerical mean" (e.g. "20% higher numerical mean").
-13. Avoid using terms like "colorimetric indices". Instead, use "visual and physiological observations" (such as leaf color, SPAD, vigor, plant height).
-14. ZERO BIAS TOWARDS EXPERIMENTAL TREATMENTS: Do NOT presume that experimental treatments must outperform untreated controls. In agricultural trials, untreated controls may equal or outperform treatments (e.g. where treatments cause phytotoxicity, fertilizer burn, vegetative stunting, or delay flowering/fruiting). If untreated controls yield higher or have superior vigor/metrics, report this finding clearly, objectively, and without bias.
-15. STRICT YIELD & MISSING DATA INTEGRITY: If Yield / Harvest observations were NOT recorded in this dataset, NEVER state that treatments showed "zero yield", "no measurable yield response", or "no agronomic efficacy on yield". Explicitly state that yield has not yet been harvested/measured and restrict conclusions strictly to the parameters actually recorded.
-16. PARAMETER ELIGIBILITY & SCALE CLARITY: Explicitly distinguish parameters statistically analysed via latest post-application ANOVA from parameters excluded due to insufficient observations, constant values, or ordinal/mixed coding scales (e.g. Flower Stage). Clearly note if any growth-stage parameter requires scale verification before statistical interpretation. Do NOT use LaTeX math delimiters like $p = 0.5764$; write plain text "(p = 0.5764)".
-17. FLOWER STAGE NEUTRALITY: If Flower Stage exhibits mixed coding (e.g. Stage 0: 12, Stage 1: 6, Stage 61: 1), never claim that Stage 1 is dominant; note neutrally that Stage 0 is the most frequent recorded value and that mixed coding requires scale verification prior to statistical comparison.
-18. P-VALUE FORMATTING INTEGRITY: Always format all p-values with a leading zero and decimal point (e.g. write "p = 0.6181", "p = 0.5764"; NEVER omit the decimal point as "6181").
-${concRule19}
+Statistical Output: ${JSON.stringify(anovaResults || {})}
+CRITICAL INSTRUCTION:
+${dynamicRules}
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
     const text = await runReportAiWithBudget(prompt, 'You are a senior agricultural scientist.');
@@ -210,6 +249,7 @@ import {
   calculateAnovaRCB,
   compileAgronomicInterpretation,
   formatCvWithLowMeanSafeguard,
+  resolveHarvestWordingContext,
 } from './reports/reportStatsHelpers.js';
 export {
   computeDataCompleteness,
@@ -223,6 +263,7 @@ export {
   calculateAnovaRCB,
   compileAgronomicInterpretation,
   formatCvWithLowMeanSafeguard,
+  resolveHarvestWordingContext,
 };
 
 // Local helper to calculate Excess Green (ExG) index from a base64 image (NDVI surrogate)
@@ -671,6 +712,7 @@ export class AdvancedReportGenerator {
       'weathertemp', 'weatherhumidity', 'weatherwind', 'weatherrain',
       'soiltemp', 'soilmoisture', 'cumulativerainsinceapp', 'gddsinceapp',
       'weathertempatobs', 'weatherhumidityatobs', 'weatherwindatobs',
+      'ispooled', 'harvestunit', 'pooledtotal', 'plantsinunit', 'pooledtotalsbyfield',
     ]);
     const normalizeFieldKey = (k) => String(k || '').toLowerCase().replace(/[\s_-]+/g, '');
     const parseStrictObsNum = (raw) => {
@@ -864,8 +906,17 @@ export class AdvancedReportGenerator {
   }
 
   getDesignLabel(variant = 'long') {
-    if (this.design === 'CRD') return 'Completely Randomized Design (CRD)';
-    if (this.design === 'PotTrial') {
+    const rawDesign = String(this.design || '').trim();
+    const dLower = rawDesign.toLowerCase();
+    if (dLower === 'crd') return 'Completely Randomized Design (CRD)';
+    if (dLower === 'split-plot' || dLower === 'splitplot') return 'Split-Plot Design';
+    if (dLower === 'strip-plot' || dLower === 'stripplot') return 'Strip-Plot Design';
+    if (dLower === 'lattice') return 'Lattice Design';
+    if (dLower === 'factorial') return 'Factorial Design';
+    if (dLower === 'largescale' || dLower === 'large-scale') return 'Large-Scale Field Trial';
+    if (dLower === 'demonstration' || dLower === 'demo') return 'Demonstration Trial (Non-Randomized)';
+    if (dLower === 'custom') return 'Custom Trial Design';
+    if (dLower === 'pottrial') {
       const rawLayout = String(this.project?.PotLayout || '').toLowerCase();
       const isHoriz = String(this.project?.PotStripeDirection || '').toLowerCase().includes('horizontal');
       if (rawLayout === 'rcbd-pot') {
@@ -886,7 +937,8 @@ export class AdvancedReportGenerator {
       }
       return 'Pot Trial';
     }
-    return 'Randomized Complete Block Design (RCBD)';
+    if (dLower === 'rcbd' || !rawDesign) return 'Randomized Complete Block Design (RCBD)';
+    return rawDesign;
   }
 
   matchesTreatment(obs, trtNum, trtName) {
@@ -1178,6 +1230,85 @@ export class AdvancedReportGenerator {
     return warnings;
   }
 
+  collapsePooledMetricObservations(observations, metricKey) {
+    const sourceRows = Array.isArray(observations) ? observations : [];
+    const stripeOpts = this.getPotStripeOptions();
+    const dateGroups = new Map();
+    sourceRows.forEach(o => {
+      const raw = o?.[metricKey];
+      if (raw === undefined || raw === null || raw === '') return;
+      const num = parseFloat(raw);
+      if (!Number.isFinite(num)) return;
+      const dKey = normalizeReportDateKey(o?.date) || String(o?.date || 'SINGLE');
+      if (!dateGroups.has(dKey)) dateGroups.set(dKey, []);
+      dateGroups.get(dKey).push(o);
+    });
+
+    if (dateGroups.size === 0) {
+      return { isPooled: false, axisKey: null, unitLabel: null, rows: sourceRows, dateCount: 0, physicalUnitCount: 0, totalUnitDates: 0 };
+    }
+
+    let axisKey = null;
+    let unitLabel = 'Row';
+    let allDatesPooled = true;
+    for (const dRows of dateGroups.values()) {
+      const check = detectStripeUnitBulkMetric(dRows, metricKey, stripeOpts);
+      if (!check.isRowBulk) {
+        allDatesPooled = false;
+        break;
+      }
+      axisKey = check.axisKey;
+      unitLabel = check.unitLabel || 'Row';
+    }
+
+    if (!allDatesPooled || !axisKey) {
+      return { isPooled: false, axisKey: null, unitLabel: null, rows: sourceRows, dateCount: dateGroups.size, physicalUnitCount: 0, totalUnitDates: 0 };
+    }
+
+    const axisFallback = axisKey === 'potCol' ? 'PotCol' : 'PotRow';
+    const collapsed = [];
+    const physicalUnitsSeen = new Set();
+    const sortedDateKeys = Array.from(dateGroups.keys()).sort();
+    sortedDateKeys.forEach(dKey => {
+      const dRows = dateGroups.get(dKey);
+      const byUnit = new Map();
+      dRows.forEach(o => {
+        const uVal = String(o?.[axisKey] ?? o?.[axisFallback] ?? o?.plot ?? o?.plotNumber ?? '').trim();
+        if (!byUnit.has(uVal)) byUnit.set(uVal, []);
+        byUnit.get(uVal).push(o);
+      });
+      const sortedUnits = Array.from(byUnit.keys()).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+      sortedUnits.forEach(uVal => {
+        const group = byUnit.get(uVal);
+        physicalUnitsSeen.add(uVal);
+        collapsed.push({
+          ...group[0],
+          _plantsInUnit: group.length,
+          _pooledAxisKey: axisKey,
+          _pooledUnitKey: uVal,
+        });
+      });
+    });
+
+    const allUnitDateKeys = new Set(
+      sourceRows.map(o => {
+        const uVal = String(o?.[axisKey] ?? o?.[axisFallback] ?? o?.plot ?? o?.plotNumber ?? '').trim();
+        const dKey = normalizeReportDateKey(o?.date) || String(o?.date || 'SINGLE');
+        return `${uVal}__${dKey}`;
+      })
+    );
+
+    return {
+      isPooled: true,
+      axisKey,
+      unitLabel,
+      rows: collapsed,
+      dateCount: sortedDateKeys.length,
+      physicalUnitCount: physicalUnitsSeen.size,
+      totalUnitDates: allUnitDateKeys.size || collapsed.length,
+    };
+  }
+
   async generateCompleteReport() {
     try {
       // Asynchronously fetch project from Dexie DB if not passed synchronously
@@ -1380,6 +1511,83 @@ export class AdvancedReportGenerator {
       } else {
         findingsText += `Inferential ANOVA was not eligible for the primary evaluation parameters; reported means are descriptive only, and statistical significance or treatment superiority cannot be established.`;
       }
+      // Explicitly distinguish cumulative vs final-picking pooled derived yield in fallback narrative
+      if (this.harvestPickings && this.harvestPickings.length > 0) {
+        const narrPickMetric = this.harvestPickings.some(p => Number.isFinite(parseFloat(p.flowerWeight)))
+          ? 'flowerWeight'
+          : this.harvestPickings.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
+            ? 'fruitWeight'
+            : 'actualMarketableWeight';
+        const narrPoolCheck = detectStripeUnitBulkMetric(this.harvestPickings, narrPickMetric, this.getPotStripeOptions());
+        if (narrPoolCheck.isRowBulk || this.harvestPickings.some(p => p?.isPooled)) {
+          const hCtxN = resolveHarvestWordingContext(this.harvestPickings, { activeFields: this.activeFields, isPooled: true });
+          const unitRateN = hCtxN.rateUnit;
+          const axisWordN = (narrPoolCheck.axisKey === 'potCol' || this.harvestPickings.some(p => p?.harvestUnit === 'col')) ? 'column' : 'row';
+          const axisFbN = axisWordN === 'column' ? 'PotCol' : 'PotRow';
+          const axisKeyN = axisWordN === 'column' ? 'potCol' : 'potRow';
+          const byDateN = new Map();
+          this.harvestPickings.forEach(p => {
+            const dk = normalizeReportDateKey(p.harvestDate || p.date) || String(p.harvestDate || p.date || '');
+            if (!dk) return;
+            if (!byDateN.has(dk)) byDateN.set(dk, { label: p.harvestDate || p.date || dk, rows: [] });
+            byDateN.get(dk).rows.push(p);
+          });
+          const sortedDatesN = Array.from(byDateN.keys()).sort();
+          if (sortedDatesN.length > 0) {
+            const lastEntryN = byDateN.get(sortedDatesN[sortedDatesN.length - 1]);
+            const cumByUnit = new Map();
+            sortedDatesN.forEach(dk => {
+              const seenU = new Set();
+              byDateN.get(dk).rows.forEach(p => {
+                const tName = p.treatmentName || 'Treated';
+                const uId = String(p[axisKeyN] ?? p[axisFbN] ?? p.plotNumber ?? '').trim();
+                const uk = `${tName}__${uId}`;
+                if (seenU.has(uk)) return;
+                seenU.add(uk);
+                const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+                const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+                const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+                const val = mWt > 0 ? mWt : (flWt + frWt);
+                if (!cumByUnit.has(uk)) cumByUnit.set(uk, { tName, total: 0 });
+                cumByUnit.get(uk).total += val;
+              });
+            });
+            const cumByTrt = new Map();
+            cumByUnit.forEach(({ tName, total }) => {
+              if (!cumByTrt.has(tName)) cumByTrt.set(tName, []);
+              cumByTrt.get(tName).push(total);
+            });
+            const cumVals = Array.from(cumByTrt.values()).map(arr => arr.reduce((s, v) => s + v, 0) / arr.length);
+            const seenLast = new Set();
+            const lastByTrt = new Map();
+            lastEntryN.rows.forEach(p => {
+              const tName = p.treatmentName || 'Treated';
+              const uId = String(p[axisKeyN] ?? p[axisFbN] ?? p.plotNumber ?? '').trim();
+              const uk = `${tName}__${uId}`;
+              if (seenLast.has(uk)) return;
+              seenLast.add(uk);
+              const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+              const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+              const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+              const val = mWt > 0 ? mWt : (flWt + frWt);
+              if (!lastByTrt.has(tName)) lastByTrt.set(tName, []);
+              lastByTrt.get(tName).push(val);
+            });
+            const lastVals = Array.from(lastByTrt.values()).map(arr => arr.reduce((s, v) => s + v, 0) / arr.length);
+            if (cumVals.length > 0 && lastVals.length > 0) {
+              const cumMin = Math.min(...cumVals).toFixed(2);
+              const cumMax = Math.max(...cumVals).toFixed(2);
+              const lastMin = Math.min(...lastVals).toFixed(2);
+              const lastMax = Math.max(...lastVals).toFixed(2);
+              if (sortedDatesN.length > 1) {
+                findingsText += ` Cumulative yield summed across all ${sortedDatesN.length} picking date(s) ranged from ${cumMin} to ${cumMax} ${unitRateN}, whereas the final-picking mean yield per ${hCtxN.unitNoun} derived from ${axisWordN}-wise pooled harvest measurements (${lastEntryN.label}; not individual plant weights) ranged from ${lastMin} to ${lastMax} ${unitRateN}.`;
+              } else {
+                findingsText += ` Mean ${hCtxN.metricYieldPhrase.toLowerCase()} derived from ${axisWordN}-wise pooled harvest measurements on ${lastEntryN.label} (single picking; not individual plant weights) ranged from ${lastMin} to ${lastMax} ${unitRateN}.`;
+              }
+            }
+          }
+        }
+      }
     }
     
     ws.mergeCells('A6:F9');
@@ -1473,7 +1681,12 @@ export class AdvancedReportGenerator {
         : `${totalPots} pots (${potRows ? `${potRows} rows` : `${computedReplications} groups`}${potCols ? ` × ${potCols} cols` : ''}; non-randomized layout)`;
       methodologyText = `${designLabel} consisting of ${trtCount} treatments, ${unitPhrase}. Assessments spanned from pre-application baseline (DAA ${minDaa}${baselineDates.length > 0 ? `, ${baselineDates.join(', ')}` : ''}) through ${maxDaa} DAA (${uniqueObsDates.length} distinct observation timings).`;
     } else {
-      methodParts.push(`Design: ${designLabel} with ${computedReplications} replicates`);
+      const isNonRandField = /demo|custom/i.test(String(this.design || ''));
+      methodParts.push(
+        isNonRandField
+          ? `Design: ${designLabel}`
+          : `Design: ${designLabel} with ${computedReplications} replicates`
+      );
       if (this.trial.Dosage && this.trial.Dosage !== 'N/A') {
         methodParts.push(`Dosage applied: ${this.trial.Dosage}`);
       }
@@ -1632,7 +1845,11 @@ export class AdvancedReportGenerator {
           ? `• Treatment "${this.trial.FormulationName || 'test formulation'}" showed a ${performanceDesc} in primary observation metrics ${contrastDesc}.`
           : `• Treatment "${this.trial.FormulationName || 'test formulation'}" was evaluated descriptively; parametric ANOVA was not eligible for primary observation metrics.`;
       }
-      conclusionText = `${leadLine}\n• The experimental design (${this.trial.TrialDesign || this.trial.Design || this.design}) provided sufficient resolution to monitor treatment performance.\n• Further multi-site testing is recommended to evaluate agronomic response across varying environmental conditions.`;
+      const designShortLbl = this.getDesignLabel('short');
+      const designResolutionLine = hasValidAnova || eligibleAnovaCount > 0
+        ? `• The experimental design (${designShortLbl}) provided sufficient resolution to evaluate treatment differences statistically.`
+        : `• The experimental design (${designShortLbl}) documented treatment observations descriptively; randomized replication is recommended for confirmatory inferential testing.`;
+      conclusionText = `${leadLine}\n${designResolutionLine}\n• Further multi-site testing is recommended to evaluate agronomic response across varying environmental conditions.`;
     }
 
     ws.mergeCells('A17:F20');
@@ -2215,7 +2432,12 @@ export class AdvancedReportGenerator {
     const fieldsToUse = this.activeFields;
 
     fieldsToUse.forEach(f => {
-      headerRow.push(f.label);
+      const poolInfo = this.collapsePooledMetricObservations(this.observations, f.key);
+      headerRow.push(
+        poolInfo.isPooled
+          ? `${f.label} (Derived from Pooled ${poolInfo.unitLabel} — Not Independent Pot Obs)`
+          : f.label
+      );
     });
 
     ws.getRow(1).values = headerRow;
@@ -2465,7 +2687,9 @@ export class AdvancedReportGenerator {
     curRow++;
 
     this.activeFields.forEach(f => {
-      const vals = this.observations.map(o => {
+      const poolInfo = this.collapsePooledMetricObservations(this.observations, f.key);
+      const fieldObs = poolInfo.isPooled ? poolInfo.rows : this.observations;
+      const vals = fieldObs.map(o => {
         if (f.key.toLowerCase().replace(/\s/g, '') === 'plantheight' && o.potHeights) {
           return o.potHeights.map(h => parseFloat(h)).filter(v => !isNaN(v));
         }
@@ -2550,8 +2774,8 @@ export class AdvancedReportGenerator {
         }
         return false;
       };
-      const postAppObsForField = this.observations.filter(o => !isBaselineObs(o));
-      const rankingPoolBase = postAppObsForField.length > 0 ? postAppObsForField : this.observations;
+      const postAppObsForField = fieldObs.filter(o => !isBaselineObs(o));
+      const rankingPoolBase = postAppObsForField.length > 0 ? postAppObsForField : fieldObs;
       const nonAnomalousPool = fieldAnomalies.length > 0
         ? rankingPoolBase.filter(o => {
             const rawV = parseFloat(o[f.key]);
@@ -2612,15 +2836,27 @@ export class AdvancedReportGenerator {
         worstMean = worstTrts[0]?.mean ?? null;
       }
 
-      const paramComp = completeness.perParameter[f.key] || {
-        validCount: sampleSize,
-        missingCount: Math.max(0, this.observations.length - sampleSize),
-        completenessPct: this.observations.length > 0 ? parseFloat(((sampleSize / this.observations.length) * 100).toFixed(1)) : 0
-      };
+      const paramComp = poolInfo.isPooled
+        ? {
+            validCount: sampleSize,
+            missingCount: Math.max(0, poolInfo.totalUnitDates - sampleSize),
+            completenessPct: poolInfo.totalUnitDates > 0
+              ? parseFloat(((sampleSize / poolInfo.totalUnitDates) * 100).toFixed(1))
+              : 0
+          }
+        : (completeness.perParameter[f.key] || {
+            validCount: sampleSize,
+            missingCount: Math.max(0, this.observations.length - sampleSize),
+            completenessPct: this.observations.length > 0 ? parseFloat(((sampleSize / this.observations.length) * 100).toFixed(1)) : 0
+          });
+      const fieldDenom = poolInfo.isPooled ? (poolInfo.totalUnitDates || sampleSize) : this.observations.length;
 
-      const rowLabel = fieldAnomalies.length > 0
-        ? `${f.label} (Raw Recorded — includes unverified readings)`
+      const rowLabelBase = poolInfo.isPooled
+        ? `${f.label} (Physical ${poolInfo.unitLabel}-Date Units — Pooled Harvest)`
         : f.label;
+      const rowLabel = fieldAnomalies.length > 0
+        ? `${rowLabelBase} (Raw Recorded — includes unverified readings)`
+        : rowLabelBase;
 
       ws.getRow(curRow).values = [
         rowLabel,
@@ -2694,7 +2930,7 @@ export class AdvancedReportGenerator {
             parseFloat(vRange.toFixed(2)),
             validatedVals.length,
             paramComp.missingCount + (vals.length - validatedVals.length),
-            `${((validatedVals.length / this.observations.length) * 100).toFixed(1)}%`,
+            `${((validatedVals.length / fieldDenom) * 100).toFixed(1)}%`,
             vVarClass,
             '—', '—', '—', '—'
           ];
@@ -2947,8 +3183,10 @@ export class AdvancedReportGenerator {
       }
 
       // Group strictly by dates where THIS parameter actually has valid finite values
+      const poolInfo = this.collapsePooledMetricObservations(this.observations, f.key);
+      const trendObs = poolInfo.isPooled ? poolInfo.rows : this.observations;
       const bucketMap = new Map();
-      this.observations.forEach(o => {
+      trendObs.forEach(o => {
         const val = extractNumericMetricValue(o, f.key);
         if (!Number.isFinite(val)) return;
         const normDate = normalizeReportDateKey(o.date);
@@ -2968,7 +3206,11 @@ export class AdvancedReportGenerator {
         const entry = bucketMap.get(key);
         entry.vals.push(val);
         entry.treatments.add(parseInt(o.treatmentNumber || o.treatment || 1, 10));
-        entry.unitKeys.add(`${o.plot || o.plotNumber || ''}_${o.rep || o.replication || ''}_${o.treatmentNumber || ''}`);
+        entry.unitKeys.add(
+          poolInfo.isPooled
+            ? `UNIT:${o._pooledUnitKey}`
+            : `${o.plot || o.plotNumber || ''}_${o.rep || o.replication || ''}_${o.treatmentNumber || ''}`
+        );
         if (entry.daa === null && daaNum !== null && !isNaN(daaNum)) entry.daa = daaNum;
       });
 
@@ -3036,13 +3278,16 @@ export class AdvancedReportGenerator {
       const lastLabel = `${lastB.displayDate} (DAA ${formatDaaLabel(lastB.daa)}, n=${lastB.vals.length})`;
 
       // Longitudinal coverage check: prevent classifying e.g. n=2 vs n=8 Tiller Count or n=1 vs n=20 Leaf Gloss as "Stable"!
+      const effectiveMinDateCoverageN = poolInfo.isPooled
+        ? Math.max(2, Math.ceil((poolInfo.physicalUnitCount || 4) * 0.5))
+        : minDateCoverageN;
       const pairedUnits = [...firstB.unitKeys].filter(k => lastB.unitKeys.has(k)).length;
       const hasAdequateCoverage =
-        firstB.vals.length >= minDateCoverageN &&
-        lastB.vals.length >= minDateCoverageN &&
+        firstB.vals.length >= effectiveMinDateCoverageN &&
+        lastB.vals.length >= effectiveMinDateCoverageN &&
         firstB.treatments.size >= Math.min(2, this.treatmentNames.length) &&
         lastB.treatments.size >= Math.min(2, this.treatmentNames.length) &&
-        pairedUnits >= Math.min(minDateCoverageN, Math.max(2, this.treatmentNames.length));
+        pairedUnits >= Math.min(effectiveMinDateCoverageN, Math.max(2, this.treatmentNames.length));
 
       if (!hasAdequateCoverage) {
         ws.getRow(curRow).values = [
@@ -3245,7 +3490,10 @@ export class AdvancedReportGenerator {
     ws.getCell('A1').font = { bold: true, size: 14, color: { rgb: '2C3E50' } };
 
     ws.mergeCells('A3:H4');
-    ws.getCell('A3').value = `Comprehensive post-harvest, sequential pickings, and cumulative yield retention analysis.\nSummarizes all recorded harvest cycles, marketable vs unmarketable yields, fruit counts, and treatment averages.`;
+    const hCtxSheet = resolveHarvestWordingContext(this.harvestPickings, { activeFields: this.activeFields });
+    ws.getCell('A3').value = this.harvestPickings.length > 0
+      ? `${hCtxSheet.isMultiPicking ? `Sequential ${hCtxSheet.metricYieldPhrase.toLowerCase()} across ${hCtxSheet.pickingDateCount} picking dates` : `Single-picking ${hCtxSheet.metricYieldPhrase.toLowerCase()} summary`}.\n${hCtxSheet.hasExplicitUnmarketable ? 'Includes explicit marketable vs unmarketable grading and treatment averages.' : 'Marketability grading was not recorded (ungraded harvest weights reported as recorded).'}`
+      : `Post-harvest and yield summary section.\nNo harvest picking logs were recorded for this dataset.`;
     ws.getCell('A3').alignment = { wrapText: true, vertical: 'top' };
 
     let curRow = 6;
@@ -3297,6 +3545,12 @@ export class AdvancedReportGenerator {
         isPooledHarvest = allDatesPooled && Boolean(pooledUnitAxis);
       }
 
+      const parseOptNonNeg = (v) => {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+
       const collapsedUnits = [];
       if (isPooledHarvest) {
         const axisFallback = pooledUnitAxis === 'potCol' ? 'PotCol' : 'PotRow';
@@ -3314,7 +3568,13 @@ export class AdvancedReportGenerator {
             const group = byUnit.get(uKey);
             const plantsHarvested = group.length;
             const sumMarketable = group.reduce((s, p) => s + (parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0), 0);
-            const sumUnmarketable = group.reduce((s, p) => s + (parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0), 0);
+            const explicitUnmVals = group
+              .map(p => parseOptNonNeg(p.actualUnmarketableWeight ?? p.unmarketableWeight))
+              .filter(v => v !== null);
+            const hasExplicitUnmarketable = explicitUnmVals.length > 0;
+            const sumUnmarketable = hasExplicitUnmarketable
+              ? explicitUnmVals.reduce((s, v) => s + v, 0)
+              : null;
             const hasFlWt = group.some(p => p.flowerWeight !== null && p.flowerWeight !== undefined && p.flowerWeight !== '');
             const hasFrWt = group.some(p => p.fruitWeight !== null && p.fruitWeight !== undefined && p.fruitWeight !== '');
             const sumFlWt = hasFlWt ? group.reduce((s, p) => s + (parseFloat(p.flowerWeight ?? 0) || 0), 0) : null;
@@ -3335,6 +3595,7 @@ export class AdvancedReportGenerator {
               meanFruitWt: sumFrWt !== null ? sumFrWt / plantsHarvested : null,
               pooledUnitTotal: sumMarketable,
               meanPerPlant: sumMarketable / plantsHarvested,
+              hasExplicitUnmarketable,
               unmarketableTotal: sumUnmarketable,
               source: repP.source === 'mass-observation' ? 'Mass Obs (Pooled)' : 'Harvest Log (Pooled)',
               notes: repP.notes || '—',
@@ -3381,7 +3642,7 @@ export class AdvancedReportGenerator {
             u.meanFlowerWt !== null ? parseFloat(u.meanFlowerWt.toFixed(3)) : '—',
             u.pooledFruitWt !== null ? parseFloat(u.pooledFruitWt.toFixed(2)) : '—',
             u.meanFruitWt !== null ? parseFloat(u.meanFruitWt.toFixed(3)) : '—',
-            u.unmarketableTotal > 0 ? parseFloat(u.unmarketableTotal.toFixed(2)) : 0,
+            u.hasExplicitUnmarketable ? parseFloat(u.unmarketableTotal.toFixed(2)) : 'Not Recorded',
             u.source,
             u.notes
           ];
@@ -3418,9 +3679,12 @@ export class AdvancedReportGenerator {
 
         sortedPickings.forEach((p, pIdx) => {
           const mYield = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
-          const uYield = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
-          const totYield = mYield + uYield;
-          const mPct = totYield > 0 ? ((mYield / totYield) * 100).toFixed(1) + '%' : (mYield > 0 ? '100%' : '—');
+          const rawUYield = parseOptNonNeg(p.actualUnmarketableWeight ?? p.unmarketableWeight);
+          const hasExplicitU = rawUYield !== null;
+          const totYield = hasExplicitU ? (mYield + rawUYield) : mYield;
+          const mPct = hasExplicitU
+            ? (totYield > 0 ? ((mYield / totYield) * 100).toFixed(1) + '%' : '—')
+            : 'Not Assessed';
           const flCnt = p.flowerCount !== null && p.flowerCount !== undefined && p.flowerCount !== '' ? p.flowerCount : '—';
           const flWt = p.flowerWeight !== null && p.flowerWeight !== undefined && p.flowerWeight !== '' ? parseFloat(Number(p.flowerWeight).toFixed(2)) : '—';
           const frCnt = p.fruitCount !== null && p.fruitCount !== undefined && p.fruitCount !== '' ? p.fruitCount : '—';
@@ -3436,7 +3700,7 @@ export class AdvancedReportGenerator {
             frCnt,
             frWt,
             mYield > 0 ? parseFloat(mYield.toFixed(2)) : (p.actualMarketableWeight ?? '—'),
-            uYield > 0 ? parseFloat(uYield.toFixed(2)) : (p.actualUnmarketableWeight ?? '—'),
+            hasExplicitU ? parseFloat(rawUYield.toFixed(2)) : 'Not Recorded',
             totYield > 0 ? parseFloat(totYield.toFixed(2)) : '—',
             mPct,
             p.source === 'mass-observation' ? 'Mass Obs' : 'Harvest Log',
@@ -3504,12 +3768,16 @@ export class AdvancedReportGenerator {
           let cumUnitMean = 0;
           let cumPooledAllPlants = 0;
           let cumUnmarketable = 0;
+          let hasExplicitUnmarketable = false;
           let cumFlowerMean = 0;
           let cumFruitMean = 0;
           trtUnits.forEach(u => {
             cumUnitMean += u.meanPerPlant;
             cumPooledAllPlants += u.pooledUnitTotal;
-            cumUnmarketable += u.unmarketableTotal;
+            if (u.hasExplicitUnmarketable) {
+              hasExplicitUnmarketable = true;
+              cumUnmarketable += u.unmarketableTotal;
+            }
             cumFlowerMean += u.meanFlowerWt || 0;
             cumFruitMean += u.meanFruitWt || 0;
             unitBuckets.set(u.unitKey, (unitBuckets.get(u.unitKey) || 0) + u.meanPerPlant);
@@ -3518,8 +3786,10 @@ export class AdvancedReportGenerator {
           const meanYieldPerPlot = unitCount > 0 ? cumUnitMean / unitCount : 0;
           const meanFlowerWtPerPlot = unitCount > 0 ? cumFlowerMean / unitCount : 0;
           const meanFruitWtPerPlot = unitCount > 0 ? cumFruitMean / unitCount : 0;
-          const cumTotal = cumPooledAllPlants + cumUnmarketable;
-          const cumPct = cumTotal > 0 ? ((cumPooledAllPlants / cumTotal) * 100).toFixed(1) + '%' : (cumPooledAllPlants > 0 ? '100%' : '—');
+          const cumTotal = hasExplicitUnmarketable ? (cumPooledAllPlants + cumUnmarketable) : cumPooledAllPlants;
+          const cumPct = hasExplicitUnmarketable
+            ? (cumTotal > 0 ? ((cumPooledAllPlants / cumTotal) * 100).toFixed(1) + '%' : '—')
+            : 'Not Assessed';
           return {
             treatmentName: tName,
             plotCount: unitCount,
@@ -3533,7 +3803,8 @@ export class AdvancedReportGenerator {
             cumFruitWeight: cumFruitMean,
             cumMarketable: cumUnitMean,
             cumPooledAllPlants,
-            cumUnmarketable,
+            hasExplicitUnmarketable,
+            cumUnmarketable: hasExplicitUnmarketable ? cumUnmarketable : null,
             cumTotal,
             cumPct,
           };
@@ -3548,20 +3819,24 @@ export class AdvancedReportGenerator {
         const plotBuckets = new Map();
         let cumMarketable = 0;
         let cumUnmarketable = 0;
+        let hasExplicitUnmarketable = false;
         let cumFlowerCount = 0;
         let cumFlowerWeight = 0;
         let cumFruitCount = 0;
         let cumFruitWeight = 0;
         trtPickings.forEach(p => {
           const m = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
-          const u = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
+          const rawU = parseOptNonNeg(p.actualUnmarketableWeight ?? p.unmarketableWeight);
           const flCnt = parseFloat(p.flowerCount ?? 0) || 0;
           const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
           const frCnt = parseFloat(p.fruitCount ?? 0) || 0;
           const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
 
           cumMarketable += m;
-          cumUnmarketable += u;
+          if (rawU !== null) {
+            hasExplicitUnmarketable = true;
+            cumUnmarketable += rawU;
+          }
           cumFlowerCount += flCnt;
           cumFlowerWeight += flWt;
           cumFruitCount += frCnt;
@@ -3573,7 +3848,7 @@ export class AdvancedReportGenerator {
           }
           const b = plotBuckets.get(pKey);
           b.marketable += m;
-          b.total += m + u;
+          b.total += m + (rawU ?? 0);
           b.flowerWt += flWt;
           b.fruitWt += frWt;
         });
@@ -3582,8 +3857,10 @@ export class AdvancedReportGenerator {
         const meanYieldPerPlot = plotCount > 0 ? cumMarketable / plotCount : 0;
         const meanFlowerWtPerPlot = plotCount > 0 ? cumFlowerWeight / plotCount : 0;
         const meanFruitWtPerPlot = plotCount > 0 ? cumFruitWeight / plotCount : 0;
-        const cumTotal = cumMarketable + cumUnmarketable;
-        const cumPct = cumTotal > 0 ? ((cumMarketable / cumTotal) * 100).toFixed(1) + '%' : (cumMarketable > 0 ? '100%' : '—');
+        const cumTotal = hasExplicitUnmarketable ? (cumMarketable + cumUnmarketable) : cumMarketable;
+        const cumPct = hasExplicitUnmarketable
+          ? (cumTotal > 0 ? ((cumMarketable / cumTotal) * 100).toFixed(1) + '%' : '—')
+          : 'Not Assessed';
 
         return {
           treatmentName: tName,
@@ -3598,7 +3875,8 @@ export class AdvancedReportGenerator {
           cumFruitWeight,
           cumMarketable,
           cumPooledAllPlants: cumMarketable,
-          cumUnmarketable,
+          hasExplicitUnmarketable,
+          cumUnmarketable: hasExplicitUnmarketable ? cumUnmarketable : null,
           cumTotal,
           cumPct,
         };
@@ -3629,7 +3907,7 @@ export class AdvancedReportGenerator {
               s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
               s.cumFruitCount > 0 ? s.cumFruitCount : '—',
               parseFloat(s.cumPooledAllPlants.toFixed(2)),
-              parseFloat(s.cumUnmarketable.toFixed(2)),
+              s.hasExplicitUnmarketable ? parseFloat(s.cumUnmarketable.toFixed(2)) : 'Not Recorded',
               s.cumPct,
               diffStr
             ]
@@ -3643,7 +3921,7 @@ export class AdvancedReportGenerator {
               s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
               s.cumFruitCount > 0 ? s.cumFruitCount : '—',
               parseFloat(s.cumMarketable.toFixed(2)),
-              parseFloat(s.cumUnmarketable.toFixed(2)),
+              s.hasExplicitUnmarketable ? parseFloat(s.cumUnmarketable.toFixed(2)) : 'Not Recorded',
               parseFloat(s.cumTotal.toFixed(2)),
               s.cumPct,
               diffStr
@@ -3695,7 +3973,7 @@ export class AdvancedReportGenerator {
         ? `2b. CUMULATIVE YIELD DESCRIPTIVE SUMMARY (${weightUnitLabel} — ${cumAnova.designNote})`
         : cumAnova?.designNote
           ? `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — ${cumAnova.designNote})`
-          : `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — All Picking Dates Summed per Plot)`;
+          : `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — ${hCtxSheet.isMultiPicking ? 'All Picking Dates Summed' : 'Single Picking'} per ${hCtxSheet.nounTitle})`;
       ws.getCell(`A${curRow}`).value = cumSubtitle;
       ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
       curRow++;
@@ -3818,7 +4096,7 @@ export class AdvancedReportGenerator {
           }
         }
       } else {
-        ws.getCell(`A${curRow}`).value = cumAnova?.error || 'NOT ANALYSED – Insufficient valid cumulative yield observations across treatments/blocks';
+        ws.getCell(`A${curRow}`).value = cumAnova?.error || 'NOT ANALYSED – Insufficient valid cumulative yield observations across treatments/units';
         ws.getCell(`A${curRow}`).font = { italic: true, color: { rgb: '7F8C8D' } };
         curRow++;
       }
@@ -4296,7 +4574,26 @@ export class AdvancedReportGenerator {
     const ws = this.workbook.addWorksheet('Charts');
     ws.views = [{ showGridLines: true }];
 
-    ws.getCell('A1').value = 'POST-HARVEST MARKETABLE YIELD BY PICKING';
+    const isPooledChart = this.harvestPickings.some(p => p?.isPooled) || (() => {
+      const pOpts = this.getPotStripeOptions();
+      const mKey = this.harvestPickings.some(p => Number.isFinite(parseFloat(p.flowerWeight)))
+        ? 'flowerWeight'
+        : this.harvestPickings.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
+          ? 'fruitWeight'
+          : 'actualMarketableWeight';
+      const dMap = new Map();
+      this.harvestPickings.forEach(p => {
+        const dk = normalizeReportDateKey(p.harvestDate || p.date) || String(p.harvestDate || p.date || 'SINGLE');
+        if (!dMap.has(dk)) dMap.set(dk, []);
+        dMap.get(dk).push(p);
+      });
+      return dMap.size > 0 && Array.from(dMap.values()).every(rows => detectStripeUnitBulkMetric(rows, mKey, pOpts).isRowBulk);
+    })();
+    const hCtxChart = resolveHarvestWordingContext(this.harvestPickings, { activeFields: this.activeFields, isPooled: isPooledChart });
+    const chartsSheetTitle = hCtxChart.chartsSheetTitle;
+    const chartInnerTitle = hCtxChart.chartInnerTitle;
+
+    ws.getCell('A1').value = chartsSheetTitle;
     ws.getCell('A1').font = { bold: true, size: 14, color: { rgb: 'FFFFFF' } };
     ws.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: this.config.color.hex.replace('#', '') } };
     ws.mergeCells('A1:J1');
@@ -4327,13 +4624,7 @@ export class AdvancedReportGenerator {
       };
     });
     // Store labels/datasets for headless test verification
-    this._lastPostHarvestChart = { labels: pickingLabels, datasets: datasetsYield };
-
-    const isGramUnit = this.harvestPickings.some(p => {
-      const u = String(p.yieldUnit || '').toLowerCase();
-      return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
-    });
-    const weightUnitLabel = isGramUnit ? 'g' : 'kg';
+    this._lastPostHarvestChart = { title: chartsSheetTitle, labels: pickingLabels, datasets: datasetsYield };
 
     if (typeof document !== 'undefined') {
       try {
@@ -4348,7 +4639,7 @@ export class AdvancedReportGenerator {
             animation: false,
             responsive: false,
             plugins: {
-              title: { display: true, text: `Recorded Marketable Yield per Picking (${weightUnitLabel})` }
+              title: { display: true, text: chartInnerTitle }
             }
           }
         });

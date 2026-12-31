@@ -291,7 +291,11 @@ export function mergeHarvestPickingsWithEfficacy(trial = {}, basePickings = []) 
         daa: obs.daa ?? null,
         yieldUnit: 'g/pot',
         actualMarketableWeight: totalWt,
-        actualUnmarketableWeight: 0,
+        actualUnmarketableWeight: (obs.unmarketableWeight !== undefined && obs.unmarketableWeight !== null && obs.unmarketableWeight !== '')
+          ? (parseFloat(obs.unmarketableWeight) || 0)
+          : ((obs.actualUnmarketableWeight !== undefined && obs.actualUnmarketableWeight !== null && obs.actualUnmarketableWeight !== '')
+              ? (parseFloat(obs.actualUnmarketableWeight) || 0)
+              : null),
         actualFruitCount: totalCnt > 0 ? totalCnt : '',
         flowerCount: toOptNum(obs.flowerCount),
         flowerWeight: toOptNum(obs.flowerWeight),

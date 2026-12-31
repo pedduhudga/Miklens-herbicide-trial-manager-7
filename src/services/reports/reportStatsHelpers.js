@@ -1114,7 +1114,7 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     });
 
     const limitations = isRowExperimentalUnit
-      ? `Inferential ANOVA, F-values, p-values, and LSD grouping letters were omitted because this ${sSing}-stripe layout is non-randomized. Descriptive statistics summarize ${allDescVals.length} physical ${sPlural}${avgSubsamplesPerRow ? ` (${avgSubsamplesPerRow} subsampled plants/${sSing})` : ''}.`
+      ? `Inferential ANOVA, F-values, p-values, and LSD grouping letters were omitted because this ${sSing}-stripe layout is non-randomized. Descriptive statistics summarize ${allDescVals.length} physical ${sPlural}${avgSubsamplesPerRow ? ` (pooled across ${avgSubsamplesPerRow} plants/${sSing}; not individual plant subsamples)` : ''}.`
       : `Inferential ANOVA, F-values, p-values, and LSD grouping letters were omitted because this ${sSing}-stripe layout is non-randomized; spatial ${sPlural} are systematic stripes, not randomized blocks. Descriptive statistics only.`;
 
     return {
@@ -1139,7 +1139,7 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
       stripeUnitLabel: sLabel,
       avgSubsamplesPerRow: avgSubsamplesPerRow || null,
       designNote: isRowExperimentalUnit
-        ? `Descriptive Only — Non-Randomized ${sLabel} Stripe (n = ${allDescVals.length} ${sPlural}${avgSubsamplesPerRow ? `; ${avgSubsamplesPerRow} plants/${sSing} subsampled` : ''})`
+        ? `Descriptive Only — Non-Randomized ${sLabel} Stripe (n = ${allDescVals.length} ${sPlural}${avgSubsamplesPerRow ? `; pooled across ${avgSubsamplesPerRow} plants/${sSing}` : ''})`
         : `Descriptive Only — Non-Randomized ${sLabel} Stripe (n = ${allDescVals.length} obs)`,
       f_value: null,
       p_value: null,
@@ -1508,7 +1508,7 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
           const uLabel = stripeUnitLabel || 'Row';
           const uPlural = uLabel.toLowerCase() === 'column' ? 'columns' : 'rows';
           const uSing = uLabel.toLowerCase();
-          return `CRD — ${uLabel} Experimental Units (n = ${N} ${uPlural}; ${avgSubsamplesPerRow || ''} plants/${uSing} subsampled)`.replace(';  plants/', '; plants/');
+          return `CRD — ${uLabel} Experimental Units (n = ${N} ${uPlural}; pooled across ${avgSubsamplesPerRow || ''} plants/${uSing})`.replace('across  plants/', 'across plants/');
         })()
       : null,
     controlBaselineZero: cMean <= 0,
@@ -1556,6 +1556,114 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
       if (cMean <= 0) return null;
       return isReductionMetric(metricKey, category) ? ((cMean - tMean) / cMean) * 100 : ((tMean - cMean) / cMean) * 100;
     })()
+  };
+}
+
+/**
+ * Derive 100% dynamic harvest/yield wording, units, picking mode, grading status,
+ * and chart titles strictly from the actual recorded harvest pickings & trial options.
+ */
+export function resolveHarvestWordingContext(harvestPickings = [], options = {}) {
+  const list = Array.isArray(harvestPickings) ? harvestPickings : [];
+  const activeFields = Array.isArray(options.activeFields) ? options.activeFields : [];
+  const dateKeys = [...new Set(
+    list.map(p => normalizeReportDateKey(p?.harvestDate || p?.date) || String(p?.harvestDate || p?.date || '').trim()).filter(Boolean)
+  )].sort();
+  const isMultiPicking = dateKeys.length > 1;
+  const hasFlower = list.some(p =>
+    (Number.isFinite(parseFloat(p?.flowerWeight)) && parseFloat(p.flowerWeight) > 0) ||
+    (Number.isFinite(parseFloat(p?.flowerCount)) && parseFloat(p.flowerCount) > 0)
+  );
+  const hasFruit = list.some(p =>
+    (Number.isFinite(parseFloat(p?.fruitWeight)) && parseFloat(p.fruitWeight) > 0) ||
+    (Number.isFinite(parseFloat(p?.fruitCount)) && parseFloat(p.fruitCount) > 0)
+  );
+  const hasBiomass = activeFields.some(f => /biomass|fodder|fresh.?wt|dry.?wt/i.test(`${f?.key || ''} ${f?.label || ''}`))
+    || list.some(p => Number.isFinite(parseFloat(p?.biomassWeight)) && parseFloat(p.biomassWeight) > 0);
+  const hasGrain = activeFields.some(f => /grain|seed.?yield|paddy/i.test(`${f?.key || ''} ${f?.label || ''}`))
+    || list.some(p => Number.isFinite(parseFloat(p?.grainWeight)) && parseFloat(p.grainWeight) > 0);
+
+  let metricLabel = 'Harvest';
+  if (hasFlower && hasFruit) metricLabel = 'Flower & Fruit';
+  else if (hasFlower) metricLabel = 'Flower';
+  else if (hasFruit) metricLabel = 'Fruit';
+  else if (hasBiomass) metricLabel = 'Biomass';
+  else if (hasGrain) metricLabel = 'Grain';
+  else if (list.length > 0) metricLabel = 'Yield';
+
+  const hasExplicitUnmarketable = list.some(p => {
+    const v = p?.actualUnmarketableWeight ?? p?.unmarketableWeight;
+    return v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  });
+
+  const explicitUnit = list.map(p => String(p?.yieldUnit || '').trim()).find(Boolean)
+    || String(options.defaultUnit || '').trim();
+  const unitLower = explicitUnit.toLowerCase();
+  const isAreaUnit = /\/(ha|ac|acre|m2|m²|sq\.?\s*m)/i.test(explicitUnit);
+  const isGramUnit = unitLower === 'g' || unitLower.startsWith('g/') || unitLower.startsWith('g_');
+  const isTonneUnit = unitLower === 't' || unitLower.startsWith('t/') || unitLower.startsWith('ton');
+
+  let weightUnit = 'kg';
+  if (isAreaUnit) weightUnit = explicitUnit;
+  else if (isGramUnit) weightUnit = 'g';
+  else if (isTonneUnit) weightUnit = 't';
+
+  const isPooled = Boolean(options.isPooled) || list.some(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'));
+
+  let unitNoun = 'plot';
+  if (/\/ha/i.test(explicitUnit)) unitNoun = 'ha';
+  else if (/\/(ac|acre)/i.test(explicitUnit)) unitNoun = 'acre';
+  else if (/\/(m2|m²|sq\.?\s*m)/i.test(explicitUnit)) unitNoun = 'm²';
+  else if (isPooled || /\/plant|_plant/i.test(explicitUnit)) unitNoun = 'plant';
+  else if (/\/pot|_pot/i.test(explicitUnit)) unitNoun = 'pot';
+
+  const rateUnit = isAreaUnit
+    ? explicitUnit
+    : explicitUnit.includes('/')
+      ? (isPooled ? `${weightUnit}/plant` : explicitUnit)
+      : `${weightUnit}/${unitNoun}`;
+
+  const nounTitle = unitNoun === 'm²' ? 'm²' : unitNoun.charAt(0).toUpperCase() + unitNoun.slice(1);
+  const isYieldWord = metricLabel === 'Yield';
+  const metricYieldPhrase = isYieldWord ? 'Yield' : `${metricLabel} Yield`;
+
+  let chartsSheetTitle;
+  let chartInnerTitle;
+  if (hasExplicitUnmarketable) {
+    chartsSheetTitle = isMultiPicking
+      ? 'POST-HARVEST MARKETABLE YIELD BY PICKING'
+      : 'POST-HARVEST MARKETABLE YIELD';
+    chartInnerTitle = isMultiPicking
+      ? `Recorded Marketable Yield per Picking (${weightUnit})`
+      : `Recorded Marketable Yield (${rateUnit})`;
+  } else {
+    chartsSheetTitle = `${isPooled ? 'POOLED ' : ''}${metricYieldPhrase.toUpperCase()}${isMultiPicking ? ' BY PICKING' : ' (SINGLE PICKING)'}`;
+    chartInnerTitle = isPooled
+      ? `Mean Derived ${metricYieldPhrase} per ${nounTitle}${isMultiPicking ? ' by Picking' : ''} (${weightUnit})`
+      : `Recorded ${metricYieldPhrase}${isMultiPicking ? ' per Picking' : ''} (${rateUnit})`;
+  }
+
+  return {
+    dateKeys,
+    pickingDateCount: dateKeys.length,
+    isMultiPicking,
+    hasFlower,
+    hasFruit,
+    hasBiomass,
+    hasGrain,
+    hasExplicitUnmarketable,
+    metricLabel,
+    metricYieldPhrase,
+    explicitUnit,
+    isAreaUnit,
+    isGramUnit,
+    weightUnit,
+    rateUnit,
+    unitNoun,
+    nounTitle,
+    isPooled,
+    chartsSheetTitle,
+    chartInnerTitle,
   };
 }
 
@@ -1642,7 +1750,10 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
   });
 
   const summaries = [];
-  summaries.push('STATISTICALLY ANALYSED PARAMETERS (Latest Post-Application Independent RCBD/CRD ANOVA — distinct from overall multi-date descriptive summaries):');
+  const designHeaderTag = isNonRandomizedStripeLayout(design, potStripeOpts)
+    ? 'Non-Randomized Stripe — Descriptive Only'
+    : `Latest Post-Application Independent ${design || 'Trial'} Analysis`;
+  summaries.push(`STATISTICALLY ANALYSED PARAMETERS (${designHeaderTag} — distinct from overall multi-date descriptive summaries):`);
   summaries.push(...(analyzedSummaries.length ? analyzedSummaries : ['- None met statistical eligibility criteria.']));
 
   if (excludedSummaries.length > 0) {
@@ -1650,10 +1761,10 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
     summaries.push(...excludedSummaries);
   }
 
-  // Explicitly report whether yield (including Flower & Fruit Yield or Harvest Pickings) was actually measured
+  // Explicitly report whether yield / harvest observations were actually measured
   const pickingsList = Array.isArray(harvestPickings) ? harvestPickings : [];
   const hasYieldInObs = (observations || []).some(o => {
-    const candidates = [o?.yield, o?.Yield, o?.yieldKgPlot, o?.flowerWeight, o?.fruitWeight, o?.totalFruitWeight, o?.flowerCount, o?.fruitCount];
+    const candidates = [o?.yield, o?.Yield, o?.yieldKgPlot, o?.flowerWeight, o?.fruitWeight, o?.totalFruitWeight, o?.flowerCount, o?.fruitCount, o?.biomassWeight, o?.grainWeight];
     return candidates.some(raw => raw !== undefined && raw !== null && raw !== '' && Number.isFinite(parseFloat(raw)) && parseFloat(raw) > 0);
   });
   const hasRecordedYield = hasYieldInObs || pickingsList.length > 0;
@@ -1661,13 +1772,6 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
   if (!hasRecordedYield) {
     summaries.push('Yield Status: No harvest or yield observations were recorded in this dataset. Yield performance cannot be evaluated and NO yield efficacy conclusion may be drawn.');
   } else if (pickingsList.length > 0) {
-    const isGramUnit = pickingsList.some(p => {
-      const u = String(p.yieldUnit || '').toLowerCase();
-      return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
-    });
-    const unitLabel = isGramUnit ? 'g' : 'kg';
-
-    // Detect whether pickings represent per-plant derived pooled stripe harvests (e.g. g/plant, not g/plot)
     const pickMetricKey = pickingsList.some(p => Number.isFinite(parseFloat(p.flowerWeight)))
       ? 'flowerWeight'
       : pickingsList.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
@@ -1675,10 +1779,12 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
         : 'actualMarketableWeight';
     const isPooledPick = pickingsList.every(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'))
       || detectStripeUnitBulkMetric(pickingsList, pickMetricKey, potStripeOpts).isRowBulk;
-    const hasPerPlantUnit = isPooledPick || pickingsList.some(p => /\/(plant|pot)|_(plant|pot)/i.test(String(p.yieldUnit || '')));
-    const yieldRateUnit = hasPerPlantUnit ? `${unitLabel}/plant` : `${unitLabel}/plot`;
+    const hCtx = resolveHarvestWordingContext(pickingsList, { activeFields, isPooled: isPooledPick });
+    const unitLabel = hCtx.weightUnit;
+    const yieldRateUnit = hCtx.rateUnit;
+    const unitPlural = hCtx.unitNoun === 'plant' ? 'plants' : hCtx.unitNoun === 'pot' ? 'pots' : hCtx.unitNoun === 'plot' ? 'plots' : hCtx.unitNoun;
 
-    // Aggregate cumulative yield per unique plot first (avoids unbalanced plot-count bias)
+    // Aggregate yield per unique plot/unit first (avoids unbalanced plot-count bias)
     const plotCumMap = new Map();
     const trtPlotBuckets = new Map();
     const trtPooledTotals = new Map();
@@ -1700,7 +1806,7 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
           plot,
           potRow: p.potRow ?? p.PotRow ?? null,
           potCol: p.potCol ?? p.PotCol ?? null,
-          date: 'CUMULATIVE',
+          date: hCtx.isMultiPicking ? 'CUMULATIVE' : (p.harvestDate || p.date || 'HARVEST'),
           daa: 999,
           cumulativeYield: 0,
         });
@@ -1719,27 +1825,68 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
         const pooledAll = trtPooledTotals.get(tName) || 0;
         perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${yieldRateUnit} (Total Pooled Harvest: ${pooledAll.toFixed(2)} ${unitLabel} across ${vals.length} plants)`);
       } else {
-        perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${yieldRateUnit} (n=${vals.length} ${hasPerPlantUnit ? 'pots' : 'plots'})`);
+        perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${yieldRateUnit} (n=${vals.length} ${unitPlural})`);
       }
     });
 
+    const yieldHeadingNoun = hCtx.isMultiPicking ? `Cumulative ${hCtx.metricYieldPhrase}` : hCtx.metricYieldPhrase;
     const cumAnova = calculateAnovaRCB(Array.from(plotCumMap.values()), 'cumulativeYield', category, design, {
       trialStartDate: null,
       expectedTreatments: treatmentNames.length,
-      fieldLabel: `Cumulative Yield (${unitLabel})`,
+      fieldLabel: `${yieldHeadingNoun} (${hCtx.isAreaUnit ? yieldRateUnit : unitLabel})`,
       ...potStripeOpts,
     });
     const modelNote = cumAnova?.designNote ? `${cumAnova.designNote}, ` : '';
     const anovaLine = cumAnova?.ineligibleReason === 'non_randomized_stripe'
-      ? `Cumulative Yield (${cumAnova.designNote}): Descriptive statistics only. ${cumAnova.limitations}`
+      ? `${yieldHeadingNoun} (${cumAnova.designNote}): Descriptive statistics only. ${cumAnova.limitations}`
       : (cumAnova && !cumAnova.error)
-        ? `Cumulative Yield ANOVA (${modelNote}DF = ${cumAnova.df_treatment}, ${cumAnova.df_error}): ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(4)}, CV = ${cumAnova.cv.toFixed(2)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${unitLabel}).`
-        : `Cumulative Yield ANOVA: ${cumAnova?.error || 'Not analysed'}.`;
+        ? `${yieldHeadingNoun} ANOVA (${modelNote}DF = ${cumAnova.df_treatment}, ${cumAnova.df_error}): ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(4)}, CV = ${cumAnova.cv.toFixed(2)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${hCtx.isAreaUnit ? yieldRateUnit : unitLabel}).`
+        : `${yieldHeadingNoun} ANOVA: ${cumAnova?.error || 'Not analysed'}.`;
 
-    const uniquePickDates = [...new Set(pickingsList.map(p => p.harvestDate || p.date).filter(Boolean))].sort();
-    summaries.push(`Cumulative Harvest / Flower & Fruit Yield Summary (${pickingsList.length} plot-date picking(s) across ${uniquePickDates.join(', ') || 'recorded dates'}): ${perTrtStrings.join('; ')}. ${anovaLine}`);
+    const uniquePickDates = hCtx.dateKeys;
+    let finalPickingSummary = '';
+    if (isPooledPick && hCtx.isMultiPicking && uniquePickDates.length > 0) {
+      const latestPickDate = uniquePickDates[uniquePickDates.length - 1];
+      const latestByTrt = new Map();
+      const latestUnitSeen = new Set();
+      pickingsList
+        .filter(p => (normalizeReportDateKey(p.harvestDate || p.date) || String(p.harvestDate || p.date || '').trim()) === latestPickDate)
+        .forEach(p => {
+          const tName = p.treatmentName || treatmentNames[Number(p.treatmentNumber || 1) - 1] || 'Treated';
+          const uAxisVal = p.harvestUnit === 'col' ? (p.potCol ?? p.PotCol) : (p.potRow ?? p.PotRow);
+          const uKey = uAxisVal !== undefined && uAxisVal !== null && String(uAxisVal).trim() !== ''
+            ? `${tName}__${String(uAxisVal).trim()}`
+            : `${tName}__${p.plotNumber || p.plot || '1'}`;
+          if (latestUnitSeen.has(uKey)) return;
+          latestUnitSeen.add(uKey);
+          const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+          const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+          const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+          const val = mWt > 0 ? mWt : (flWt + frWt);
+          if (!latestByTrt.has(tName)) latestByTrt.set(tName, []);
+          latestByTrt.get(tName).push(val);
+        });
+      const finalParts = [];
+      latestByTrt.forEach((vals, tName) => {
+        const avg = vals.reduce((s, v) => s + v, 0) / vals.length;
+        finalParts.push(`${tName}: ${avg.toFixed(2)} ${yieldRateUnit}`);
+      });
+      const pooledAxisWord = pickingsList.some(p => p?.harvestUnit === 'col') || String(potStripeOpts.potStripeDirection || '').toLowerCase().includes('vertical')
+        ? 'column'
+        : 'row';
+      if (finalParts.length > 0) {
+        finalPickingSummary = ` Final-picking mean yield per ${hCtx.unitNoun} derived from ${pooledAxisWord}-wise pooled harvest measurements (${latestPickDate}; pooled total divided by plants per unit, not individual plant weights): ${finalParts.join('; ')}.`;
+      }
+    }
+    const headerTitle = hCtx.isMultiPicking
+      ? `Cumulative Harvest / ${hCtx.metricYieldPhrase} Summary`
+      : `${hCtx.metricYieldPhrase} Summary`;
+    const scopeText = hCtx.isMultiPicking
+      ? `${pickingsList.length} plot-date picking(s) across ${uniquePickDates.join(', ') || 'recorded dates'}; cumulative yield summed across all pickings`
+      : `${pickingsList.length} record(s) from single harvest date ${uniquePickDates[0] || 'recorded date'}`;
+    summaries.push(`${headerTitle} (${scopeText}): ${perTrtStrings.join('; ')}.${finalPickingSummary} ${anovaLine}`);
   } else {
-    summaries.push('Yield Status: Flower/fruit yield measurements were recorded in observation data; see Post-Harvest sheet for full breakdown.');
+    summaries.push('Yield Status: Harvest/yield measurements were recorded in observation data; see Post-Harvest sheet for full breakdown.');
   }
 
   // Summarize reproductive stage (Flower Stage) if observed in plots

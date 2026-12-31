@@ -572,7 +572,9 @@ export function syncYieldObsToHarvestData(
     ...(daa !== null && daa !== undefined && !isNaN(Number(daa)) ? { daa: Number(daa) } : {}),
     yieldUnit: 'g/pot',
     actualMarketableWeight: totalWeight,
-    actualUnmarketableWeight: matchIdx >= 0 ? (existingPickings[matchIdx].actualUnmarketableWeight ?? 0) : 0,
+    actualUnmarketableWeight: matchIdx >= 0 && existingPickings[matchIdx].actualUnmarketableWeight !== undefined && existingPickings[matchIdx].actualUnmarketableWeight !== ''
+      ? existingPickings[matchIdx].actualUnmarketableWeight
+      : null,
     actualFruitCount: totalCount > 0 ? totalCount : '',
     flowerCount: flCnt > 0 ? flCnt : (flowerCount === 0 ? 0 : null),
     flowerWeight: flWt > 0 ? flWt : (flowerWeight === 0 ? 0 : null),

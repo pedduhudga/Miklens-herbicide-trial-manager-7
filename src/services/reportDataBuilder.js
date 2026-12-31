@@ -176,6 +176,7 @@ const REPORT_METADATA_KEYS = new Set([
   'weathertemp', 'weatherhumidity', 'weatherwind', 'weatherrain',
   'soiltemp', 'soilmoisture', 'cumulativerainsinceapp', 'gddsinceapp',
   'weathertempatobs', 'weatherhumidityatobs', 'weatherwindatobs',
+  'ispooled', 'harvestunit', 'pooledtotal', 'plantsinunit', 'pooledtotalsbyfield',
 ]);
 
 const normalizeObsFieldKey = (k) => String(k || '').toLowerCase().replace(/[\s_-]+/g, '');
@@ -1750,10 +1751,18 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
           : 'Pot Trial (Horizontal Stripe Layout — Non-Randomized)')
       : potLayout === 'rcbd-pot'
       ? 'RCBD Pot Trial'
+      : potLayout === 'balanced-pot'
+      ? 'Pot Trial (Balanced Pot Randomization)'
+      : potLayout === 'randomized-row'
+      ? 'Pot Trial (Randomized Row Layout)'
       : 'Pot Trial',
     Factorial:     'Factorial Design',
     'Split-Plot':  'Split-Plot Design',
+    'Strip-Plot':  'Strip-Plot Design',
+    Lattice:       'Lattice Design',
     LargeScale:    'Large-Scale Field Trial',
+    Demonstration: 'Demonstration Trial (Non-Randomized)',
+    Custom:        'Custom Trial Design',
   };
 
   // PI-5 FIX: For LargeScale projects, enrich meta with spatial sector data
@@ -2047,10 +2056,16 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
         const { name, trials: tTrials } = treatmentMap[key];
         let cumMarketable = 0;
         let cumUnmarketable = 0;
+        let hasExplicitUnmarketable = false;
         let cumFruitCount = 0;
         let pickingsCount = 0;
         let plotsWithPickings = 0;
         let unitCandidate = null;
+        const parseOptUnm = (v) => {
+          if (v === null || v === undefined || v === '') return null;
+          const n = Number(v);
+          return Number.isFinite(n) ? n : null;
+        };
 
         tTrials.forEach(t => {
           const hData = safeJsonParse(t.HarvestDataJSON, {});
@@ -2064,30 +2079,41 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
                 unitCandidate = p.yieldUnit || hData.yieldUnit || t.YieldUnit;
               }
               cumMarketable += parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
-              cumUnmarketable += parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
+              const rawU = parseOptUnm(p.actualUnmarketableWeight ?? p.unmarketableWeight);
+              if (rawU !== null) {
+                hasExplicitUnmarketable = true;
+                cumUnmarketable += rawU;
+              }
               cumFruitCount += parseFloat(p.actualFruitCount ?? p.fruitCount ?? 0) || 0;
             });
           } else if (hData.actualMarketableWeight || hData.cumulativeMarketableYield) {
             plotsWithPickings += 1;
             pickingsCount += 1;
-            if (!unitCandidate) unitCandidate = hData.yieldUnit || t.YieldUnit || 'kg/plot';
+            if (!unitCandidate) unitCandidate = hData.yieldUnit || t.YieldUnit || project?.YieldUnit || (isPotTrial ? 'g/pot' : 'kg/plot');
             cumMarketable += parseFloat(hData.actualMarketableWeight || hData.cumulativeMarketableYield || 0) || 0;
-            cumUnmarketable += parseFloat(hData.actualUnmarketableWeight || hData.cumulativeUnmarketableYield || 0) || 0;
+            const rawU = parseOptUnm(hData.actualUnmarketableWeight ?? hData.cumulativeUnmarketableYield);
+            if (rawU !== null) {
+              hasExplicitUnmarketable = true;
+              cumUnmarketable += rawU;
+            }
             cumFruitCount += parseFloat(hData.actualFruitCount || hData.cumulativeFruitCount || 0) || 0;
           }
         });
 
-        const cumTotal = cumMarketable + cumUnmarketable;
-        const marketablePct = cumTotal > 0 ? (cumMarketable / cumTotal) * 100 : (cumMarketable > 0 ? 100 : 0);
+        const cumTotal = hasExplicitUnmarketable ? (cumMarketable + cumUnmarketable) : cumMarketable;
+        const marketablePct = hasExplicitUnmarketable
+          ? (cumTotal > 0 ? (cumMarketable / cumTotal) * 100 : null)
+          : null;
         const meanYieldPerPlot = plotsWithPickings > 0 ? cumMarketable / plotsWithPickings : 0;
         summary[name] = {
           pickingsCount,
           plotsWithPickings,
           cumMarketable,
-          cumUnmarketable,
+          hasExplicitUnmarketable,
+          cumUnmarketable: hasExplicitUnmarketable ? cumUnmarketable : null,
           cumTotal,
           meanYieldPerPlot,
-          yieldUnit: unitCandidate || 'kg/plot',
+          yieldUnit: unitCandidate || project?.YieldUnit || (isPotTrial ? 'g/pot' : 'kg/plot'),
           marketablePct,
           cumFruitCount,
         };

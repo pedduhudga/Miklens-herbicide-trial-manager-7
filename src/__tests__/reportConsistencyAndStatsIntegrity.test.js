@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   AdvancedReportGenerator,
+  buildDynamicPromptRules,
   calculateAnovaRCB,
   selectIndependentAssessmentSlice,
   detectRowLevelBulkMetric,
@@ -881,8 +882,9 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
       '2026-11-13',
       interpPickings
     );
-    expect(interpText).toContain('Cumulative Harvest / Flower & Fruit Yield Summary');
-    expect(interpText).toContain('g/plant');
+    expect(interpText).toContain('Flower Yield Summary');
+    expect(interpText).not.toContain('Cumulative Harvest');
+    expect(interpText).toContain('g/pot');
     expect(interpText).not.toContain('No harvest or yield observations were recorded');
 
     // 2. calculateAnovaRCB uses exact Student's t critical value (n - 1 df) rather than 1.96
@@ -1102,6 +1104,7 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     });
 
     const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    expect(gen.activeFields.some(f => ['pooledTotal', 'plantsInUnit', 'isPooled', 'harvestUnit'].includes(f.key))).toBe(false);
     await gen.createNarrativeSheet();
     await gen.createPostHarvestSheet();
 
@@ -1779,5 +1782,258 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     });
     expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes('"NPK A"') && f.includes('"04-Dec-2026"'))).toBe(true);
     expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes('"Untreated Control"') && f.includes('"18-Nov-2026"'))).toBe(true);
+  });
+
+  it('Sprint F: collapses pooled harvest in Assessment Summary (n=24 / n=8 per date), labels Assessment Data Summary column while preserving Chartwork, fixes unrecorded unmarketable weight & dynamic Charts title, and clarifies Narrative cumulative vs final-picking pooled yield', async () => {
+    const project = {
+      ID: 'P-SPRINT-F',
+      Name: 'Marigold Sprint F Trial',
+      Category: 'nutrition',
+      Crop: 'Mari Gold',
+      Design: 'PotTrial',
+      PotLayout: 'stripe',
+      PotStripeDirection: 'Horizontal Rows',
+      PotObsMode: 'plant-wise',
+      PotRows: 8,
+      PotCols: 4,
+      StartDate: '2026-11-13',
+    };
+    const rowDefs = [
+      { row: 1, trt: 'Untreated Control', isCtrl: true, picks: [44.25, 24.25, 29.50] },
+      { row: 2, trt: 'NPK POWDER NEW ( with U)', isCtrl: false, picks: [23.00, 23.50, 35.00] },
+      { row: 3, trt: 'NPK POWDER NEW ( with U)', isCtrl: false, picks: [32.75, 13.50, 40.50] },
+      { row: 4, trt: 'NPK POWDER OLD', isCtrl: false, picks: [31.50, 11.00, 35.75] },
+      { row: 5, trt: 'NPK POWDER OLD', isCtrl: false, picks: [42.00, 8.00, 45.25] },
+      { row: 6, trt: 'NPK POWDER NEW ( without U)', isCtrl: false, picks: [28.75, 12.50, 23.00] },
+      { row: 7, trt: 'NPK POWDER NEW ( without U)', isCtrl: false, picks: [40.25, 14.50, 55.75] },
+      { row: 8, trt: 'Untreated Control', isCtrl: true, picks: [18.50, 10.00, 40.50] },
+    ];
+    const trials = [];
+    rowDefs.forEach(({ row, trt, isCtrl, picks }) => {
+      for (let col = 1; col <= 4; col++) {
+        trials.push({
+          ID: `SF-R${row}C${col}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: trt,
+          IsControl: isCtrl,
+          PotRow: row,
+          PotCol: col,
+          Replication: String(col),
+          PlotNumber: String(row * 100 + col),
+          PotLabel: `R${row}C${col}`,
+          Date: '2026-11-13',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-12-04', daa: 21, flowerWeight: picks[0], isPooled: true, harvestUnit: 'row', pooledTotal: picks[0] * 4, plantsInUnit: 4 },
+            { date: '2026-12-18', daa: 35, flowerWeight: picks[1], isPooled: true, harvestUnit: 'row', pooledTotal: picks[1] * 4, plantsInUnit: 4 },
+            { date: '2026-12-31', daa: 48, flowerWeight: picks[2], isPooled: true, harvestUnit: 'row', pooledTotal: picks[2] * 4, plantsInUnit: 4 },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+
+    const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    expect(gen.activeFields.some(f => ['pooledTotal', 'plantsInUnit', 'isPooled', 'harvestUnit'].includes(f.key))).toBe(false);
+    await gen.createNarrativeSheet();
+    await gen.createAssessmentDataSheet();
+    await gen.createAssessmentSummarySheet();
+    await gen.createChartworkSheet();
+    await gen.createPostHarvestSheet();
+    await gen.createAOVMeansTable();
+    await gen.createChartsSheet();
+
+    // 1. Assessment Data Summary keeps pooled column with explicit header & Chartwork AVERAGEIFS remain intact
+    const adsHeader = getWorksheetRows(gen.workbook.getWorksheet('Assessment Data Summary'))[0].map(String);
+    expect(adsHeader.some(h => h.includes('Flower Weight (g)') && h.includes('Derived from Pooled Row — Not Independent Pot Obs'))).toBe(true);
+    const cwFormulas = [];
+    gen.workbook.getWorksheet('Chartwork').eachRow(r => r.eachCell(c => {
+      if (c.value && typeof c.value === 'object' && c.value.formula) cwFormulas.push(c.value.formula);
+    }));
+    expect(cwFormulas.some(f => f.includes('AVERAGEIFS') && f.includes('"04-Dec-2026"'))).toBe(true);
+
+    // 2. Assessment Summary Section 2 reports Valid Records = 24 (not 96) and Section 4 reports n = 8 (not n = 32)
+    const sumRows = getWorksheetRows(gen.workbook.getWorksheet('Assessment Summary'));
+    const sec2Row = sumRows.find(r => String(r[0] || '').includes('Flower Weight (g)') && String(r[0] || '').includes('Physical Row-Date Units'));
+    expect(sec2Row).toBeTruthy();
+    expect(Number(sec2Row[8])).toBe(24);
+    expect(Number(sec2Row[9])).toBe(0);
+    expect(String(sec2Row[10])).toBe('100.0%');
+
+    const sec4Idx = sumRows.findIndex(r => String(r[0] || '').includes('4. DAA-WISE DEVELOPMENTAL TRENDS'));
+    const sec4Row = sumRows.slice(sec4Idx + 2).find(r => String(r[0] || '') === 'Flower Weight (g)');
+    expect(sec4Row).toBeTruthy();
+    expect(String(sec4Row[1])).toContain('n=8');
+    expect(String(sec4Row[3])).toContain('n=8');
+    expect(String(sec4Row[1])).not.toContain('n=32');
+    expect(String(sec4Row[3])).not.toContain('n=32');
+
+    // Preserve Post-Harvest 24 collapsed physical row-date records
+    const phRows = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest'));
+    const phS1Idx = phRows.findIndex(r => String(r[0] || '').includes('1. SEQUENTIAL HARVEST PICKINGS LOG'));
+    const phS2Idx = phRows.findIndex(r => String(r[0] || '').includes('2. CUMULATIVE HARVEST YIELD SUMMARY'));
+    const phS1Data = phRows.slice(phS1Idx + 2, phS2Idx).filter(r => String(r[0] || '').startsWith('Picking '));
+    expect(phS1Data).toHaveLength(24);
+
+    // 3. Unrecorded unmarketable weight -> 'Not Recorded' & 'Not Assessed' (never '100%'/'100.0%')
+    expect(phS1Data.every(r => r[11] === 'Not Recorded')).toBe(true);
+    const phS2Data = phRows.slice(phS2Idx + 2, phS2Idx + 6);
+    expect(phS2Data.every(r => r[9] === 'Not Recorded' && r[10] === 'Not Assessed')).toBe(true);
+    expect(phS2Data.some(r => String(r[10]).includes('100'))).toBe(false);
+
+    // Dynamic Charts sheet title when unmarketable grading was NOT recorded
+    expect(String(gen.workbook.getWorksheet('Charts').getCell('A1').value)).toBe('POOLED FLOWER YIELD BY PICKING');
+
+    // When unmarketable IS explicitly recorded as 0 -> numeric 0 & '100.0%', and marketable Charts title
+    const gradedTrials = trials.map(t => ({
+      ...t,
+      EfficacyDataJSON: JSON.stringify(JSON.parse(t.EfficacyDataJSON).map(o => ({ ...o, unmarketableWeight: 0 }))),
+    }));
+    const gradedGen = new AdvancedReportGenerator(gradedTrials, 'nutrition', project);
+    await gradedGen.createPostHarvestSheet();
+    await gradedGen.createChartsSheet();
+    const gPhRows = getWorksheetRows(gradedGen.workbook.getWorksheet('Post-Harvest'));
+    const gS1Idx = gPhRows.findIndex(r => String(r[0] || '').includes('1. SEQUENTIAL HARVEST PICKINGS LOG'));
+    const gS2Idx = gPhRows.findIndex(r => String(r[0] || '').includes('2. CUMULATIVE HARVEST YIELD SUMMARY'));
+    const gS1Data = gPhRows.slice(gS1Idx + 2, gS2Idx).filter(r => String(r[0] || '').startsWith('Picking '));
+    expect(gS1Data.every(r => r[11] === 0)).toBe(true);
+    const gS2Data = gPhRows.slice(gS2Idx + 2, gS2Idx + 6);
+    expect(gS2Data.every(r => r[9] === 0 && r[10] === '100.0%')).toBe(true);
+    expect(String(gradedGen.workbook.getWorksheet('Charts').getCell('A1').value)).toBe('POST-HARVEST MARKETABLE YIELD BY PICKING');
+
+    // 4. Narrative & compileAgronomicInterpretation never say "subsampled individual flower weights" and distinguish cumulative vs final-picking derived yield
+    const interp = compileAgronomicInterpretation(
+      gen.observations, gen.activeFields, gen.treatmentNames, 'nutrition', 'PotTrial', project.StartDate, gen.harvestPickings, gen.getPotStripeOptions()
+    );
+    expect(interp).not.toMatch(/subsampled individual/i);
+    expect(interp).toContain('cumulative yield summed across all pickings');
+    expect(interp).toContain('Final-picking mean yield per plant derived from row-wise pooled harvest measurements');
+    expect(interp).toContain('83.50');
+    expect(interp).toContain('35.00');
+    expect(interp).toContain('40.50');
+
+    const narrText = getWorksheetRows(gen.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
+    expect(narrText).not.toMatch(/subsampled individual/i);
+    expect(narrText).toContain('Cumulative yield summed across all 3 picking date(s) ranged from 83.50 to 87.38 g/plant');
+    expect(narrText).toContain('final-picking mean yield per plant derived from row-wise pooled harvest measurements');
+  });
+
+  it('Sprint G: adapts titles, units, charts, QC rules, AI prompts, and narratives dynamically across (a) non-randomized pooled multi-picking stripe, (b) randomized field RCBD herbicide, and (c) single-picking graded fruit/area-unit trials', async () => {
+    // ── Design label coverage across all designs (zero RCBD fallback leaks) ──
+    const dummyTrial = [{ ID: 'D1', ProjectID: 'PD', Category: 'nutrition', FormulationName: 'T1', Replication: '1', PlotNumber: '101', Date: '2026-10-01', EfficacyDataJSON: '[]' }];
+    expect(new AdvancedReportGenerator(dummyTrial, 'nutrition', { Design: 'Split-Plot' }).getDesignLabel('long')).toBe('Split-Plot Design');
+    expect(new AdvancedReportGenerator(dummyTrial, 'nutrition', { Design: 'Strip-Plot' }).getDesignLabel('long')).toBe('Strip-Plot Design');
+    expect(new AdvancedReportGenerator(dummyTrial, 'nutrition', { Design: 'Lattice' }).getDesignLabel('long')).toBe('Lattice Design');
+    expect(new AdvancedReportGenerator(dummyTrial, 'nutrition', { Design: 'Demonstration' }).getDesignLabel('long')).toBe('Demonstration Trial (Non-Randomized)');
+    expect(new AdvancedReportGenerator(dummyTrial, 'nutrition', { Design: 'Custom' }).getDesignLabel('long')).toBe('Custom Trial Design');
+    expect(new AdvancedReportGenerator(dummyTrial, 'nutrition', { Design: 'Factorial' }).getDesignLabel('long')).toBe('Factorial Design');
+
+    // ── Scenario (a): Non-randomized horizontal stripe pot trial (pooled multi-picking, ungraded flower) ──
+    const projA = { ID: 'SG-A', Name: 'Stripe Flower Trial', Category: 'biostimulant', Crop: 'Ornamental', Design: 'PotTrial', PotLayout: 'stripe', PotStripeDirection: 'Horizontal Rows', PotRows: 4, PotCols: 3, StartDate: '2026-11-01' };
+    const trialsA = [];
+    [{ row: 1, trt: 'Untreated Control', ctrl: true, p: [20, 30] }, { row: 2, trt: 'Untreated Control', ctrl: true, p: [24, 34] }, { row: 3, trt: 'BioX', ctrl: false, p: [28, 38] }, { row: 4, trt: 'BioX', ctrl: false, p: [32, 42] }].forEach(({ row, trt, ctrl, p }) => {
+      for (let col = 1; col <= 3; col++) {
+        trialsA.push({
+          ID: `SGA-${row}-${col}`, ProjectID: projA.ID, Category: 'biostimulant', TrialDesign: 'PotTrial',
+          FormulationName: trt, IsControl: ctrl, PotRow: row, PotCol: col, Replication: String(col), PlotNumber: String(row * 100 + col), Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-12-01', daa: 30, flowerWeight: p[0], isPooled: true, harvestUnit: 'row', pooledTotal: p[0] * 3, plantsInUnit: 3 },
+            { date: '2026-12-15', daa: 44, flowerWeight: p[1], isPooled: true, harvestUnit: 'row', pooledTotal: p[1] * 3, plantsInUnit: 3 },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+    const genA = new AdvancedReportGenerator(trialsA, 'biostimulant', projA);
+    await genA.createNarrativeSheet();
+    await genA.createPostHarvestSheet();
+    await genA.createChartsSheet();
+    const rulesA = buildDynamicPromptRules({
+      category: 'biostimulant', activeFields: genA.activeFields, design: 'PotTrial', designLabel: genA.getDesignLabel('long'),
+      potLayout: 'stripe', anovaResults: null, harvestPickings: genA.harvestPickings, observations: genA.observations, treatmentNames: genA.treatmentNames,
+    });
+    expect(rulesA).toContain('NEVER claim statistical significance');
+    expect(rulesA).toContain('cumulative flower yield');
+    expect(rulesA).not.toMatch(/SPAD|weed control|phytotoxicity|deficiency|NUE|flower stage|blossom-end-rot/i);
+    expect(String(genA.workbook.getWorksheet('Charts').getCell('A1').value)).toBe('POOLED FLOWER YIELD BY PICKING');
+    const narrA = getWorksheetRows(genA.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
+    expect(narrA).toContain('g/plant');
+    expect(narrA).not.toMatch(/p\s*>=\s*0\.05|no statistically significant/i);
+
+    // ── Scenario (b): Randomized field RCBD herbicide trial (plot-level, inferential ANOVA eligible, no harvest) ──
+    const projB = { ID: 'SG-B', Name: 'Field Herbicide RCBD', Category: 'herbicide', Crop: 'Wheat', Design: 'RCBD', StartDate: '2026-10-01' };
+    const trialsB = [];
+    ['Untreated Control', 'HerbX 1.0 L/ha', 'HerbY 1.2 L/ha'].forEach((tName, tIdx) => {
+      for (let rep = 1; rep <= 3; rep++) {
+        trialsB.push({
+          ID: `SGB-${tIdx}-${rep}`, ProjectID: projB.ID, Category: 'herbicide', TrialDesign: 'RCBD',
+          FormulationName: tName, IsControl: tIdx === 0, Replication: String(rep), PlotNumber: String(rep * 10 + tIdx + 1), Date: '2026-10-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-10-15', daa: 14, weedCover: tIdx === 0 ? 75 + rep : 12 + tIdx * 4 + (rep % 2), phytotoxicityPct: tIdx === 2 ? 5 + rep : 0 },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+    const genB = new AdvancedReportGenerator(trialsB, 'herbicide', projB);
+    const anovaB = calculateAnovaRCB(genB.observations, 'weedCover', 'herbicide', 'RCBD', { expectedTreatments: 3 });
+    expect(anovaB.error).toBeUndefined();
+    expect(anovaB.p_value).toBeLessThan(0.05);
+    const rulesB = buildDynamicPromptRules({
+      category: 'herbicide', activeFields: genB.activeFields, design: 'RCBD', designLabel: genB.getDesignLabel('long'),
+      potLayout: '', anovaResults: anovaB, harvestPickings: [], observations: genB.observations, treatmentNames: genB.treatmentNames,
+    });
+    expect(rulesB).toContain('weed control/suppression');
+    expect(rulesB).toContain('phytotoxicity');
+    expect(rulesB).toContain('No harvest or yield observations were recorded');
+    expect(rulesB).not.toMatch(/SPAD|deficiency|leaf gloss|flower stage|fruit health|NUE|cumulative/i);
+    const interpB = compileAgronomicInterpretation(genB.observations, genB.activeFields, genB.treatmentNames, 'herbicide', 'RCBD', projB.StartDate, []);
+    expect(interpB).toContain('Independent RCBD Analysis');
+    expect(interpB).toContain('No harvest or yield observations were recorded');
+    const qcB = runReportQualityControlAudit(genB.observations, genB.activeFields, genB.treatmentNames, 'RCBD', anovaB);
+    expect(qcB.rules.find(r => r.ruleNumber === 7).finding).toContain('p >= 0.05');
+
+    // ── Scenario (c): Single-picking graded fruit trial with area-based unit (kg/ha) ──
+    const projC = { ID: 'SG-C', Name: 'Single Pick Graded Fruit', Category: 'nutrition', Crop: 'Chilli', Design: 'RCBD', YieldUnit: 'kg/ha', StartDate: '2026-09-01' };
+    const trialsC = [];
+    ['Untreated Control', 'FoliarPlus'].forEach((tName, tIdx) => {
+      for (let rep = 1; rep <= 3; rep++) {
+        const mkt = 4200 + tIdx * 900 + rep * 100;
+        const unmkt = 300 + rep * 20;
+        trialsC.push({
+          ID: `SGC-${tIdx}-${rep}`, ProjectID: projC.ID, Category: 'nutrition', TrialDesign: 'RCBD', BlockID: `BC-${rep}`,
+          FormulationName: tName, IsControl: tIdx === 0, Replication: String(rep), PlotNumber: String(rep * 10 + tIdx + 1), Date: '2026-09-01', YieldUnit: 'kg/ha',
+          EfficacyDataJSON: JSON.stringify([{ date: '2026-10-20', daa: 49, fruitWeight: mkt, unmarketableWeight: unmkt }]),
+          HarvestDataJSON: JSON.stringify({
+            yieldUnit: 'kg/ha',
+            pickings: [{ pickingNumber: 1, harvestDate: '2026-10-20', treatmentName: tName, treatmentNumber: tIdx + 1, plotNumber: String(rep * 10 + tIdx + 1), rep, actualMarketableWeight: mkt, actualUnmarketableWeight: unmkt, fruitWeight: mkt, yieldUnit: 'kg/ha' }],
+          }),
+        });
+      }
+    });
+    const genC = new AdvancedReportGenerator(trialsC, 'nutrition', projC);
+    await genC.createPostHarvestSheet();
+    await genC.createChartsSheet();
+    expect(String(genC.workbook.getWorksheet('Charts').getCell('A1').value)).toBe('POST-HARVEST MARKETABLE YIELD');
+    const phCSubtitle = String(genC.workbook.getWorksheet('Post-Harvest').getCell('A3').value);
+    expect(phCSubtitle).toContain('Single-picking fruit yield summary');
+    expect(phCSubtitle).toContain('explicit marketable vs unmarketable grading');
+    const interpC = compileAgronomicInterpretation(genC.observations, genC.activeFields, genC.treatmentNames, 'nutrition', 'RCBD', projC.StartDate, genC.harvestPickings);
+    expect(interpC).toContain('Fruit Yield Summary');
+    expect(interpC).toContain('kg/ha');
+    expect(interpC).not.toContain('Cumulative');
+    expect(interpC).not.toContain('final-picking');
+
+    // Cross-renderer parity: excelReportRenderer uses exact (kg/ha), single-picking header, and graded Marketable %
+    const stateC = { projects: [projC], blocks: [{ ID: 'BC-1', ProjectID: projC.ID }, { ID: 'BC-2', ProjectID: projC.ID }, { ID: 'BC-3', ProjectID: projC.ID }], trials: trialsC, activeCategory: 'nutrition' };
+    const rdC = await buildReportData(projC.ID, trialsC, { project: projC, category: 'nutrition', includePhotos: false, includeWeather: false }, stateC);
+    const wbC = await generateProjectExcel(rdC, { returnWorkbook: true });
+    const ySheetText = getWorksheetRows(wbC.getWorksheet('Yield')).flat().map(String).join(' | ');
+    expect(ySheetText).toContain('1. Harvest Log (Single Picking)');
+    expect(ySheetText).toContain('Marketable Yield (kg/ha)');
+    expect(ySheetText).not.toContain('Marketable Yield (kg)');
+    expect(ySheetText).toContain('Mean Yield / ha (kg/ha)');
+    expect(ySheetText).not.toContain('Cumulative Treatment Harvest Yield Summary');
   });
 });

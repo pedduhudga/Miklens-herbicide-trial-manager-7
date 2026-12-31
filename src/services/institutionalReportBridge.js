@@ -1129,6 +1129,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
       'weathertemp', 'weatherhumidity', 'weatherwind', 'weatherrain',
       'soiltemp', 'soilmoisture', 'cumulativerainsinceapp', 'gddsinceapp',
       'weathertempatobs', 'weatherhumidityatobs', 'weatherwindatobs',
+      'ispooled', 'harvestunit', 'pooledtotal', 'plantsinunit', 'pooledtotalsbyfield',
     ]);
     const normalizeKey = (k) => String(k || '').toLowerCase().replace(/[\s_-]+/g, '');
     const parseStrictObsNum = (raw) => {
