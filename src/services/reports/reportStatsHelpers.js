@@ -255,8 +255,32 @@ export function detectAnomalousObservations(observations = [], activeFields = []
     const q3 = sorted[Math.floor(sorted.length * 0.75)];
     const iqr = q3 - q1;
 
+    const isPositiveHealthScale = isBounded0to10 && !isPercentSymptom && (
+      /leafGloss|visualVigor|overallVigor|shootVigor|plantHealth|fruitHealth|foliarUniformity|shootDensity|abioticStressRecovery/i.test(f.key) ||
+      /gloss|luster|vigor|health|uniformity|density/i.test(f.label || '')
+    );
+
     entries.forEach(({ val, obs, idx }) => {
       // Do not falsely flag legitimate low-incidence symptom readings inside their valid 0–10 or 0–25% scale
+      // EXCEPTION: For positive health/vigor/luster 0–10 scales when median >= 5, flag val === 0 as a suspected unmeasured/defaulted zero!
+      if (isPositiveHealthScale && val === 0 && median >= 5) {
+        const plot = obs.plot || obs.plotNumber || `#${idx + 1}`;
+        const trt = obs.treatment || `Treatment ${obs.treatmentNumber || 1}`;
+        const dateStr = obs.date || 'N/A';
+        anomalies.push({
+          fieldKey: f.key,
+          fieldLabel: f.label || f.key,
+          plot,
+          treatment: trt,
+          date: dateStr,
+          value: val,
+          median,
+          cv: parseFloat(cv.toFixed(1)),
+          reason: `Suspected defaulted/unmeasured zero (0 vs median = ${median.toFixed(2)})`,
+          message: `Anomalous Value Flag (Audit Trail Preserved): Plot ${plot} (${trt}, ${dateStr}) has ${f.label || f.key} = 0 vs dataset median = ${median.toFixed(2)} (suspected unmeasured/defaulted zero on positive 0–10 scale). Value is preserved in the raw dataset without alteration; verify field notebook.`
+        });
+        return;
+      }
       if (isBounded0to10 && val >= 0 && val <= 10) return;
       if (isPercentSymptom && val >= 0 && val <= 25 && median === 0) return;
 
@@ -814,14 +838,15 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     const trtVar = trtVals.length > 1 ? trtVals.reduce((a, b) => a + Math.pow(b - trtMean, 2), 0) / (trtVals.length - 1) : 0;
     const trtSD = Math.sqrt(trtVar);
     const trtSE = trtSD / Math.sqrt(trtVals.length || 1);
-    
+    const tCritTrt = trtVals.length > 1 ? getStudentTCritical(0.05, trtVals.length - 1) : 0;
+
     treatmentMeans[trt] = {
       n: trtVals.length,
       mean: trtMean,
       sd: trtSD,
       se: trtSE,
-      ci_lower: trtMean - 1.96 * trtSE,
-      ci_upper: trtMean + 1.96 * trtSE,
+      ci_lower: trtMean - tCritTrt * trtSE,
+      ci_upper: trtMean + tCritTrt * trtSE,
       group: 'a'
     };
   });
@@ -929,7 +954,7 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
 }
 
 // Compile structured statistical interpretations to feed the AI prompt
-export function compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trialStartDate = null) {
+export function compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trialStartDate = null, harvestPickings = []) {
   const analyzedSummaries = [];
   const excludedSummaries = [];
   
@@ -996,13 +1021,72 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
     summaries.push(...excludedSummaries);
   }
 
-  // Explicitly report whether yield was actually measured
-  const hasRecordedYield = (observations || []).some(o => {
-    const raw = o?.yield ?? o?.Yield ?? o?.yieldKgPlot;
-    return raw !== undefined && raw !== null && raw !== '' && Number.isFinite(parseFloat(raw));
+  // Explicitly report whether yield (including Flower & Fruit Yield or Harvest Pickings) was actually measured
+  const pickingsList = Array.isArray(harvestPickings) ? harvestPickings : [];
+  const hasYieldInObs = (observations || []).some(o => {
+    const candidates = [o?.yield, o?.Yield, o?.yieldKgPlot, o?.flowerWeight, o?.fruitWeight, o?.totalFruitWeight, o?.flowerCount, o?.fruitCount];
+    return candidates.some(raw => raw !== undefined && raw !== null && raw !== '' && Number.isFinite(parseFloat(raw)) && parseFloat(raw) > 0);
   });
+  const hasRecordedYield = hasYieldInObs || pickingsList.length > 0;
+
   if (!hasRecordedYield) {
     summaries.push('Yield Status: No harvest or yield observations were recorded in this dataset. Yield performance cannot be evaluated and NO yield efficacy conclusion may be drawn.');
+  } else if (pickingsList.length > 0) {
+    const isGramUnit = pickingsList.some(p => {
+      const u = String(p.yieldUnit || '').toLowerCase();
+      return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
+    });
+    const unitLabel = isGramUnit ? 'g' : 'kg';
+
+    // Aggregate cumulative yield per unique plot first (avoids unbalanced plot-count bias)
+    const plotCumMap = new Map();
+    const trtPlotBuckets = new Map();
+    pickingsList.forEach(p => {
+      const tName = p.treatmentName || treatmentNames[Number(p.treatmentNumber || 1) - 1] || 'Treated';
+      const tNum = Number(p.treatmentNumber) || (treatmentNames.indexOf(tName) + 1) || 1;
+      const rep = p.rep || 1;
+      const plot = p.plotNumber || p.plot || '1';
+      const pKey = `${tNum}_${plot}_${rep}`;
+      const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+      const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+      const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+      const val = mWt > 0 ? mWt : (flWt + frWt);
+      if (!plotCumMap.has(pKey)) {
+        plotCumMap.set(pKey, {
+          treatment: tName,
+          treatmentNumber: tNum,
+          rep,
+          plot,
+          date: 'CUMULATIVE',
+          daa: 999,
+          cumulativeYield: 0,
+        });
+      }
+      plotCumMap.get(pKey).cumulativeYield += val;
+      if (!trtPlotBuckets.has(tName)) trtPlotBuckets.set(tName, new Map());
+      trtPlotBuckets.get(tName).set(pKey, (trtPlotBuckets.get(tName).get(pKey) || 0) + val);
+    });
+
+    const perTrtStrings = [];
+    trtPlotBuckets.forEach((pMap, tName) => {
+      const vals = Array.from(pMap.values());
+      const meanPerPlot = vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+      perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${unitLabel}/plot (n=${vals.length} plots)`);
+    });
+
+    const cumAnova = calculateAnovaRCB(Array.from(plotCumMap.values()), 'cumulativeYield', category, design, {
+      trialStartDate: null,
+      expectedTreatments: treatmentNames.length,
+      fieldLabel: `Cumulative Yield (${unitLabel})`,
+    });
+    const anovaLine = (cumAnova && !cumAnova.error)
+      ? `Cumulative Yield ANOVA: ${cumAnova.p_value < 0.05 ? 'Statistically significant' : 'No statistically significant'} differences (p = ${cumAnova.p_value.toFixed(4)}, F = ${cumAnova.f_value.toFixed(2)}, CV = ${cumAnova.cv.toFixed(1)}%, LSD = ${cumAnova.lsd.toFixed(2)} ${unitLabel}).`
+      : `Cumulative Yield ANOVA: ${cumAnova?.error || 'Not analysed'}.`;
+
+    const uniquePickDates = [...new Set(pickingsList.map(p => p.harvestDate || p.date).filter(Boolean))].sort();
+    summaries.push(`Cumulative Harvest / Flower & Fruit Yield Summary (${pickingsList.length} plot-date picking(s) across ${uniquePickDates.join(', ') || 'recorded dates'}): ${perTrtStrings.join('; ')}. ${anovaLine}`);
+  } else {
+    summaries.push('Yield Status: Flower/fruit yield measurements were recorded in observation data; see Post-Harvest sheet for full breakdown.');
   }
 
   // Summarize reproductive stage (Flower Stage) if observed in plots

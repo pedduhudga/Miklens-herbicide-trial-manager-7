@@ -18,7 +18,7 @@ import {
   resolveProjectAnalysisContext,
   extractLatestValidTrialMetric
 } from '../utils/analysisUtils.js';
-import { performANOVA } from '../utils/statsUtils.js';
+import { performANOVA, getStudentTCritical } from '../utils/statsUtils.js';
 import { formatDate, formatDateTime, parseCustomDate, calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 
 /**
@@ -854,5 +854,144 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(treatedRow[5]).toBe(50); // Mean Cumulative Yield / Plot = 50g
     expect(treatedRow[8]).toBe(200); // Raw summed marketable = 200g
     expect(treatedRow[12]).toBe('+0.0%'); // NOT +100.0%!
+  });
+
+  it('reports flower/fruit yield in compileAgronomicInterpretation, uses exact Student t 95% CIs, flags zero on positive 0-10 health scale, writes 1 row per real pot with 1–2 pot methodology, and aligns Charts X-axis by harvestDate', async () => {
+    // 1. compileAgronomicInterpretation reports recorded flower/fruit yield (never claims "No harvest or yield observations were recorded")
+    const interpPickings = [
+      { treatmentName: 'Untreated Control', treatmentNumber: 1, rep: 1, plotNumber: '101', harvestDate: '2026-12-04', actualMarketableWeight: 20, flowerWeight: 20, yieldUnit: 'g/pot' },
+      { treatmentName: 'Untreated Control', treatmentNumber: 1, rep: 2, plotNumber: '102', harvestDate: '2026-12-04', actualMarketableWeight: 22, flowerWeight: 22, yieldUnit: 'g/pot' },
+      { treatmentName: 'NPK Gold', treatmentNumber: 2, rep: 1, plotNumber: '201', harvestDate: '2026-12-04', actualMarketableWeight: 40, flowerWeight: 40, yieldUnit: 'g/pot' },
+      { treatmentName: 'NPK Gold', treatmentNumber: 2, rep: 2, plotNumber: '202', harvestDate: '2026-12-04', actualMarketableWeight: 44, flowerWeight: 44, yieldUnit: 'g/pot' },
+    ];
+    const interpText = compileAgronomicInterpretation(
+      [{ date: '2026-12-04', daa: 21, treatment: 'Untreated Control', treatmentNumber: 1, rep: 1, flowerWeight: 20 }],
+      [],
+      ['Untreated Control', 'NPK Gold'],
+      'nutrition',
+      'PotTrial',
+      '2026-11-13',
+      interpPickings
+    );
+    expect(interpText).toContain('Cumulative Harvest / Flower & Fruit Yield Summary');
+    expect(interpText).toContain('g/plot');
+    expect(interpText).not.toContain('No harvest or yield observations were recorded');
+
+    // 2. calculateAnovaRCB uses exact Student's t critical value (n - 1 df) rather than 1.96
+    const ciRows = [
+      { treatmentNumber: 1, rep: 1, date: '2026-11-18', daa: 5, plantHeight: 10 },
+      { treatmentNumber: 1, rep: 2, date: '2026-11-18', daa: 5, plantHeight: 14 },
+      { treatmentNumber: 1, rep: 3, date: '2026-11-18', daa: 5, plantHeight: 12 },
+      { treatmentNumber: 2, rep: 1, date: '2026-11-18', daa: 5, plantHeight: 20 },
+      { treatmentNumber: 2, rep: 2, date: '2026-11-18', daa: 5, plantHeight: 26 },
+      { treatmentNumber: 2, rep: 3, date: '2026-11-18', daa: 5, plantHeight: 23 },
+    ];
+    const ciRes = calculateAnovaRCB(ciRows, 'plantHeight', 'nutrition', 'RCBD', {
+      trialStartDate: '2026-11-13',
+      expectedTreatments: 2,
+    });
+    const tm1 = ciRes.treatmentMeans[1];
+    const expectedT = getStudentTCritical(0.05, tm1.n - 1);
+    expect(expectedT).toBeGreaterThan(1.96); // df=2 -> t ≈ 4.303
+    expect(tm1.ci_upper - tm1.mean).toBeCloseTo(expectedT * tm1.se, 4);
+    expect(tm1.mean - tm1.ci_lower).toBeCloseTo(expectedT * tm1.se, 4);
+
+    // 3. detectAnomalousObservations flags leafGlossScore = 0 when dataset median >= 5
+    const glossObs = [
+      { plot: '101', treatment: 'Control', date: '2026-11-18', leafGlossScore: 7 },
+      { plot: '102', treatment: 'Control', date: '2026-11-18', leafGlossScore: 7 },
+      { plot: '201', treatment: 'NPK', date: '2026-11-18', leafGlossScore: 8 },
+      { plot: '202', treatment: 'NPK', date: '2026-11-18', leafGlossScore: 7 },
+      { plot: '204', treatment: 'NPK', date: '2026-11-18', leafGlossScore: 0 },
+    ];
+    const glossAnomalies = detectAnomalousObservations(glossObs, [{ key: 'leafGlossScore', label: 'Leaf Gloss / Luster (0-10)', min: 0, max: 10 }]);
+    expect(glossAnomalies.some(a => a.fieldKey === 'leafGlossScore' && a.value === 0 && String(a.plot) === '204')).toBe(true);
+
+    // 4. 32-pot unbalanced PotTrial: 1 row per real pot observation (no duplicate Pot A / Pot B) & "1–2 pots" wording
+    const project = {
+      ID: 'PROJ-32-UNBAL',
+      Name: 'Unbalanced 32 Pot Trial',
+      Category: 'nutrition',
+      Design: 'PotTrial',
+      StartDate: '2026-11-13',
+      PotRows: 8,
+      PotCols: 4,
+      PotBlocks: 4,
+    };
+    const trials32 = [];
+    // 2 control treatments × 4 blocks × 1 pot = 8 pots
+    ['Untreated Control', 'Control'].forEach((tName, cIdx) => {
+      for (let b = 1; b <= 4; b++) {
+        trials32.push({
+          ID: `C-${cIdx}-${b}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: tName,
+          IsControl: true,
+          Replication: b,
+          Block: b,
+          PlotNumber: `${cIdx + 1}0${b}`,
+          PotLabel: `R${b}C${cIdx + 1}`,
+          Date: '2026-11-13',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-11-18', daa: 5, plantHeight: 60 + b },
+            // Control skipped 04-Dec, picked on 18-Dec (picking #1 on 18-Dec!)
+            { date: '2026-12-18', daa: 35, flowerWeight: 25 },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+    // 3 treated arms × 4 blocks × 2 pots = 24 pots -> 8 + 24 = 32 pots total!
+    ['Trt A', 'Trt B', 'Trt C'].forEach((tName, tIdx) => {
+      for (let b = 1; b <= 4; b++) {
+        for (let p = 1; p <= 2; p++) {
+          trials32.push({
+            ID: `T-${tIdx}-${b}-${p}`,
+            ProjectID: project.ID,
+            Category: 'nutrition',
+            TrialDesign: 'PotTrial',
+            FormulationName: tName,
+            IsControl: false,
+            Replication: b,
+            Block: b,
+            PlotNumber: `${tIdx + 3}0${b}${p}`,
+            PotLabel: `R${b}P${tIdx + 3}-${p}`,
+            Date: '2026-11-13',
+            EfficacyDataJSON: JSON.stringify([
+              { date: '2026-11-18', daa: 5, plantHeight: 65 + tIdx + b },
+              { date: '2026-12-04', daa: 21, flowerWeight: 18 },
+              { date: '2026-12-18', daa: 35, flowerWeight: 32 },
+            ]),
+            HarvestDataJSON: '{}',
+          });
+        }
+      }
+    });
+    expect(trials32).toHaveLength(32);
+
+    const gen32 = new AdvancedReportGenerator(trials32, 'nutrition', project);
+    await gen32.createTrialInfoSheet();
+    await gen32.createAssessmentDataSheet();
+    await gen32.createChartsSheet();
+
+    const dataWsRows = getWorksheetRows(gen32.workbook.getWorksheet('Assessment Data Summary'));
+    // Header + exact count of real observations (no duplicated Pot A / Pot B rows!)
+    expect(dataWsRows.length - 1).toBe(gen32.observations.length);
+    expect(dataWsRows.slice(1).some(r => r[6] === 'Pot A' || r[6] === 'Pot B')).toBe(false);
+
+    const infoRows32 = getWorksheetRows(gen32.workbook.getWorksheet('Trial Information'));
+    const infoText32 = infoRows32.flat().map(v => String(v ?? '')).join(' | ');
+    expect(infoText32).toContain('1–2');
+    expect(infoText32).toContain('unbalanced subsampling');
+
+    // 5. Charts X-axis is aligned chronologically by harvestDate (04-Dec P1, 18-Dec P2)
+    expect(gen32._lastPostHarvestChart).toBeDefined();
+    expect(gen32._lastPostHarvestChart.labels).toEqual(['04-Dec-2026 (P1)', '18-Dec-2026 (P2)']);
+    // Untreated Control skipped 04-Dec -> index 0 MUST be null, index 1 MUST be 25
+    const ctrlDs = gen32._lastPostHarvestChart.datasets.find(ds => ds.label.includes('Untreated Control'));
+    expect(ctrlDs.data[0]).toBeNull();
+    expect(ctrlDs.data[1]).toBe(25);
   });
 });

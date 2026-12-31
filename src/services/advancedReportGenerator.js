@@ -47,36 +47,47 @@ async function runReportAiWithBudget(prompt, systemInstruction) {
   }
 }
 
-// Helper to generate dynamic scientific narrative using Gemini AI
-async function generateNarrativeWithAI(trial, category, observations, activeFields, treatmentNames, design, anovaResults) {
-  try {
-    const daaMap = {};
-    (observations || []).forEach(o => {
-      const daa = o.daa ?? 0;
-      if (!daaMap[daa]) daaMap[daa] = [];
-      daaMap[daa].push(o);
-    });
+// Helper to summarize observations per DAA with sample size & treatment count guard
+function buildGuardedObsSummary(observations, activeFields) {
+  const daaMap = {};
+  (observations || []).forEach(o => {
+    const daa = o.daa ?? 0;
+    if (!daaMap[daa]) daaMap[daa] = [];
+    daaMap[daa].push(o);
+  });
 
-    const summaryParts = [];
-    const fieldsToSummarize = activeFields || [];
+  const summaryParts = [];
+  const fieldsToSummarize = activeFields || [];
 
-    Object.keys(daaMap).sort((a, b) => Number(a) - Number(b)).forEach(daa => {
-      const obsAtDaa = daaMap[daa];
-      const fieldAverages = [];
-      fieldsToSummarize.forEach(f => {
-        const vals = obsAtDaa.map(o => parseFloat(o[f.key])).filter(v => !isNaN(v));
-        if (vals.length > 0) {
-          const avg = vals.reduce((sum, v) => sum + v, 0) / vals.length;
-          fieldAverages.push(`${f.label}: ${avg.toFixed(2)}`);
-        }
-      });
-      if (fieldAverages.length > 0) {
-        summaryParts.push(`DAA ${daa} averages (${fieldAverages.join(', ')})`);
+  Object.keys(daaMap).sort((a, b) => Number(a) - Number(b)).forEach(daa => {
+    const obsAtDaa = daaMap[daa];
+    const distinctTrts = new Set(obsAtDaa.map(o => o.treatmentNumber || o.treatment).filter(Boolean));
+    // Exclude incomplete dates with fewer than 2 treatments so AI never treats a single control plot as a trial mean
+    if (distinctTrts.size < 2) {
+      summaryParts.push(`DAA ${daa} (INCOMPLETE: n=${obsAtDaa.length} plot(s), ${distinctTrts.size} treatment — excluded from trial-wide averages)`);
+      return;
+    }
+    const fieldAverages = [];
+    fieldsToSummarize.forEach(f => {
+      const vals = obsAtDaa.map(o => parseFloat(o[f.key])).filter(v => !isNaN(v));
+      if (vals.length > 0) {
+        const avg = vals.reduce((sum, v) => sum + v, 0) / vals.length;
+        fieldAverages.push(`${f.label}: ${avg.toFixed(2)} (n=${vals.length})`);
       }
     });
+    if (fieldAverages.length > 0) {
+      summaryParts.push(`DAA ${daa} (${obsAtDaa.length} records, ${distinctTrts.size} treatments: ${fieldAverages.join(', ')})`);
+    }
+  });
 
-    const obsSummary = summaryParts.slice(0, 20).join('; ');
-    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date);
+  return summaryParts.slice(0, 20).join('; ');
+}
+
+// Helper to generate dynamic scientific narrative using Gemini AI
+async function generateNarrativeWithAI(trial, category, observations, activeFields, treatmentNames, design, anovaResults, harvestPickings = []) {
+  try {
+    const obsSummary = buildGuardedObsSummary(observations, activeFields);
+    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings);
 
     const prompt = `You are a professional agronomist. Write a concise, executive-level scientific narrative (2 paragraphs) summarizing the results of this trial.
 Trial: ${trial.FormulationName || 'Test formulation'} on crop ${trial.CropCrop || trial.Crop || 'N/A'}.
@@ -117,35 +128,10 @@ Do NOT use markdown headers or lists. Keep it strictly scientific, professional,
 }
 
 // Helper to generate dynamic conclusions using Gemini AI
-async function generateConclusionsWithAI(trial, category, activeFields, observations, treatmentNames, design, anovaResults) {
+async function generateConclusionsWithAI(trial, category, activeFields, observations, treatmentNames, design, anovaResults, harvestPickings = []) {
   try {
-    const daaMap = {};
-    (observations || []).forEach(o => {
-      const daa = o.daa ?? 0;
-      if (!daaMap[daa]) daaMap[daa] = [];
-      daaMap[daa].push(o);
-    });
-
-    const summaryParts = [];
-    const fieldsToSummarize = activeFields || [];
-
-    Object.keys(daaMap).sort((a, b) => Number(a) - Number(b)).forEach(daa => {
-      const obsAtDaa = daaMap[daa];
-      const fieldAverages = [];
-      fieldsToSummarize.forEach(f => {
-        const vals = obsAtDaa.map(o => parseFloat(o[f.key])).filter(v => !isNaN(v));
-        if (vals.length > 0) {
-          const avg = vals.reduce((sum, v) => sum + v, 0) / vals.length;
-          fieldAverages.push(`${f.label}: ${avg.toFixed(2)}`);
-        }
-      });
-      if (fieldAverages.length > 0) {
-        summaryParts.push(`DAA ${daa} averages (${fieldAverages.join(', ')})`);
-      }
-    });
-
-    const obsSummary = summaryParts.slice(0, 20).join('; ');
-    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date);
+    const obsSummary = buildGuardedObsSummary(observations, activeFields);
+    const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings);
 
     const prompt = `You are a senior agricultural scientist. Write a bulleted list of 3 scientific conclusions and practical grower recommendations based on this trial's statistical results.
 Trial: ${trial.FormulationName || 'Test treatment'}
@@ -164,7 +150,7 @@ CRITICAL INSTRUCTION:
 5. Do NOT mention "Completely Randomized Design" or "CRD" unless the selected design is CRD.
 6. Provide research-oriented recommendations, such as: repeating the trial under additional agro-climatic conditions, evaluating across multiple seasons, or validating under commercial farming conditions. Do NOT recommend business-oriented actions.
 7. Use neutral phrasing like: "Given the absence of statistically significant treatment differences..." instead of "lack of variance".
-8. If high coefficients of variation (CV%) are observed for a measured parameter, write: "The relatively high variability in [Parameter Name] measurements (CV = [Value]%) may have reduced the ability to detect small treatment effects." Do not reference "SPAD" or "chlorophyll" unless that metric is actually present in the dataset.
+8. ONLY when CV > 20% (Moderate/High variability), write: "The relatively high variability in [Parameter Name] measurements (CV = [Value]%) may have reduced the ability to detect small treatment effects." When CV <= 10%, describe trial precision as excellent and NEVER call it "relatively high variability". Do not reference "SPAD" or "chlorophyll" unless that metric is actually present in the dataset.
 9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."
 10. If the design is PotTrial, refer to it consistently as "Randomized Complete Block Pot Trial (RCBD Pot Trial)".
 11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
@@ -424,6 +410,8 @@ export class AdvancedReportGenerator {
             treatment: obs.treatment || trtName,
             treatmentNumber: obs.treatmentNumber || trtNum,
             plot: obs.plot || t.PlotNumber || 'N/A',
+            plotNumber: obs.plotNumber || t.PlotNumber || '',
+            potLabel: obs.potLabel || t.PotLabel || '',
             rep: obs.rep || t.Replication || 1
           });
         });
@@ -1106,7 +1094,7 @@ export class AdvancedReportGenerator {
     
     let aiNarrativeFailed = false;
     if (!findingsText) {
-      const genNarrative = await generateNarrativeWithAI(this.trial, this.category, this.observations, this.activeFields, this.treatmentNames, this.design, anovaResults);
+      const genNarrative = await generateNarrativeWithAI(this.trial, this.category, this.observations, this.activeFields, this.treatmentNames, this.design, anovaResults, this.harvestPickings);
       if (isValidNarrativeConclusion(genNarrative)) {
         findingsText = genNarrative;
       } else {
@@ -1165,13 +1153,25 @@ export class AdvancedReportGenerator {
         ? 'Randomized Complete Block Pot Trial (RCBD Pot Trial)' 
         : 'Randomized Complete Block Design (RCBD)';
 
-    // Add real pot grid and observation mode info
+    // Add real pot grid and exact min/max pots-per-unit distribution (handles unbalanced subsampling accurately)
     const potRows = proj?.PotRows ? parseInt(proj.PotRows) : null;
     const potCols = proj?.PotCols ? parseInt(proj.PotCols) : null;
     const trtCount = this.treatmentNames.length;
     const independentUnits = trtCount * computedReplications;
     const totalPots = (potRows && potCols) ? potRows * potCols : (this.isProjectWide ? (this.trials || []).length : this.observations.length);
-    const potsPerUnit = independentUnits > 0 ? Math.round(totalPots / independentUnits) : 1;
+    const unitPotCounts = new Map();
+    if (this.isProjectWide && Array.isArray(this.trials)) {
+      this.trials.forEach(t => {
+        const key = `${t.FormulationName || 'Untreated'}__${t.Replication || t.Block || 1}`;
+        unitPotCounts.set(key, (unitPotCounts.get(key) || 0) + 1);
+      });
+    }
+    const countsArr = Array.from(unitPotCounts.values());
+    const minPotsPerUnit = countsArr.length > 0 ? Math.min(...countsArr) : (independentUnits > 0 ? Math.max(1, Math.round(totalPots / independentUnits)) : 1);
+    const maxPotsPerUnit = countsArr.length > 0 ? Math.max(...countsArr) : minPotsPerUnit;
+    const potsDistributionLabel = minPotsPerUnit === maxPotsPerUnit
+      ? `${minPotsPerUnit} ${minPotsPerUnit === 1 ? 'pot' : 'pots'} per treatment × block`
+      : `${minPotsPerUnit}–${maxPotsPerUnit} pots per treatment × block; unbalanced subsampling collapsed to ${independentUnits} block-treatment experimental units`;
 
     const daaVals = this.observations
       .map(o => (o.daa !== undefined && o.daa !== null && o.daa !== '') ? Number(o.daa) : null)
@@ -1196,7 +1196,7 @@ export class AdvancedReportGenerator {
     let methodologyText;
     if (this.design === 'PotTrial') {
       const trtCount = this.treatmentNames.length;
-      methodologyText = `Randomized Complete Block Pot Trial consisting of ${trtCount} treatments, ${computedReplications} blocks (replications), and ${totalPots} pots (${potsPerUnit} pots per treatment × block). Assessments spanned from pre-application baseline (DAA ${minDaa}${baselineDates.length > 0 ? `, ${baselineDates.join(', ')}` : ''}) through ${maxDaa} DAA (${uniqueObsDates.length} distinct observation timings).`;
+      methodologyText = `Randomized Complete Block Pot Trial consisting of ${trtCount} treatments, ${computedReplications} blocks (replications), and ${totalPots} pots (${potsDistributionLabel}). Assessments spanned from pre-application baseline (DAA ${minDaa}${baselineDates.length > 0 ? `, ${baselineDates.join(', ')}` : ''}) through ${maxDaa} DAA (${uniqueObsDates.length} distinct observation timings).`;
     } else {
       methodParts.push(`Design: ${designLabel} with ${computedReplications} replicates`);
       if (this.trial.Dosage && this.trial.Dosage !== 'N/A') {
@@ -1229,7 +1229,7 @@ export class AdvancedReportGenerator {
 
     let conclusionText = (this.trial.Conclusion && isValidNarrativeConclusion(this.trial.Conclusion)) ? this.trial.Conclusion : null;
     if (!conclusionText && !aiNarrativeFailed) {
-      const genConclusion = await generateConclusionsWithAI(this.trial, this.category, this.activeFields, this.observations, this.treatmentNames, this.design, anovaResults);
+      const genConclusion = await generateConclusionsWithAI(this.trial, this.category, this.activeFields, this.observations, this.treatmentNames, this.design, anovaResults, this.harvestPickings);
       if (isValidNarrativeConclusion(genConclusion)) {
         conclusionText = genConclusion;
       }
@@ -1268,6 +1268,41 @@ export class AdvancedReportGenerator {
         sigParams.push(f.label);
       }
     });
+    // Also evaluate Cumulative Yield ANOVA when harvest/yield pickings exist
+    if (this.harvestPickings && this.harvestPickings.length > 0) {
+      const plotCumMap = new Map();
+      this.harvestPickings.forEach((p) => {
+        const plotKey = `${p.treatmentNumber || p.treatmentName}_${p.plotNumber || '1'}_${p.rep || 1}`;
+        const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+        const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+        const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+        const val = mWt > 0 ? mWt : (flWt + frWt);
+        if (!plotCumMap.has(plotKey)) {
+          plotCumMap.set(plotKey, {
+            treatment: p.treatmentName || 'Treated',
+            treatmentNumber: p.treatmentNumber || (this.treatmentNames.indexOf(p.treatmentName) + 1) || 1,
+            rep: p.rep || 1,
+            plot: p.plotNumber || '1',
+            date: 'CUMULATIVE',
+            daa: 999,
+            cumulativeYield: 0,
+          });
+        }
+        plotCumMap.get(plotKey).cumulativeYield += val;
+      });
+      const cumAnova = calculateAnovaRCB(Array.from(plotCumMap.values()), 'cumulativeYield', this.category, this.design, {
+        trialStartDate: null,
+        expectedTreatments: this.treatmentNames.length,
+        fieldLabel: 'Cumulative Yield',
+      });
+      if (cumAnova && !cumAnova.error && cumAnova.p_value < 0.05) {
+        const isGram = this.harvestPickings.some(p => {
+          const u = String(p.yieldUnit || '').toLowerCase();
+          return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
+        });
+        sigParams.push(`Cumulative Yield (${isGram ? 'g' : 'kg'})`);
+      }
+    }
     const sigParamsList = sigParams.length ? sigParams.join(', ') : 'None';
 
     const primaryMetricKey = this.config.primaryMetric?.key || (this.activeFields[0]?.key) || 'plantHeight';
@@ -1361,11 +1396,23 @@ export class AdvancedReportGenerator {
     const trtCount = this.treatmentNames.length;
     const independentUnits = trtCount * computedReplications;
 
-    // Read actual pot grid dimensions from the project object
+    // Read actual pot grid dimensions and exact per-unit pot counts (supports unbalanced designs)
     const potRows = proj?.PotRows ? parseInt(proj.PotRows) : null;
     const potCols = proj?.PotCols ? parseInt(proj.PotCols) : null;
     const totalPots = (potRows && potCols) ? potRows * potCols : (this.isProjectWide ? (this.trials || []).length : this.observations.length);
-    const potsPerUnit = independentUnits > 0 ? Math.round(totalPots / independentUnits) : 1;
+    const unitPotCountsInfo = new Map();
+    if (this.isProjectWide && Array.isArray(this.trials)) {
+      this.trials.forEach(t => {
+        const key = `${t.FormulationName || 'Untreated'}__${t.Replication || t.Block || 1}`;
+        unitPotCountsInfo.set(key, (unitPotCountsInfo.get(key) || 0) + 1);
+      });
+    }
+    const infoCountsArr = Array.from(unitPotCountsInfo.values());
+    const minPotsInfo = infoCountsArr.length > 0 ? Math.min(...infoCountsArr) : (independentUnits > 0 ? Math.max(1, Math.round(totalPots / independentUnits)) : 1);
+    const maxPotsInfo = infoCountsArr.length > 0 ? Math.max(...infoCountsArr) : minPotsInfo;
+    const potsPerUnitLabel = minPotsInfo === maxPotsInfo
+      ? String(minPotsInfo)
+      : `${minPotsInfo}–${maxPotsInfo}`;
 
     // Read real observation mode from the project
     const rawObsMode = proj?.PotObsMode || '';
@@ -1390,8 +1437,10 @@ export class AdvancedReportGenerator {
 
     // Build methodology note from real data
     let unitText;
-    if (potsPerUnit > 1) {
-      unitText = `Statistical analysis was performed using ${independentUnits} experimental units (${expUnit} means), while observations were collected from ${totalPots} pots (${potsPerUnit} pots per experimental unit).`;
+    if (maxPotsInfo > 1 && minPotsInfo !== maxPotsInfo) {
+      unitText = `Statistical analysis was performed using ${independentUnits} experimental units (${expUnit} means), while observations were collected from ${totalPots} pots (${minPotsInfo}–${maxPotsInfo} pots per treatment × block; unbalanced subsampling collapsed to ${independentUnits} block-treatment experimental units).`;
+    } else if (maxPotsInfo > 1) {
+      unitText = `Statistical analysis was performed using ${independentUnits} experimental units (${expUnit} means), while observations were collected from ${totalPots} pots (${maxPotsInfo} pots per experimental unit).`;
     } else {
       unitText = `Statistical analysis was performed using ${independentUnits} independent experimental units (${totalPots} total pots).`;
     }
@@ -1426,7 +1475,7 @@ export class AdvancedReportGenerator {
       ['Independent Units Used per ANOVA', independentUnits],
       ['Total Plot-Date Records', this.observations.length],
       ['Total Pots', totalPots],
-      ['Pots per Experimental Unit', potsPerUnit > 1 ? potsPerUnit : ''],
+      ['Pots per Experimental Unit', maxPotsInfo > 1 ? potsPerUnitLabel : ''],
       ['Observation Mode', obsMode !== 'N/A' ? obsMode : ''],
       ['Methodology Note', unitText],
       ['Trial Start Date', this.trial.Date],
@@ -1706,17 +1755,24 @@ export class AdvancedReportGenerator {
     const potCols = proj?.PotCols ? parseInt(proj.PotCols) : null;
     const totalPots = (potRows && potCols) ? potRows * potCols : (this.isProjectWide ? (this.trials || []).length : this.observations.length);
     const potsPerUnit = isPotTrial && independentUnits > 0 ? Math.round(totalPots / independentUnits) : 1;
+    // In project-wide mode where each sub-trial record IS a single pot, NEVER fabricate duplicate Pot A / Pot B rows!
+    const eachSubTrialIsOnePot = this.isProjectWide && Array.isArray(this.trials) && this.trials.length === totalPots;
 
     const uniqueDates = [...new Set(this.observations.map(o => o.date || this.trial.Date || 'N/A'))];
     let currentRow = 2;
 
     // Fill observations
     this.observations.forEach((obs, idx) => {
-      const potsCountToWrite = isPotTrial && potsPerUnit > 1 ? potsPerUnit : 1;
+      const hasExplicitMultiPotHeights = Array.isArray(obs.potHeights) && obs.potHeights.length > 1;
+      const potsCountToWrite = (isPotTrial && !eachSubTrialIsOnePot && potsPerUnit > 1)
+        ? potsPerUnit
+        : (hasExplicitMultiPotHeights ? obs.potHeights.length : 1);
 
       for (let potIdx = 0; potIdx < potsCountToWrite; potIdx++) {
         const potLetter = String.fromCharCode(65 + potIdx);
-        const potIdValue = isPotTrial && potsPerUnit > 1 ? `Pot ${potLetter}` : '—';
+        const potIdValue = potsCountToWrite > 1
+          ? `Pot ${potLetter}`
+          : (obs.potLabel || obs.plotNumber || obs.plot || '—');
 
         const dateVal = obs.date || this.trial.Date || 'N/A';
         const dateIdx = uniqueDates.indexOf(dateVal);
@@ -1973,18 +2029,31 @@ export class AdvancedReportGenerator {
         else variabilityClass = 'Excellent';
       }
 
-      // Calculate treatment means strictly over valid numeric values (NEVER coerce missing to 0)
+      // Calculate treatment means strictly over POST-APPLICATION, non-anomalous valid numeric values
+      // (so Section 2 rankings never contradict Section 3a by including pre-application baseline dates!)
+      const startKeySec2 = normalizeReportDateKey(this.trial?.Date);
+      const isBaselineObs = (o) => {
+        if (o.isPreApplicationBaseline || (o.daa !== undefined && o.daa !== null && Number(o.daa) < 0)) return true;
+        if (startKeySec2) {
+          const ok = normalizeReportDateKey(o.date);
+          if (ok && ok < startKeySec2) return true;
+        }
+        return false;
+      };
+      const postAppObsForField = this.observations.filter(o => !isBaselineObs(o));
+      const rankingPool = postAppObsForField.length > 0 ? postAppObsForField : this.observations;
+
       const trtMeans = this.treatmentNames.map((name, idx) => {
         const trtNum = idx + 1;
-        const trtVals = this.observations.filter(o => this.matchesTreatment(o, trtNum, name))
-                                         .map(o => {
-                                           if (f.key.toLowerCase().replace(/\s/g, '') === 'plantheight' && o.potHeights) {
-                                             return o.potHeights.map(h => parseFloat(h)).filter(v => !isNaN(v));
-                                           }
-                                           return parseFloat(o[f.key]);
-                                         })
-                                         .flat()
-                                         .filter(v => Number.isFinite(v));
+        const trtVals = rankingPool.filter(o => this.matchesTreatment(o, trtNum, name))
+                                   .map(o => {
+                                     if (f.key.toLowerCase().replace(/\s/g, '') === 'plantheight' && o.potHeights) {
+                                       return o.potHeights.map(h => parseFloat(h)).filter(v => !isNaN(v));
+                                     }
+                                     return parseFloat(o[f.key]);
+                                   })
+                                   .flat()
+                                   .filter(v => Number.isFinite(v));
         if (!trtVals.length) return null;
         const avg = trtVals.reduce((sum1, v1) => sum1 + v1, 0) / trtVals.length;
         return { name, mean: avg, n: trtVals.length };
@@ -3308,8 +3377,21 @@ export class AdvancedReportGenerator {
       return;
     }
 
-    const pickingLabels = [...new Set(this.harvestPickings.map((p, i) => `Picking ${p.pickingNumber || (i + 1)}`))];
-    if (pickingLabels.length === 0) return;
+    // Group and sort post-harvest chart X-axis buckets chronologically by harvestDate
+    // so treatments stay aligned by date even when a plot skips an early picking!
+    const dateKeySet = new Set();
+    const dateDisplayMap = new Map();
+    this.harvestPickings.forEach((p) => {
+      const rawDate = p.harvestDate || p.date || '';
+      const normKey = normalizeReportDateKey(rawDate) || String(rawDate || `P${p.pickingNumber || 1}`);
+      dateKeySet.add(normKey);
+      if (!dateDisplayMap.has(normKey)) {
+        dateDisplayMap.set(normKey, rawDate ? normalizeDateString(rawDate, rawDate) : normKey);
+      }
+    });
+    const sortedDateKeys = Array.from(dateKeySet).sort((a, b) => a.localeCompare(b));
+    if (sortedDateKeys.length === 0) return;
+    const pickingLabels = sortedDateKeys.map((dk, i) => `${dateDisplayMap.get(dk) || dk} (P${i + 1})`);
 
     const ws = this.workbook.addWorksheet('Charts');
     ws.views = [{ showGridLines: true }];
@@ -3323,12 +3405,13 @@ export class AdvancedReportGenerator {
     const colors = ['#95A5A6', '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f97316'];
     const datasetsYield = this.treatmentNames.map((trtName, trtIdx) => {
       const trtNum = trtIdx + 1;
-      const data = pickingLabels.map((label, pIdx) => {
-        const matching = this.harvestPickings.filter((p, idx) =>
-          `Picking ${p.pickingNumber || (idx + 1)}` === label &&
-          ((p.treatmentName && String(p.treatmentName).trim().toLowerCase() === String(trtName).trim().toLowerCase()) ||
-           Number(p.treatmentNumber) === trtNum)
-        );
+      const data = sortedDateKeys.map((dk) => {
+        const matching = this.harvestPickings.filter((p) => {
+          const pk = normalizeReportDateKey(p.harvestDate || p.date) || String(p.harvestDate || p.date || `P${p.pickingNumber || 1}`);
+          return pk === dk &&
+            ((p.treatmentName && String(p.treatmentName).trim().toLowerCase() === String(trtName).trim().toLowerCase()) ||
+             Number(p.treatmentNumber) === trtNum);
+        });
         const vals = matching
           .map(p => parseFloat(p.actualMarketableWeight ?? p.marketableWeight))
           .filter(v => Number.isFinite(v));
@@ -3343,6 +3426,8 @@ export class AdvancedReportGenerator {
         spanGaps: false
       };
     });
+    // Store labels/datasets for headless test verification
+    this._lastPostHarvestChart = { labels: pickingLabels, datasets: datasetsYield };
 
     const isGramUnit = this.harvestPickings.some(p => {
       const u = String(p.yieldUnit || '').toLowerCase();
