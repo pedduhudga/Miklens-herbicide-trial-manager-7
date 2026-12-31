@@ -153,31 +153,6 @@ const TrialCard = memo(function TrialCard({
     });
     return withHeight[0];
   }, [efficacyData]);
-
-  const cumulativeYieldSummary = useMemo(() => {
-    if (categoryId === 'herbicide') return null;
-    const hData = safeJsonParse(trial.HarvestDataJSON, {});
-    const pickings = mergeHarvestPickingsWithEfficacy(trial, Array.isArray(hData.pickings) ? hData.pickings : []);
-    if (!pickings.length) return null;
-    let totalFlowerWt = 0;
-    let totalFruitWt = 0;
-    let totalFlowerCnt = 0;
-    let totalFruitCnt = 0;
-    pickings.forEach((p) => {
-      totalFlowerWt += parseFloat(p.flowerWeight ?? 0) || 0;
-      totalFruitWt += parseFloat(p.fruitWeight ?? 0) || 0;
-      totalFlowerCnt += parseFloat(p.flowerCount ?? 0) || 0;
-      totalFruitCnt += parseFloat(p.fruitCount ?? 0) || 0;
-    });
-    if (!(totalFlowerWt > 0 || totalFruitWt > 0)) return null;
-    return {
-      totalFlowerWt: parseFloat(totalFlowerWt.toFixed(1)),
-      totalFruitWt: parseFloat(totalFruitWt.toFixed(1)),
-      totalFlowerCnt,
-      totalFruitCnt,
-      pickingsCount: pickings.length,
-    };
-  }, [categoryId, trial]);
   const isSharedEdit = hasSharedEditAccess(trial, user, { project });
   const hasBeenShared = !isShared && Array.isArray(trial.SharedWith) && trial.SharedWith.length > 0;
   const isEditable = !isViewer && (isOwnData || isSharedEdit);
@@ -482,6 +457,31 @@ const TrialCard = memo(function TrialCard({
   }, [controlDaysInfo, trial.FinalControlDuration]);
 
   const categoryId = project?.Category || trial?.Category || 'herbicide';
+
+  const cumulativeYieldSummary = useMemo(() => {
+    if (categoryId === 'herbicide') return null;
+    const hData = safeJsonParse(trial.HarvestDataJSON, {});
+    const pickings = mergeHarvestPickingsWithEfficacy(trial, Array.isArray(hData.pickings) ? hData.pickings : []);
+    if (!pickings.length) return null;
+    let totalFlowerWt = 0;
+    let totalFruitWt = 0;
+    let totalFlowerCnt = 0;
+    let totalFruitCnt = 0;
+    pickings.forEach((p) => {
+      totalFlowerWt += parseFloat(p.flowerWeight ?? 0) || 0;
+      totalFruitWt += parseFloat(p.fruitWeight ?? 0) || 0;
+      totalFlowerCnt += parseFloat(p.flowerCount ?? 0) || 0;
+      totalFruitCnt += parseFloat(p.fruitCount ?? 0) || 0;
+    });
+    if (!(totalFlowerWt > 0 || totalFruitWt > 0)) return null;
+    return {
+      totalFlowerWt: parseFloat(totalFlowerWt.toFixed(1)),
+      totalFruitWt: parseFloat(totalFruitWt.toFixed(1)),
+      totalFlowerCnt,
+      totalFruitCnt,
+      pickingsCount: pickings.length,
+    };
+  }, [categoryId, trial]);
 
   const latestObs = useMemo(() => {
     if (!efficacyData || efficacyData.length === 0) return null;
