@@ -90,6 +90,17 @@ async function generateNarrativeWithAI(trial, category, observations, activeFiel
     const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
     const designNoteForPrompt = layoutOptions?.designLabel || design;
 
+    const isStripePrompt = String(layoutOptions?.potLayout || '').toLowerCase() === 'stripe';
+    const narrRule9 = isStripePrompt
+      ? '9. Because this stripe layout is NON-RANDOMIZED, NEVER write "no statistically significant differences", "p >= 0.05", or "failing to reject H0". State clearly that inferential comparisons were not performed due to the non-randomized layout, means are descriptive only, and statistical significance or treatment superiority cannot be established.'
+      : '9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."';
+    const narrRule10 = isStripePrompt
+      ? `10. Refer to the experimental design strictly as "${designNoteForPrompt}". NEVER mention "CRD" or "RCBD Pot Trial"; note that spatial rows/columns are systematic non-randomized stripes summarized descriptively.`
+      : `10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes.`;
+    const narrRule18 = isStripePrompt
+      ? '18. STRICT NON-RANDOMIZED LANGUAGE: Inferential testing was NOT performed. NEVER write "p >= 0.05", "no statistically significant treatment differences were detected", "equivalent performance", or "proved equivalent". State clearly that means are descriptive only and statistical significance or treatment superiority cannot be established.'
+      : '18. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."';
+
     const prompt = `You are a professional agronomist. Write a concise, executive-level scientific narrative (2 paragraphs) summarizing the results of this trial.
 Trial: ${trial.FormulationName || 'Test formulation'} on crop ${trial.CropCrop || trial.Crop || 'N/A'}.
 Category: ${category}
@@ -108,8 +119,8 @@ CRITICAL INSTRUCTION:
 16. If fruit health score data is present (fruitHealthScore > 0), describe the fruit condition and any visible disorders such as blossom-end-rot, cracking, or sunscald noted in the fruitHealthNote, and relate this to treatment efficacy if differences exist.
 4. Never infer that the experiment lacked sufficient data, inadequate replication, or inadequate statistical power unless those conditions are explicitly supported by the statistical output. Do NOT claim the trial has "insufficient data" (it has multiple replication blocks and pots).
 5. Do NOT mention "Completely Randomized Design" or "CRD" unless the selected design is explicitly CRD.
-9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."
-10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes and row-level bulk-harvest analyses use CRD row experimental units.
+${narrRule9}
+${narrRule10}
 11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
 12. Do NOT use the word "variance" when describing percentage differences between treatment means (e.g. do not write "20% numerical variance"). Instead, use "higher/lower numerical mean" (e.g. "20% higher numerical mean").
 13. Avoid using terms like "colorimetric indices". Instead, use "visual and physiological observations" (such as leaf color, SPAD, vigor, plant height).
@@ -117,7 +128,7 @@ CRITICAL INSTRUCTION:
 15. STRICT YIELD & MISSING DATA INTEGRITY: If Yield / Harvest observations were NOT recorded in this dataset, NEVER state that treatments showed "zero yield", "no measurable yield response", or "no agronomic efficacy on yield". Explicitly state that yield has not yet been harvested/measured and restrict conclusions strictly to the parameters actually recorded.
 16. PARAMETER ELIGIBILITY & SCALE CLARITY: Explicitly distinguish parameters statistically analysed via latest post-application ANOVA from parameters excluded due to insufficient observations, constant values, or ordinal/mixed coding scales (such as Flower Stage when BBCH codes are mixed with 0/1 scores). Clearly distinguish overall multi-date descriptive summaries from latest post-application independent ANOVA means. Do NOT use LaTeX math symbols like $p = 0.5764$; write plain text "(p = 0.5764)".
 17. P-VALUE FORMATTING INTEGRITY: Always format all p-values with a leading zero and decimal point (e.g. write "p = 0.6181", "p = 0.5764"; NEVER omit the decimal point as "6181").
-18. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."
+${narrRule18}
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
     const text = await runReportAiWithBudget(prompt, 'You are a professional agronomist.');
@@ -134,6 +145,17 @@ async function generateConclusionsWithAI(trial, category, activeFields, observat
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
     const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
     const designNoteForPrompt = layoutOptions?.designLabel || design;
+
+    const isStripeConc = String(layoutOptions?.potLayout || '').toLowerCase() === 'stripe';
+    const concRule9 = isStripeConc
+      ? '9. Because this stripe layout is NON-RANDOMIZED, NEVER write "no statistically significant differences", "p >= 0.05", or "failing to reject H0". State clearly that inferential comparisons were not performed due to the non-randomized layout, means are descriptive only, and statistical significance or treatment superiority cannot be established.'
+      : '9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."';
+    const concRule10 = isStripeConc
+      ? `10. Refer to the experimental design strictly as "${designNoteForPrompt}". NEVER mention "CRD" or "RCBD Pot Trial"; note that spatial rows/columns are systematic non-randomized stripes summarized descriptively.`
+      : `10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes.`;
+    const concRule19 = isStripeConc
+      ? '19. STRICT NON-RANDOMIZED LANGUAGE: Inferential testing was NOT performed. NEVER write "p >= 0.05", "no statistically significant treatment differences were detected", "equivalent performance", or "proved equivalent". Clearly state that means are descriptive only and statistical significance or treatment superiority cannot be established.'
+      : '19. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."';
 
     const prompt = `You are a senior agricultural scientist. Write a bulleted list of 3 scientific conclusions and practical grower recommendations based on this trial's statistical results.
 Trial: ${trial.FormulationName || 'Test treatment'}
@@ -153,8 +175,8 @@ CRITICAL INSTRUCTION:
 6. Provide research-oriented recommendations, such as: repeating the trial under additional agro-climatic conditions, evaluating across multiple seasons, or validating under commercial farming conditions. Do NOT recommend business-oriented actions.
 7. Use neutral phrasing like: "Given the absence of statistically significant treatment differences..." instead of "lack of variance".
 8. ONLY when CV > 20% (Moderate/High variability), write: "The relatively high variability in [Parameter Name] measurements (CV = [Value]%) may have reduced the ability to detect small treatment effects." When CV <= 10%, describe trial precision as excellent and NEVER call it "relatively high variability". Do not reference "SPAD" or "chlorophyll" unless that metric is actually present in the dataset.
-9. Avoid informal phrases like: "performed comparably", "showed comparable vigor", or "uniform". Instead, write: "no statistically significant treatment differences were detected under the conditions of this study."
-10. Refer to the experimental design strictly as "${designNoteForPrompt}". Only call a PotTrial "RCBD Pot Trial" when its layout is explicitly rcbd-pot; for horizontal/vertical stripe layouts, note that rows/columns are non-randomized stripes and row-level bulk-harvest analyses use CRD row experimental units.
+${concRule9}
+${concRule10}
 11. Do NOT write that the trial "did not establish a baseline of nutrient deficiency". Instead, write: "Deficiency symptoms remained minimal throughout the observation period..."
 12. Do NOT use the word "variance" when describing percentage differences between treatment means (e.g. do not write "20% numerical variance"). Instead, use "higher/lower numerical mean" (e.g. "20% higher numerical mean").
 13. Avoid using terms like "colorimetric indices". Instead, use "visual and physiological observations" (such as leaf color, SPAD, vigor, plant height).
@@ -163,7 +185,7 @@ CRITICAL INSTRUCTION:
 16. PARAMETER ELIGIBILITY & SCALE CLARITY: Explicitly distinguish parameters statistically analysed via latest post-application ANOVA from parameters excluded due to insufficient observations, constant values, or ordinal/mixed coding scales (e.g. Flower Stage). Clearly note if any growth-stage parameter requires scale verification before statistical interpretation. Do NOT use LaTeX math delimiters like $p = 0.5764$; write plain text "(p = 0.5764)".
 17. FLOWER STAGE NEUTRALITY: If Flower Stage exhibits mixed coding (e.g. Stage 0: 12, Stage 1: 6, Stage 61: 1), never claim that Stage 1 is dominant; note neutrally that Stage 0 is the most frequent recorded value and that mixed coding requires scale verification prior to statistical comparison.
 18. P-VALUE FORMATTING INTEGRITY: Always format all p-values with a leading zero and decimal point (e.g. write "p = 0.6181", "p = 0.5764"; NEVER omit the decimal point as "6181").
-19. STRICT REGULATORY EQUIVALENCE LANGUAGE: Statistical non-significance (p >= 0.05) fails to reject the null hypothesis of no difference, but DOES NOT prove biological or therapeutic equivalence. NEVER use phrases like "suggesting equivalent performance", "demonstrating equivalence", or "proved equivalent". Instead, write: "no statistically significant treatment differences were detected (p >= 0.05) under the conditions of this study."
+${concRule19}
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
     const text = await runReportAiWithBudget(prompt, 'You are a senior agricultural scientist.');
@@ -187,6 +209,7 @@ import {
   calculateSplitPlotInTimeANOVA,
   calculateAnovaRCB,
   compileAgronomicInterpretation,
+  formatCvWithLowMeanSafeguard,
 } from './reports/reportStatsHelpers.js';
 export {
   computeDataCompleteness,
@@ -199,6 +222,7 @@ export {
   calculateSplitPlotInTimeANOVA,
   calculateAnovaRCB,
   compileAgronomicInterpretation,
+  formatCvWithLowMeanSafeguard,
 };
 
 // Local helper to calculate Excess Green (ExG) index from a base64 image (NDVI surrogate)
@@ -753,6 +777,92 @@ export class AdvancedReportGenerator {
     };
   }
 
+  /**
+   * Dynamically derives consistent non-randomized stripe geometry metadata
+   * (zero hardcoded 8, 4, 2, or 32 constants) for parity across all worksheets.
+   */
+  getStripeGeometryMeta() {
+    const proj = this.project || {};
+    const isNonRandStripe = this.design === 'PotTrial' && String(proj?.PotLayout || '').toLowerCase() === 'stripe';
+    const isHorizStripe = String(proj?.PotStripeDirection || '').toLowerCase().includes('horizontal');
+    const axisProp = isHorizStripe ? 'PotRow' : 'PotCol';
+    const axisLower = isHorizStripe ? 'potRow' : 'potCol';
+    const axisLabel = isHorizStripe ? 'Row' : 'Column';
+    const axisPlural = isHorizStripe ? 'rows' : 'columns';
+    const axisPluralCap = isHorizStripe ? 'Rows' : 'Columns';
+
+    const stripeMap = new Map();
+    const stripeTrtMap = new Map();
+    (this.trials || []).forEach(t => {
+      const rawKey = t?.[axisProp] ?? t?.[axisLower];
+      if (rawKey === undefined || rawKey === null || String(rawKey).trim() === '') return;
+      const k = String(rawKey).trim();
+      if (!stripeMap.has(k)) stripeMap.set(k, 0);
+      stripeMap.set(k, stripeMap.get(k) + 1);
+      const tName = t.FormulationName || 'Untreated Control';
+      if (!stripeTrtMap.has(tName)) stripeTrtMap.set(tName, new Set());
+      stripeTrtMap.get(tName).add(k);
+    });
+
+    const potRows = proj?.PotRows ? parseInt(proj.PotRows, 10) : null;
+    const potCols = proj?.PotCols ? parseInt(proj.PotCols, 10) : null;
+    const stripeCount = stripeMap.size || (isHorizStripe ? (potRows || 0) : (potCols || 0));
+    const potsPerStripeArr = Array.from(stripeMap.values());
+    let potsPerStripeLabel = '';
+    if (potsPerStripeArr.length > 0) {
+      const minP = Math.min(...potsPerStripeArr);
+      const maxP = Math.max(...potsPerStripeArr);
+      potsPerStripeLabel = minP === maxP ? String(minP) : `${minP}–${maxP}`;
+    } else if (isHorizStripe && potCols) {
+      potsPerStripeLabel = String(potCols);
+    } else if (!isHorizStripe && potRows) {
+      potsPerStripeLabel = String(potRows);
+    }
+
+    const stripesPerTrtArr = Array.from(stripeTrtMap.values()).map(s => s.size);
+    let stripesPerTrtLabel = '';
+    if (stripesPerTrtArr.length > 0) {
+      const minS = Math.min(...stripesPerTrtArr);
+      const maxS = Math.max(...stripesPerTrtArr);
+      stripesPerTrtLabel = minS === maxS ? `${minS} per treatment` : `${minS}–${maxS} per treatment`;
+    }
+
+    const totalPots = (Array.isArray(this.trials) && this.trials.length > 0)
+      ? this.trials.length
+      : ((potRows && potCols) ? potRows * potCols : this.observations.length);
+
+    let harvestUnitsLabel = '';
+    if (Array.isArray(this.harvestPickings) && this.harvestPickings.length > 0) {
+      const hUnits = new Set();
+      this.harvestPickings.forEach(p => {
+        const rawU = p?.[axisLower] ?? p?.[axisProp];
+        if (rawU !== undefined && rawU !== null && String(rawU).trim() !== '') {
+          hUnits.add(String(rawU).trim());
+        }
+      });
+      if (hUnits.size > 0) {
+        harvestUnitsLabel = `${hUnits.size} physical ${hUnits.size === 1 ? axisLabel.toLowerCase() : axisPlural}`;
+      }
+    }
+
+    return {
+      isNonRandStripe,
+      isHorizStripe,
+      axisProp,
+      axisLabel,
+      axisPlural,
+      axisPluralCap,
+      stripeCount,
+      potsPerStripeLabel,
+      stripesPerTrtLabel,
+      physicalStripesLabel: stripeCount > 0
+        ? (stripesPerTrtLabel ? `${stripeCount} (${stripesPerTrtLabel})` : String(stripeCount))
+        : '—',
+      totalPots,
+      harvestUnitsLabel,
+    };
+  }
+
   getDesignLabel(variant = 'long') {
     if (this.design === 'CRD') return 'Completely Randomized Design (CRD)';
     if (this.design === 'PotTrial') {
@@ -1245,7 +1355,9 @@ export class AdvancedReportGenerator {
       }
     }
     if (!findingsText) {
-      const isSig = anovaResults && !anovaResults.error && anovaResults.p_value < 0.05;
+      const isNonRandStripeNarr = this.design === 'PotTrial' && String(this.project?.PotLayout || '').toLowerCase() === 'stripe';
+      const isSig = !isNonRandStripeNarr && anovaResults && !anovaResults.error && anovaResults.p_value < 0.05;
+      const hasValidAnovaNarr = !isNonRandStripeNarr && Boolean(anovaResults && !anovaResults.error);
       const metricsText = this.activeFields.map(f => f.label).join(', ');
       const cropLabel = this.trial.CropCrop || this.trial.Crop || this.project?.Crop || 'N/A';
       const rawFormName = String(this.trial.FormulationName || '').trim();
@@ -1259,10 +1371,14 @@ export class AdvancedReportGenerator {
       } else {
         findingsText = `The trial evaluating "${rawFormName || 'test formulation'}" on crop "${cropLabel}" (Design: ${this.getDesignLabel('short')}, Category: ${this.category}) was successfully conducted. Observations were recorded for key parameters including ${metricsText}. `;
       }
-      if (isSig) {
+      if (isNonRandStripeNarr) {
+        findingsText += `Inferential comparisons were not performed due to the non-randomized stripe layout; reported means are descriptive only, and statistical significance or treatment superiority cannot be established.`;
+      } else if (isSig) {
         findingsText += `Statistical analysis (ANOVA) confirmed significant treatment differences (p < 0.05) across the primary evaluation parameters, demonstrating significant efficacy of the applied formulation over the control replicates.`;
+      } else if (hasValidAnovaNarr) {
+        findingsText += `Statistical analysis (ANOVA) showed no statistically significant differences (p >= 0.05) between the evaluated treatments and the control under the observed conditions; failing to reject the null hypothesis does not establish equivalence.`;
       } else {
-        findingsText += `Statistical analysis (ANOVA) showed no statistically significant differences (p > 0.05) between the evaluated treatments and the control under the observed conditions; no evidence of treatment difference was detected.`;
+        findingsText += `Inferential ANOVA was not eligible for the primary evaluation parameters; reported means are descriptive only, and statistical significance or treatment superiority cannot be established.`;
       }
     }
     
@@ -1381,11 +1497,14 @@ export class AdvancedReportGenerator {
     ws.getCell('A12').alignment = { wrapText: true, vertical: 'top' };
 
     const anovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length, ...this.getPotStripeOptions() };
+    const isNonRandStripeNarr = this.design === 'PotTrial' && String(this.project?.PotLayout || '').toLowerCase() === 'stripe';
     const sigParams = [];
+    let eligibleAnovaCount = 0;
     this.activeFields.forEach(f => {
       const anova = calculateAnovaRCB(this.observations, f.key, this.category, this.design, anovaOpts);
-      if (!anova.error && anova.p_value < 0.05) {
-        sigParams.push(f.label);
+      if (!anova.error) {
+        eligibleAnovaCount++;
+        if (anova.p_value < 0.05) sigParams.push(f.label);
       }
     });
     // Also evaluate Cumulative Yield ANOVA when harvest/yield pickings exist
@@ -1418,15 +1537,24 @@ export class AdvancedReportGenerator {
         fieldLabel: 'Cumulative Yield',
         ...this.getPotStripeOptions(),
       });
-      if (cumAnova && !cumAnova.error && cumAnova.p_value < 0.05) {
-        const isGram = this.harvestPickings.some(p => {
-          const u = String(p.yieldUnit || '').toLowerCase();
-          return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
-        });
-        sigParams.push(`Cumulative Yield (${isGram ? 'g' : 'kg'})`);
+      if (cumAnova && !cumAnova.error) {
+        eligibleAnovaCount++;
+        if (cumAnova.p_value < 0.05) {
+          const isGram = this.harvestPickings.some(p => {
+            const u = String(p.yieldUnit || '').toLowerCase();
+            return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
+          });
+          sigParams.push(`Cumulative Yield (${isGram ? 'g' : 'kg'})`);
+        }
       }
     }
-    const sigParamsList = sigParams.length ? sigParams.join(', ') : 'None';
+    const sigParamsList = isNonRandStripeNarr
+      ? 'Not Tested (Non-Randomized)'
+      : eligibleAnovaCount === 0
+        ? 'Not Tested (No Eligible ANOVA)'
+        : sigParams.length
+          ? sigParams.join(', ')
+          : 'None';
 
     // Conclusion
     ws.mergeCells('A16:F16');
@@ -1481,10 +1609,14 @@ export class AdvancedReportGenerator {
           } else {
             leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, no statistically significant differences (p = ${anovaResults.p_value.toFixed(4)}) were detected in the primary metric; numerically, the highest-ranking non-control treatment "${topTest.name}" differed by ${pctStr} relative to the untreated control.`;
           }
+        } else if (isNonRandStripeNarr) {
+          leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, inferential comparisons were not performed due to the non-randomized stripe layout; reported means are descriptive only, and statistical significance or treatment superiority cannot be established.`;
         } else if (sigParams.length > 0) {
           leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, statistically significant differences (p < 0.05) were detected in: ${sigParams.join(', ')}.`;
+        } else if (hasValidAnova || eligibleAnovaCount > 0) {
+          leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, no statistically significant differences (p >= 0.05) were confirmed by eligible parametric ANOVA; failing to reject the null hypothesis does not establish equivalence.`;
         } else {
-          leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, no statistically significant differences (p < 0.05) were confirmed by eligible parametric ANOVA; observed differences should be interpreted descriptively pending complete replicate-level measurements.`;
+          leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, inferential ANOVA was not eligible; observed differences are descriptive only, and statistical significance or treatment superiority cannot be established.`;
         }
       } else {
         const cMeanVal = anovaResults?.treatmentMeans?.[1]?.mean ?? 0;
@@ -1551,17 +1683,46 @@ export class AdvancedReportGenerator {
       }
     }
 
-    const execSummaryRows = [
-      ['Trial Design', designLabel],
-      ['Treatments Evaluated', this.treatmentNames.length],
-      ['Replications / Blocks', computedReplications],
-      ['Total Pots', totalPots],
-      ['Observation Timeline', timelineText],
-      ['Statistically Significant Parameters', sigParamsList],
-      [bestTrtLabel, bestTrtName],
-      ['Statistical Significance Detected', sigParams.length > 0 ? 'Yes (p < 0.05)' : 'No (p >= 0.05)'],
-      ['Key Recommendation', sigParams.length > 0 ? 'Proceed with commercial validation & scaling' : 'Additional replication and multi-site validation recommended']
-    ];
+    const stripeMetaNarr = this.getStripeGeometryMeta();
+    const sigDetectedLabel = stripeMetaNarr.isNonRandStripe
+      ? 'Not Tested (Non-Randomized — Descriptive Only)'
+      : eligibleAnovaCount === 0
+        ? 'Not Tested (No Eligible ANOVA)'
+        : sigParams.length > 0
+          ? 'Yes (p < 0.05)'
+          : 'No (p >= 0.05)';
+    const keyRecLabel = stripeMetaNarr.isNonRandStripe
+      ? 'Repeat trial using a randomized block design (RCBD) before drawing inferential conclusions'
+      : sigParams.length > 0
+        ? 'Proceed with commercial validation & scaling'
+        : 'Additional replication and multi-site validation recommended';
+
+    const execSummaryRows = stripeMetaNarr.isNonRandStripe
+      ? [
+          ['Trial Design', designLabel],
+          ['Treatments Evaluated', this.treatmentNames.length],
+          ['Randomized Blocks', 'N/A (Non-Randomized)'],
+          [`Physical ${stripeMetaNarr.axisPluralCap} / Stripes`, stripeMetaNarr.physicalStripesLabel],
+          [`Pots per ${stripeMetaNarr.axisLabel}`, stripeMetaNarr.potsPerStripeLabel || '—'],
+          ['Total Pots / Measurement Units', stripeMetaNarr.totalPots],
+          ...(stripeMetaNarr.harvestUnitsLabel ? [['Harvest Units', stripeMetaNarr.harvestUnitsLabel]] : []),
+          ['Observation Timeline', timelineText],
+          ['Statistically Significant Parameters', sigParamsList],
+          [bestTrtLabel, bestTrtName],
+          ['Statistical Significance Detected', sigDetectedLabel],
+          ['Key Recommendation', keyRecLabel]
+        ]
+      : [
+          ['Trial Design', designLabel],
+          ['Treatments Evaluated', this.treatmentNames.length],
+          ['Replications / Blocks', computedReplications],
+          ['Total Pots', totalPots],
+          ['Observation Timeline', timelineText],
+          ['Statistically Significant Parameters', sigParamsList],
+          [bestTrtLabel, bestTrtName],
+          ['Statistical Significance Detected', sigDetectedLabel],
+          ['Key Recommendation', keyRecLabel]
+        ];
 
     execSummaryRows.forEach((rowVals, idx) => {
       const rIdx = 24 + idx;
@@ -1692,6 +1853,7 @@ export class AdvancedReportGenerator {
 
     const exportTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
+    const stripeMetaInfo = this.getStripeGeometryMeta();
     const rawMetadata = [
       ['Trial ID', this.trial.ID],
       ['Investigator', this.trial.InvestigatorName],
@@ -1707,13 +1869,24 @@ export class AdvancedReportGenerator {
       ['Pot Layout', layoutLabel],
       ['Pot Grid Dimensions', (potRows && potCols) ? `${potRows} rows × ${potCols} columns` : ''],
       ['Treatments', trtCount],
-      ['Replications / Blocks', computedReplications],
-      ['Experimental Unit', expUnit],
-      ['Experimental Units', independentUnits],
-      ['Independent Units Used per ANOVA', independentUnits],
+      ...(isNonRandStripe
+        ? [
+            ['Randomized Blocks', 'N/A (Non-Randomized)'],
+            [`Physical ${stripeMetaInfo.axisPluralCap} / Stripes`, stripeMetaInfo.physicalStripesLabel],
+            [`Pots per ${stripeMetaInfo.axisLabel}`, stripeMetaInfo.potsPerStripeLabel],
+            ['Total Pots / Measurement Units', stripeMetaInfo.totalPots],
+            ...(stripeMetaInfo.harvestUnitsLabel ? [['Harvest Units', stripeMetaInfo.harvestUnitsLabel]] : []),
+            ['Independent Units Used per ANOVA', 'N/A (Non-Randomized)'],
+          ]
+        : [
+            ['Replications / Blocks', computedReplications],
+            ['Experimental Unit', expUnit],
+            ['Experimental Units', independentUnits],
+            ['Independent Units Used per ANOVA', independentUnits],
+            ['Total Pots', totalPots],
+            ['Pots per Experimental Unit', maxPotsInfo > 1 ? potsPerUnitLabel : ''],
+          ]),
       ['Total Plot-Date Records', this.observations.length],
-      ['Total Pots', totalPots],
-      ['Pots per Experimental Unit', maxPotsInfo > 1 ? potsPerUnitLabel : ''],
       ['Observation Mode', obsMode !== 'N/A' ? obsMode : ''],
       ['Methodology Note', unitText],
       ['Trial Start Date', this.trial.Date],
@@ -1961,22 +2134,35 @@ export class AdvancedReportGenerator {
     // Add summary metadata below the layout map
     const summaryStartRow = mapEndRow + 2;
     if (isNonRandStripe && stripeGroupCount > 0) {
-      ws.getCell(`A${summaryStartRow}`).value = `Physical ${isHorizStripe ? 'Rows' : 'Columns'} (Stripes)`;
+      const stripeMetaMap = this.getStripeGeometryMeta();
+      ws.getCell(`A${summaryStartRow}`).value = 'Randomized Blocks';
       ws.getCell(`A${summaryStartRow}`).font = { bold: true };
-      ws.getCell(`B${summaryStartRow}`).value = stripeGroupCount;
+      ws.getCell(`B${summaryStartRow}`).value = 'N/A (Non-Randomized)';
+
+      ws.getCell(`A${summaryStartRow + 1}`).value = `Physical ${isHorizStripe ? 'Rows' : 'Columns'} (Stripes)`;
+      ws.getCell(`A${summaryStartRow + 1}`).font = { bold: true };
+      ws.getCell(`B${summaryStartRow + 1}`).value = stripeMetaMap.physicalStripesLabel;
+
+      ws.getCell(`A${summaryStartRow + 2}`).value = `Pots per ${isHorizStripe ? 'Row' : 'Column'}`;
+      ws.getCell(`A${summaryStartRow + 2}`).font = { bold: true };
+      ws.getCell(`B${summaryStartRow + 2}`).value = stripeMetaMap.potsPerStripeLabel || '—';
+
+      ws.getCell(`A${summaryStartRow + 3}`).value = 'Total Pots / Measurement Units';
+      ws.getCell(`A${summaryStartRow + 3}`).font = { bold: true };
+      ws.getCell(`B${summaryStartRow + 3}`).value = stripeMetaMap.totalPots;
     } else {
       ws.getCell(`A${summaryStartRow}`).value = 'Experimental Units';
       ws.getCell(`A${summaryStartRow}`).font = { bold: true };
       ws.getCell(`B${summaryStartRow}`).value = independentUnits;
-    }
 
-    ws.getCell(`A${summaryStartRow + 1}`).value = 'Total Pots';
-    ws.getCell(`A${summaryStartRow + 1}`).font = { bold: true };
-    ws.getCell(`B${summaryStartRow + 1}`).value = totalPots;
+      ws.getCell(`A${summaryStartRow + 1}`).value = 'Total Pots';
+      ws.getCell(`A${summaryStartRow + 1}`).font = { bold: true };
+      ws.getCell(`B${summaryStartRow + 1}`).value = totalPots;
+    }
 
     // Render Treatment Applications Log Table if recorded
     if (this.applicationLog && this.applicationLog.length > 0) {
-      let appRow = summaryStartRow + 4;
+      let appRow = summaryStartRow + (isNonRandStripe && stripeGroupCount > 0 ? 6 : 4);
       ws.getCell(`A${appRow}`).value = 'Sequential Treatment Applications Log';
       ws.getCell(`A${appRow}`).font = { bold: true, size: 12, color: { rgb: '2C3E50' } };
       appRow++;
@@ -2202,12 +2388,23 @@ export class AdvancedReportGenerator {
       ? (isHorizStripe ? 'Physical Row (Non-Randomized Horizontal Stripe)' : 'Physical Column (Non-Randomized Vertical Stripe)')
       : (rawObsMode === 'column-wise' ? 'Treatment Column within Block' : 'Treatment × Block');
 
+    const stripeMetaSum = this.getStripeGeometryMeta();
     const overviewRows = [
       ['Total Treatments', this.treatmentNames.length],
-      ['Total Replications / Blocks', computedReplications],
-      ['Total Pots / Experimental Units', totalPots],
+      ...(isNonRandStripe
+        ? [
+            ['Randomized Blocks', 'N/A (Non-Randomized)'],
+            [`Physical ${stripeMetaSum.axisPluralCap} / Stripes`, stripeMetaSum.physicalStripesLabel],
+            [`Pots per ${stripeMetaSum.axisLabel}`, stripeMetaSum.potsPerStripeLabel || '—'],
+            ['Total Pots / Measurement Units', stripeMetaSum.totalPots],
+            ...(stripeMetaSum.harvestUnitsLabel ? [['Harvest Units', stripeMetaSum.harvestUnitsLabel]] : []),
+          ]
+        : [
+            ['Total Replications / Blocks', computedReplications],
+            ['Total Pots / Experimental Units', totalPots],
+            ['Experimental Units', proj?.ExperimentalUnit || defaultExpUnit],
+          ]),
       ['Observation Mode', obsMode],
-      ['Experimental Units', proj?.ExperimentalUnit || defaultExpUnit],
       ['Assessment Dates Count', dates.length],
       ['Plot-Date Records Logged', this.observations.length],
       ['DAA Range Covered', daaRange],
@@ -2474,6 +2671,16 @@ export class AdvancedReportGenerator {
           const vVariance = validatedVals.length > 1 ? validatedVals.reduce((a, b) => a + Math.pow(b - vMean, 2), 0) / (validatedVals.length - 1) : 0;
           const vStdDev = Math.sqrt(vVariance);
           const vCv = vMean > 0 ? (vStdDev / vMean) * 100 : 0;
+          const vCvDisplay = validatedVals.length < 2
+            ? 'N/A – Insufficient observations'
+            : vStdDev === 0
+              ? 'N/A – Constant observations'
+              : formatCvWithLowMeanSafeguard(vCv, vMean, f.key, f.label, { digits: 1 });
+          const vVarClass = vCvDisplay === 'CV not meaningful due to low mean'
+            ? 'Low incidence / near-zero mean'
+            : vCvDisplay.startsWith('N/A')
+              ? vCvDisplay
+              : vCv > 30 ? 'High' : vCv > 20 ? 'Moderate' : vCv > 10 ? 'Good' : 'Excellent';
           const excludedText = fieldAnomalies.map(a => `Plot ${a.plot} = ${a.value}`).join(', ');
 
           ws.getRow(curRow).values = [
@@ -2483,12 +2690,12 @@ export class AdvancedReportGenerator {
             parseFloat(vMean.toFixed(2)),
             parseFloat(vMedian.toFixed(2)),
             parseFloat(vStdDev.toFixed(2)),
-            parseFloat(vCv.toFixed(1)) + '%',
+            vCvDisplay,
             parseFloat(vRange.toFixed(2)),
             validatedVals.length,
             paramComp.missingCount + (vals.length - validatedVals.length),
             `${((validatedVals.length / this.observations.length) * 100).toFixed(1)}%`,
-            vCv > 30 ? 'High' : vCv > 20 ? 'Moderate' : vCv > 10 ? 'Good' : 'Excellent',
+            vVarClass,
             '—', '—', '—', '—'
           ];
           ws.getRow(curRow).font = { name: 'Calibri', italic: true, color: { rgb: '475569' } };
@@ -3259,7 +3466,6 @@ export class AdvancedReportGenerator {
             `Mean Cumulative Yield / Plant (${weightUnitLabel}/plant)`,
             'Total Flower Count',
             'Total Fruit Count',
-            `Sum of Unit Derived Means (${weightUnitLabel})`,
             `Total Pooled Harvest — All Plants (${weightUnitLabel})`,
             `Raw Summed Unmarketable (${weightUnitLabel})`,
             'Overall Marketable %',
@@ -3422,7 +3628,6 @@ export class AdvancedReportGenerator {
               parseFloat(s.meanYieldPerPlot.toFixed(3)),
               s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
               s.cumFruitCount > 0 ? s.cumFruitCount : '—',
-              parseFloat(s.cumMarketable.toFixed(2)),
               parseFloat(s.cumPooledAllPlants.toFixed(2)),
               parseFloat(s.cumUnmarketable.toFixed(2)),
               s.cumPct,
@@ -3511,7 +3716,7 @@ export class AdvancedReportGenerator {
             tm.se !== null ? parseFloat(Number(tm.se).toFixed(2)) : '—',
             tm.min !== null ? parseFloat(Number(tm.min).toFixed(2)) : '—',
             tm.max !== null ? parseFloat(Number(tm.max).toFixed(2)) : '—',
-            tm.cv !== null ? `${Number(tm.cv).toFixed(2)}%` : '—',
+            tm.cv !== null ? formatCvWithLowMeanSafeguard(tm.cv, tm.mean, 'cumulativeYield', `Cumulative Yield (${weightUnitLabel})`, { digits: 2 }) : '—',
           ];
           if (mIdx % 2 === 1) {
             ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F9FAFB' } };
@@ -3772,7 +3977,7 @@ export class AdvancedReportGenerator {
             ts.se !== null ? parseFloat(Number(ts.se).toFixed(2)) : '—',
             ts.min !== null ? parseFloat(Number(ts.min).toFixed(2)) : '—',
             ts.max !== null ? parseFloat(Number(ts.max).toFixed(2)) : '—',
-            ts.cv !== null ? `${Number(ts.cv).toFixed(2)}%` : '—',
+            ts.cv !== null ? formatCvWithLowMeanSafeguard(ts.cv, ts.mean, f.key, f.label, { digits: 2 }) : '—',
           ];
           r++;
         });
@@ -4312,7 +4517,7 @@ export class AdvancedReportGenerator {
     const isRcbdModel = this.design === 'RCBD' || (this.design === 'PotTrial' && rawLayoutLower === 'rcbd-pot');
     ws.mergeCells('E3:N3');
     ws.getCell('E3').value = isNonRandStripe
-      ? 'One observation per unit on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates. Non-randomized stripe layout: row/column-pooled metrics use physical stripe units (CRD).'
+      ? 'One observation per unit on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates. Non-randomized stripe layout: row/column-pooled metrics are summarized descriptively by physical stripe unit (inferential ANOVA omitted due to non-randomized layout).'
       : isRcbdModel
         ? 'One independent observation per experimental unit (Treatment × Block) on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates.'
         : 'One independent observation per experimental unit on the latest valid assessment date per parameter. Repeated dates are NOT pooled as independent replicates.';
@@ -4353,7 +4558,9 @@ export class AdvancedReportGenerator {
           anova.analyzedDate ? `${anova.analyzedDate}${anova.analyzedDaa !== null && anova.analyzedDaa !== undefined ? ` (DAA ${formatDaaLabel(anova.analyzedDaa)})` : ''}` : 'N/A',
           isStripeDesc ? 'DESCRIPTIVE ONLY' : 'NOT ANALYSED',
           '—', '—', '—', '—', '—', '—', '—',
-          isStripeDesc && anova.cv !== null ? `${Number(anova.cv).toFixed(2)}%` : '—',
+          isStripeDesc && anova.cv !== null
+            ? formatCvWithLowMeanSafeguard(anova.cv, anova.grandMean, f.key, f.label, { digits: 2 })
+            : (isStripeDesc && anova.grandMean === 0 ? 'N/A – Zero mean' : '—'),
           isStripeDesc && anova.grandMean !== null ? parseFloat(Number(anova.grandMean).toFixed(2)) : '—',
           '—',
           isStripeDesc ? (anova.limitations || anova.error) : anova.error
@@ -4376,12 +4583,8 @@ export class AdvancedReportGenerator {
         })
         .join(', ');
 
-      const isSymptom = /deficiency|severity|chlorosis|necrosis|pest|disease|injury|mortality/i.test(f.key) || 
-                       /deficiency|severity|chlorosis|necrosis|pest|disease|injury|mortality/i.test(f.label);
-      const isMeanNearZero = anova.grandMean < 2.0 || (isSymptom && anova.grandMean < 5.0) || (anova.cv > 50 && anova.grandMean < 10.0);
-      const cvDisplay = isMeanNearZero 
-        ? 'CV not meaningful due to low mean'
-        : (anova.cv ? `${anova.cv.toFixed(2)}%` : 'N/A');
+      const cvDisplay = formatCvWithLowMeanSafeguard(anova.cv, anova.grandMean, f.key, f.label, { digits: 2 });
+      const isMeanNearZero = cvDisplay === 'CV not meaningful due to low mean' || cvDisplay === 'N/A – Zero mean';
 
       const safeFloatFixed = (val, digits = 4, fallback = 'N/A') => {
         if (val === undefined || val === null || isNaN(val)) return fallback;
@@ -4531,14 +4734,7 @@ export class AdvancedReportGenerator {
             ? `PRE-APPLICATION BASELINE UNIFORMITY (DAA ${formatDaaLabel(dateAnova.analyzedDaa)}): Evaluates baseline plot comparability prior to treatment application; NOT post-treatment fertilizer efficacy. Groupings: ${grpStr}`
             : grpStr;
 
-          const isDateSymptom = /deficiency|severity|chlorosis|necrosis|pest|disease|injury|mortality/i.test(f.key) ||
-                               /deficiency|severity|chlorosis|necrosis|pest|disease|injury|mortality/i.test(f.label);
-          const isDateLowMean = Number(dateAnova.grandMean || 0) < 2.0 ||
-                               (isDateSymptom && Number(dateAnova.grandMean || 0) < 5.0) ||
-                               (Number(dateAnova.cv || 0) > 50 && Number(dateAnova.grandMean || 0) < 10.0);
-          const dateCvDisplay = isDateLowMean
-            ? 'CV not meaningful due to low mean'
-            : (dateAnova.cv ? `${Number(dateAnova.cv).toFixed(2)}%` : 'N/A');
+          const dateCvDisplay = formatCvWithLowMeanSafeguard(dateAnova.cv, dateAnova.grandMean, f.key, f.label, { digits: 2 });
 
           ws.getRow(r).values = [
             dateCellVal,

@@ -466,11 +466,16 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
   });
 
   // Rule 7: Regulatory Equivalence Safeguard
+  const hasInferentialTest = Boolean(anovaResults && !anovaResults.error && Number.isFinite(anovaResults.p_value));
   rules.push({
     ruleNumber: 7,
     ruleName: 'Regulatory Equivalence Safeguard',
     passed: true,
-    finding: `PASS — Non-significant results (p >= 0.05) reported strictly as failing to reject H₀; no claims of proven equivalence or equivalent performance.`
+    finding: isNonRandStripe
+      ? 'PASS — Inferential testing was not performed due to the non-randomized stripe layout; means are descriptive only, and statistical significance or treatment superiority cannot be established.'
+      : !hasInferentialTest
+        ? 'PASS — No eligible inferential test was executed for the primary parameter; means are descriptive only, and statistical significance or treatment superiority cannot be established.'
+        : 'PASS — Non-significant results (p >= 0.05) reported strictly as failing to reject H₀; no claims of proven equivalence or equivalent performance.'
   });
 
   // Rule 8: Low-Mean CV Safeguard
@@ -500,6 +505,24 @@ const NON_NEGATIVE_METRIC_RE = /weight|yield|count|height|length|width|area|diam
 
 export function isNonNegativeMetric(metricKey = '', fieldLabel = '') {
   return NON_NEGATIVE_METRIC_RE.test(String(metricKey || '')) || NON_NEGATIVE_METRIC_RE.test(String(fieldLabel || ''));
+}
+
+const LOW_MEAN_SYMPTOM_RE = /deficiency|severity|chlorosis|necrosis|pest|disease|injury|mortality/i;
+
+/**
+ * Shared Rule 8 Low-Mean CV Safeguard formatter used across every worksheet.
+ * Suppresses misleading huge CVs when means are zero/near-zero while callers
+ * preserve SD, SE, Min, and Max verbatim.
+ */
+export function formatCvWithLowMeanSafeguard(cv, mean, fieldKey = '', fieldLabel = '', { digits = 2 } = {}) {
+  const numMean = Number(mean);
+  const numCv = Number(cv);
+  if (!Number.isFinite(numMean) || numMean === 0) return 'N/A – Zero mean';
+  if (!Number.isFinite(numCv)) return '—';
+  const isSymptom = LOW_MEAN_SYMPTOM_RE.test(String(fieldKey || '')) || LOW_MEAN_SYMPTOM_RE.test(String(fieldLabel || ''));
+  const isLowMean = Math.abs(numMean) < 2.0 || (isSymptom && Math.abs(numMean) < 5.0) || (numCv > 50 && Math.abs(numMean) < 10.0);
+  if (isLowMean) return 'CV not meaningful due to low mean';
+  return `${numCv.toFixed(digits)}%`;
 }
 
 export function computeDescriptiveStats(vals = []) {
@@ -1644,9 +1667,21 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
     });
     const unitLabel = isGramUnit ? 'g' : 'kg';
 
+    // Detect whether pickings represent per-plant derived pooled stripe harvests (e.g. g/plant, not g/plot)
+    const pickMetricKey = pickingsList.some(p => Number.isFinite(parseFloat(p.flowerWeight)))
+      ? 'flowerWeight'
+      : pickingsList.some(p => Number.isFinite(parseFloat(p.fruitWeight)))
+        ? 'fruitWeight'
+        : 'actualMarketableWeight';
+    const isPooledPick = pickingsList.every(p => p?.isPooled === true && (p?.harvestUnit === 'row' || p?.harvestUnit === 'col'))
+      || detectStripeUnitBulkMetric(pickingsList, pickMetricKey, potStripeOpts).isRowBulk;
+    const hasPerPlantUnit = isPooledPick || pickingsList.some(p => /\/(plant|pot)|_(plant|pot)/i.test(String(p.yieldUnit || '')));
+    const yieldRateUnit = hasPerPlantUnit ? `${unitLabel}/plant` : `${unitLabel}/plot`;
+
     // Aggregate cumulative yield per unique plot first (avoids unbalanced plot-count bias)
     const plotCumMap = new Map();
     const trtPlotBuckets = new Map();
+    const trtPooledTotals = new Map();
     pickingsList.forEach(p => {
       const tName = p.treatmentName || treatmentNames[Number(p.treatmentNumber || 1) - 1] || 'Treated';
       const tNum = Number(p.treatmentNumber) || (treatmentNames.indexOf(tName) + 1) || 1;
@@ -1673,13 +1708,19 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       plotCumMap.get(pKey).cumulativeYield += val;
       if (!trtPlotBuckets.has(tName)) trtPlotBuckets.set(tName, new Map());
       trtPlotBuckets.get(tName).set(pKey, (trtPlotBuckets.get(tName).get(pKey) || 0) + val);
+      trtPooledTotals.set(tName, (trtPooledTotals.get(tName) || 0) + val);
     });
 
     const perTrtStrings = [];
     trtPlotBuckets.forEach((pMap, tName) => {
       const vals = Array.from(pMap.values());
       const meanPerPlot = vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
-      perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${unitLabel}/plot (n=${vals.length} plots)`);
+      if (isPooledPick) {
+        const pooledAll = trtPooledTotals.get(tName) || 0;
+        perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${yieldRateUnit} (Total Pooled Harvest: ${pooledAll.toFixed(2)} ${unitLabel} across ${vals.length} plants)`);
+      } else {
+        perTrtStrings.push(`${tName}: ${meanPerPlot.toFixed(2)} ${yieldRateUnit} (n=${vals.length} ${hasPerPlantUnit ? 'pots' : 'plots'})`);
+      }
     });
 
     const cumAnova = calculateAnovaRCB(Array.from(plotCumMap.values()), 'cumulativeYield', category, design, {

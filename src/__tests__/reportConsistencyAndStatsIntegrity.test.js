@@ -13,7 +13,8 @@ import {
   isValidNarrativeConclusion,
   compileAgronomicInterpretation,
   sanitizeExcelNarrativeText,
-  runReportQualityControlAudit
+  runReportQualityControlAudit,
+  formatCvWithLowMeanSafeguard
 } from '../services/advancedReportGenerator.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
 import {
@@ -881,7 +882,7 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
       interpPickings
     );
     expect(interpText).toContain('Cumulative Harvest / Flower & Fruit Yield Summary');
-    expect(interpText).toContain('g/plot');
+    expect(interpText).toContain('g/plant');
     expect(interpText).not.toContain('No harvest or yield observations were recorded');
 
     // 2. calculateAnovaRCB uses exact Student's t critical value (n - 1 df) rather than 1.96
@@ -1227,17 +1228,18 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(Number(sec1DataRows[0][5])).toBeCloseTo(177.0, 2); // Row 1 pooled total (44.25 × 4)
     expect(Number(sec1DataRows[0][6])).toBeCloseTo(44.25, 2); // Derived mean / plant
 
+    const sec2Header = phRows[sec2Idx + 1].map(String);
+    expect(sec2Header.some(h => h.includes('Sum of Unit Derived Means'))).toBe(false);
+    expect(sec2Header[8]).toContain('Total Pooled Harvest — All Plants');
     const sec2Rows = phRows.slice(sec2Idx + 2, sec2Idx + 6);
     const unitsByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[1])]));
     const meanByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[5])]));
-    const sumDerivedByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[8])]));
-    const pooledAllPlantsByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[9])]));
+    const pooledAllPlantsByTrt = Object.fromEntries(sec2Rows.map(r => [r[0], Number(r[8])]));
     expect(unitsByTrt['Untreated Control']).toBe(2); // 2 physical rows, NOT 8 duplicated plots
     expect(meanByTrt['Untreated Control']).toBeCloseTo(83.50, 3);
     expect(meanByTrt['NPK POWDER NEW ( with U)']).toBeCloseTo(84.125, 3);
     expect(meanByTrt['NPK POWDER OLD']).toBeCloseTo(86.75, 3);
     expect(meanByTrt['NPK POWDER NEW ( without U)']).toBeCloseTo(87.375, 3);
-    expect(sumDerivedByTrt['Untreated Control']).toBeCloseTo(167.00, 2); // NO 4× duplication!
     expect(pooledAllPlantsByTrt['Untreated Control']).toBeCloseTo(668.00, 2); // actual physical scale total across 8 plants
 
     // Default on non-randomized stripe suppresses inferential ANOVA, F, p, LSD, and Split-Plot-in-Time
@@ -1576,8 +1578,7 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(s1Data.map(r => Number(r[5]))).toEqual([177, 90, 100, 120]); // exact Pooled Unit Totals
     const ctlSec2 = phRows.slice(s2Idx + 2, s2Idx + 4).find(r => r[0] === 'Untreated Control');
     expect(Number(ctlSec2[1])).toBe(2); // 2 physical rows
-    expect(Number(ctlSec2[8])).toBeCloseTo(74.25, 2); // 44.25 + 30.00 (no duplication!)
-    expect(Number(ctlSec2[9])).toBeCloseTo(267, 2);   // 177 + 90 actual physical biomass
+    expect(Number(ctlSec2[8])).toBeCloseTo(267, 2); // 177 + 90 actual physical biomass (Option A: Sum of Unit Derived Means removed)
 
     // 2. Field RCBD parity: reportDataBuilder & excelReportRenderer Sheet 6 never print "(CRD model)" above a 4-row RCBD table
     const rcbdProj = { ID: 'P-SPRINT-D-RCBD', Name: 'Field RCBD Trial', Category: 'nutrition', Crop: 'Rice', Design: 'RCBD', StartDate: '2026-11-01' };
@@ -1618,5 +1619,165 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     const legacyS6Title = String(getWorksheetRows(wbLegacy.getWorksheet('ANOVA Table'))[0][0]);
     const legacyHasBlocks = legacyData.primaryParameter.anova?.source?.includes('Blocks');
     if (legacyHasBlocks) expect(legacyS6Title).not.toContain('(CRD model)');
+  });
+
+  it('Sprint E: reconciles stripe metadata across all sheets, removes unsupported p>=0.05 claims, fixes g/plant units, applies shared Low-Mean CV safeguard everywhere, removes (CRD), and confirms dynamic Chartwork AVERAGEIFS', async () => {
+    const project = {
+      ID: 'P-SPRINT-E',
+      Name: 'Marigold Sprint E Trial',
+      Category: 'nutrition',
+      Crop: 'Mari Gold',
+      Design: 'PotTrial',
+      PotLayout: 'stripe',
+      PotStripeDirection: 'Horizontal Rows',
+      PotObsMode: 'plant-wise',
+      PotRows: 8,
+      PotCols: 4,
+      StartDate: '2026-11-13',
+    };
+    const rowDefs = [
+      { row: 1, trt: 'Untreated Control', isCtrl: true, flWt: 44.25 },
+      { row: 2, trt: 'NPK A', isCtrl: false, flWt: 23.0 },
+      { row: 3, trt: 'NPK A', isCtrl: false, flWt: 32.75 },
+      { row: 4, trt: 'NPK B', isCtrl: false, flWt: 31.5 },
+      { row: 5, trt: 'NPK B', isCtrl: false, flWt: 42.0 },
+      { row: 6, trt: 'NPK C', isCtrl: false, flWt: 28.75 },
+      { row: 7, trt: 'NPK C', isCtrl: false, flWt: 40.25 },
+      { row: 8, trt: 'Untreated Control', isCtrl: true, flWt: 18.5 },
+    ];
+    const trials = [];
+    rowDefs.forEach(({ row, trt, isCtrl, flWt }) => {
+      for (let col = 1; col <= 4; col++) {
+        const isSpikeChlorosis = row === 1 && col === 4;
+        const isLowDef = row === 2 && col === 1;
+        trials.push({
+          ID: `SE-R${row}C${col}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: trt,
+          IsControl: isCtrl,
+          PotRow: row,
+          PotCol: col,
+          Replication: String(col),
+          PlotNumber: String(row * 100 + col),
+          PotLabel: `R${row}C${col}`,
+          Date: '2026-11-13',
+          EfficacyDataJSON: JSON.stringify([
+            {
+              date: '2026-11-18',
+              daa: 5,
+              visualVigor: 8,
+              deficiencySeverity: isLowDef ? 4 : 0, // mean 0.125 across 32 obs -> raw CV ~565.69%
+              chlorosisIncidence: isSpikeChlorosis ? 15 : 0, // mean 0.47 across 32 obs -> raw CV ~565.69%
+            },
+            {
+              date: '2026-11-12',
+              daa: -1,
+              chlorosisIncidence: (row === 1 && col === 4) ? 30 : (row === 2 && col === 1 ? 10 : 0), // 30 spike triggers Validated Benchmark row with low mean!
+            },
+            {
+              date: '2026-12-04',
+              daa: 21,
+              flowerWeight: flWt,
+              isPooled: true,
+              harvestUnit: 'row',
+              pooledTotal: flWt * 4,
+              plantsInUnit: 4,
+            },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+
+    const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    gen.detectedAnomalies = detectAnomalousObservations(gen.observations, gen.activeFields);
+    await gen.createNarrativeSheet();
+    await gen.createTrialInfoSheet();
+    await gen.createTreatmentListSheet();
+    await gen.createAssessmentSummarySheet();
+    await gen.createAssessmentDataSheet();
+    await gen.createChartworkSheet();
+    await gen.createPostHarvestSheet();
+    await gen.createAOVMeansTable();
+    await gen.createANOVASummarySheet();
+
+    // 1. Reconciled non-randomized metadata across all 4 sheets (no conflicting 4 / 16 / 2)
+    const toMap = (name) => Object.fromEntries(
+      getWorksheetRows(gen.workbook.getWorksheet(name))
+        .filter(r => r.length >= 2 && r[0] !== undefined)
+        .map(r => [String(r[0]), String(r[1] ?? '')])
+    );
+    const infoMap = toMap('Trial Information');
+    const narrMap = toMap('Narrative');
+    const mapSheetMap = toMap('Treatments & Map');
+    const sumMap = toMap('Assessment Summary');
+
+    [infoMap, narrMap, mapSheetMap, sumMap].forEach((m) => {
+      expect(m['Randomized Blocks']).toBe('N/A (Non-Randomized)');
+      expect(m['Pots per Row']).toBe('4');
+      expect(m['Total Pots / Measurement Units']).toBe('32');
+    });
+    expect(infoMap['Physical Rows / Stripes']).toBe('8 (2 per treatment)');
+    expect(infoMap['Harvest Units']).toBe('8 physical rows');
+    expect(infoMap['Independent Units Used per ANOVA']).toBe('N/A (Non-Randomized)');
+    expect(infoMap['Replications / Blocks']).toBeUndefined();
+    expect(infoMap['Experimental Units']).toBeUndefined();
+    expect(infoMap['Pots per Experimental Unit']).toBeUndefined();
+    expect(mapSheetMap['Physical Rows (Stripes)']).toBe('8 (2 per treatment)');
+
+    // 2. Zero unsupported p >= 0.05 / p > 0.05 / failing to reject H0 claims on non-randomized stripe
+    const narrFullText = getWorksheetRows(gen.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
+    expect(narrFullText).not.toMatch(/p\s*>=?\s*0\.05|p\s*>\s*0\.05|no statistically significant/i);
+    expect(narrMap['Statistically Significant Parameters']).toBe('Not Tested (Non-Randomized)');
+    expect(narrMap['Statistical Significance Detected']).toBe('Not Tested (Non-Randomized — Descriptive Only)');
+    expect(infoMap['Rule 7: Regulatory Equivalence Safeguard']).toContain('Inferential testing was not performed');
+    expect(infoMap['Rule 7: Regulatory Equivalence Safeguard']).not.toContain('failing to reject');
+
+    // 3. Narrative interpretation uses g/plant + Total Pooled Harvest (NOT g/plot) and Post-Harvest drops Sum of Unit Derived Means
+    const interp = compileAgronomicInterpretation(
+      gen.observations, gen.activeFields, gen.treatmentNames, 'nutrition', 'PotTrial', project.StartDate, gen.harvestPickings, gen.getPotStripeOptions()
+    );
+    expect(interp).toContain('g/plant');
+    expect(interp).not.toContain('g/plot');
+    expect(interp).toContain('Total Pooled Harvest:');
+    const phText = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest')).flat().map(String).join(' | ');
+    expect(phText).not.toContain('Sum of Unit Derived Means');
+    expect(phText).toContain('Total Pooled Harvest — All Plants');
+
+    // 4. Shared Low-Mean CV safeguard suppresses 565.69%, 307.2%, and 282.84% across ALL worksheets while preserving SD/SE/Min/Max
+    expect(formatCvWithLowMeanSafeguard(565.69, 0.13, 'deficiencySeverity', 'Deficiency Severity')).toBe('CV not meaningful due to low mean');
+    expect(formatCvWithLowMeanSafeguard(282.84, 0.5, 'deficiencySeverity', 'Deficiency Severity')).toBe('CV not meaningful due to low mean');
+    expect(formatCvWithLowMeanSafeguard(307.2, 1.25, 'chlorosisIncidence', 'Chlorosis Incidence (%)')).toBe('CV not meaningful due to low mean');
+    expect(formatCvWithLowMeanSafeguard(12.39, 69.34, 'plantHeight', 'Plant Height (cm)')).toBe('12.39%');
+
+    const aovText = getWorksheetRows(gen.workbook.getWorksheet('AOV Means Table')).flat().map(String).join(' | ');
+    const anovaSheetRows = getWorksheetRows(gen.workbook.getWorksheet('ANOVA Summary'));
+    const anovaText = anovaSheetRows.flat().map(String).join(' | ');
+    const summaryText = getWorksheetRows(gen.workbook.getWorksheet('Assessment Summary')).flat().map(String).join(' | ');
+    expect(aovText).not.toContain('282.84%');
+    expect(aovText).toContain('CV not meaningful due to low mean');
+    expect(anovaText).not.toContain('565.69%');
+    expect(anovaText).toContain('CV not meaningful due to low mean');
+    expect(summaryText).not.toMatch(/307\.\d%|565\.\d%/);
+
+    // 5. Remove (CRD) wording from ANOVA Summary E3 on non-randomized stripe
+    const e3Text = String(gen.workbook.getWorksheet('ANOVA Summary').getCell('E3').value || '');
+    expect(e3Text).not.toMatch(/\(CRD\)|\bCRD\b/);
+    expect(e3Text).toMatch(/descriptive/i);
+
+    // 6. Chartwork AVERAGEIFS formulas are 100% dynamically generated from live treatment names and dates
+    const cwWs = gen.workbook.getWorksheet('Chartwork');
+    const formulas = [];
+    cwWs.eachRow((row) => {
+      row.eachCell((cell) => {
+        if (cell.value && typeof cell.value === 'object' && cell.value.formula) {
+          formulas.push(cell.value.formula);
+        }
+      });
+    });
+    expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes('"NPK A"') && f.includes('"04-Dec-2026"'))).toBe(true);
+    expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes('"Untreated Control"') && f.includes('"18-Nov-2026"'))).toBe(true);
   });
 });
