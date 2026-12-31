@@ -821,14 +821,13 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     pBlock = isCrd ? 1.0 : approximatePValue(fBlock, dfBlocks, dfError);
   }
 
-  // Advanced post-hoc statistics: CV, SEM, LSD
-  const tCritical5 = getStudentTCritical(0.05, dfError);
-  const tCritical1 = getStudentTCritical(0.01, dfError);
-  const repDivisor = isCrd ? (N / t) : b;
-  const lsd = tCritical5 * Math.sqrt((2 * msError) / (repDivisor || 1));
-  const lsd1 = tCritical1 * Math.sqrt((2 * msError) / (repDivisor || 1));
-  const sem = Math.sqrt(msError / (repDivisor || 1));
-  const cv = grandMean > 0 ? (Math.sqrt(msError) / grandMean) * 100 : 0;
+  // Guard against IEEE-754 floating-point residue when replicate blocks are identical
+  const errorTolerance = 1e-9 * Math.max(1, ssTotal);
+  const isZeroError = ssError <= errorTolerance || msError <= 1e-9;
+  if (isZeroError) {
+    ssError = 0;
+    msError = 0;
+  }
 
   // Compute means, SDs, SEs dynamically for ALL treatments
   const treatmentMeans = {};
@@ -851,26 +850,98 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     };
   });
 
-  // Assign letters dynamically based on LSD post-hoc separation
-  const sortedTrts = Object.keys(treatmentMeans).map(t => parseInt(t)).sort((a, b) => treatmentMeans[b].mean - treatmentMeans[a].mean);
-  let currentGroupChar = 97; // 'a'
-  const groups = {};
-  sortedTrts.forEach((trt, idx) => {
-    if (idx === 0) {
-      groups[trt] = String.fromCharCode(currentGroupChar);
-    } else {
-      const prevTrt = sortedTrts[idx - 1];
-      const diff = treatmentMeans[prevTrt].mean - treatmentMeans[trt].mean;
-      if (diff > lsd) {
-        currentGroupChar++;
+  if (isZeroError && ssTreatments > 1e-9) {
+    return {
+      error: 'NOT ANALYSED – Zero within-treatment block error variance (identical values across replicates; likely bulk-weighed)',
+      ineligible: true,
+      ineligibleReason: 'zero_error_variance',
+      analyzedDate: analyzedDate ? normalizeDateString(analyzedDate) : null,
+      analyzedDateKey: analyzedDate || null,
+      analyzedDaa,
+      nIndependentUnits: N,
+      totalDatesObserved,
+      isRepeatedMeasuresSliced,
+      isPreApplicationBaseline,
+      baselineDatesExcluded,
+      modelType: isCrd ? 'CRD' : 'RCBD',
+      ss_treatment: ssTreatments,
+      df_treatment: dfTreatments,
+      ms_treatment: msTreatments,
+      ss_block: ssBlocks,
+      df_block: dfBlocks,
+      ms_block: msBlocks,
+      ss_error: 0,
+      df_error: dfError,
+      ms_error: 0,
+      ss_total: ssTotal,
+      df_total: dfTotal,
+      f_value: null,
+      p_value: null,
+      f_block: null,
+      p_block: null,
+      grandMean,
+      cv: 0,
+      sem: 0,
+      lsd: 0,
+      lsd1: 0,
+      control_group: 'a',
+      treatment_group: 'a',
+      control_mean: treatmentMeans[1]?.mean || 0,
+      control_sd: treatmentMeans[1]?.sd || 0,
+      control_se: treatmentMeans[1]?.se || 0,
+      control_ci_lower: treatmentMeans[1]?.ci_lower || 0,
+      control_ci_upper: treatmentMeans[1]?.ci_upper || 0,
+      treatment_mean: treatmentMeans[2]?.mean || 0,
+      treatment_sd: treatmentMeans[2]?.sd || 0,
+      treatment_se: treatmentMeans[2]?.se || 0,
+      treatment_ci_lower: treatmentMeans[2]?.ci_lower || 0,
+      treatment_ci_upper: treatmentMeans[2]?.ci_upper || 0,
+      treatmentMeans
+    };
+  }
+
+  if (isZeroError) {
+    fStatistic = 0;
+    fBlock = 0;
+    pValue = 1.0;
+    pBlock = 1.0;
+  }
+
+  // Advanced post-hoc statistics: CV, SEM, LSD
+  const tCritical5 = getStudentTCritical(0.05, dfError);
+  const tCritical1 = getStudentTCritical(0.01, dfError);
+  const repDivisor = isCrd ? (N / t) : b;
+  const lsd = isZeroError ? 0 : tCritical5 * Math.sqrt((2 * msError) / (repDivisor || 1));
+  const lsd1 = isZeroError ? 0 : tCritical1 * Math.sqrt((2 * msError) / (repDivisor || 1));
+  const sem = isZeroError ? 0 : Math.sqrt(msError / (repDivisor || 1));
+  const cv = (!isZeroError && grandMean > 0) ? (Math.sqrt(msError) / grandMean) * 100 : 0;
+
+  // Protected Fisher's LSD: only separate letters when overall F-test is significant (p < 0.05), MSE > 0, and LSD > 0
+  if (pValue < 0.05 && msError > 1e-9 && lsd > 0) {
+    const sortedTrts = Object.keys(treatmentMeans).map(t => parseInt(t)).sort((a, b) => treatmentMeans[b].mean - treatmentMeans[a].mean);
+    let currentGroupChar = 97; // 'a'
+    const groups = {};
+    sortedTrts.forEach((trt, idx) => {
+      if (idx === 0) {
+        groups[trt] = String.fromCharCode(currentGroupChar);
+      } else {
+        const prevTrt = sortedTrts[idx - 1];
+        const diff = treatmentMeans[prevTrt].mean - treatmentMeans[trt].mean;
+        if (diff > lsd) {
+          currentGroupChar++;
+        }
+        groups[trt] = String.fromCharCode(currentGroupChar);
       }
-      groups[trt] = String.fromCharCode(currentGroupChar);
-    }
-  });
-  
-  Object.keys(treatmentMeans).forEach(trt => {
-    treatmentMeans[trt].group = groups[trt] || 'a';
-  });
+    });
+
+    Object.keys(treatmentMeans).forEach(trt => {
+      treatmentMeans[trt].group = groups[trt] || 'a';
+    });
+  } else {
+    Object.keys(treatmentMeans).forEach(trt => {
+      treatmentMeans[trt].group = 'a';
+    });
+  }
 
   const cMean = treatmentMeans[1]?.mean || 0;
   const tMean = treatmentMeans[2]?.mean || 0;
@@ -965,7 +1036,11 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
       fieldLabel: f.label
     });
     if (anova.error) {
-      excludedSummaries.push(`- ${f.label}: EXCLUDED from parametric ANOVA (${anova.error}).`);
+      if (anova.ineligibleReason === 'zero_error_variance') {
+        excludedSummaries.push(`- ${f.label}: EXCLUDED from parametric ANOVA (treatment means differ numerically, but replicate blocks within every treatment have zero variance — likely bulk-weighed; individual replicate measurements are required before running parametric ANOVA).`);
+      } else {
+        excludedSummaries.push(`- ${f.label}: EXCLUDED from parametric ANOVA (${anova.error}).`);
+      }
       return;
     }
 
@@ -1005,7 +1080,13 @@ export function compileAgronomicInterpretation(observations, activeFields, treat
     const sliceContext = `[Latest Post-App ${anova.modelType} ANOVA on ${anova.analyzedDate || 'latest date'}, DAA ${anova.analyzedDaa ?? 'N/A'}, n=${anova.nIndependentUnits} independent units, DF=${anova.df_treatment},${anova.df_error}]`;
 
     if (anova.f_value === 0 && anova.p_value === 1) {
-      analyzedSummaries.push(`- ${f.label} ${sliceContext}: Measurements were identical across all treatments and replicates.`);
+      const meansArr = Object.values(anova.treatmentMeans || {}).map(m => m.mean);
+      const trulyIdentical = meansArr.length <= 1 || meansArr.every(m => Math.abs(m - meansArr[0]) <= 1e-9);
+      if (trulyIdentical) {
+        analyzedSummaries.push(`- ${f.label} ${sliceContext}: Measurements were identical across all treatments and replicates.`);
+      } else {
+        analyzedSummaries.push(`- ${f.label} ${sliceContext}: Treatment means differ numerically, but zero within-treatment block error variance prevented valid parametric ANOVA (individual replicate measurements required).`);
+      }
       return;
     }
 

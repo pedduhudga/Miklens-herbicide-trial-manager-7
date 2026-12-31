@@ -1178,7 +1178,12 @@ export class AdvancedReportGenerator {
       .filter(n => n !== null && !isNaN(n));
     const minDaa = daaVals.length ? Math.min(...daaVals) : 0;
     const maxDaa = daaVals.length ? Math.max(...daaVals) : 0;
-    const uniqueObsDates = [...new Set(this.observations.map(o => o.date).filter(Boolean))];
+    const sortChronological = (a, b) => {
+      const ka = normalizeReportDateKey(a) || String(a);
+      const kb = normalizeReportDateKey(b) || String(b);
+      return ka.localeCompare(kb);
+    };
+    const uniqueObsDates = [...new Set(this.observations.map(o => o.date).filter(Boolean))].sort(sortChronological);
     const startKey = normalizeReportDateKey(this.trial.Date);
     const baselineDates = startKey
       ? [...new Set(this.observations
@@ -1186,7 +1191,7 @@ export class AdvancedReportGenerator {
             const dk = normalizeReportDateKey(o.date);
             return dk && dk < startKey;
           })
-          .map(o => o.date || 'N/A'))]
+          .map(o => o.date || 'N/A'))].sort(sortChronological)
       : [];
 
     const timelineText = minDaa < 0
@@ -1220,45 +1225,6 @@ export class AdvancedReportGenerator {
     ws.mergeCells('A12:F14');
     ws.getCell('A12').value = methodologyText;
     ws.getCell('A12').alignment = { wrapText: true, vertical: 'top' };
-
-    // Conclusion
-    ws.mergeCells('A16:F16');
-    ws.getCell('A16').value = 'STUDY CONCLUSIONS';
-    ws.getCell('A16').font = { bold: true, size: 12 };
-    ws.getCell('A16').fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F3F4F6' } };
-
-    let conclusionText = (this.trial.Conclusion && isValidNarrativeConclusion(this.trial.Conclusion)) ? this.trial.Conclusion : null;
-    if (!conclusionText && !aiNarrativeFailed) {
-      const genConclusion = await generateConclusionsWithAI(this.trial, this.category, this.activeFields, this.observations, this.treatmentNames, this.design, anovaResults, this.harvestPickings);
-      if (isValidNarrativeConclusion(genConclusion)) {
-        conclusionText = genConclusion;
-      }
-    }
-    if (!conclusionText) {
-      const isSig = anovaResults && !anovaResults.error && anovaResults.p_value < 0.05;
-      const cMeanVal = anovaResults?.treatmentMeans?.[1]?.mean ?? 0;
-      const tMeanVal = anovaResults?.treatmentMeans?.[2]?.mean ?? 0;
-      const primaryKey = this.config.primaryMetric?.key || (this.activeFields[0]?.key) || 'plantHeight';
-      const isReduction = isReductionMetric(primaryKey, this.category);
-      const isBetterThanControl = cMeanVal > 0 ? (isReduction ? tMeanVal < cMeanVal : tMeanVal > cMeanVal) : true;
-      const performanceDesc = isBetterThanControl
-        ? `${isSig ? 'statistically significant' : 'numerical'} improvement`
-        : `${isSig ? 'statistically significant' : 'numerical'} reduction / depression`;
-      const contrastDesc = isBetterThanControl
-        ? 'compared to the untreated control'
-        : 'relative to the untreated control (untreated control demonstrated higher performance)';
-      conclusionText = `• Treatment "${this.trial.FormulationName || 'test formulation'}" showed a ${performanceDesc} in primary observation metrics ${contrastDesc}.\n• The experimental design (${this.trial.TrialDesign || this.trial.Design || this.design}) provided sufficient resolution to monitor treatment performance.\n• Further multi-site testing is recommended to evaluate agronomic response across varying environmental conditions.`;
-    }
-
-    ws.mergeCells('A17:F20');
-    ws.getCell('A17').value = sanitizeExcelNarrativeText(conclusionText);
-    ws.getCell('A17').alignment = { wrapText: true, vertical: 'top' };
-
-    // Executive Summary Dashboard
-    ws.mergeCells('A22:F22');
-    ws.getCell('A22').value = 'EXECUTIVE SUMMARY DASHBOARD';
-    ws.getCell('A22').font = { bold: true, size: 12 };
-    ws.getCell('A22').fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F3F4F6' } };
 
     const anovaOpts = { trialStartDate: this.trial.Date, expectedTreatments: this.treatmentNames.length };
     const sigParams = [];
@@ -1304,6 +1270,81 @@ export class AdvancedReportGenerator {
       }
     }
     const sigParamsList = sigParams.length ? sigParams.join(', ') : 'None';
+
+    // Conclusion
+    ws.mergeCells('A16:F16');
+    ws.getCell('A16').value = 'STUDY CONCLUSIONS';
+    ws.getCell('A16').font = { bold: true, size: 12 };
+    ws.getCell('A16').fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F3F4F6' } };
+
+    let conclusionText = (this.trial.Conclusion && isValidNarrativeConclusion(this.trial.Conclusion)) ? this.trial.Conclusion : null;
+    if (!conclusionText && !aiNarrativeFailed) {
+      const genConclusion = await generateConclusionsWithAI(this.trial, this.category, this.activeFields, this.observations, this.treatmentNames, this.design, anovaResults, this.harvestPickings);
+      if (isValidNarrativeConclusion(genConclusion)) {
+        conclusionText = genConclusion;
+      }
+    }
+    if (!conclusionText) {
+      const isCtrlName = (name) => /untreated|utc|negative\s*control|^control$/i.test(String(name || '').trim());
+      const primaryKey = this.config.primaryMetric?.key || (this.activeFields[0]?.key) || 'plantHeight';
+      const isReduction = isReductionMetric(primaryKey, this.category);
+      const hasValidAnova = Boolean(anovaResults && !anovaResults.error);
+      const isSig = hasValidAnova && anovaResults.p_value < 0.05;
+
+      let leadLine = '';
+      if (this.isProjectWide || isCtrlName(this.trial?.FormulationName)) {
+        const rankedNonCtrl = hasValidAnova && anovaResults.treatmentMeans
+          ? Object.entries(anovaResults.treatmentMeans)
+              .map(([trtNum, stats]) => ({
+                trtNum: parseInt(trtNum, 10),
+                name: this.treatmentNames[parseInt(trtNum, 10) - 1] || `Treatment ${trtNum}`,
+                mean: stats.mean,
+              }))
+              .filter(item => item.trtNum !== 1 && !isCtrlName(item.name))
+              .sort((a, b) => isReduction ? a.mean - b.mean : b.mean - a.mean)
+          : [];
+        const topTest = rankedNonCtrl[0];
+        const cMeanVal = hasValidAnova ? (anovaResults.treatmentMeans?.[1]?.mean ?? null) : null;
+        if (topTest && cMeanVal !== null && cMeanVal > 0) {
+          const isBetter = isReduction ? topTest.mean < cMeanVal : topTest.mean > cMeanVal;
+          const pctDiff = ((topTest.mean - cMeanVal) / cMeanVal) * 100;
+          const pctStr = `${pctDiff >= 0 ? '+' : ''}${pctDiff.toFixed(1)}%`;
+          if (isSig) {
+            leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, statistically significant differences (p = ${anovaResults.p_value.toFixed(4)}) were detected in the primary metric; the top-ranking non-control treatment "${topTest.name}" showed a ${pctStr} ${isBetter ? 'improvement' : 'difference'} relative to the untreated control.`;
+          } else {
+            leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, no statistically significant differences (p = ${anovaResults.p_value.toFixed(4)}) were detected in the primary metric; numerically, the highest-ranking non-control treatment "${topTest.name}" differed by ${pctStr} relative to the untreated control.`;
+          }
+        } else if (sigParams.length > 0) {
+          leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, statistically significant differences (p < 0.05) were detected in: ${sigParams.join(', ')}.`;
+        } else {
+          leadLine = `• Across all ${this.treatmentNames.length} evaluated treatments, no statistically significant differences (p < 0.05) were confirmed by eligible parametric ANOVA; observed differences should be interpreted descriptively pending complete replicate-level measurements.`;
+        }
+      } else {
+        const cMeanVal = anovaResults?.treatmentMeans?.[1]?.mean ?? 0;
+        const tMeanVal = anovaResults?.treatmentMeans?.[2]?.mean ?? 0;
+        const isBetterThanControl = cMeanVal > 0 ? (isReduction ? tMeanVal < cMeanVal : tMeanVal > cMeanVal) : true;
+        const performanceDesc = isBetterThanControl
+          ? `${isSig ? 'statistically significant' : 'numerical'} improvement`
+          : `${isSig ? 'statistically significant' : 'numerical'} reduction / depression`;
+        const contrastDesc = isBetterThanControl
+          ? 'compared to the untreated control'
+          : 'relative to the untreated control (untreated control demonstrated higher performance)';
+        leadLine = hasValidAnova
+          ? `• Treatment "${this.trial.FormulationName || 'test formulation'}" showed a ${performanceDesc} in primary observation metrics ${contrastDesc}.`
+          : `• Treatment "${this.trial.FormulationName || 'test formulation'}" was evaluated descriptively; parametric ANOVA was not eligible for primary observation metrics.`;
+      }
+      conclusionText = `${leadLine}\n• The experimental design (${this.trial.TrialDesign || this.trial.Design || this.design}) provided sufficient resolution to monitor treatment performance.\n• Further multi-site testing is recommended to evaluate agronomic response across varying environmental conditions.`;
+    }
+
+    ws.mergeCells('A17:F20');
+    ws.getCell('A17').value = sanitizeExcelNarrativeText(conclusionText);
+    ws.getCell('A17').alignment = { wrapText: true, vertical: 'top' };
+
+    // Executive Summary Dashboard
+    ws.mergeCells('A22:F22');
+    ws.getCell('A22').value = 'EXECUTIVE SUMMARY DASHBOARD';
+    ws.getCell('A22').font = { bold: true, size: 12 };
+    ws.getCell('A22').fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'F3F4F6' } };
 
     const primaryMetricKey = this.config.primaryMetric?.key || (this.activeFields[0]?.key) || 'plantHeight';
     let primaryAnova = calculateAnovaRCB(this.observations, primaryMetricKey, this.category, this.design, anovaOpts);
@@ -3051,7 +3092,11 @@ export class AdvancedReportGenerator {
         ws.getCell(`A${curRow}`).font = { bold: true, size: 10 };
         curRow++;
 
-        const dates = [...new Set(this.observations.map(o => o.date).filter(Boolean))];
+        const dates = [...new Set(this.observations.map(o => o.date).filter(Boolean))].sort((a, b) => {
+          const ka = normalizeReportDateKey(a) || String(a);
+          const kb = normalizeReportDateKey(b) || String(b);
+          return ka.localeCompare(kb);
+        });
         ws.getRow(curRow).values = ['Treatment Name', ...dates.map(d => `Date: ${d}`)];
         ws.getRow(curRow).font = { bold: true };
         ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: 'ECF0F1' } };

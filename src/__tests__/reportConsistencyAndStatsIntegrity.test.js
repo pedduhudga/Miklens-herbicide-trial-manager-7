@@ -994,4 +994,133 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(ctrlDs.data[0]).toBeNull();
     expect(ctrlDs.data[1]).toBe(25);
   });
+
+  it('guards bulk-divided zero-error variance ANOVA, enforces Protected LSD, sorts Narrative/Post-Harvest dates, and avoids self-comparing Untreated Control in fallback conclusions', async () => {
+    // (a) Bulk-divided decimal replicate flower weights (identical across Rep 1–4 within each treatment, different across treatments)
+    const bulkRows = [];
+    const trtVals = [12.33, 17.67, 24.11, 31.45, 27.89];
+    trtVals.forEach((wt, tIdx) => {
+      for (let rep = 1; rep <= 4; rep++) {
+        bulkRows.push({
+          treatmentNumber: tIdx + 1,
+          treatment: tIdx === 0 ? 'Untreated Control' : `NPK-${tIdx}`,
+          rep,
+          date: '2026-12-31',
+          daa: 48,
+          flowerWeight: wt,
+        });
+      }
+    });
+    const zeroErrAnova = calculateAnovaRCB(bulkRows, 'flowerWeight', 'nutrition', 'RCBD', {
+      trialStartDate: '2026-11-13',
+      expectedTreatments: 5,
+    });
+    expect(zeroErrAnova.ineligible).toBe(true);
+    expect(zeroErrAnova.ineligibleReason).toBe('zero_error_variance');
+    expect(zeroErrAnova.error).toContain('Zero within-treatment block error variance');
+    expect(zeroErrAnova.p_value).toBeNull();
+    // LSD groups MUST all stay 'a' (never a, b, c, d, e)
+    Object.values(zeroErrAnova.treatmentMeans).forEach(tm => {
+      expect(tm.group).toBe('a');
+    });
+
+    // (b) Protected LSD when overall ANOVA is NOT significant (p >= 0.05) — all treatments stay group 'a'
+    const nonSigRows = [
+      { treatmentNumber: 1, rep: 1, date: '2026-12-18', daa: 35, flowerWeight: 10 },
+      { treatmentNumber: 1, rep: 2, date: '2026-12-18', daa: 35, flowerWeight: 30 },
+      { treatmentNumber: 1, rep: 3, date: '2026-12-18', daa: 35, flowerWeight: 14 },
+      { treatmentNumber: 2, rep: 1, date: '2026-12-18', daa: 35, flowerWeight: 30 },
+      { treatmentNumber: 2, rep: 2, date: '2026-12-18', daa: 35, flowerWeight: 12 },
+      { treatmentNumber: 2, rep: 3, date: '2026-12-18', daa: 35, flowerWeight: 18 },
+      { treatmentNumber: 3, rep: 1, date: '2026-12-18', daa: 35, flowerWeight: 12 },
+      { treatmentNumber: 3, rep: 2, date: '2026-12-18', daa: 35, flowerWeight: 10 },
+      { treatmentNumber: 3, rep: 3, date: '2026-12-18', daa: 35, flowerWeight: 26 },
+    ];
+    const nonSigAnova = calculateAnovaRCB(nonSigRows, 'flowerWeight', 'nutrition', 'RCBD', {
+      trialStartDate: '2026-11-13',
+      expectedTreatments: 3,
+    });
+    expect(nonSigAnova.error).toBeUndefined();
+    expect(nonSigAnova.p_value).toBeGreaterThanOrEqual(0.05);
+    Object.values(nonSigAnova.treatmentMeans).forEach(tm => {
+      expect(tm.group).toBe('a');
+    });
+
+    // (c) compileAgronomicInterpretation distinguishes zero_error_variance from identical-across-all-treatments
+    const interp = compileAgronomicInterpretation(
+      bulkRows,
+      [{ key: 'flowerWeight', label: 'Flower Weight (g)' }],
+      ['Untreated Control', 'NPK-1', 'NPK-2', 'NPK-3', 'NPK-4'],
+      'nutrition',
+      'RCBD',
+      '2026-11-13'
+    );
+    expect(interp).toContain('zero variance');
+    expect(interp).not.toContain('Measurements were identical across all treatments and replicates');
+
+    // (d) Project-wide report with Untreated Control first and unsorted bulk-divided picking dates
+    const project = {
+      ID: 'PROJ-BULK-1',
+      Name: 'Bulk Divided Flower Weight Trial',
+      Category: 'nutrition',
+      Design: 'PotTrial',
+      StartDate: '2026-11-13',
+      PotBlocks: 4,
+    };
+    const trials = [];
+    trtVals.forEach((wt, tIdx) => {
+      const tName = tIdx === 0 ? 'Untreated Control' : `NPK-${tIdx}`;
+      for (let rep = 1; rep <= 4; rep++) {
+        trials.push({
+          ID: `B-${tIdx}-${rep}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: tName,
+          IsControl: tIdx === 0,
+          Replication: rep,
+          Block: rep,
+          PlotNumber: `${tIdx + 1}0${rep}`,
+          Date: '2026-11-13',
+          // Intentionally unsorted dates: 31-Dec, 04-Dec, 18-Dec
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-12-31', daa: 48, flowerWeight: wt },
+            { date: '2026-12-04', daa: 21, flowerWeight: wt },
+            { date: '2026-12-18', daa: 35, flowerWeight: wt },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    });
+
+    const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    await gen.createNarrativeSheet();
+    await gen.createPostHarvestSheet();
+
+    const narrWs = gen.workbook.getWorksheet('Narrative');
+    const narrRows = getWorksheetRows(narrWs);
+    const sigRow = narrRows.find(r => r[0] === 'Statistical Significance Detected');
+    expect(sigRow).toBeDefined();
+    expect(String(sigRow[1])).toContain('No');
+
+    // Fallback Study Conclusions must NEVER compare "Untreated Control" against "the untreated control"
+    const conclusionVal = String(narrWs.getCell('A17').value || '');
+    expect(conclusionVal).not.toMatch(/Treatment\s+"Untreated Control".*untreated control/i);
+
+    // Observation Timeline dates sorted chronologically (04-Dec -> 18-Dec -> 31-Dec)
+    const timelineRow = narrRows.find(r => r[0] === 'Observation Timeline');
+    expect(timelineRow).toBeDefined();
+    const timelineStr = String(timelineRow[1]);
+    expect(timelineStr.indexOf('04-Dec')).toBeLessThan(timelineStr.indexOf('18-Dec'));
+    expect(timelineStr.indexOf('18-Dec')).toBeLessThan(timelineStr.indexOf('31-Dec'));
+
+    // Post-Harvest Section 3 date headers sorted chronologically
+    const phRows = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest'));
+    const flHdrIdx = phRows.findIndex(r => String(r[0] || '').includes('Flower Weight (g) - Treatment Averages'));
+    expect(flHdrIdx).toBeGreaterThan(-1);
+    const flDateCols = phRows[flHdrIdx + 1].slice(1).map(String);
+    expect(flDateCols[0]).toContain('04-Dec');
+    expect(flDateCols[1]).toContain('18-Dec');
+    expect(flDateCols[2]).toContain('31-Dec');
+  });
 });
