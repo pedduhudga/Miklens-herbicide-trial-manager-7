@@ -22,6 +22,7 @@ import {
   calculateEfficacy,
 } from '../utils/categoryConfig.js';
 import { safeJsonParse, formatInvestigatorName } from '../utils/helpers.js';
+import { mergeHarvestPickingsWithEfficacy, calculateHarvestTotals } from '../utils/harvestUtils.js';
 import { performDoseResponseAnalysis } from '../utils/doseResponseUtils.js';
 import {
   calculateResidualsDiagnostics,
@@ -1500,23 +1501,41 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     allParamEntries.find(p => p.key === primaryField) ||
     (allParamEntries.length ? allParamEntries[0] : buildParameterEntry(primaryField));
 
-  // Yield parameter (if category supports yield or harvest data is present)
+  // Yield parameter (if category supports yield or harvest / flower+fruit yield data is present)
   const buildYieldEntry = async () => {
-    // Check if any trial has yield or harvest data
-    const hasYield = subTrials.some(t => {
+    const getTrialYieldValue = (t) => {
       const hData = safeJsonParse(t.HarvestDataJSON, {});
-      const yVal = toNum(t.Yield || t.YieldValue || t.yieldKgPlot || hData.actualMarketableWeight || hData.cumulativeMarketableYield || hData.cumulativeTotalYield);
-      return yVal !== null;
-    });
+      const directVal = toNum(t.Yield || t.YieldValue || t.yieldKgPlot || hData.actualMarketableWeight || hData.cumulativeMarketableYield || hData.cumulativeTotalYield);
+      if (directVal !== null) return directVal;
+      const bridgedPickings = mergeHarvestPickingsWithEfficacy(t, Array.isArray(hData.pickings) ? hData.pickings : []);
+      if (bridgedPickings.length > 0) {
+        const totals = calculateHarvestTotals(bridgedPickings);
+        return toNum(totals.cumulativeTotalYield || totals.totalMarketableWeight);
+      }
+      return null;
+    };
+
+    const getTrialYieldUnit = (t) => {
+      if (t.YieldUnit) return t.YieldUnit;
+      const hData = safeJsonParse(t.HarvestDataJSON, {});
+      if (hData.yieldUnit) return hData.yieldUnit;
+      const bridged = mergeHarvestPickingsWithEfficacy(t, Array.isArray(hData.pickings) ? hData.pickings : []);
+      return bridged[0]?.yieldUnit || 'g/pot';
+    };
+
+    // Check if any trial has yield or harvest data
+    const hasYield = subTrials.some(t => getTrialYieldValue(t) !== null);
     if (!hasYield) return null;
 
     const yieldMeans = {};
+    let dominantUnit = 'g/pot';
     for (const key of treatmentKeys) {
       const { name, trials: tTrials } = treatmentMap[key];
       const vals = tTrials
         .map(t => {
-          const hData = safeJsonParse(t.HarvestDataJSON, {});
-          return toNum(t.Yield || t.YieldValue || t.yieldKgPlot || hData.actualMarketableWeight || hData.cumulativeMarketableYield || hData.cumulativeTotalYield);
+          const u = getTrialYieldUnit(t);
+          if (u) dominantUnit = u;
+          return getTrialYieldValue(t);
         })
         .filter(v => v !== null);
       if (vals.length) yieldMeans[name] = descStats(vals);
@@ -1534,7 +1553,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
       }
     } catch (_e) { /* yield ANOVA optional */ }
 
-    return { means: yieldMeans, anova: yieldAnova };
+    return { means: yieldMeans, anova: yieldAnova, unit: dominantUnit };
   };
   const yieldEntry = await buildYieldEntry();
 

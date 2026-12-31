@@ -58,7 +58,7 @@ const PhotoComparisonModal = lazy(() => import('../components/PhotoComparisonMod
 const ProjectBatchObservationModal = lazy(() => import('../components/trials/ProjectBatchObservationModal.jsx'));
 const ProjectDataHealthModal = lazy(() => import('../components/projects/ProjectDataHealthModal.jsx'));
 import { applyDataCorrection } from '../utils/dataQualityDoctor.js';
-import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
+import { mergePlotObservationForDate, buildMassObservationPayload, syncYieldObsToHarvestData } from '../utils/massObservationUtils.js';
 const BatchApplicationModal = lazy(() => import('../components/trials/BatchApplicationModal.jsx'));
 const TrialApplicationModal = lazy(() => import('../components/trials/TrialApplicationModal.jsx'));
 const TrialHarvestPickingModal = lazy(() => import('../components/trials/TrialHarvestPickingModal.jsx'));
@@ -92,7 +92,8 @@ import {
 } from '../utils/agronomicInputs.js';
 import {
   normalizePickingItem,
-  calculateHarvestTotals as calcHarvestTotalsScientific
+  calculateHarvestTotals as calcHarvestTotalsScientific,
+  mergeHarvestPickingsWithEfficacy,
 } from '../utils/harvestUtils.js';
 import { logger } from '../utils/logger.js';
 import { toastService } from '../services/toastService.js';
@@ -1380,10 +1381,23 @@ export default function Trials({ onMenuClick }) {
       const calculatedRating = calculateResultRating(efficacyData, isCtrl, trialCat, trial);
       const finalRating = entry.rating || calculatedRating;
 
+      const nextHarvestJson = hasAnyYield
+        ? JSON.stringify(syncYieldObsToHarvestData(trial.HarvestDataJSON, {
+            date,
+            daa: resolvedDaa,
+            flowerCount: hasFlowerCount ? parseFloat(entry.flowerCount) : null,
+            flowerWeight: hasFlowerWeight ? parseFloat(entry.flowerWeight) : null,
+            fruitCount: hasFruitCount ? parseFloat(entry.fruitCount) : null,
+            fruitWeight: hasFruitWeight ? parseFloat(entry.fruitWeight) : null,
+            notes: entry.notes || generalNotes || '',
+          }))
+        : null;
+
       const updatedTrial = {
         ...trial,
         Category: trialCat,
         EfficacyDataJSON: JSON.stringify(efficacyData),
+        ...(nextHarvestJson ? { HarvestDataJSON: nextHarvestJson } : {}),
         Result: finalRating,
         isManualRating: !!entry.rating,
         UpdatedAt: new Date().toISOString(),
@@ -1394,6 +1408,7 @@ export default function Trials({ onMenuClick }) {
         ID: updatedTrial.ID,
         Category: trialCat,
         EfficacyDataJSON: updatedTrial.EfficacyDataJSON,
+        ...(nextHarvestJson ? { HarvestDataJSON: nextHarvestJson } : {}),
         Result: updatedTrial.Result,
         isManualRating: updatedTrial.isManualRating,
         UpdatedAt: updatedTrial.UpdatedAt,
@@ -2808,6 +2823,8 @@ export default function Trials({ onMenuClick }) {
           photos: data.photos ?? []
         }];
       }
+      // Backward-compatible read bridge: include Flower & Fruit Yield observations from EfficacyDataJSON
+      pickings = mergeHarvestPickingsWithEfficacy(detailTrial, pickings);
       const totals = calcHarvestTotalsScientific(pickings);
       queueMicrotask(() => setHarvestForm({
         pickings,

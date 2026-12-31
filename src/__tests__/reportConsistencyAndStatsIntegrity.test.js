@@ -683,4 +683,97 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
       expect(String(chlorosisSummaryRow[11])).toContain('Low incidence / near-zero mean');
     }
   });
+
+  it('bridges Flower & Fruit Yield from EfficacyDataJSON into Post-Harvest sheet (in grams), runs Cumulative Yield ANOVA, sorts Chartwork chronologically, and falls back to latest complete post-app date', async () => {
+    const startDate = '2026-11-13';
+    const project = {
+      ID: 'PROJ-YIELD-1',
+      Name: 'Marigold Yield Trial',
+      Category: 'nutrition',
+      Design: 'PotTrial',
+      StartDate: startDate,
+      PotRows: 4,
+      PotCols: 2,
+      PotBlocks: 2,
+    };
+    const treatments = ['Untreated Control', 'NPK Gold'];
+    const trials = [];
+    for (let rep = 1; rep <= 2; rep++) {
+      for (let tIdx = 0; tIdx < treatments.length; tIdx++) {
+        const isCtrl = tIdx === 0;
+        const baseWt = isCtrl ? 20 + rep * 2 : 35 + rep * 3;
+        trials.push({
+          ID: `TR-${tIdx + 1}-${rep}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: treatments[tIdx],
+          IsControl: isCtrl,
+          Replication: rep,
+          Block: rep,
+          PlotNumber: `${tIdx + 1}0${rep}`,
+          Date: startDate,
+          EfficacyDataJSON: JSON.stringify([
+            // Out-of-order dates: incomplete 01-Dec (only 2 of 4 plots!) appears before 12-Nov baseline
+            ...(rep === 1 ? [{ date: '2026-12-01', daa: 18, visualVigor: isCtrl ? 7 : 8 }] : []),
+            { date: '2026-11-12', daa: -1, visualVigor: 8, plantHeight: 50 },
+            // Complete post-application assessment on 18-Nov (all 4 units)
+            { date: '2026-11-18', daa: 5, visualVigor: isCtrl ? 8 : 9, plantHeight: isCtrl ? 60 : 68 },
+            // Flower yield saved ONLY in EfficacyDataJSON (no HarvestDataJSON!)
+            { date: '2026-12-04', daa: 21, flowerCount: isCtrl ? 4 : 8, flowerWeight: baseWt },
+            { date: '2026-12-18', daa: 35, flowerCount: isCtrl ? 5 : 9, flowerWeight: baseWt + 5 },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    }
+
+    const gen = new AdvancedReportGenerator(trials, 'nutrition', project);
+    await gen.createChartworkSheet();
+    await gen.createPostHarvestSheet();
+    await gen.createAOVMeansTable();
+
+    // 1. Synthesized pickings loaded in grams (never mislabeled kg)
+    expect(gen.harvestPickings.length).toBe(8);
+    expect(gen.harvestPickings[0].yieldUnit).toBe('g/pot');
+
+    const phRows = getWorksheetRows(gen.workbook.getWorksheet('Post-Harvest'));
+    const phText = phRows.flat().map(v => String(v ?? '')).join(' | ');
+    expect(phText).toContain('Flower Weight (g)');
+    expect(phText).toContain('Marketable Yield (g)');
+    expect(phText).not.toContain('Marketable Yield (kg)');
+    expect(phText).toContain('CUMULATIVE YIELD ANOVA (g');
+    expect(phText).toContain('Mass Obs');
+
+    // 2. Chartwork columns sorted strictly chronologically and baseline suppresses % improvement
+    const cwWs = gen.workbook.getWorksheet('Chartwork');
+    const cwHeaders = cwWs.getRow(3).values.slice(1);
+    expect(cwHeaders[1]).toBe('12-Nov-2026');
+    expect(cwHeaders[2]).toBe('18-Nov-2026');
+    expect(cwHeaders[3]).toBe('01-Dec-2026');
+    const cwRows = getWorksheetRows(cwWs);
+    const impRow = cwRows.find(r => String(r[0] || '').includes('Improvement of NPK Gold'));
+    expect(impRow).toBeDefined();
+    expect(impRow[1]).toBe('N/A – Pre-App Baseline');
+
+    // 3. Incomplete 01-Dec date (2/4 units) falls back to complete 18-Nov date (4/4 units)
+    const vigorSlice = selectIndependentAssessmentSlice(gen.observations, 'visualVigor', {
+      trialStartDate: startDate,
+      expectedTreatments: 2,
+    });
+    expect(vigorSlice.analyzedDate).toBe('2026-11-18');
+    expect(vigorSlice.sliceData.length).toBe(4);
+
+    // 4. Rule 5 reports dynamic flagged plots rather than hardcoded "Plot 103 = 0 cm"
+    const qcAudit = runReportQualityControlAudit(
+      gen.observations,
+      gen.activeFields,
+      gen.treatmentNames,
+      gen.design,
+      null,
+      gen.trial
+    );
+    const rule5 = qcAudit.rules.find(r => r.ruleNumber === 5);
+    expect(rule5.finding).not.toContain('Plot 103 = 0 cm');
+  });
 });

@@ -115,6 +115,11 @@ export function normalizePickingItem(raw, idx = 0, defaultPlotAreaM2 = null) {
     actualFruitCount: raw.actualFruitCount !== '' && raw.actualFruitCount !== undefined ? raw.actualFruitCount : (raw.fruitCount ?? ''),
     actualMarketableWeight: raw.actualMarketableWeight !== '' && raw.actualMarketableWeight !== undefined ? raw.actualMarketableWeight : (raw.marketableWeight ?? ''),
     actualUnmarketableWeight: raw.actualUnmarketableWeight !== '' && raw.actualUnmarketableWeight !== undefined ? raw.actualUnmarketableWeight : (raw.unmarketableWeight ?? ''),
+    flowerCount: raw.flowerCount ?? null,
+    flowerWeight: raw.flowerWeight ?? null,
+    fruitCount: raw.fruitCount ?? null,
+    fruitWeight: raw.fruitWeight ?? null,
+    source: raw.source || 'harvest',
     totalWeight: totalWeight > 0 ? parseFloat(totalWeight.toFixed(2)) : '',
     marketableRatio: marketableRatio !== '' ? `${marketableRatio}%` : '',
     yieldUnit: raw.yieldUnit || 'g/pot',
@@ -239,6 +244,70 @@ export function calculateHarvestTotals(pickingsList = [], defaultPlotAreaM2 = nu
 }
 
 /**
+ * Backward-compatible read bridge: synthesizes picking entries from EfficacyDataJSON
+ * observations carrying numeric flowerCount / flowerWeight / fruitCount / fruitWeight
+ * (or totalFruitWeight) for dates not already present in HarvestDataJSON.pickings.
+ */
+export function mergeHarvestPickingsWithEfficacy(trial = {}, basePickings = []) {
+  const normKey = (val) => {
+    const m = String(val || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    const dmy = String(val || '').trim().match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+    return String(val || '').trim().slice(0, 10);
+  };
+
+  const result = Array.isArray(basePickings) ? basePickings.map(p => ({ ...p })) : [];
+  const existingDates = new Set(result.map(p => normKey(p.harvestDate || p.date)).filter(Boolean));
+  const eff = safeJsonParse(trial?.EfficacyDataJSON, []);
+  if (Array.isArray(eff)) {
+    const toPosNum = (v) => {
+      const n = parseFloat(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const toOptNum = (v) => {
+      if (v === '' || v === null || v === undefined) return null;
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    eff.forEach((obs, idx) => {
+      if (!obs || obs.isInvalid || obs.isPrecluded) return;
+      const dKey = normKey(obs.date);
+      if (!dKey || existingDates.has(dKey)) return;
+      const flCnt = toPosNum(obs.flowerCount);
+      const flWt = toPosNum(obs.flowerWeight);
+      const frCnt = toPosNum(obs.fruitCount);
+      const frWt = toPosNum(obs.fruitWeight !== undefined && obs.fruitWeight !== null && obs.fruitWeight !== '' ? obs.fruitWeight : obs.totalFruitWeight);
+      if (!(flWt > 0 || frWt > 0 || flCnt > 0 || frCnt > 0)) return;
+      existingDates.add(dKey);
+      const totalWt = parseFloat((frWt + flWt).toFixed(2));
+      const totalCnt = frCnt + flCnt;
+      result.push({
+        id: `mo_eff_${trial?.ID || 't'}_${dKey}_${idx}`,
+        pickingNumber: result.length + 1,
+        harvestDate: dKey,
+        daa: obs.daa ?? null,
+        yieldUnit: 'g/pot',
+        actualMarketableWeight: totalWt,
+        actualUnmarketableWeight: 0,
+        actualFruitCount: totalCnt > 0 ? totalCnt : '',
+        flowerCount: toOptNum(obs.flowerCount),
+        flowerWeight: toOptNum(obs.flowerWeight),
+        fruitCount: toOptNum(obs.fruitCount),
+        fruitWeight: toOptNum(obs.fruitWeight !== undefined && obs.fruitWeight !== null && obs.fruitWeight !== '' ? obs.fruitWeight : obs.totalFruitWeight),
+        source: 'mass-observation',
+        notes: obs.notes && obs.notes !== 'Mass observation entry' ? obs.notes : 'From Mass Observation (Flower & Fruit Yield)',
+        photos: [],
+      });
+    });
+  }
+
+  result.sort((a, b) => normKey(a.harvestDate || a.date).localeCompare(normKey(b.harvestDate || b.date)));
+  return result.map((p, idx) => ({ ...p, pickingNumber: idx + 1 }));
+}
+
+/**
  * Aggregates harvest pickings and yield data across all sub-trials/plots in a project.
  */
 export function aggregateProjectHarvest(subTrials = []) {
@@ -289,10 +358,13 @@ export function aggregateProjectHarvest(subTrials = []) {
         actualMarketableWeight: hData.actualMarketableWeight || trial.YieldValue || '',
         actualUnmarketableWeight: hData.actualUnmarketableWeight || '',
         actualFruitCount: hData.actualFruitCount || '',
-        yieldUnit: trial.YieldUnit || 'kg/plot',
+        yieldUnit: trial.YieldUnit || hData.yieldUnit || 'kg/plot',
         notes: hData.notes || '',
       }];
     }
+
+    // Backward-compatible read bridge for Flower & Fruit Yield saved in EfficacyDataJSON
+    pList = mergeHarvestPickingsWithEfficacy(trial, pList);
 
     const trialPlotAreaM2 = parseFloat(trial.PlotAreaM2 || trial.NetPlotAreaM2 || trial.PlotArea || 0) ||
       (trial.PlotSize ? getPlotAreaHectares(trial.PlotSize) * 10000 : 0);

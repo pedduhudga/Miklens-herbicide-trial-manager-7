@@ -143,6 +143,11 @@ export default function TrialDetailHarvestTab({
                                   <span className="bg-emerald-100 text-emerald-800 text-xs font-black px-2.5 py-0.5 rounded-md">
                                     Picking #{p.pickingNumber || (pIdx + 1)}
                                   </span>
+                                  {p.source === 'mass-observation' && (
+                                    <span className="text-[10px] bg-violet-50 text-violet-700 border border-violet-200 px-2 py-0.5 rounded-full font-bold">
+                                      From Mass Obs
+                                    </span>
+                                  )}
                                   <span className="text-xs font-semibold text-slate-500">
                                     {p.harvestDate ? formatDateTime(p.harvestDate) : 'No date'}
                                   </span>
@@ -206,6 +211,20 @@ export default function TrialDetailHarvestTab({
                                   <span className="font-bold text-emerald-700">{pRatio ? `${pRatio}%` : '—'}</span>
                                 </div>
                               </div>
+                              {(p.flowerCount > 0 || p.flowerWeight > 0 || p.fruitCount > 0 || p.fruitWeight > 0) && (
+                                <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
+                                  {(p.flowerCount > 0 || p.flowerWeight > 0) && (
+                                    <span className="px-2 py-0.5 rounded-md bg-pink-50 text-pink-700 border border-pink-200 font-semibold">
+                                      🌸 Flowers: {p.flowerCount > 0 ? `${p.flowerCount} count` : '—'} • {p.flowerWeight > 0 ? `${p.flowerWeight} g` : '—'}
+                                    </span>
+                                  )}
+                                  {(p.fruitCount > 0 || p.fruitWeight > 0) && (
+                                    <span className="px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200 font-semibold">
+                                      🍅 Fruits: {p.fruitCount > 0 ? `${p.fruitCount} count` : '—'} • {p.fruitWeight > 0 ? `${p.fruitWeight} g` : '—'}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {p.notes && (
                                 <p className="text-xs text-slate-600 mt-2 italic bg-white px-2 py-1 rounded border border-slate-100">“{p.notes}”</p>
                               )}

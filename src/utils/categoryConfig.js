@@ -135,6 +135,10 @@ export const CATEGORIES = {
       // Req 5.2 — AUDPC field
       { key: 'AUDPC', label: 'AUDPC (Area Under Disease Progress Curve)', type: 'number', min: 0 },
       { key: 'sporulationScore', label: 'Sporulation / Pustule Score (0-10)', type: 'number', min: 0, max: 10 },
+      { key: 'flowerCount', label: 'Flower Count', type: 'number', min: 0 },
+      { key: 'flowerWeight', label: 'Flower Weight (g)', type: 'number', min: 0 },
+      { key: 'fruitCount', label: 'Fruit Count', type: 'number', min: 0 },
+      { key: 'fruitWeight', label: 'Total Fruit Weight (g)', type: 'number', min: 0 },
     ],
     formulationFields: [
       { key: 'ModeOfAction', label: 'Mode of Action (FRAC Group)', type: 'text', placeholder: 'e.g. Group 3 - DMI (Triazole)' },
@@ -211,6 +215,10 @@ export const CATEGORIES = {
       { key: 'sootyMoldSeverity', label: 'Sooty Mold Severity (0-10)', type: 'number', min: 0, max: 10 },
       { key: 'frassIncidence', label: 'Frass Presence Score (0-10)', type: 'number', min: 0, max: 10 },
       { key: 'leafCurlingSeverity', label: 'Leaf Curling Severity (0-10)', type: 'number', min: 0, max: 10 },
+      { key: 'flowerCount', label: 'Flower Count', type: 'number', min: 0 },
+      { key: 'flowerWeight', label: 'Flower Weight (g)', type: 'number', min: 0 },
+      { key: 'fruitCount', label: 'Fruit Count', type: 'number', min: 0 },
+      { key: 'fruitWeight', label: 'Total Fruit Weight (g)', type: 'number', min: 0 },
     ],
     formulationFields: [
       { key: 'ModeOfAction', label: 'Mode of Action (IRAC Group)', type: 'text', placeholder: 'e.g. Group 1A - Carbamate' },
@@ -289,6 +297,10 @@ export const CATEGORIES = {
       { key: 'leafGlossScore', label: 'Leaf Gloss / Luster (0-10)', type: 'number', min: 0, max: 10 },
       { key: 'flowerStage', label: 'Flower Stage', type: 'select', options: ['none', 'bud', 'open', 'setting', 'drop'] },
       { key: 'fruitHealthScore', label: 'Fruit Health Score (0-10)', type: 'number', min: 0, max: 10 },
+      { key: 'flowerCount', label: 'Flower Count', type: 'number', min: 0 },
+      { key: 'flowerWeight', label: 'Flower Weight (g)', type: 'number', min: 0 },
+      { key: 'fruitCount', label: 'Fruit Count', type: 'number', min: 0 },
+      { key: 'fruitWeight', label: 'Total Fruit Weight (g)', type: 'number', min: 0 },
     ],
     formulationFields: [
       { key: 'NutrientComposition', label: 'Nutrient Composition (N-P-K)', type: 'text', placeholder: 'e.g. 46-0-0 (Urea)' },
@@ -370,6 +382,10 @@ export const CATEGORIES = {
       { key: 'leafGlossScore', label: 'Leaf Gloss / Luster (0-10)', type: 'number', min: 0, max: 10 },
       { key: 'flowerStage', label: 'Flower Stage', type: 'select', options: ['none', 'bud', 'open', 'setting', 'drop'] },
       { key: 'fruitHealthScore', label: 'Fruit Health Score (0-10)', type: 'number', min: 0, max: 10 },
+      { key: 'flowerCount', label: 'Flower Count', type: 'number', min: 0 },
+      { key: 'flowerWeight', label: 'Flower Weight (g)', type: 'number', min: 0 },
+      { key: 'fruitCount', label: 'Fruit Count', type: 'number', min: 0 },
+      { key: 'fruitWeight', label: 'Total Fruit Weight (g)', type: 'number', min: 0 },
     ],
     formulationFields: [
       { key: 'ActiveIngredients', label: 'Active Biological Agents', type: 'text', placeholder: 'e.g. Ascophyllum nodosum extract' },

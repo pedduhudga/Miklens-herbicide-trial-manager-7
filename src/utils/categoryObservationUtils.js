@@ -41,6 +41,16 @@ export function normalizeObservation(rawObs = {}, categoryId = 'herbicide') {
     if (n !== null) obs[primaryField] = n;
   }
 
+  // Preserve Flower & Fruit Yield fields and map legacy totalFruitWeight -> fruitWeight
+  const flCnt = toNum(obs.flowerCount);
+  const flWt = toNum(obs.flowerWeight);
+  const frCnt = toNum(obs.fruitCount);
+  const frWt = toNum(obs.fruitWeight !== undefined && obs.fruitWeight !== null && obs.fruitWeight !== '' ? obs.fruitWeight : obs.totalFruitWeight);
+  if (flCnt !== null) obs.flowerCount = flCnt;
+  if (flWt !== null) obs.flowerWeight = flWt;
+  if (frCnt !== null) obs.fruitCount = frCnt;
+  if (frWt !== null) obs.fruitWeight = frWt;
+
   // Remove herbicide-only fields to avoid accidental fallbacks
   if (categoryId !== 'herbicide') {
     if (obs.weedCover !== undefined) delete obs.weedCover;

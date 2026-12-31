@@ -380,12 +380,16 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
 
   // Rule 5: Raw Observation Preservation & Audit Trail
   const anomalies = detectAnomalousObservations(observations, activeFields);
+  const flaggedPreview = anomalies
+    .slice(0, 3)
+    .map(a => `Plot ${a.plot} (${a.fieldLabel}) = ${a.value}`)
+    .join(', ');
   rules.push({
     ruleNumber: 5,
     ruleName: 'Raw Data Preservation & Audit Trail',
     passed: true,
     finding: anomalies.length > 0
-      ? `PASS — ${anomalies.length} unverified observation(s) flagged with audit trail (e.g. Plot 103 = 0 cm, Plot 204 = 61). Original measurements preserved in raw dataset without silent deletion or alteration.`
+      ? `PASS — ${anomalies.length} unverified observation(s) flagged with audit trail (${flaggedPreview}${anomalies.length > 3 ? `, +${anomalies.length - 3} more` : ''}). Original measurements preserved in raw dataset without silent deletion or alteration.`
       : `PASS — All observations conform to standard distributional boundaries; audit trail intact.`
   });
 
@@ -503,12 +507,38 @@ export function selectIndependentAssessmentSlice(data, metricKey, options = {}) 
     baselineDatesExcluded = allBuckets.length - postAppBuckets.length;
     const candidateBuckets = postAppBuckets.length > 0 ? postAppBuckets : allBuckets;
 
-    // Sort newest date / highest DAA first, prefer latest date with >= 2 treatments
-    const sortedBuckets = candidateBuckets.sort((a, b) => {
-      if (a.normDate && b.normDate && a.normDate !== b.normDate) return b.normDate.localeCompare(a.normDate);
-      return (b.daa ?? -999) - (a.daa ?? -999);
-    });
-    chosenBucket = sortedBuckets.find(b => b.treatments.size >= 2) || sortedBuckets[0];
+    // Count distinct experimental units (treatment × replication) per date bucket so
+    // incomplete latest dates (e.g. 12/32 plots) gracefully fall back to the latest
+    // complete post-application assessment date (e.g. n = 20 units on DAA 5).
+    const sortedBuckets = candidateBuckets
+      .map(b => {
+        const units = new Set();
+        b.rows.forEach(obs => {
+          const trt = parseInt(obs.treatmentNumber || obs.treatment || obs.Treatment || 1);
+          const rep = parseInt(obs.replication || obs.rep || obs.Replication || 1);
+          units.add(`${trt}_${rep}`);
+        });
+        b.unitCount = units.size;
+        return b;
+      })
+      .sort((a, b) => {
+        if (a.normDate && b.normDate && a.normDate !== b.normDate) return b.normDate.localeCompare(a.normDate);
+        return (b.daa ?? -999) - (a.daa ?? -999);
+      });
+
+    const eligibleBuckets = sortedBuckets.filter(b => b.treatments.size >= 2);
+    const maxUnits = eligibleBuckets.length > 0
+      ? Math.max(...eligibleBuckets.map(b => b.unitCount))
+      : 0;
+    const minCompleteUnits = options.expectedTreatments
+      ? Math.max(options.expectedTreatments * 2, Math.ceil(maxUnits * 0.8))
+      : Math.ceil(maxUnits * 0.8);
+
+    chosenBucket =
+      eligibleBuckets.find(b => b.unitCount >= minCompleteUnits) ||
+      eligibleBuckets.find(b => b.unitCount === maxUnits) ||
+      eligibleBuckets[0] ||
+      sortedBuckets[0];
   }
 
   // Collapse any duplicate sub-samples per experimental unit (treatment × replication) on that date

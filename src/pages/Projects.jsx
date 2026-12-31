@@ -48,7 +48,7 @@ const ProjectSideBySideView = lazy(() => import('../components/projects/ProjectS
 const ProjectReportColumnsModal = lazy(() => import('../components/projects/ProjectReportColumnsModal.jsx'));
 const ProjectGreenhousePotGrid = lazy(() => import('../components/projects/ProjectGreenhousePotGrid.jsx'));
 import { scanProjectDataHealth, applyDataCorrection } from '../utils/dataQualityDoctor.js';
-import { mergePlotObservationForDate, buildMassObservationPayload } from '../utils/massObservationUtils.js';
+import { mergePlotObservationForDate, buildMassObservationPayload, syncYieldObsToHarvestData } from '../utils/massObservationUtils.js';
 import {
   normalizeApplicationItem,
   parseAgronomicInputLog
@@ -1338,16 +1338,21 @@ export default function Projects({ onMenuClick }) {
 
         const hasPlantHeight = entry.plantHeight !== '' && entry.plantHeight != null && !isNaN(parseFloat(entry.plantHeight));
         const hasValue = entry.metricValue !== '' && entry.metricValue != null && !isNaN(parseFloat(entry.metricValue));
+        const hasFlowerCount = entry.flowerCount !== '' && entry.flowerCount != null && !isNaN(parseFloat(entry.flowerCount));
+        const hasFlowerWeight = entry.flowerWeight !== '' && entry.flowerWeight != null && !isNaN(parseFloat(entry.flowerWeight));
+        const hasFruitCount = entry.fruitCount !== '' && entry.fruitCount != null && !isNaN(parseFloat(entry.fruitCount));
+        const hasFruitWeight = entry.fruitWeight !== '' && entry.fruitWeight != null && !isNaN(parseFloat(entry.fruitWeight));
+        const hasAnyYield = hasFlowerCount || hasFlowerWeight || hasFruitCount || hasFruitWeight;
         const hasRating = !!entry.rating;
         const hasNotes = !!(entry.notes && entry.notes.trim());
         const isCtrl = trial.IsControl === true || trial.IsControl === 'true';
-        // Skip untouched controls where only default 'Control' rating is set with no height/metric/notes
-        if (!hasPlantHeight && !hasValue && !hasNotes && (!hasRating || (isCtrl && entry.rating === 'Control' && trial.Result === 'Control'))) continue;
+        // Skip untouched controls where only default 'Control' rating is set with no height/metric/yield/notes
+        if (!hasPlantHeight && !hasValue && !hasAnyYield && !hasNotes && (!hasRating || (isCtrl && entry.rating === 'Control' && trial.Result === 'Control'))) continue;
 
         const trialCat = trial.Category || activeCategory || 'herbicide';
         const existingEff = validateEfficacyData(safeJsonParse(trial.EfficacyDataJSON, []), trialCat, true);
 
-        const nextEff = (hasPlantHeight || hasValue || hasNotes || bbchStage)
+        const nextEff = (hasPlantHeight || hasValue || hasAnyYield || hasNotes || bbchStage)
           ? mergePlotObservationForDate({
               trial,
               efficacyData: existingEff,
@@ -1355,6 +1360,10 @@ export default function Projects({ onMenuClick }) {
               daa: resolvedDaa,
               heightVal: hasPlantHeight ? parseFloat(entry.plantHeight) : null,
               numVal: hasValue ? parseFloat(entry.metricValue) : null,
+              flowerCount: hasFlowerCount ? parseFloat(entry.flowerCount) : null,
+              flowerWeight: hasFlowerWeight ? parseFloat(entry.flowerWeight) : null,
+              fruitCount: hasFruitCount ? parseFloat(entry.fruitCount) : null,
+              fruitWeight: hasFruitWeight ? parseFloat(entry.fruitWeight) : null,
               rating: entry.rating || '',
               entryNotes: entry.notes || '',
               generalNotes: generalNotes || '',
@@ -1364,10 +1373,23 @@ export default function Projects({ onMenuClick }) {
             })
           : existingEff;
 
+        const nextHarvestJson = hasAnyYield
+          ? JSON.stringify(syncYieldObsToHarvestData(trial.HarvestDataJSON, {
+              date,
+              daa: resolvedDaa,
+              flowerCount: hasFlowerCount ? parseFloat(entry.flowerCount) : null,
+              flowerWeight: hasFlowerWeight ? parseFloat(entry.flowerWeight) : null,
+              fruitCount: hasFruitCount ? parseFloat(entry.fruitCount) : null,
+              fruitWeight: hasFruitWeight ? parseFloat(entry.fruitWeight) : null,
+              notes: entry.notes || generalNotes || '',
+            }))
+          : null;
+
         const updatedTrial = {
           ...trial,
           Category: trialCat,
           EfficacyDataJSON: JSON.stringify(nextEff),
+          ...(nextHarvestJson ? { HarvestDataJSON: nextHarvestJson } : {}),
           ...(entry.rating ? { Result: entry.rating, isManualRating: true } : {}),
           UpdatedAt: new Date().toISOString(),
         };
@@ -1377,6 +1399,7 @@ export default function Projects({ onMenuClick }) {
           ID: updatedTrial.ID,
           Category: trialCat,
           EfficacyDataJSON: updatedTrial.EfficacyDataJSON,
+          ...(nextHarvestJson ? { HarvestDataJSON: nextHarvestJson } : {}),
           ...(entry.rating ? { Result: updatedTrial.Result, isManualRating: true } : {}),
           UpdatedAt: updatedTrial.UpdatedAt,
         }, getAppState));

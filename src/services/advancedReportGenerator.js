@@ -8,6 +8,7 @@ import Chart from 'chart.js/auto';
 import { getCategoryConfig } from '../utils/categoryConfig.js';
 import { generateTextWithAI } from './multiProviderAI.js';
 import { getPlotAreaHectares, safeJsonParse } from '../utils/helpers.js';
+import { mergeHarvestPickingsWithEfficacy } from '../utils/harvestUtils.js';
 import { getBackupProjects } from './reportDataBuilder.js';
 import { calculateDAA, formatDaaLabel } from '../utils/dateUtils.js';
 import { SOFTWARE_BUILD_ID } from '../utils/version.js';
@@ -464,14 +465,22 @@ export class AdvancedReportGenerator {
             actualMarketableWeight: hData.actualMarketableWeight,
             actualUnmarketableWeight: hData.actualUnmarketableWeight,
             actualFruitCount: hData.actualFruitCount,
+            yieldUnit: hData.yieldUnit || t.YieldUnit || 'kg/plot',
             notes: hData.notes,
             photos: hData.photos || []
           }];
         }
+        // Backward-compatible read bridge for Flower & Fruit Yield saved in EfficacyDataJSON
+        pList = mergeHarvestPickingsWithEfficacy(t, pList);
+        const tName = t.FormulationName || 'Treated';
+        const trtNum = this.treatmentNames.indexOf(tName) + 1;
         return pList.map(p => ({
           ...p,
-          treatmentName: t.FormulationName || 'Treated',
-          plotNumber: t.PlotNumber || '1'
+          yieldUnit: p.yieldUnit || hData.yieldUnit || t.YieldUnit || 'g/pot',
+          treatmentName: tName,
+          treatmentNumber: trtNum > 0 ? trtNum : undefined,
+          rep: t.Replication || t.Block || 1,
+          plotNumber: t.PlotNumber || t.PotLabel || '1'
         }));
       });
 
@@ -556,14 +565,20 @@ export class AdvancedReportGenerator {
           actualMarketableWeight: hData.actualMarketableWeight,
           actualUnmarketableWeight: hData.actualUnmarketableWeight,
           actualFruitCount: hData.actualFruitCount,
+          yieldUnit: hData.yieldUnit || trialOrTrials.YieldUnit || 'kg/plot',
           notes: hData.notes,
           photos: hData.photos || []
         }];
       }
+      // Backward-compatible read bridge for Flower & Fruit Yield saved in EfficacyDataJSON
+      pList = mergeHarvestPickingsWithEfficacy(trialOrTrials, pList);
       this.harvestPickings = pList.map(p => ({
         ...p,
+        yieldUnit: p.yieldUnit || hData.yieldUnit || trialOrTrials.YieldUnit || 'g/pot',
         treatmentName: currentTrt,
-        plotNumber: trialOrTrials.PlotNumber || '1'
+        treatmentNumber: this.treatmentNames.indexOf(currentTrt) + 1 || 1,
+        rep: trialOrTrials.Replication || trialOrTrials.Block || 1,
+        plotNumber: trialOrTrials.PlotNumber || trialOrTrials.PotLabel || '1'
       }));
 
       const seenSinglePhotoKeys = new Set();
@@ -998,9 +1013,9 @@ export class AdvancedReportGenerator {
       // 5. Build Chartwork Sheet
       await this.createChartworkSheet();
       
-      // 6. Build Post-Harvest Sheet (ONLY if genuine harvest pickings or post-harvest yield/storage observations exist;
-      //    note word boundary \bloss\b so "leafGlossScore" never falsely matches "loss"!)
-      const postHarvestFieldRe = /harvest|yield|storage|firmness|\bloss\b|weightLoss|postHarvest/i;
+      // 6. Build Post-Harvest Sheet (if harvest pickings, synthesized flower/fruit yield pickings,
+      //    or post-harvest yield/storage observations exist; note \bloss\b so "leafGlossScore" never matches!)
+      const postHarvestFieldRe = /harvest|yield|storage|firmness|\bloss\b|weightLoss|postHarvest|flowerWeight|fruitWeight|totalFruitWeight|flowerCount|fruitCount/i;
       const hasHarvestPickings = (this.harvestPickings && this.harvestPickings.length > 0);
       const hasPostHarvestObs = this.activeFields.some(f => 
         postHarvestFieldRe.test(f.key)
@@ -2454,7 +2469,19 @@ export class AdvancedReportGenerator {
     ws.getCell('A1').value = 'TREATMENT MEANS BY TIMING (FORMULA CALCULATION)';
     ws.getCell('A1').font = { bold: true, size: 12 };
 
-    const dates = [...new Set(this.observations.map(o => o.date || this.trial.Date || 'N/A'))];
+    // Sort assessment dates strictly chronologically (pre-application baseline first, latest last)
+    const dates = [...new Set(this.observations.map(o => o.date || this.trial.Date || 'N/A'))].sort((a, b) => {
+      const ka = normalizeReportDateKey(a) || String(a);
+      const kb = normalizeReportDateKey(b) || String(b);
+      return ka.localeCompare(kb);
+    });
+    const trialStartKey = normalizeReportDateKey(this.trial?.Date);
+    const isBaselineDate = (d) => {
+      const dk = normalizeReportDateKey(d);
+      if (trialStartKey && dk && dk < trialStartKey) return true;
+      const matching = this.observations.filter(o => (o.date || this.trial.Date || 'N/A') === d);
+      return matching.length > 0 && matching.every(o => o.isPreApplicationBaseline || (o.daa !== undefined && o.daa !== null && Number(o.daa) < 0));
+    };
     
     ws.getRow(3).values = ['Metric / Treatment', ...dates];
     ws.getRow(3).font = { bold: true };
@@ -2534,6 +2561,10 @@ export class AdvancedReportGenerator {
 
         dates.forEach((date, colIdx) => {
           const cLetter = getColumnLetter(2 + colIdx);
+          if (isBaselineDate(date)) {
+            ws.getCell(`${cLetter}${r + offset + i}`).value = 'N/A – Pre-App Baseline';
+            return;
+          }
           const controlMean = trtMeansByDate[date]?.[0] ?? null;
           const trtMean = trtMeansByDate[date]?.[i] ?? null;
 
@@ -2592,6 +2623,20 @@ export class AdvancedReportGenerator {
 
     // 1. Render Sequential Multi-Harvest Pickings Log if available
     if (this.harvestPickings && this.harvestPickings.length > 0) {
+      // Respect actual picking unit (never mislabel grams as kg!)
+      const isGramUnit = this.harvestPickings.some(p => {
+        const u = String(p.yieldUnit || '').toLowerCase();
+        return u === 'g' || u.startsWith('g/') || u.startsWith('g_');
+      });
+      const weightUnitLabel = isGramUnit ? 'g' : 'kg';
+
+      const sortedPickings = [...this.harvestPickings].sort((a, b) => {
+        const da = normalizeReportDateKey(a.harvestDate || a.date) || '';
+        const db = normalizeReportDateKey(b.harvestDate || b.date) || '';
+        if (da !== db) return da.localeCompare(db);
+        return String(a.plotNumber || '').localeCompare(String(b.plotNumber || ''));
+      });
+
       ws.getCell(`A${curRow}`).value = '1. SEQUENTIAL HARVEST PICKINGS LOG';
       ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
       curRow++;
@@ -2601,11 +2646,15 @@ export class AdvancedReportGenerator {
         'Harvest Date',
         'Treatment Name',
         'Plot #',
-        'Marketable Yield (kg)',
-        'Unmarketable Yield (kg)',
-        'Total Yield (kg)',
+        'Flower Count',
+        'Flower Weight (g)',
+        'Fruit Count',
+        'Fruit Weight (g)',
+        `Marketable Yield (${weightUnitLabel})`,
+        `Unmarketable Yield (${weightUnitLabel})`,
+        `Total Yield (${weightUnitLabel})`,
         'Marketable %',
-        'Fruit / Plant Count',
+        'Source',
         'Quality Notes'
       ];
       ws.getRow(curRow).values = pickingHeaders;
@@ -2613,23 +2662,30 @@ export class AdvancedReportGenerator {
       ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '27AE60' } };
       curRow++;
 
-      this.harvestPickings.forEach((p, pIdx) => {
+      sortedPickings.forEach((p, pIdx) => {
         const mYield = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
         const uYield = parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
         const totYield = mYield + uYield;
         const mPct = totYield > 0 ? ((mYield / totYield) * 100).toFixed(1) + '%' : (mYield > 0 ? '100%' : '—');
-        const count = p.actualFruitCount ?? p.fruitCount ?? '—';
+        const flCnt = p.flowerCount !== null && p.flowerCount !== undefined && p.flowerCount !== '' ? p.flowerCount : '—';
+        const flWt = p.flowerWeight !== null && p.flowerWeight !== undefined && p.flowerWeight !== '' ? parseFloat(Number(p.flowerWeight).toFixed(2)) : '—';
+        const frCnt = p.fruitCount !== null && p.fruitCount !== undefined && p.fruitCount !== '' ? p.fruitCount : '—';
+        const frWt = p.fruitWeight !== null && p.fruitWeight !== undefined && p.fruitWeight !== '' ? parseFloat(Number(p.fruitWeight).toFixed(2)) : '—';
 
         ws.getRow(curRow).values = [
           `Picking ${p.pickingNumber || (pIdx + 1)}`,
           p.harvestDate || '—',
           p.treatmentName || '—',
           p.plotNumber || '—',
+          flCnt,
+          flWt,
+          frCnt,
+          frWt,
           mYield > 0 ? parseFloat(mYield.toFixed(2)) : (p.actualMarketableWeight ?? '—'),
           uYield > 0 ? parseFloat(uYield.toFixed(2)) : (p.actualUnmarketableWeight ?? '—'),
           totYield > 0 ? parseFloat(totYield.toFixed(2)) : '—',
           mPct,
-          count,
+          p.source === 'mass-observation' ? 'Mass Obs' : 'Harvest Log',
           p.notes || '—'
         ];
         if (pIdx % 2 === 1) {
@@ -2648,11 +2704,14 @@ export class AdvancedReportGenerator {
       const summaryHeaders = [
         'Treatment Name',
         'Total Pickings',
-        'Cumulative Marketable Yield (kg)',
-        'Cumulative Unmarketable Yield (kg)',
-        'Cumulative Total Yield (kg)',
+        'Total Flower Count',
+        'Cumulative Flower Weight (g)',
+        'Total Fruit Count',
+        'Cumulative Fruit Weight (g)',
+        `Cumulative Marketable Yield (${weightUnitLabel})`,
+        `Cumulative Unmarketable Yield (${weightUnitLabel})`,
+        `Cumulative Total Yield (${weightUnitLabel})`,
         'Overall Marketable %',
-        'Total Fruit / Specimen Count',
         '% Yield Gain vs Control'
       ];
       ws.getRow(curRow).values = summaryHeaders;
@@ -2663,7 +2722,7 @@ export class AdvancedReportGenerator {
       // Compute cumulative per treatment
       const trtSummaries = this.treatmentNames.map((tName, tIdx) => {
         const trtNum = tIdx + 1;
-        const trtPickings = this.harvestPickings.filter(p => {
+        const trtPickings = sortedPickings.filter(p => {
           if (p.treatmentName && String(p.treatmentName).trim().toLowerCase() === String(tName).trim().toLowerCase()) return true;
           if (p.treatmentNumber && Number(p.treatmentNumber) === trtNum) return true;
           return tIdx === 0 && !p.treatmentName;
@@ -2671,11 +2730,17 @@ export class AdvancedReportGenerator {
 
         let cumMarketable = 0;
         let cumUnmarketable = 0;
-        let cumCount = 0;
+        let cumFlowerCount = 0;
+        let cumFlowerWeight = 0;
+        let cumFruitCount = 0;
+        let cumFruitWeight = 0;
         trtPickings.forEach(p => {
           cumMarketable += parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
           cumUnmarketable += parseFloat(p.actualUnmarketableWeight ?? p.unmarketableWeight ?? 0) || 0;
-          cumCount += parseFloat(p.actualFruitCount ?? p.fruitCount ?? 0) || 0;
+          cumFlowerCount += parseFloat(p.flowerCount ?? 0) || 0;
+          cumFlowerWeight += parseFloat(p.flowerWeight ?? 0) || 0;
+          cumFruitCount += parseFloat(p.fruitCount ?? 0) || 0;
+          cumFruitWeight += parseFloat(p.fruitWeight ?? 0) || 0;
         });
         const cumTotal = cumMarketable + cumUnmarketable;
         const cumPct = cumTotal > 0 ? ((cumMarketable / cumTotal) * 100).toFixed(1) + '%' : (cumMarketable > 0 ? '100%' : '—');
@@ -2683,16 +2748,19 @@ export class AdvancedReportGenerator {
         return {
           treatmentName: tName,
           pickingsCount: trtPickings.length,
+          cumFlowerCount,
+          cumFlowerWeight,
+          cumFruitCount,
+          cumFruitWeight,
           cumMarketable,
           cumUnmarketable,
           cumTotal,
           cumPct,
-          cumCount
         };
       });
 
-      const controlTrt = trtSummaries.find(s => /untreated|utc|negative\s*control/i.test(s.treatmentName)) 
-        || trtSummaries.find(s => /control/i.test(s.treatmentName)) 
+      const controlTrt = trtSummaries.find(s => /untreated|utc|negative\s*control/i.test(s.treatmentName))
+        || trtSummaries.find(s => /control/i.test(s.treatmentName))
         || trtSummaries[0];
       const ctlYield = controlTrt?.cumMarketable || 0;
 
@@ -2708,11 +2776,14 @@ export class AdvancedReportGenerator {
         ws.getRow(curRow).values = [
           s.treatmentName,
           s.pickingsCount,
+          s.cumFlowerCount > 0 ? s.cumFlowerCount : '—',
+          s.cumFlowerWeight > 0 ? parseFloat(s.cumFlowerWeight.toFixed(2)) : '—',
+          s.cumFruitCount > 0 ? s.cumFruitCount : '—',
+          s.cumFruitWeight > 0 ? parseFloat(s.cumFruitWeight.toFixed(2)) : '—',
           parseFloat(s.cumMarketable.toFixed(2)),
           parseFloat(s.cumUnmarketable.toFixed(2)),
           parseFloat(s.cumTotal.toFixed(2)),
           s.cumPct,
-          s.cumCount > 0 ? s.cumCount : '—',
           diffStr
         ];
         if (sIdx % 2 === 1) {
@@ -2722,11 +2793,71 @@ export class AdvancedReportGenerator {
       });
 
       curRow += 2;
+
+      // 2b. RCBD ANOVA on Cumulative Yield (flower + fruit / marketable weight across all pickings per plot)
+      const plotCumMap = new Map();
+      sortedPickings.forEach((p) => {
+        const plotKey = `${p.treatmentNumber || p.treatmentName}_${p.plotNumber || '1'}_${p.rep || 1}`;
+        const mWt = parseFloat(p.actualMarketableWeight ?? p.marketableWeight ?? 0) || 0;
+        const flWt = parseFloat(p.flowerWeight ?? 0) || 0;
+        const frWt = parseFloat(p.fruitWeight ?? 0) || 0;
+        const pickYield = mWt > 0 ? mWt : (flWt + frWt);
+        if (!plotCumMap.has(plotKey)) {
+          plotCumMap.set(plotKey, {
+            treatment: p.treatmentName || 'Treated',
+            treatmentNumber: p.treatmentNumber || (this.treatmentNames.indexOf(p.treatmentName) + 1) || 1,
+            rep: p.rep || 1,
+            plot: p.plotNumber || '1',
+            date: 'CUMULATIVE',
+            daa: 999,
+            cumulativeYield: 0,
+            cumulativeFlowerWeight: 0,
+            cumulativeFruitWeight: 0,
+          });
+        }
+        const entry = plotCumMap.get(plotKey);
+        entry.cumulativeYield += pickYield;
+        entry.cumulativeFlowerWeight += flWt;
+        entry.cumulativeFruitWeight += frWt;
+      });
+      const cumPlotRows = Array.from(plotCumMap.values());
+      const cumAnova = calculateAnovaRCB(cumPlotRows, 'cumulativeYield', this.category, this.design, {
+        trialStartDate: null,
+        expectedTreatments: this.treatmentNames.length,
+        fieldLabel: `Cumulative Yield (${weightUnitLabel})`,
+      });
+      ws.getCell(`A${curRow}`).value = `2b. CUMULATIVE YIELD ANOVA (${weightUnitLabel} — All Picking Dates Summed per Plot)`;
+      ws.getCell(`A${curRow}`).font = { bold: true, size: 11, color: { rgb: '2980B9' } };
+      curRow++;
+      if (cumAnova && !cumAnova.error) {
+        ws.getRow(curRow).values = ['Source', 'DF', 'SS', 'MS', 'F-Value', 'Pr > F', 'LSD (0.05)', 'CV (%)', 'Grand Mean'];
+        ws.getRow(curRow).font = { bold: true, color: { rgb: 'FFFFFF' } };
+        ws.getRow(curRow).fill = { type: 'pattern', pattern: 'solid', fgColor: { rgb: '2C3E50' } };
+        curRow++;
+        ws.getRow(curRow).values = [
+          'Treatment',
+          cumAnova.dfTreatment,
+          parseFloat((cumAnova.ssTreatment || 0).toFixed(4)),
+          parseFloat((cumAnova.msTreatment || 0).toFixed(4)),
+          parseFloat((cumAnova.fValue || 0).toFixed(4)),
+          `${Number(cumAnova.p_value).toFixed(4)} ${cumAnova.p_value < 0.05 ? '*' : 'ns'}`,
+          cumAnova.lsd05 != null ? parseFloat(Number(cumAnova.lsd05).toFixed(4)) : '—',
+          cumAnova.cv != null ? `${Number(cumAnova.cv).toFixed(2)}%` : '—',
+          cumAnova.grandMean != null ? parseFloat(Number(cumAnova.grandMean).toFixed(2)) : '—',
+        ];
+        curRow++;
+      } else {
+        ws.getCell(`A${curRow}`).value = cumAnova?.error || 'NOT ANALYSED – Insufficient valid cumulative yield observations across treatments/blocks';
+        ws.getCell(`A${curRow}`).font = { italic: true, color: { rgb: '7F8C8D' } };
+        curRow++;
+      }
+
+      curRow += 2;
     }
 
     // 3. Observation harvest fields if present (word-boundary \bloss\b so "leafGlossScore" never matches!)
-    const harvestFields = this.activeFields.filter(f => 
-      /harvest|yield|storage|firmness|\bloss\b|weightLoss|postHarvest/i.test(f.key)
+    const harvestFields = this.activeFields.filter(f =>
+      /harvest|yield|storage|firmness|\bloss\b|weightLoss|postHarvest|flowerWeight|fruitWeight|totalFruitWeight|flowerCount|fruitCount/i.test(f.key)
     );
 
     if (harvestFields.length > 0) {
@@ -2979,7 +3110,19 @@ export class AdvancedReportGenerator {
     ws.getCell('A1').font = { bold: true, size: 14 };
 
     // Dynamic Chart rendering with Canvas/Chart.js
-    const dates = [...new Set(this.observations.map(o => o.date || this.trial.Date || 'N/A'))];
+    // Sort assessment dates strictly chronologically (pre-application baseline first, latest last)
+    const dates = [...new Set(this.observations.map(o => o.date || this.trial.Date || 'N/A'))].sort((a, b) => {
+      const ka = normalizeReportDateKey(a) || String(a);
+      const kb = normalizeReportDateKey(b) || String(b);
+      return ka.localeCompare(kb);
+    });
+    const trialStartKey = normalizeReportDateKey(this.trial?.Date);
+    const isBaselineDate = (d) => {
+      const dk = normalizeReportDateKey(d);
+      if (trialStartKey && dk && dk < trialStartKey) return true;
+      const matching = this.observations.filter(o => (o.date || this.trial.Date || 'N/A') === d);
+      return matching.length > 0 && matching.every(o => o.isPreApplicationBaseline || (o.daa !== undefined && o.daa !== null && Number(o.daa) < 0));
+    };
     
     // We will render charts for active fields that have data
     let chartIndex = 0;

@@ -10,6 +10,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { getUserIdentifiers, isRecordOwnedByUser, hasSharedEditAccess } from '../utils/permissions.js';
 import { resolvePhotoSrc, getPhotoThumbnailSrc, getDriveFileId, isPhotoMarkedBroken, markPhotoUrlBroken } from '../utils/photoUtils.js';
 import { loadOfflinePhoto } from '../services/offlineStorage.js';
+import { mergeHarvestPickingsWithEfficacy } from '../utils/harvestUtils.js';
 import PhotoComparisonModal from './PhotoComparisonModal.jsx';
 
 const RESULT_COLORS = {
@@ -152,6 +153,31 @@ const TrialCard = memo(function TrialCard({
     });
     return withHeight[0];
   }, [efficacyData]);
+
+  const cumulativeYieldSummary = useMemo(() => {
+    if (categoryId === 'herbicide') return null;
+    const hData = safeJsonParse(trial.HarvestDataJSON, {});
+    const pickings = mergeHarvestPickingsWithEfficacy(trial, Array.isArray(hData.pickings) ? hData.pickings : []);
+    if (!pickings.length) return null;
+    let totalFlowerWt = 0;
+    let totalFruitWt = 0;
+    let totalFlowerCnt = 0;
+    let totalFruitCnt = 0;
+    pickings.forEach((p) => {
+      totalFlowerWt += parseFloat(p.flowerWeight ?? 0) || 0;
+      totalFruitWt += parseFloat(p.fruitWeight ?? 0) || 0;
+      totalFlowerCnt += parseFloat(p.flowerCount ?? 0) || 0;
+      totalFruitCnt += parseFloat(p.fruitCount ?? 0) || 0;
+    });
+    if (!(totalFlowerWt > 0 || totalFruitWt > 0)) return null;
+    return {
+      totalFlowerWt: parseFloat(totalFlowerWt.toFixed(1)),
+      totalFruitWt: parseFloat(totalFruitWt.toFixed(1)),
+      totalFlowerCnt,
+      totalFruitCnt,
+      pickingsCount: pickings.length,
+    };
+  }, [categoryId, trial]);
   const isSharedEdit = hasSharedEditAccess(trial, user, { project });
   const hasBeenShared = !isShared && Array.isArray(trial.SharedWith) && trial.SharedWith.length > 0;
   const isEditable = !isViewer && (isOwnData || isSharedEdit);
@@ -1146,6 +1172,22 @@ const TrialCard = memo(function TrialCard({
               title={`Latest Plant Height: ${latestHeightInfo.val} cm${latestHeightInfo.date ? ` on ${latestHeightInfo.date}` : ''} (DAA ${latestHeightInfo.daa})`}
             >
               🌱 {latestHeightInfo.val} cm
+            </span>
+          )}
+          {cumulativeYieldSummary && cumulativeYieldSummary.totalFlowerWt > 0 && (
+            <span
+              className="text-xs bg-pink-50 text-pink-700 border border-pink-200 px-2 py-0.5 rounded-full font-semibold"
+              title={`Cumulative Flower Yield across ${cumulativeYieldSummary.pickingsCount} picking(s)${cumulativeYieldSummary.totalFlowerCnt > 0 ? ` • ${cumulativeYieldSummary.totalFlowerCnt} flowers` : ''}`}
+            >
+              🌸 {cumulativeYieldSummary.totalFlowerWt}g
+            </span>
+          )}
+          {cumulativeYieldSummary && cumulativeYieldSummary.totalFruitWt > 0 && (
+            <span
+              className="text-xs bg-orange-50 text-orange-700 border border-orange-200 px-2 py-0.5 rounded-full font-semibold"
+              title={`Cumulative Fruit Yield across ${cumulativeYieldSummary.pickingsCount} picking(s)${cumulativeYieldSummary.totalFruitCnt > 0 ? ` • ${cumulativeYieldSummary.totalFruitCnt} fruits` : ''}`}
+            >
+              🍅 {cumulativeYieldSummary.totalFruitWt}g
             </span>
           )}
           {trial.YieldValue && <span className="text-xs bg-teal-50 text-teal-700 px-2 py-0.5 rounded-full font-semibold">{trial.YieldValue} kg/ha</span>}

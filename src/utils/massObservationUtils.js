@@ -1,4 +1,5 @@
 import { safeJsonParse } from './helpers.js';
+import { calculateHarvestTotals } from './harvestUtils.js';
 
 /**
  * Normalize various date representations (YYYY-MM-DD, DD-MM-YYYY, ISO timestamp)
@@ -172,9 +173,14 @@ export function buildRecordedDatesHistory(trialsList = [], firebaseMassObsList =
       const mVal = rawMetric !== undefined && rawMetric !== null && rawMetric !== '' && !isNaN(parseFloat(rawMetric))
         ? parseFloat(rawMetric)
         : null;
+      const parseYield = (v) => (v !== undefined && v !== null && v !== '' && !isNaN(parseFloat(v)) ? parseFloat(v) : null);
+      const flCnt = parseYield(obs.flowerCount);
+      const flWt = parseYield(obs.flowerWeight);
+      const frCnt = parseYield(obs.fruitCount);
+      const frWt = parseYield(obs.fruitWeight !== undefined && obs.fruitWeight !== null && obs.fruitWeight !== '' ? obs.fruitWeight : obs.totalFruitWeight);
 
-      // Only include dates that actually have a height, metric, note, or rating recorded
-      if (hVal === null && mVal === null && !obs.notes && !obs.bbchStage && !obs.rating) return;
+      // Only include dates that actually have a height, metric, yield, note, or rating recorded
+      if (hVal === null && mVal === null && flCnt === null && flWt === null && frCnt === null && frWt === null && !obs.notes && !obs.bbchStage && !obs.rating) return;
 
       const bucket = ensureDateBucket(normDate, obs.daa);
       if (obs.bbchStage && !bucket.bbchStage) bucket.bbchStage = obs.bbchStage;
@@ -182,6 +188,10 @@ export function buildRecordedDatesHistory(trialsList = [], firebaseMassObsList =
       bucket.entriesByTrialId[trial.ID] = {
         plantHeight: hVal,
         metricValue: mVal,
+        flowerCount: flCnt,
+        flowerWeight: flWt,
+        fruitCount: frCnt,
+        fruitWeight: frWt,
         rating: obs.rating || '',
         notes: obs.notes && obs.notes !== 'Mass observation entry' ? obs.notes : '',
         daa: obs.daa,
@@ -204,16 +214,24 @@ export function buildRecordedDatesHistory(trialsList = [], firebaseMassObsList =
     Object.entries(entries).forEach(([trialId, e]) => {
       if (!e) return;
       const existing = bucket.entriesByTrialId[trialId] || {};
-      const hVal = e.plantHeight !== undefined && e.plantHeight !== null && e.plantHeight !== '' && !isNaN(parseFloat(e.plantHeight))
-        ? parseFloat(e.plantHeight)
-        : (existing.plantHeight ?? null);
-      const mVal = e.metricValue !== undefined && e.metricValue !== null && e.metricValue !== '' && !isNaN(parseFloat(e.metricValue))
-        ? parseFloat(e.metricValue)
-        : (existing.metricValue ?? null);
+      const parseYield = (v, fallback) => (v !== undefined && v !== null && v !== '' && !isNaN(parseFloat(v)) ? parseFloat(v) : (fallback ?? null));
+      const hVal = parseYield(e.plantHeight, existing.plantHeight);
+      const mVal = parseYield(e.metricValue, existing.metricValue);
+      const flCnt = parseYield(e.flowerCount, existing.flowerCount);
+      const flWt = parseYield(e.flowerWeight, existing.flowerWeight);
+      const frCnt = parseYield(e.fruitCount, existing.fruitCount);
+      const frWt = parseYield(
+        e.fruitWeight !== undefined && e.fruitWeight !== null && e.fruitWeight !== '' ? e.fruitWeight : e.totalFruitWeight,
+        existing.fruitWeight
+      );
 
       bucket.entriesByTrialId[trialId] = {
         plantHeight: hVal,
         metricValue: mVal,
+        flowerCount: flCnt,
+        flowerWeight: flWt,
+        fruitCount: frCnt,
+        fruitWeight: frWt,
         rating: e.rating || existing.rating || '',
         notes: e.notes || existing.notes || '',
         daa: bucket.daa,
@@ -227,6 +245,14 @@ export function buildRecordedDatesHistory(trialsList = [], firebaseMassObsList =
       const entryValues = Object.values(bucket.entriesByTrialId);
       const heights = entryValues.map(e => e.plantHeight).filter(v => v !== null && !isNaN(v));
       const metrics = entryValues.map(e => e.metricValue).filter(v => v !== null && !isNaN(v));
+      const flowerWeights = entryValues.map(e => e.flowerWeight).filter(v => v !== null && !isNaN(v));
+      const fruitWeights = entryValues.map(e => e.fruitWeight).filter(v => v !== null && !isNaN(v));
+      const yieldEntries = entryValues.filter(e =>
+        (e.flowerCount !== null && !isNaN(e.flowerCount)) ||
+        (e.flowerWeight !== null && !isNaN(e.flowerWeight)) ||
+        (e.fruitCount !== null && !isNaN(e.fruitCount)) ||
+        (e.fruitWeight !== null && !isNaN(e.fruitWeight))
+      );
       return {
         ...bucket,
         plotCount: entryValues.length,
@@ -236,6 +262,9 @@ export function buildRecordedDatesHistory(trialsList = [], firebaseMassObsList =
         maxHeight: heights.length > 0 ? Math.max(...heights).toFixed(1) : null,
         metricCount: metrics.length,
         avgMetric: metrics.length > 0 ? (metrics.reduce((s, v) => s + v, 0) / metrics.length).toFixed(1) : null,
+        yieldCount: yieldEntries.length,
+        avgFlowerWeight: flowerWeights.length > 0 ? (flowerWeights.reduce((s, v) => s + v, 0) / flowerWeights.length).toFixed(1) : null,
+        avgFruitWeight: fruitWeights.length > 0 ? (fruitWeights.reduce((s, v) => s + v, 0) / fruitWeights.length).toFixed(1) : null,
       };
     })
     .sort((a, b) => b.date.localeCompare(a.date));
@@ -455,5 +484,67 @@ export function buildMassObservationPayload({
     },
     Entries: entries,
     SharedWith: Array.isArray(project?.SharedWith) ? project.SharedWith : [],
+  };
+}
+
+/**
+ * Upserts a date-keyed flower/fruit yield entry from Mass Observation into HarvestDataJSON
+ * so the Harvest tab, project harvest aggregator, and all reports stay automatically in sync.
+ */
+export function syncYieldObsToHarvestData(
+  existingHarvestData,
+  { date, daa = null, flowerCount = null, flowerWeight = null, fruitCount = null, fruitWeight = null, notes = '' } = {}
+) {
+  const parsed = (existingHarvestData && typeof existingHarvestData === 'object')
+    ? existingHarvestData
+    : (safeJsonParse(existingHarvestData, {}) || {});
+  const flCnt = flowerCount !== null && flowerCount !== undefined && flowerCount !== '' && !isNaN(parseFloat(flowerCount)) ? parseFloat(flowerCount) : 0;
+  const flWt = flowerWeight !== null && flowerWeight !== undefined && flowerWeight !== '' && !isNaN(parseFloat(flowerWeight)) ? parseFloat(flowerWeight) : 0;
+  const frCnt = fruitCount !== null && fruitCount !== undefined && fruitCount !== '' && !isNaN(parseFloat(fruitCount)) ? parseFloat(fruitCount) : 0;
+  const frWt = fruitWeight !== null && fruitWeight !== undefined && fruitWeight !== '' && !isNaN(parseFloat(fruitWeight)) ? parseFloat(fruitWeight) : 0;
+
+  if (!(flWt > 0 || frWt > 0 || flCnt > 0 || frCnt > 0)) {
+    return parsed;
+  }
+
+  const normDate = normalizeObsDate(date) || new Date().toISOString().split('T')[0];
+  const existingPickings = Array.isArray(parsed.pickings) ? parsed.pickings.map(p => ({ ...p })) : [];
+  const totalWeight = parseFloat((frWt + flWt).toFixed(2));
+  const totalCount = (frCnt || 0) + (flCnt || 0);
+
+  const matchIdx = existingPickings.findIndex(p => normalizeObsDate(p.harvestDate || p.date) === normDate);
+  const newPicking = {
+    id: matchIdx >= 0 ? (existingPickings[matchIdx].id || `mo_${normDate}`) : `mo_${normDate}`,
+    pickingNumber: 1,
+    harvestDate: normDate,
+    ...(daa !== null && daa !== undefined && !isNaN(Number(daa)) ? { daa: Number(daa) } : {}),
+    yieldUnit: 'g/pot',
+    actualMarketableWeight: totalWeight,
+    actualUnmarketableWeight: matchIdx >= 0 ? (existingPickings[matchIdx].actualUnmarketableWeight ?? 0) : 0,
+    actualFruitCount: totalCount > 0 ? totalCount : '',
+    flowerCount: flCnt > 0 ? flCnt : (flowerCount === 0 ? 0 : null),
+    flowerWeight: flWt > 0 ? flWt : (flowerWeight === 0 ? 0 : null),
+    fruitCount: frCnt > 0 ? frCnt : (fruitCount === 0 ? 0 : null),
+    fruitWeight: frWt > 0 ? frWt : (fruitWeight === 0 ? 0 : null),
+    source: 'mass-observation',
+    notes: (notes || (matchIdx >= 0 ? existingPickings[matchIdx].notes : '') || 'Synced from Mass Obs & Height').trim(),
+    photos: matchIdx >= 0 && Array.isArray(existingPickings[matchIdx].photos) ? existingPickings[matchIdx].photos : [],
+  };
+
+  if (matchIdx >= 0) {
+    existingPickings[matchIdx] = { ...existingPickings[matchIdx], ...newPicking };
+  } else {
+    existingPickings.push(newPicking);
+  }
+
+  existingPickings.sort((a, b) => normalizeObsDate(a.harvestDate || a.date).localeCompare(normalizeObsDate(b.harvestDate || b.date)));
+  const reindexed = existingPickings.map((p, idx) => ({ ...p, pickingNumber: idx + 1 }));
+  const totals = calculateHarvestTotals(reindexed, parsed.plotAreaM2 || null);
+
+  return {
+    ...parsed,
+    ...totals,
+    yieldUnit: parsed.yieldUnit || 'g/pot',
+    pickings: reindexed,
   };
 }

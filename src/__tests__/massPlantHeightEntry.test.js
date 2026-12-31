@@ -10,7 +10,10 @@ import {
   buildRecordedDatesHistory,
   mergePlotObservationForDate,
   buildMassObservationPayload,
+  syncYieldObsToHarvestData,
 } from '../utils/massObservationUtils.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 describe('Mass Plant Height & Observation Entry System', () => {
   it('correctly creates a new observation with plant height and metric values', () => {
@@ -336,5 +339,68 @@ describe('Mass Plant Height & Observation Entry System', () => {
     expect(payload.Entries.t1.fruitWeight).toBe(315.4);
     expect(payload.SummaryStats.avgFlowerCount).toBe(18);
     expect(payload.SummaryStats.avgFruitWeight).toBe(315.4);
+  });
+
+  it('retains dates containing only flowerWeight/fruitWeight in buildRecordedDatesHistory and maps totalFruitWeight', () => {
+    const trials = [
+      {
+        ID: 't-y1',
+        FormulationName: 'NPK Gold',
+        EfficacyDataJSON: JSON.stringify([
+          { daa: 21, date: '2026-12-04', flowerCount: 6, flowerWeight: 14.5 },
+          { daa: 35, date: '2026-12-18', totalFruitWeight: 120.5, fruitCount: 4 },
+        ]),
+      },
+    ];
+    const history = buildRecordedDatesHistory(trials, [], 'visualVigor');
+    expect(history).toHaveLength(2);
+    expect(history[0].date).toBe('2026-12-18');
+    expect(history[0].yieldCount).toBe(1);
+    expect(history[0].avgFruitWeight).toBe('120.5');
+    expect(history[0].entriesByTrialId['t-y1'].fruitWeight).toBe(120.5);
+    expect(history[1].date).toBe('2026-12-04');
+    expect(history[1].yieldCount).toBe(1);
+    expect(history[1].avgFlowerWeight).toBe('14.5');
+    expect(history[1].entriesByTrialId['t-y1'].flowerWeight).toBe(14.5);
+  });
+
+  it('syncYieldObsToHarvestData upserts date-keyed pickings in g/pot sorted by date with recalculated totals', () => {
+    let hData = syncYieldObsToHarvestData('{}', {
+      date: '2026-12-18',
+      daa: 35,
+      flowerCount: 10,
+      flowerWeight: 25,
+      fruitCount: 5,
+      fruitWeight: 100,
+    });
+    hData = syncYieldObsToHarvestData(hData, {
+      date: '2026-12-04',
+      daa: 21,
+      flowerCount: 4,
+      flowerWeight: 12.5,
+      fruitCount: 0,
+      fruitWeight: 0,
+    });
+    expect(hData.pickings).toHaveLength(2);
+    expect(hData.pickings[0].harvestDate).toBe('2026-12-04');
+    expect(hData.pickings[0].pickingNumber).toBe(1);
+    expect(hData.pickings[0].yieldUnit).toBe('g/pot');
+    expect(hData.pickings[0].source).toBe('mass-observation');
+    expect(hData.pickings[1].harvestDate).toBe('2026-12-18');
+    expect(hData.pickings[1].pickingNumber).toBe(2);
+    expect(hData.pickings[1].actualMarketableWeight).toBe(125);
+    expect(hData.cumulativeTotalYield).toBe(137.5);
+  });
+
+  it('wires flower/fruit yield syncing to HarvestDataJSON in both Projects.jsx and Trials.jsx', () => {
+    const projectsSrc = readFileSync(join(process.cwd(), 'src/pages/Projects.jsx'), 'utf8');
+    const trialsSrc = readFileSync(join(process.cwd(), 'src/pages/Trials.jsx'), 'utf8');
+    [projectsSrc, trialsSrc].forEach((src) => {
+      expect(src).toContain('hasFlowerWeight');
+      expect(src).toContain('hasFruitWeight');
+      expect(src).toContain('hasAnyYield');
+      expect(src).toContain('syncYieldObsToHarvestData');
+      expect(src).toContain('HarvestDataJSON: nextHarvestJson');
+    });
   });
 });
