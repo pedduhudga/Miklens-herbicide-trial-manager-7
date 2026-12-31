@@ -1755,8 +1755,9 @@ export class AdvancedReportGenerator {
     const potCols = proj?.PotCols ? parseInt(proj.PotCols) : null;
     const totalPots = (potRows && potCols) ? potRows * potCols : (this.isProjectWide ? (this.trials || []).length : this.observations.length);
     const potsPerUnit = isPotTrial && independentUnits > 0 ? Math.round(totalPots / independentUnits) : 1;
-    // In project-wide mode where each sub-trial record IS a single pot, NEVER fabricate duplicate Pot A / Pot B rows!
-    const eachSubTrialIsOnePot = this.isProjectWide && Array.isArray(this.trials) && this.trials.length === totalPots;
+    // In project-wide mode where each sub-trial record IS a single pot, NEVER fabricate duplicate Pot A / Pot B rows
+    // (even when pots are missing/deleted from a grid — unless explicit multi-height obs.potHeights exist).
+    const eachSubTrialIsOnePot = this.isProjectWide && Array.isArray(this.trials) && this.trials.length > 0;
 
     const uniqueDates = [...new Set(this.observations.map(o => o.date || this.trial.Date || 'N/A'))];
     let currentRow = 2;
@@ -2029,8 +2030,15 @@ export class AdvancedReportGenerator {
         else variabilityClass = 'Excellent';
       }
 
+      const fieldAnomalies = (this.detectedAnomalies || []).filter(a => a.fieldKey === f.key);
+      const isFlaggedAnomalyObs = (o, val) => fieldAnomalies.some(a =>
+        String(a.plot) === String(o.plot || o.plotNumber || '') &&
+        String(a.date || '') === String(o.date || '') &&
+        Number.isFinite(val) && Math.abs(val - Number(a.value)) < 0.0001
+      );
+
       // Calculate treatment means strictly over POST-APPLICATION, non-anomalous valid numeric values
-      // (so Section 2 rankings never contradict Section 3a by including pre-application baseline dates!)
+      // (so Section 2 rankings never contradict Section 3a by including pre-application baselines or unverified anomalies!)
       const startKeySec2 = normalizeReportDateKey(this.trial?.Date);
       const isBaselineObs = (o) => {
         if (o.isPreApplicationBaseline || (o.daa !== undefined && o.daa !== null && Number(o.daa) < 0)) return true;
@@ -2041,7 +2049,14 @@ export class AdvancedReportGenerator {
         return false;
       };
       const postAppObsForField = this.observations.filter(o => !isBaselineObs(o));
-      const rankingPool = postAppObsForField.length > 0 ? postAppObsForField : this.observations;
+      const rankingPoolBase = postAppObsForField.length > 0 ? postAppObsForField : this.observations;
+      const nonAnomalousPool = fieldAnomalies.length > 0
+        ? rankingPoolBase.filter(o => {
+            const rawV = parseFloat(o[f.key]);
+            return !isFlaggedAnomalyObs(o, rawV);
+          })
+        : rankingPoolBase;
+      const rankingPool = nonAnomalousPool.length > 0 ? nonAnomalousPool : rankingPoolBase;
 
       const trtMeans = this.treatmentNames.map((name, idx) => {
         const trtNum = idx + 1;
@@ -2101,7 +2116,6 @@ export class AdvancedReportGenerator {
         completenessPct: this.observations.length > 0 ? parseFloat(((sampleSize / this.observations.length) * 100).toFixed(1)) : 0
       };
 
-      const fieldAnomalies = (this.detectedAnomalies || []).filter(a => a.fieldKey === f.key);
       const rowLabel = fieldAnomalies.length > 0
         ? `${f.label} (Raw Recorded — includes unverified readings)`
         : f.label;
