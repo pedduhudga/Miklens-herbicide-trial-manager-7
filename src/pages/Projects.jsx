@@ -411,6 +411,7 @@ export default function Projects({ onMenuClick }) {
   const perfChartRef = useRef(null);
   const speciesChartRef = useRef(null);
   const radarChartRef = useRef(null);
+  const [reportMountedTick, setReportMountedTick] = useState(0);
   const yieldChartRef = useRef(null);
 
   const [isDesignGuideOpen, setIsDesignGuideOpen] = useState(false);
@@ -743,14 +744,22 @@ export default function Projects({ onMenuClick }) {
 
     // 2. Final Performance (Bar Chart)
     const ctxPerf = perfChartRef.current;
-    if (ctxPerf && perfChartData.length > 0) {
+    const effectivePerfData = perfChartData.length > 0
+      ? perfChartData
+      : Object.entries(analysisResults?.descriptiveStats || analysisResults?.means || {})
+          .map(([name, entry]) => ({
+            label: name.length > 14 ? `${name.slice(0, 14)}…` : name,
+            value: typeof entry === 'object' && entry !== null ? Number(entry.mean) : Number(entry)
+          }))
+          .filter(d => Number.isFinite(d.value));
+    if (ctxPerf && effectivePerfData.length > 0) {
       const chart = new Chart(ctxPerf, {
         type: 'bar',
         data: {
-          labels: perfChartData.map(d => d.label),
+          labels: effectivePerfData.map(d => d.label),
           datasets: [{
             label: `Mean ${projectAnalysisContext?.analyzedMetricLabel || activeProject.Metric}`,
-            data: perfChartData.map(d => d.value),
+            data: effectivePerfData.map(d => d.value),
             backgroundColor: 'rgba(59, 130, 246, 0.7)',
             borderColor: '#3b82f6',
             borderWidth: 1,
@@ -976,7 +985,7 @@ export default function Projects({ onMenuClick }) {
     return () => {
       chartInstances.forEach(safeDestroy);
     };
-  }, [viewMode, activeProject, analysisResults, wceTimelineData, perfChartData, projectAnalysisContext?.analyzedMetricLabel, state, state.trials, state.formulations, activeCategory, getAppState]);
+  }, [viewMode, activeProject, analysisResults, wceTimelineData, perfChartData, projectAnalysisContext?.analyzedMetricLabel, reportMountedTick, state, state.trials, state.formulations, activeCategory, getAppState]);
 
   // Re-run when post-hoc method changes
   const handlePostHocChange = (method) => {
@@ -4270,6 +4279,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
             speciesChartRef={speciesChartRef}
             radarChartRef={radarChartRef}
             yieldChartRef={yieldChartRef}
+            onReportMounted={() => setReportMountedTick(t => t + 1)}
             analysisResults={analysisResults}
             postHocMethod={postHocMethod}
             handlePostHocChange={handlePostHocChange}

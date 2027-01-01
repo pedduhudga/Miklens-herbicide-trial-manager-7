@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   ArrowLeft, Download, FileText, LayoutGrid, Loader2, Sparkles,
   ClipboardList, Thermometer, Droplets, CloudRain, BarChart2, Save,
@@ -28,6 +29,7 @@ export default function ProjectSecondaryTabsView({
   speciesChartRef,
   radarChartRef,
   yieldChartRef,
+  onReportMounted,
   analysisResults,
   postHocMethod,
   handlePostHocChange,
@@ -51,6 +53,12 @@ export default function ProjectSecondaryTabsView({
   projectBlocks,
   renderModals,
 }) {
+  useEffect(() => {
+    if (viewMode === 'report') {
+      onReportMounted?.();
+    }
+  }, [viewMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (viewMode === 'report') {
     const temps = projectTrials.map(t => parseFloat(t.Temperature)).filter(n => isFinite(n));
     const hums = projectTrials.map(t => parseFloat(t.Humidity)).filter(n => isFinite(n));
@@ -158,34 +166,40 @@ export default function ProjectSecondaryTabsView({
               </h3>
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">{projectConfig.primaryMetric.key} % Over Time (per Treatment)</h4>
+                  <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">
+                    {projectConfig.primaryMetric.label || projectConfig.primaryMetric.key} Over Time (per Treatment)
+                  </h4>
                   <div className="h-[260px] relative">
                     <canvas ref={wceChartRef}></canvas>
                   </div>
                 </div>
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">Final Treatment Performance</h4>
+                  <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">
+                    Final Treatment Means ({projectAnalysisContext?.analyzedMetricLabel || projectConfig.primaryMetric.label || ''})
+                  </h4>
                   <div className="h-[260px] relative">
                     <canvas ref={perfChartRef}></canvas>
                   </div>
                 </div>
               </div>
 
-              {/* Stacked Species, Radar & Yield Charts */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 mt-8 border-t pt-8">
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">Mean Target Cover by {projectConfig.targetLabel} (Final)</h4>
-                  <div className="h-[260px] relative">
-                    <canvas ref={speciesChartRef}></canvas>
+              {/* Stacked Species & Radar Charts (only relevant for target/species trials) */}
+              {projectCategory === 'herbicide' && (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 mt-8 border-t pt-8">
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">Mean Target Cover by {projectConfig.targetLabel} (Final)</h4>
+                    <div className="h-[260px] relative">
+                      <canvas ref={speciesChartRef}></canvas>
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">{projectConfig.primaryMetric.label || projectConfig.primaryMetric.key} Spectrum (Radar)</h4>
+                    <div className="h-[260px] relative">
+                      <canvas ref={radarChartRef}></canvas>
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-500 mb-3 text-center">{projectConfig.primaryMetric.key} Spectrum (Radar)</h4>
-                  <div className="h-[260px] relative">
-                    <canvas ref={radarChartRef}></canvas>
-                  </div>
-                </div>
-              </div>
+              )}
 
               {/* Yield Chart Container */}
               <div id="project-yield-container" className="mt-8 border-t pt-8 hidden">
