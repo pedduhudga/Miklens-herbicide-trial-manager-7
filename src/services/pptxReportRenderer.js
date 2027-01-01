@@ -296,6 +296,8 @@ export async function generateProjectPPTX(reportData, options = {}) {
       { label: 'Applied',      value: appDates },
       { label: 'Location',     value: meta.location || '—' },
       { label: 'Crop',         value: meta.crop || '—' },
+      ...(meta.vegetativeAssessmentMode ? [{ label: 'Veg. Mode', value: meta.vegetativeAssessmentMode }] : []),
+      ...(meta.harvestMeasurementMode ? [{ label: 'Harvest Mode', value: meta.harvestMeasurementMode }] : []),
     ];
     const cardW = 2.2, cardH = 0.85, cols = 4, startX = 0.25, startY = 1.0;
     designCards.forEach((card, i) => {

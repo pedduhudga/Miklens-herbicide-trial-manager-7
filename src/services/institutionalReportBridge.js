@@ -581,7 +581,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
 
     let status = 'Baseline';
     if (daaVal > 0) {
-      if (category === 'pesticide') {
+      if (category === 'pesticide' || category === 'insecticide') {
         status = currentCover <= 1 ? 'Complete Pest Suppression' : currentCover <= 5 ? 'High Suppression' : controlPct >= 50 ? 'Moderate Suppression' : 'Active Infestation';
       } else if (category === 'fungicide') {
         status = currentCover <= 1 ? 'Disease Arrested' : controlPct >= 75 ? 'Strong Suppression' : controlPct >= 40 ? 'Partial Protection' : 'Active Symptoms';
@@ -703,7 +703,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
         initialCover: parseFloat(initC.toFixed(1)),
         finalCover: parseFloat(finalC.toFixed(1)),
         wce: parseFloat(wceVal.toFixed(1)),
-        symptoms: category === 'pesticide' ? (finalC <= 1 ? 'High Pest Mortality' : 'Pest Suppression')
+        symptoms: (category === 'pesticide' || category === 'insecticide') ? (finalC <= 1 ? 'High Pest Mortality' : 'Pest Suppression')
           : category === 'fungicide' ? (finalC <= 2 ? 'Disease Arrested' : 'Foliar Protection')
           : (category === 'nutrition' || category === 'biostimulant') ? 'Enhanced Vigor & Photosynthetic Index'
           : getHerbicideStatus(finalC, initC, null)
@@ -720,7 +720,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     } else {
       wceVal = initCover > 0 ? Math.max(0, ((initCover - finalCover) / initCover) * 100) : 0;
     }
-    const symptoms = category === 'pesticide' ? (finalCover <= 2 ? 'Pest Population Suppressed' : 'Pest Suppression')
+    const symptoms = (category === 'pesticide' || category === 'insecticide') ? (finalCover <= 2 ? 'Pest Population Suppressed' : 'Pest Suppression')
       : category === 'fungicide' ? (finalCover <= 5 ? 'Disease Arrested' : 'Foliar Protection')
       : (category === 'nutrition' || category === 'biostimulant') ? 'Enhanced Vigor & Photosynthetic Index'
       : getHerbicideStatus(finalCover, initCover, null);
@@ -836,7 +836,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
         ? 'vigorRating'
         : category === 'fungicide'
           ? 'diseaseSeverity'
-          : category === 'pesticide'
+          : (category === 'pesticide' || category === 'insecticide')
             ? 'pestCount'
             : 'controlPct';
       const result = performANOVA(subTrials, {

@@ -446,6 +446,8 @@ export async function generateProjectDocx(reportData, options = {}) {
     ['Previous Crop', meta.previousCrop],
     ['Irrigation Method', meta.irrigationMethod],
     ['Plant Population', meta.plantPopulation],
+    ['Vegetative Mode', meta.vegetativeAssessmentMode],
+    ['Harvest Mode', meta.harvestMeasurementMode],
     ['Trial Period', appDates !== '—' ? appDates : ''],
     ['Report Date', meta.reportDate || new Date().toISOString().slice(0, 10)],
     ['Target Species', meta.targetSpecies],

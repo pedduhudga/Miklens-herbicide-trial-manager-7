@@ -1512,12 +1512,19 @@ export function renderTrialDesignMethodology(doc, reportData, y) {
     doc.text('Data Quality Summary', 17, y + 6);
     doc.setFont(undefined, 'normal');
 
-    const qItems = [
-      `Expected: ${dc.expectedObservations ?? '—'}`,
-      `Recorded: ${dc.recordedObservations ?? '—'}`,
-      `Missing:  ${dc.missingObservations  ?? '—'}`,
-      `Missing %: ${typeof dc.missingPct === 'number' ? dc.missingPct.toFixed(1) + '%' : '—'}`,
-    ];
+    const mc = dc.measurementLevel;
+    const qItems = mc?.hasPooledFields
+      ? [
+          `Individual-Pot: ${mc.individualMatrix.validCells}/${mc.individualMatrix.totalExpectedCells} (${mc.individualMatrix.completenessPct.toFixed(1)}%)`,
+          `Pooled ${mc.pooledMatrix.unitLabel}-Date: ${mc.pooledMatrix.validCells}/${mc.pooledMatrix.totalExpectedCells} (${mc.pooledMatrix.completenessPct.toFixed(1)}%)`,
+          `Excluded Derived: ${mc.rawDerivedPooledCellsExcluded}`,
+        ]
+      : [
+          `Expected: ${dc.expectedObservations ?? '—'}`,
+          `Recorded: ${dc.recordedObservations ?? '—'}`,
+          `Missing:  ${dc.missingObservations  ?? '—'}`,
+          `Missing %: ${typeof dc.missingPct === 'number' ? dc.missingPct.toFixed(1) + '%' : '—'}`,
+        ];
     doc.setFontSize(8);
     const itemW = blockW / qItems.length;
     qItems.forEach((item, i) => {
