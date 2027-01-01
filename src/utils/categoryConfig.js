@@ -400,11 +400,13 @@ export const CATEGORIES = {
   },
 };
 
-// Helper: get category config by id
+// Helper: get category config by id (normalizes case and 'insecticide' -> 'pesticide')
 export function getCategoryConfig(categoryId) {
-  const config = CATEGORIES[categoryId] || CATEGORIES.herbicide;
-  if (typeof window !== 'undefined' && window.activeReportFields && window.activeReportFields[categoryId]) {
-    const activeKeys = window.activeReportFields[categoryId];
+  const raw = String(categoryId || '').trim().toLowerCase();
+  const normalizedId = raw === 'insecticide' ? 'pesticide' : raw;
+  const config = CATEGORIES[normalizedId] || CATEGORIES[categoryId] || CATEGORIES.herbicide;
+  if (typeof window !== 'undefined' && window.activeReportFields && (window.activeReportFields[normalizedId] || window.activeReportFields[categoryId])) {
+    const activeKeys = window.activeReportFields[normalizedId] || window.activeReportFields[categoryId];
     return {
       ...config,
       observationFields: config.observationFields.filter(f => activeKeys[f.key] !== false)
@@ -637,8 +639,10 @@ export function getEWRSScale(efficacyVal) {
 }
 
 
-// Helper: get the primary observation field key for a category
+// Helper: get the primary observation field key for a category (normalizes case and 'insecticide' -> 'pesticide')
 export function getPrimaryObservationField(categoryId) {
+  const raw = String(categoryId || '').trim().toLowerCase();
+  const normalizedId = raw === 'insecticide' ? 'pesticide' : raw;
   const fieldMap = {
     herbicide: 'weedCover',
     fungicide: 'diseaseSeverity',
@@ -646,7 +650,7 @@ export function getPrimaryObservationField(categoryId) {
     nutrition: 'visualVigor',
     biostimulant: 'overallVigor',
   };
-  return fieldMap[categoryId] || 'weedCover';
+  return fieldMap[normalizedId] || 'weedCover';
 }
 
 export function getObservationPrimaryValue(categoryId, observation) {
