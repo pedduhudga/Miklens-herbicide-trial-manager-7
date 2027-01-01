@@ -2110,23 +2110,39 @@ export function resolveProjectAnalysisContext(project, pTrials = [], pBlocks = [
     return key;
   };
 
-  let analyzedMetricKey = analysisResults?.metric || (hasYield ? 'yield' : defaultObsKey);
-  // If yield was not recorded, verify the metric actually has observations; otherwise fall back to first recorded numeric field
-  if (!hasYield && (analyzedMetricKey === 'yield' || analyzedMetricKey === 'Yield' || analyzedMetricKey === 'YieldValue')) {
-    analyzedMetricKey = defaultObsKey;
+  // Helper to verify whether a specific metric key actually has numeric observations across trials
+  const trialHasNumericObsKey = (key) => {
+    if (!key || trials.length === 0) return false;
+    return trials.some((t) => {
+      if (extractLatestValidTrialMetric(t, key, cat) !== null) return true;
+      const eff = safeJsonParse(t?.EfficacyDataJSON, []);
+      return Array.isArray(eff) && eff.some((o) => {
+        if (!o || typeof o !== 'object') return false;
+        const raw = o[key];
+        if (raw === undefined || raw === null || raw === '') return false;
+        return Number.isFinite(parseFloat(raw));
+      });
+    });
+  };
+
+  // Resolve actual recorded yield key dynamically (e.g. flowerWeight/fruitWeight instead of empty 'yield')
+  const resolvedYieldKey = hasYield
+    ? (['yield', 'Yield', 'yieldKgPlot', 'flowerWeight', 'fruitWeight', 'totalFruitWeight'].find(k => trialHasNumericObsKey(k)) || 'yield')
+    : null;
+
+  let analyzedMetricKey = analysisResults?.metric || (resolvedYieldKey || defaultObsKey);
+  if (analyzedMetricKey === 'yield' || analyzedMetricKey === 'Yield' || analyzedMetricKey === 'YieldValue') {
+    analyzedMetricKey = resolvedYieldKey || defaultObsKey;
   }
-  if (!hasYield && trials.length > 0) {
-    const hasPrimaryObs = trials.some(t => extractLatestValidTrialMetric(t, analyzedMetricKey, cat) !== null);
-    if (!hasPrimaryObs) {
-      const candidateField = obsFields.find(f =>
-        f.type !== 'text' && f.type !== 'select' &&
-        trials.some(t => extractLatestValidTrialMetric(t, f.key, cat) !== null)
-      );
-      if (candidateField) {
-        analyzedMetricKey = candidateField.key;
-      } else if (trials.some(t => extractLatestValidTrialMetric(t, 'plantHeight', cat) !== null)) {
-        analyzedMetricKey = 'plantHeight';
-      }
+  // Verify the selected metric actually has observations; otherwise fall back to first recorded numeric field
+  if (trials.length > 0 && !trialHasNumericObsKey(analyzedMetricKey)) {
+    const candidateField = obsFields.find(f =>
+      f.type !== 'text' && f.type !== 'select' && trialHasNumericObsKey(f.key)
+    );
+    if (candidateField) {
+      analyzedMetricKey = candidateField.key;
+    } else if (trialHasNumericObsKey('plantHeight')) {
+      analyzedMetricKey = 'plantHeight';
     }
   }
 
