@@ -1784,7 +1784,7 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
         }
       });
     });
-    expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes('"NPK A"') && f.includes('"04-Dec-2026"'))).toBe(true);
+    expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes("'Post-Harvest'!I:I") && f.includes('"NPK A"') && f.includes('"2026-12-04"'))).toBe(true);
     expect(formulas.some(f => f.includes('AVERAGEIFS') && f.includes('"Untreated Control"') && f.includes('"18-Nov-2026"'))).toBe(true);
   });
 
@@ -1855,7 +1855,7 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     gen.workbook.getWorksheet('Chartwork').eachRow(r => r.eachCell(c => {
       if (c.value && typeof c.value === 'object' && c.value.formula) cwFormulas.push(c.value.formula);
     }));
-    expect(cwFormulas.some(f => f.includes('AVERAGEIFS') && f.includes('"04-Dec-2026"'))).toBe(true);
+    expect(cwFormulas.some(f => f.includes('AVERAGEIFS') && f.includes("'Post-Harvest'!I:I") && f.includes('"2026-12-04"'))).toBe(true);
 
     // 2. Assessment Summary Section 2 reports Valid Records = 24 (not 96) and Section 4 reports n = 8 (not n = 32)
     const sumRows = getWorksheetRows(gen.workbook.getWorksheet('Assessment Summary'));
@@ -2212,5 +2212,52 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     expect(insectRules).toContain('This is a "Pesticide" trial.');
     expect(insectRules).toContain('pest population/incidence and pest reduction (PRE%)');
     expect(insectRules).not.toContain('weed cover/control (WCE%)');
+  });
+
+  it('Chartwork points pooled harvest formulas directly to Post-Harvest and weights unbalanced physical rows equally', async () => {
+    // Unbalanced stripe: Row 1 has 4 plants (40 g/plant), Row 2 has 2 plants (10 g/plant).
+    // Equal physical-row mean MUST be (40 + 10) / 2 = 25.00 g/plant (NOT pot-weighted 30.00 g/plant).
+    const projU = {
+      ID: 'UNBAL-ROW-1', Name: 'Unbalanced Row Harvest', Category: 'nutrition',
+      Crop: 'Marigold', Design: 'PotTrial', PotLayout: 'stripe',
+      PotStripeDirection: 'Horizontal Rows', PotRows: 3, PotCols: 4, StartDate: '2026-11-01',
+    };
+    const trialsU = [];
+    const addRow = (row, nPots, trt, ctrl, flPerPlant) => {
+      for (let col = 1; col <= nPots; col++) {
+        trialsU.push({
+          ID: `UR-${row}-${col}`, ProjectID: projU.ID, Category: 'nutrition', TrialDesign: 'PotTrial',
+          FormulationName: trt, IsControl: ctrl, PotRow: row, PotCol: col,
+          Replication: String(col), PlotNumber: String(row * 100 + col), Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-11-10', daa: 9, plantHeight: 35 + col },
+            { date: '2026-12-04', daa: 33, flowerWeight: flPerPlant, isPooled: true, harvestUnit: 'row', pooledTotal: flPerPlant * nPots, plantsInUnit: nPots },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      }
+    };
+    addRow(1, 4, 'Untreated Control', true, 40);
+    addRow(2, 2, 'Untreated Control', true, 10);
+    addRow(3, 3, 'NPK Test', false, 30);
+
+    const genU = new AdvancedReportGenerator(trialsU, 'nutrition', projU);
+    await genU.createChartworkSheet();
+    const cwWs = genU.workbook.getWorksheet('Chartwork');
+    let flHeaderRowNum = -1;
+    cwWs.eachRow((row, rn) => {
+      if (String(row.getCell(1).value || '').includes('Flower Weight (g)')) flHeaderRowNum = rn;
+    });
+    expect(flHeaderRowNum).toBeGreaterThan(0);
+    expect(String(cwWs.getCell(flHeaderRowNum, 1).value)).toContain('Derived Mean / Plant from Pooled Row Harvests');
+
+    // Control row on 2026-12-04 (2nd date col -> Excel col C)
+    const ctrlCell = cwWs.getCell(flHeaderRowNum + 1, 3).value;
+    expect(ctrlCell).toBeTruthy();
+    expect(ctrlCell.result).toBe(25); // (40 + 10) / 2, NOT pot-weighted 30!
+    expect(String(ctrlCell.formula)).toContain("'Post-Harvest'!I:I");
+    expect(String(ctrlCell.formula)).toContain("'Post-Harvest'!D:D");
+    expect(String(ctrlCell.formula)).toContain("'Post-Harvest'!B:B");
+    expect(String(ctrlCell.formula)).not.toContain('Assessment Data Summary');
   });
 });

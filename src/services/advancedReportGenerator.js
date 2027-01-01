@@ -3428,9 +3428,21 @@ export class AdvancedReportGenerator {
     ws.getRow(3).font = { bold: true };
 
     let r = 4;
+    const hasPostHarvestSheetData = Array.isArray(this.harvestPickings) && this.harvestPickings.length > 0;
     this.activeFields.forEach((f, fIdx) => {
       const fieldCol = getColumnLetter(8 + fIdx);
-      ws.getCell(`A${r}`).value = f.label;
+      const poolInfo = this.collapsePooledMetricObservations(this.observations, f.key);
+      const usePostHarvestSource = poolInfo.isPooled && hasPostHarvestSheetData;
+      const postHarvestValueCol = /flowerweight/i.test(f.key)
+        ? 'I'
+        : /fruitweight|totalfruitweight/i.test(f.key)
+          ? 'K'
+          : 'G';
+      const sourceObs = poolInfo.isPooled ? poolInfo.rows : this.observations;
+
+      ws.getCell(`A${r}`).value = poolInfo.isPooled
+        ? `${f.label} (Derived Mean / Plant from Pooled ${poolInfo.unitLabel} Harvests)`
+        : f.label;
       ws.getCell(`A${r}`).font = { bold: true };
       
       const isRed = isReductionMetric(f.key, this.category);
@@ -3449,9 +3461,10 @@ export class AdvancedReportGenerator {
 
         dates.forEach((date, colIdx) => {
           const cLetter = getColumnLetter(2 + colIdx);
+          const isoDateKey = normalizeReportDateKey(date) || date;
           
-          // Pre-calculate exact mean in JS using matchesTreatment
-          const matchingObs = this.observations.filter(o => 
+          // Calculate exact mean in JS from unique experimental units (NEVER repeated derived pot cells for pooled harvests)
+          const matchingObs = sourceObs.filter(o => 
             (o.date || this.trial.Date || 'N/A') === date && this.matchesTreatment(o, trtNum, trtName)
           );
           const vals = matchingObs.map(o => {
@@ -3479,6 +3492,13 @@ export class AdvancedReportGenerator {
 
             if (meanVal === null) {
               ws.getCell(`${cLetter}${r + trtNum}`).value = null;
+            } else if (usePostHarvestSource) {
+              // Point pooled harvest formulas directly to Post-Harvest Section 1 (1 row per physical unit × picking date)
+              // so unbalanced plant counts per row are NEVER weighted by repeated pot rows.
+              ws.getCell(`${cLetter}${r + trtNum}`).value = {
+                formula: `IFERROR(AVERAGEIFS('Post-Harvest'!${postHarvestValueCol}:${postHarvestValueCol}, 'Post-Harvest'!D:D, "${escapedTrt}", 'Post-Harvest'!B:B, "${isoDateKey}"), "")`,
+                result: meanVal
+              };
             } else {
               ws.getCell(`${cLetter}${r + trtNum}`).value = {
                 formula: `IFERROR(AVERAGEIFS('Assessment Data Summary'!${fieldCol}:${fieldCol}, 'Assessment Data Summary'!F:F, "${escapedTrt}", 'Assessment Data Summary'!A:A, "${date}"), "")`,
