@@ -2188,7 +2188,7 @@ export default function Projects({ onMenuClick }) {
       const ctx = resolveProjectAnalysisContext(activeProject, pTrials, pBlocks, projectCategory, analysisResults);
 
       const groupingText = (analysisResults.grouping || [])
-        .map(g => `- ${g.name}: mean=${isFinite(g.mean) ? g.mean.toFixed(2) : 'N/A'} (Group ${g.grouping})`)
+        .map(g => `- ${g.name}: mean=${Number.isFinite(g.mean) ? g.mean.toFixed(2) : 'N/A'} (Group ${g.grouping})`)
         .join('\n');
       const yieldNotice = ctx.hasYield
         ? 'Yield Status: Harvest yield observations are recorded in this dataset.'
@@ -2202,7 +2202,7 @@ ${yieldNotice}
 Treatments & Means (${ctx.analyzedMetricLabel}):
 ${groupingText || '(No valid numeric observations recorded for this parameter yet.)'}
 Post-hoc: ${postHocMethod === 'tukey' ? 'Tukey HSD' : "Fisher's LSD"} (alpha=0.05)
-ANOVA P-Value: ${isFinite(analysisResults.anova?.pVal) ? analysisResults.anova.pVal.toFixed(5) : 'N/A'}
+ANOVA P-Value: ${Number.isFinite(analysisResults.anova?.pVal) ? analysisResults.anova.pVal.toFixed(5) : 'N/A'}
 
 SCIENTIFIC OBJECTIVITY & ZERO BIAS GUIDELINES:
 - Report findings purely based on the observed data, actual analyzed parameter (${ctx.analyzedMetricLabel}), and statistical letters.
@@ -4693,7 +4693,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                               {(analysisResults.grouping || []).map((g, i) => (
                                 <tr key={i} className="hover:bg-slate-50">
                                   <td className="p-3 font-medium text-slate-700">{g.name}</td>
-                                  <td className="p-3 text-center">{isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-center">{Number.isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
                                   <td className={`p-3 text-center font-bold ${theme.textDark}`}>{g.grouping}</td>
                                 </tr>
                               ))}
@@ -4706,8 +4706,10 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                         </div>
                       </div>
                       <p className="mt-3 text-xs text-slate-400">
-                        Means sharing the same letter are not significantly different ({postHocMethod === 'tukey' ? 'Tukey HSD' : postHocMethod === 'duncan' ? "Duncan's MRT" : "Fisher's LSD"}, α=0.05).
-                        {isFinite(analysisResults.postHoc?.value) && <span className="ml-2 font-semibold">{postHocMethod === 'tukey' ? 'HSD' : postHocMethod === 'duncan' ? 'Range' : 'LSD'} (0.05): {analysisResults.postHoc.value.toFixed(2)}</span>}
+                        {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                          ? 'Descriptive summary only — inferential ANOVA and post-hoc letters are suppressed for non-randomized stripe layouts.'
+                          : `Means sharing the same letter are not significantly different (${postHocMethod === 'tukey' ? 'Tukey HSD' : postHocMethod === 'duncan' ? "Duncan's MRT" : "Fisher's LSD"}, α=0.05).`}
+                        {Number.isFinite(analysisResults.postHoc?.value) && <span className="ml-2 font-semibold">{postHocMethod === 'tukey' ? 'HSD' : postHocMethod === 'duncan' ? 'Range' : 'LSD'} (0.05): {analysisResults.postHoc.value.toFixed(2)}</span>}
                       </p>
                     </div>
 
@@ -4730,30 +4732,40 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                                 <tr key={i} className="hover:bg-slate-50">
                                   <td className="p-3 font-medium text-slate-700 max-w-[140px] truncate" title={ts.name}>{ts.name}</td>
                                   <td className="p-3 text-right text-slate-500">{ts.n}</td>
-                                  <td className="p-3 text-right font-semibold text-slate-800">{ts.mean.toFixed(2)}</td>
-                                  <td className="p-3 text-right text-slate-500">{ts.sd.toFixed(2)}</td>
+                                  <td className="p-3 text-right font-semibold text-slate-800">{Number.isFinite(ts.mean) ? ts.mean.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right text-slate-500">{Number.isFinite(ts.sd) ? ts.sd.toFixed(2) : '—'}</td>
                                   <td className="p-3 text-right">
-                                    <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${ts.cv < 15 ? `${theme.bgLight} ${theme.textDark}` : ts.cv < 30 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
-                                      {ts.cv.toFixed(1)}%
-                                    </span>
+                                    {Number.isFinite(ts.cv) ? (
+                                      <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${ts.cv < 15 ? `${theme.bgLight} ${theme.textDark}` : ts.cv < 30 ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700'}`}>
+                                        {ts.cv.toFixed(1)}%
+                                      </span>
+                                    ) : '—'}
                                   </td>
-                                  <td className={`p-3 text-right font-bold ${ts.wce >= 80 ? theme.text : ts.wce >= 60 ? 'text-amber-600' : 'text-red-500'}`}>{ts.wce.toFixed(1)}{config.primaryMetric.unit || ''}</td>
-                                  <td className={`p-3 text-right font-black ${theme.textDark} tracking-widest`}>{ts.grouping}</td>
+                                  <td className={`p-3 text-right font-bold ${Number.isFinite(ts.wce) ? (ts.wce >= 80 ? theme.text : ts.wce >= 60 ? 'text-amber-600' : 'text-red-500') : 'text-slate-400'}`}>
+                                    {Number.isFinite(ts.wce) ? `${ts.wce.toFixed(1)}${config.primaryMetric.unit || ''}` : '—'}
+                                  </td>
+                                  <td className={`p-3 text-right font-black ${theme.textDark} tracking-widest`}>{ts.grouping || '—'}</td>
                                 </tr>
                               ))}
                             </tbody>
                           </table>
                         </div>
                         <p className="mt-2 text-xs text-slate-400">
-                          Means sharing the same letter are not significantly different ({postHocMethod === 'tukey' ? 'Tukey HSD' : postHocMethod === 'duncan' ? "Duncan's MRT" : "Fisher's LSD"}, α=0.05).
-                          {isFinite(analysisResults.postHoc?.value) && <span className="ml-2 font-semibold text-slate-500">{postHocMethod === 'tukey' ? 'HSD' : postHocMethod === 'duncan' ? 'Range' : 'LSD'} (0.05) = {analysisResults.postHoc.value.toFixed(2)}</span>}
+                          {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                            ? 'Descriptive summary only — inferential ANOVA and post-hoc letters are suppressed for non-randomized stripe layouts.'
+                            : `Means sharing the same letter are not significantly different (${postHocMethod === 'tukey' ? 'Tukey HSD' : postHocMethod === 'duncan' ? "Duncan's MRT" : "Fisher's LSD"}, α=0.05).`}
+                          {Number.isFinite(analysisResults.postHoc?.value) && <span className="ml-2 font-semibold text-slate-500">{postHocMethod === 'tukey' ? 'HSD' : postHocMethod === 'duncan' ? 'Range' : 'LSD'} (0.05) = {analysisResults.postHoc.value.toFixed(2)}</span>}
                         </p>
                       </div>
                     )}
 
                     {/* ANOVA Table */}
                     <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
-                      <h3 className="font-bold text-slate-800 mb-4 text-sm">ANOVA Results (Two-way RCBD)</h3>
+                      <h3 className="font-bold text-slate-800 mb-4 text-sm">
+                        {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                          ? 'Statistical Summary (Descriptive Only — Non-Randomized Stripe Layout)'
+                          : 'ANOVA Results (Two-way RCBD)'}
+                      </h3>
                       <div className="overflow-x-auto -mx-5 px-5">
                         <table className="w-full text-sm text-left min-w-[460px]">
                           <thead className="bg-slate-50 text-slate-500 text-xs uppercase font-bold">
@@ -4767,11 +4779,11 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                                 <tr>
                                   <td className="p-3 font-medium">{analysisResults.anova.factorA?.name || 'Factor A'}</td>
                                   <td className="p-3 text-right">{analysisResults.anova.factorA?.df ?? '—'}</td>
-                                  <td className="p-3 text-right">{isFinite(analysisResults.anova.factorA?.ss) ? analysisResults.anova.factorA.ss.toFixed(2) : '—'}</td>
-                                  <td className="p-3 text-right">{isFinite(analysisResults.anova.factorA?.ms) ? analysisResults.anova.factorA.ms.toFixed(2) : '—'}</td>
-                                  <td className="p-3 text-right font-bold">{isFinite(analysisResults.anova.factorA?.f) ? analysisResults.anova.factorA.f.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.factorA?.ss) ? analysisResults.anova.factorA.ss.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.factorA?.ms) ? analysisResults.anova.factorA.ms.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right font-bold">{Number.isFinite(analysisResults.anova.factorA?.f) ? analysisResults.anova.factorA.f.toFixed(2) : '—'}</td>
                                   <td className={`p-3 text-right ${(analysisResults.anova.factorA?.p ?? 1) < 0.05 ? `${theme.text} font-bold` : ''}`}>
-                                    {isFinite(analysisResults.anova.factorA?.p) ? analysisResults.anova.factorA.p.toFixed(4) : '—'}
+                                    {Number.isFinite(analysisResults.anova.factorA?.p) ? analysisResults.anova.factorA.p.toFixed(4) : '—'}
                                   </td>
                                   <td className="p-3 text-right">
                                     <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${ (analysisResults.anova.factorA?.p ?? 1) < 0.05 ? `${theme.badge}` : 'bg-slate-100 text-slate-500'}`}>
@@ -4782,11 +4794,11 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                                 <tr>
                                   <td className="p-3 font-medium">{analysisResults.anova.factorB?.name || 'Factor B'}</td>
                                   <td className="p-3 text-right">{analysisResults.anova.factorB?.df ?? '—'}</td>
-                                  <td className="p-3 text-right">{isFinite(analysisResults.anova.factorB?.ss) ? analysisResults.anova.factorB.ss.toFixed(2) : '—'}</td>
-                                  <td className="p-3 text-right">{isFinite(analysisResults.anova.factorB?.ms) ? analysisResults.anova.factorB.ms.toFixed(2) : '—'}</td>
-                                  <td className="p-3 text-right font-bold">{isFinite(analysisResults.anova.factorB?.f) ? analysisResults.anova.factorB.f.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.factorB?.ss) ? analysisResults.anova.factorB.ss.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.factorB?.ms) ? analysisResults.anova.factorB.ms.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right font-bold">{Number.isFinite(analysisResults.anova.factorB?.f) ? analysisResults.anova.factorB.f.toFixed(2) : '—'}</td>
                                   <td className={`p-3 text-right ${(analysisResults.anova.factorB?.p ?? 1) < 0.05 ? `${theme.text} font-bold` : ''}`}>
-                                    {isFinite(analysisResults.anova.factorB?.p) ? analysisResults.anova.factorB.p.toFixed(4) : '—'}
+                                    {Number.isFinite(analysisResults.anova.factorB?.p) ? analysisResults.anova.factorB.p.toFixed(4) : '—'}
                                   </td>
                                   <td className="p-3 text-right">
                                     <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${ (analysisResults.anova.factorB?.p ?? 1) < 0.05 ? `${theme.badge}` : 'bg-slate-100 text-slate-500'}`}>
@@ -4797,11 +4809,11 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                                 <tr>
                                   <td className="p-3 font-medium">Interaction (A x B)</td>
                                   <td className="p-3 text-right">{analysisResults.anova.interaction?.df ?? '—'}</td>
-                                  <td className="p-3 text-right">{isFinite(analysisResults.anova.interaction?.ss) ? analysisResults.anova.interaction.ss.toFixed(2) : '—'}</td>
-                                  <td className="p-3 text-right">{isFinite(analysisResults.anova.interaction?.ms) ? analysisResults.anova.interaction.ms.toFixed(2) : '—'}</td>
-                                  <td className="p-3 text-right font-bold">{isFinite(analysisResults.anova.interaction?.f) ? analysisResults.anova.interaction.f.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.interaction?.ss) ? analysisResults.anova.interaction.ss.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.interaction?.ms) ? analysisResults.anova.interaction.ms.toFixed(2) : '—'}</td>
+                                  <td className="p-3 text-right font-bold">{Number.isFinite(analysisResults.anova.interaction?.f) ? analysisResults.anova.interaction.f.toFixed(2) : '—'}</td>
                                   <td className={`p-3 text-right ${(analysisResults.anova.interaction?.p ?? 1) < 0.05 ? `${theme.text} font-bold` : ''}`}>
-                                    {isFinite(analysisResults.anova.interaction?.p) ? analysisResults.anova.interaction.p.toFixed(4) : '—'}
+                                    {Number.isFinite(analysisResults.anova.interaction?.p) ? analysisResults.anova.interaction.p.toFixed(4) : '—'}
                                   </td>
                                   <td className="p-3 text-right">
                                     <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${ (analysisResults.anova.interaction?.p ?? 1) < 0.05 ? `${theme.badge}` : 'bg-slate-100 text-slate-500'}`}>
@@ -4814,11 +4826,11 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                               <tr>
                                 <td className="p-3 font-medium">Treatment</td>
                                 <td className="p-3 text-right">{analysisResults.anova?.dfTreat ?? '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.ssTreat) ? analysisResults.anova.ssTreat.toFixed(2) : '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.msTreat) ? analysisResults.anova.msTreat.toFixed(2) : '—'}</td>
-                                <td className="p-3 text-right font-bold">{isFinite(analysisResults.anova?.fVal) ? analysisResults.anova.fVal.toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.ssTreat) ? analysisResults.anova.ssTreat.toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.msTreat) ? analysisResults.anova.msTreat.toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right font-bold">{Number.isFinite(analysisResults.anova?.fVal) ? analysisResults.anova.fVal.toFixed(2) : '—'}</td>
                                 <td className={`p-3 text-right ${(analysisResults.anova?.pVal ?? 1) < 0.05 ? `${theme.text} font-bold` : ''}`}>
-                                  {isFinite(analysisResults.anova?.pVal) ? analysisResults.anova.pVal.toFixed(4) : '—'}
+                                  {Number.isFinite(analysisResults.anova?.pVal) ? analysisResults.anova.pVal.toFixed(4) : '—'}
                                 </td>
                                 <td className="p-3 text-right">
                                   <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${ (analysisResults.anova?.pVal ?? 1) < 0.05 ? `${theme.badge}` : 'bg-slate-100 text-slate-500'}`}>
@@ -4827,29 +4839,29 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                                 </td>
                               </tr>
                             )}
-                            {isFinite(analysisResults.anova?.blocks?.ss ?? analysisResults.anova?.ssBlock) && (
+                            {Number.isFinite(analysisResults.anova?.blocks?.ss ?? analysisResults.anova?.ssBlock) && (
                               <tr>
                                 <td className="p-3 font-medium">Block</td>
                                 <td className="p-3 text-right">{analysisResults.anova?.blocks?.df ?? analysisResults.anova?.dfBlock ?? '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.blocks?.ss ?? analysisResults.anova?.ssBlock) ? (analysisResults.anova.blocks?.ss ?? analysisResults.anova.ssBlock).toFixed(2) : '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.blocks?.ms ?? analysisResults.anova?.msBlock) ? (analysisResults.anova.blocks?.ms ?? analysisResults.anova.msBlock).toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.blocks?.ss ?? analysisResults.anova?.ssBlock) ? (analysisResults.anova.blocks?.ss ?? analysisResults.anova.ssBlock).toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.blocks?.ms ?? analysisResults.anova?.msBlock) ? (analysisResults.anova.blocks?.ms ?? analysisResults.anova.msBlock).toFixed(2) : '—'}</td>
                                 <td className="p-3 text-right"></td><td className="p-3 text-right"></td><td className="p-3 text-right"></td>
                               </tr>
                             )}
-                            {isFinite(analysisResults.anova?.error?.ss ?? analysisResults.anova?.ssError) && (
+                            {Number.isFinite(analysisResults.anova?.error?.ss ?? analysisResults.anova?.ssError) && (
                               <tr>
                                 <td className="p-3 font-medium">Error</td>
                                 <td className="p-3 text-right">{analysisResults.anova?.error?.df ?? analysisResults.anova?.dfError ?? '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.error?.ss ?? analysisResults.anova?.ssError) ? (analysisResults.anova.error?.ss ?? analysisResults.anova.ssError).toFixed(2) : '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.error?.ms ?? analysisResults.anova?.msError) ? (analysisResults.anova.error?.ms ?? analysisResults.anova.msError).toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.error?.ss ?? analysisResults.anova?.ssError) ? (analysisResults.anova.error?.ss ?? analysisResults.anova.ssError).toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.error?.ms ?? analysisResults.anova?.msError) ? (analysisResults.anova.error?.ms ?? analysisResults.anova.msError).toFixed(2) : '—'}</td>
                                 <td className="p-3 text-right"></td><td className="p-3 text-right"></td><td className="p-3 text-right"></td>
                               </tr>
                             )}
-                            {isFinite(analysisResults.anova?.total?.ss ?? analysisResults.anova?.ssTotal) && (
+                            {Number.isFinite(analysisResults.anova?.total?.ss ?? analysisResults.anova?.ssTotal) && (
                               <tr className="bg-slate-50 font-semibold">
                                 <td className="p-3">Total</td>
                                 <td className="p-3 text-right">{analysisResults.anova?.total?.df ?? analysisResults.anova?.dfTotal ?? '—'}</td>
-                                <td className="p-3 text-right">{isFinite(analysisResults.anova?.total?.ss ?? analysisResults.anova?.ssTotal) ? (analysisResults.anova.total?.ss ?? analysisResults.anova.ssTotal).toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova?.total?.ss ?? analysisResults.anova?.ssTotal) ? (analysisResults.anova.total?.ss ?? analysisResults.anova.ssTotal).toFixed(2) : '—'}</td>
                                 <td className="p-3 text-right"></td><td className="p-3 text-right"></td><td className="p-3 text-right"></td><td className="p-3 text-right"></td>
                               </tr>
                             )}
@@ -4857,10 +4869,10 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                         </table>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-500">
-                        {isFinite(analysisResults.anova?.cv) && <span>CV: <strong className="text-slate-700">{analysisResults.anova.cv.toFixed(1)}%</strong></span>}
-                        {isFinite(analysisResults.postHoc?.value) && <span>{postHocMethod === 'tukey' ? 'HSD' : 'LSD'} (0.05): <strong className="text-slate-700">{analysisResults.postHoc.value.toFixed(2)}</strong></span>}
-                        <span>Design: <strong className="text-slate-700">{analysisResults.balance?.isBalanced ? 'Balanced RCBD' : 'Unbalanced RCBD (robust)'}</strong></span>
-                        {isFinite(analysisResults.anova?.grandMean) && <span>Grand Mean: <strong className="text-slate-700">{analysisResults.anova.grandMean.toFixed(2)}</strong></span>}
+                        {Number.isFinite(analysisResults.anova?.cv) && <span>CV: <strong className="text-slate-700">{analysisResults.anova.cv.toFixed(1)}%</strong></span>}
+                        {Number.isFinite(analysisResults.postHoc?.value) && <span>{postHocMethod === 'tukey' ? 'HSD' : 'LSD'} (0.05): <strong className="text-slate-700">{analysisResults.postHoc.value.toFixed(2)}</strong></span>}
+                        <span>Design: <strong className="text-slate-700">{analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized ? 'Non-Randomized Stripe (Descriptive Only)' : (analysisResults.balance?.isBalanced ? 'Balanced RCBD' : 'Unbalanced RCBD (robust)')}</strong></span>
+                        {Number.isFinite(analysisResults.anova?.grandMean) && <span>Grand Mean: <strong className="text-slate-700">{analysisResults.anova.grandMean.toFixed(2)}</strong></span>}
                       </div>
                     </div>
 
