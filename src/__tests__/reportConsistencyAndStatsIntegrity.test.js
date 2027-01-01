@@ -8,6 +8,10 @@ import {
   detectStripeUnitBulkMetric,
   calculateSplitPlotInTimeANOVA,
   computeDataCompleteness,
+  resolveCategoryReportContext,
+  normalizeCropName,
+  harmonizeCropNameInText,
+  resolveObservationModes,
   detectAnomalousObservations,
   validateMeasurementScale,
   isOrdinalOrStageField,
@@ -2095,23 +2099,118 @@ describe('Final Report Integrity Audit — All 10 Regression Scenarios & Excel v
     const sumRowsH = getWorksheetRows(genH.workbook.getWorksheet('Assessment Summary'));
     const sec1ValidRow = sumRowsH.find(r => String(r[0] || '') === 'Valid Recorded Observations');
     const sec1TotalRow = sumRowsH.find(r => String(r[0] || '') === 'Total Matrix Cells Evaluated');
+    const sec1PooledRow = sumRowsH.find(r => String(r[0] || '').includes('Pooled Harvest Observations'));
+    const sec1ExcludedRow = sumRowsH.find(r => String(r[0] || '') === 'Derived Pot-Linked Harvest Cells Excluded');
+    const sec1VegModeRow = sumRowsH.find(r => String(r[0] || '') === 'Vegetative Assessment Mode');
+    const sec1HarvModeRow = sumRowsH.find(r => String(r[0] || '') === 'Harvest Measurement Mode');
     const sec1ValidNum = parseInt(String(sec1ValidRow[1]).split('/')[0].trim(), 10);
-    // 16 plantHeight + 16 visualVigor + 8 pooled row-date flowerWeight (NOT 32!) = 40
+    // Separate denominators:
+    // - Individual-pot vegetative matrix: 16 plantHeight + 16 visualVigor = 32 / 32 (100.0%)
+    // - Pooled physical row harvest matrix: 4 rows × 2 picking dates = 8 / 8 (100.0%)
+    // - Derived pot-linked harvest cells excluded from individual matrix: 32 total (8 unique + 24 repeated)
     const sec2Start = sumRowsH.findIndex(r => String(r[0] || '').includes('2. OVERALL OBSERVATION STATISTICS'));
     const sec2End = sumRowsH.findIndex(r => String(r[0] || '').includes('3.'));
-    const sec2ValidSum = sumRowsH
+    const sec2DataRows = sumRowsH
       .slice(sec2Start + 2, sec2End)
-      .filter(r => r[0] && !String(r[0]).startsWith('↳') && !String(r[0]).startsWith('*'))
+      .filter(r => r[0] && !String(r[0]).startsWith('↳') && !String(r[0]).startsWith('*'));
+    const sec2NonPooledValid = sec2DataRows
+      .filter(r => !String(r[0]).includes('Pooled Harvest'))
       .reduce((s, r) => s + (Number(r[8]) || 0), 0);
-    expect(sec2ValidSum).toBe(40);
-    expect(sec1ValidNum).toBe(sec2ValidSum);
-    expect(String(sec1TotalRow[1])).toContain('excludes 24 repeated derived pooled-harvest pot cells');
+    const sec2PooledRow = sec2DataRows.find(r => String(r[0]).includes('Pooled Harvest'));
+    expect(sec2NonPooledValid).toBe(32);
+    expect(sec1ValidNum).toBe(sec2NonPooledValid);
+    expect(String(sec1TotalRow[1])).toContain('32 (16 individual-pot assessment rows × 2 vegetative/individual parameters; excludes all 32 derived pot-linked harvest cells)');
+    expect(String(sec1PooledRow[1])).toContain('8 / 8 (100.0% completeness; 4 physical rows × 2 picking dates)');
+    expect(String(sec1ExcludedRow[1])).toContain('32 total (8 unique physical row-date observations reported separately + 24 repeated derived pot cells)');
+    expect(Number(sec2PooledRow[8])).toBe(8);
+    expect(Number(sec2PooledRow[9])).toBe(0);
+    expect(String(sec2PooledRow[10])).toBe('100.0%');
+    expect(String(sec1VegModeRow[1])).toContain('Plant-wise');
+    expect(String(sec1HarvModeRow[1])).toBe('Pooled physical row');
+
+    // Trial Information sheet also separates Vegetative Assessment Mode and Harvest Measurement Mode
+    await genH.createTrialInfoSheet();
+    const infoRowsH = getWorksheetRows(genH.workbook.getWorksheet('Trial Information'));
+    expect(String(infoRowsH.find(r => String(r[0] || '') === 'Vegetative Assessment Mode')?.[1] || '')).toContain('Plant-wise');
+    expect(String(infoRowsH.find(r => String(r[0] || '') === 'Harvest Measurement Mode')?.[1] || '')).toBe('Pooled physical row');
 
     const qcH = runReportQualityControlAudit(genH.observations, genH.activeFields, genH.treatmentNames, 'PotTrial', null, null, genH.getPotStripeOptions());
-    expect(qcH.rules.find(r => r.ruleNumber === 6).finding).toContain('excludes 24 repeated derived pooled-harvest pot cells');
+    const qc6 = qcH.rules.find(r => r.ruleNumber === 6).finding;
+    expect(qc6).toContain('excludes all 32 derived pot-linked harvest cells');
+    expect(qc6).toContain('8/8, 100.0%');
+    expect(qc6).toContain('24 repeated pot cells');
 
     const narrH = getWorksheetRows(genH.workbook.getWorksheet('Narrative')).flat().map(String).join(' | ');
     expect(narrH).toContain('g/plant');
     expect(narrH).not.toContain('g/pot');
+  });
+
+  it('Sprint I: Non-pooled individual-plant harvest trial keeps harvest inside individual matrix & crop-name harmonization is dynamic', () => {
+    // 1. Individual-plant (non-pooled) harvest trial
+    const indObs = [
+      { date: '2026-11-10', daa: 10, plot: 101, potRow: 1, potCol: 1, plantHeight: 40, flowerWeight: 18.5 },
+      { date: '2026-11-10', daa: 10, plot: 102, potRow: 1, potCol: 2, plantHeight: 42, flowerWeight: 24.0 },
+      { date: '2026-11-10', daa: 10, plot: 201, potRow: 2, potCol: 1, plantHeight: 38, flowerWeight: 15.2 },
+      { date: '2026-11-10', daa: 10, plot: 202, potRow: 2, potCol: 2, plantHeight: 45, flowerWeight: 29.1 },
+    ];
+    const indFields = [
+      { key: 'plantHeight', label: 'Plant Height (cm)' },
+      { key: 'flowerWeight', label: 'Flower Weight (g)' },
+    ];
+    const indComp = computeDataCompleteness(indObs, indFields, { potLayout: 'rcbd-pot' });
+    expect(indComp.hasPooledFields).toBe(false);
+    expect(indComp.totalExpectedCells).toBe(8);
+    expect(indComp.validCells).toBe(8);
+    expect(indComp.rawDerivedPooledCellsExcluded).toBe(0);
+    expect(indComp.completenessPct).toBe(100);
+
+    const indModes = resolveObservationModes(indObs, indFields, { potLayout: 'rcbd-pot' }, 'Plant-wise (Individual Pot)', 'PotTrial');
+    expect(indModes.vegetativeMode).toBe('Plant-wise (Individual Pot)');
+    expect(indModes.harvestMode).toBe('Individual pot / plant');
+    expect(indModes.isPooledHarvest).toBe(false);
+
+    // 2. Dynamic crop-name normalization & AI-text harmonization (zero hardcoded crop map)
+    expect(normalizeCropName('  Mari   Gold  ')).toBe('Mari Gold');
+    expect(harmonizeCropNameInText('Trial on Marigold showed healthy vigor.', 'Mari Gold')).toBe('Trial on Mari Gold showed healthy vigor.');
+    expect(harmonizeCropNameInText('Trial on Mari Gold showed healthy vigor.', 'Marigold')).toBe('Trial on Marigold showed healthy vigor.');
+    expect(harmonizeCropNameInText('Trial on Sugar  Cane performed well.', 'Sugarcane')).toBe('Trial on Sugarcane performed well.');
+
+    const cropRules = buildDynamicPromptRules({
+      category: 'nutrition',
+      activeFields: indFields,
+      design: 'PotTrial',
+      designLabel: 'Pot Trial (RCBD)',
+      cropName: 'Mari Gold',
+    });
+    expect(cropRules).toContain('Use the EXACT crop name "Mari Gold" verbatim');
+
+    // 3. All categories resolve accurate, non-leaking category-aware context & prompt rules
+    expect(resolveCategoryReportContext('herbicide').efficacyLabel).toBe('WCE%');
+    expect(resolveCategoryReportContext('fungicide').efficacyLabel).toBe('DCE%');
+    expect(resolveCategoryReportContext('pesticide').efficacyLabel).toBe('PRE%');
+    expect(resolveCategoryReportContext('insecticide').canonicalCategory).toBe('pesticide');
+    expect(resolveCategoryReportContext('insecticide').efficacyLabel).toBe('PRE%');
+    expect(resolveCategoryReportContext('nutrition').efficacyLabel).toBe('Vigor Improvement%');
+    expect(resolveCategoryReportContext('biostimulant').efficacyLabel).toBe('Vigor Improvement%');
+
+    const fungRules = buildDynamicPromptRules({
+      category: 'fungicide',
+      activeFields: [{ key: 'diseaseSeverity', label: 'Disease Severity (%)' }],
+      design: 'RCBD',
+      designLabel: 'RCBD',
+    });
+    expect(fungRules).toContain('This is a "Fungicide" trial.');
+    expect(fungRules).toContain('disease severity/incidence and disease control (DCE%)');
+    expect(fungRules).not.toContain('weed cover/control (WCE%)');
+
+    const insectRules = buildDynamicPromptRules({
+      category: 'insecticide',
+      activeFields: [{ key: 'pestCount', label: 'Pest Count' }],
+      design: 'RCBD',
+      designLabel: 'RCBD',
+    });
+    expect(insectRules).toContain('This is a "Pesticide" trial.');
+    expect(insectRules).toContain('pest population/incidence and pest reduction (PRE%)');
+    expect(insectRules).not.toContain('weed cover/control (WCE%)');
   });
 });

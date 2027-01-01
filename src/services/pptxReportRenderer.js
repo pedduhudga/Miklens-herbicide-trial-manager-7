@@ -34,7 +34,8 @@ function sigStars(p) {
 function getCategoryHex(category) {
   switch ((category || '').toLowerCase()) {
     case 'fungicide':    return '4F46E5';
-    case 'pesticide':    return 'DC2626';
+    case 'pesticide':
+    case 'insecticide':  return 'DC2626';
     case 'nutrition':
     case 'biostimulant': return 'D97706';
     case 'herbicide':

@@ -157,6 +157,17 @@ function buildSheet1Cover(wb, reportData) {
     ['Grand Mean',        grandMean !== null ? fmt(grandMean) : '—'],
     ['CV%',               cv !== null ? fmt(cv, 1) + '%' : '—'],
   ];
+  const mc = reportData.dataCompleteness?.measurementLevel;
+  if (mc?.hasPooledFields) {
+    statsRows.push([
+      'Individual-Pot Completeness',
+      `${mc.individualMatrix.validCells} / ${mc.individualMatrix.totalExpectedCells} (${mc.individualMatrix.completenessPct.toFixed(1)}%) — excludes ${mc.rawDerivedPooledCellsExcluded} derived pot-linked harvest cells`
+    ]);
+    statsRows.push([
+      `Pooled Harvest Completeness (${mc.pooledMatrix.unitLabel}-Date)`,
+      `${mc.pooledMatrix.validCells} / ${mc.pooledMatrix.totalExpectedCells} (${mc.pooledMatrix.completenessPct.toFixed(1)}%; ${mc.pooledMatrix.unitCount} physical ${mc.pooledMatrix.unitLabel.toLowerCase()}s × ${mc.pooledMatrix.dateCount} picking date${mc.pooledMatrix.dateCount === 1 ? '' : 's'})`
+    ]);
+  }
   statsRows.forEach(([label, value]) => {
     const row = ws.addRow([label, value]);
     row.getCell(1).font = BOLD_FONT;
@@ -188,6 +199,8 @@ function buildSheet2TrialInfo(wb, reportData) {
     ['Design',           meta.designLabel || meta.design || '—'],
     // PI-3: show analysis model for Pot Trial / CRD
     ['Analysis Model',   meta.analysisModel || meta.design || '—'],
+    ...(meta.vegetativeAssessmentMode ? [['Vegetative Assessment Mode', meta.vegetativeAssessmentMode]] : []),
+    ...(meta.harvestMeasurementMode ? [['Harvest Measurement Mode', meta.harvestMeasurementMode]] : []),
     ['Target Species',   meta.targetSpecies || '—'],
     ['Application Dates', appDates],
     ['Category',         meta.category || '—'],

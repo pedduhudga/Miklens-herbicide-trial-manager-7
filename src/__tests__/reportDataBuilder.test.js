@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildExecutiveSummary, exportTidyCSV } from '../services/reportDataBuilder.js';
+import { buildReportData, buildExecutiveSummary, exportTidyCSV } from '../services/reportDataBuilder.js';
 import { generateReportUUID } from '../utils/reportUUID.js';
 
 // ─── buildExecutiveSummary() word-count bounds ────────────────────────────────
@@ -114,5 +114,62 @@ describe('generateReportUUID()', () => {
     const a = generateReportUUID();
     const b = generateReportUUID();
     expect(a).not.toBe(b);
+  });
+});
+
+// ─── Cross-report metadata & measurement-level completeness parity ───────────
+
+describe('buildReportData() parity (modes, crop name, separated completeness)', () => {
+  it('exposes normalized crop, separate Veg/Harvest modes, and separated completeness for pooled row-stripe trials', async () => {
+    const project = {
+      ID: 'RDB-PARITY',
+      Name: 'Pooled Stripe Parity',
+      Category: 'nutrition',
+      Crop: '  Mari   Gold  ',
+      Design: 'PotTrial',
+      PotLayout: 'stripe',
+      PotStripeDirection: 'Horizontal Rows',
+      PotRows: 2,
+      PotCols: 2,
+      StartDate: '2026-11-01',
+    };
+    const subTrials = [];
+    [1, 2].forEach(row => {
+      const trt = row === 1 ? 'Untreated Control' : 'NPK Test';
+      const fl = row === 1 ? [40, 20] : [50, 25];
+      [1, 2].forEach(col => {
+        subTrials.push({
+          ID: `RP-${row}-${col}`,
+          ProjectID: project.ID,
+          Category: 'nutrition',
+          TrialDesign: 'PotTrial',
+          FormulationName: trt,
+          IsControl: row === 1,
+          PotRow: row,
+          PotCol: col,
+          Replication: String(col),
+          PlotNumber: String(row * 100 + col),
+          Crop: project.Crop,
+          Date: '2026-11-01',
+          EfficacyDataJSON: JSON.stringify([
+            { date: '2026-11-10', daa: 9, plantHeight: 30 + row + col },
+            { date: '2026-12-01', daa: 30, flowerWeight: fl[0] },
+            { date: '2026-12-15', daa: 44, flowerWeight: fl[1] },
+          ]),
+          HarvestDataJSON: '{}',
+        });
+      });
+    });
+
+    const data = await buildReportData(project.ID, subTrials, { project });
+    expect(data.meta.crop).toBe('Mari Gold');
+    expect(data.meta.vegetativeAssessmentMode).toBe('Plant-wise (Individual Pot)');
+    expect(data.meta.harvestMeasurementMode).toBe('Pooled physical row');
+    expect(data.dataCompleteness.measurementLevel.hasPooledFields).toBe(true);
+    expect(data.dataCompleteness.measurementLevel.individualMatrix.validCells).toBe(4);
+    expect(data.dataCompleteness.measurementLevel.individualMatrix.totalExpectedCells).toBe(4);
+    expect(data.dataCompleteness.measurementLevel.pooledMatrix.validCells).toBe(4);
+    expect(data.dataCompleteness.measurementLevel.pooledMatrix.totalExpectedCells).toBe(4);
+    expect(data.dataCompleteness.measurementLevel.rawDerivedPooledCellsExcluded).toBe(8);
   });
 });

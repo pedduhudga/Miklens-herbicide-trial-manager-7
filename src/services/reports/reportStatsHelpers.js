@@ -7,7 +7,170 @@ import { normalizeReportDateKey, isOrdinalOrStageField } from '../../utils/repor
 import { approximatePValue, normalizeDateString, isReductionMetric } from './reportMathHelpers.js';
 import { getLayoutRandomizationMeta } from '../../utils/potLayoutUtils.js';
 /**
+ * Resolve canonical category identity and category-aware report terminology dynamically.
+ * Normalizes aliases (e.g. 'insecticide' -> 'pesticide') so no report leaks another
+ * category's metrics, labels, or brand styling.
+ */
+export function resolveCategoryReportContext(category = '') {
+  const raw = String(category || '').trim().toLowerCase();
+  const canonicalCategory = raw === 'insecticide' ? 'pesticide' : (raw || 'herbicide');
+  const displayMap = {
+    herbicide: 'Herbicide',
+    fungicide: 'Fungicide',
+    pesticide: 'Pesticide',
+    nutrition: 'Nutrition',
+    biostimulant: 'Biostimulant',
+  };
+  const displayName = displayMap[canonicalCategory]
+    || (canonicalCategory.charAt(0).toUpperCase() + canonicalCategory.slice(1));
+  const efficacyLabel = canonicalCategory === 'herbicide'
+    ? 'WCE%'
+    : canonicalCategory === 'fungicide'
+      ? 'DCE%'
+      : canonicalCategory === 'pesticide'
+        ? 'PRE%'
+        : (canonicalCategory === 'nutrition' || canonicalCategory === 'biostimulant')
+          ? 'Vigor Improvement%'
+          : 'Efficacy%';
+  const brandColorRgb = canonicalCategory === 'fungicide'
+    ? [79, 70, 229]
+    : canonicalCategory === 'pesticide'
+      ? [220, 38, 38]
+      : canonicalCategory === 'nutrition'
+        ? [217, 119, 6]
+        : canonicalCategory === 'biostimulant'
+          ? [13, 148, 136]
+          : [13, 148, 136];
+  const brandColorHex = brandColorRgb.map(n => n.toString(16).padStart(2, '0').toUpperCase()).join('');
+
+  return {
+    canonicalCategory,
+    displayName,
+    efficacyLabel,
+    brandColorRgb,
+    brandColorHex,
+    isWeedCategory: canonicalCategory === 'herbicide',
+    isDiseaseCategory: canonicalCategory === 'fungicide',
+    isPestCategory: canonicalCategory === 'pesticide',
+    isNutritionCategory: canonicalCategory === 'nutrition',
+    isBiostimulantCategory: canonicalCategory === 'biostimulant',
+    isGrowthCategory: canonicalCategory === 'nutrition' || canonicalCategory === 'biostimulant',
+  };
+}
+
+/**
+ * Normalize a crop display name consistently without hardcoding crop names.
+ * Trims leading/trailing whitespace and collapses internal runs of whitespace.
+ */
+export function normalizeCropName(rawCrop) {
+  if (rawCrop === undefined || rawCrop === null) return '';
+  return String(rawCrop).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Ensure AI-generated or narrative text uses the exact canonical crop name
+ * from trial metadata (matching spacing/casing variants dynamically with zero hardcoding).
+ * e.g. canonical "Mari Gold" replaces "Marigold"/"mari  gold" -> "Mari Gold",
+ *      canonical "Marigold" replaces "Mari Gold"/"mari gold" -> "Marigold".
+ */
+export function harmonizeCropNameInText(text, canonicalCrop) {
+  if (!text || typeof text !== 'string') return text;
+  const canonical = normalizeCropName(canonicalCrop);
+  if (!canonical || canonical === 'N/A' || canonical === '—') return text;
+  const compact = canonical.replace(/\s+/g, '');
+  if (compact.length < 3) return text;
+  const escapedChars = compact.split('').map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const flexiblePattern = new RegExp(`\\b${escapedChars.join('\\s*')}\\b`, 'gi');
+  return text.replace(flexiblePattern, canonical);
+}
+
+/**
+ * Dynamically resolve separate Vegetative Assessment Mode and Harvest Measurement Mode
+ * from trial configuration and actual observation data (never hardcodes a single mode).
+ */
+export function resolveObservationModes(observations = [], activeFields = [], layoutOptions = {}, vegObsMode = 'Plant-wise', design = 'PotTrial') {
+  const rows = Array.isArray(observations) ? observations : [];
+  const fields = Array.isArray(activeFields) ? activeFields : [];
+  const harvestKeyRe = /(flowerweight|flowercount|fruitweight|totalfruitweight|fruitcount|biomassweight|grainweight|^yield$|yieldkgplot)/i;
+  const harvestFields = fields.filter(f => f && f.key && harvestKeyRe.test(String(f.key).replace(/\s+/g, '')));
+
+  let hasAnyHarvestValue = false;
+  let pooledHarvestUnit = null; // 'row' | 'col' | 'plot'
+
+  for (const f of harvestFields) {
+    const validByDate = new Map();
+    for (const obs of rows) {
+      if (!obs) continue;
+      const raw = obs[f.key];
+      if (raw === undefined || raw === null || raw === '') continue;
+      const num = parseFloat(raw);
+      if (!Number.isFinite(num)) continue;
+      hasAnyHarvestValue = true;
+      const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
+      if (!validByDate.has(dKey)) validByDate.set(dKey, []);
+      validByDate.get(dKey).push(obs);
+    }
+
+    if (validByDate.size > 0) {
+      // Explicit Sprint C provenance check
+      let explicitUnit = null;
+      for (const entries of validByDate.values()) {
+        const flagged = entries.find(o => o?.isPooled && (o.harvestUnit === 'row' || o.harvestUnit === 'col' || o.harvestUnit === 'plot'));
+        if (flagged) {
+          explicitUnit = flagged.harvestUnit;
+          break;
+        }
+      }
+      if (explicitUnit) {
+        pooledHarvestUnit = explicitUnit;
+        break;
+      }
+
+      // Per-date fallback heuristic for legacy unflagged records
+      let allDatesPooled = true;
+      let detectedAxis = null;
+      for (const entries of validByDate.values()) {
+        const check = detectStripeUnitBulkMetric(entries, f.key, layoutOptions);
+        if (!check.isRowBulk) {
+          allDatesPooled = false;
+          break;
+        }
+        detectedAxis = check.axisKey;
+      }
+      if (allDatesPooled && detectedAxis) {
+        pooledHarvestUnit = detectedAxis === 'potCol' ? 'col' : 'row';
+        break;
+      }
+    }
+  }
+
+  let harvestMode = 'Not recorded';
+  let harvestUnitLabel = null;
+  if (pooledHarvestUnit === 'row') {
+    harvestMode = 'Pooled physical row';
+    harvestUnitLabel = 'Row';
+  } else if (pooledHarvestUnit === 'col') {
+    harvestMode = 'Pooled physical column';
+    harvestUnitLabel = 'Column';
+  } else if (pooledHarvestUnit === 'plot') {
+    harvestMode = 'Pooled plot';
+    harvestUnitLabel = 'Plot';
+  } else if (hasAnyHarvestValue) {
+    harvestMode = design === 'PotTrial' ? 'Individual pot / plant' : 'Plot-wise (individual plot)';
+  }
+
+  return {
+    vegetativeMode: vegObsMode || 'Plant-wise',
+    harvestMode,
+    isPooledHarvest: Boolean(pooledHarvestUnit),
+    harvestUnitLabel,
+  };
+}
+
+/**
  * Compute TRUE cell-level parameter data completeness across observation rows × active fields.
+ * Separates individual-level (pot/plant) assessment matrix completeness from pooled physical-unit
+ * harvest completeness so measurement levels and denominators are never mixed.
  * Differentiates valid non-zero measurements, genuine zero readings (e.g. 0% symptoms/tillers),
  * and unmeasured/missing cells. Never hardcodes 100% or counts only row presence.
  */
@@ -18,25 +181,21 @@ export function computeDataCompleteness(observations = [], activeFields = [], la
   );
   const baseTotalRows = rows.length;
 
-  let totalExpectedCells = 0;
-  let validCells = 0;
-  let trueZeroCells = 0;
-  let duplicatedDerivedCellsExcluded = 0;
-  let parametersWithMissing = 0;
-  const perParameter = {};
-
-  fields.forEach(f => {
+  // First pass: extract valid observations per field and classify pooled vs individual fields
+  const fieldPasses = fields.map(f => {
     const isHeight = f.key.toLowerCase().replace(/\s/g, '') === 'plantheight';
     const isStringStage = f.key === 'flowerStage' || f.key === 'fruitHealthNote';
     let rawValidCount = 0;
     const validByDate = new Map();
+    const validRowSet = new Set();
 
-    rows.forEach(obs => {
+    rows.forEach((obs, rIdx) => {
       if (!obs) return;
       if (isHeight && Array.isArray(obs.potHeights)) {
         const validHeights = obs.potHeights.map(h => parseFloat(h)).filter(v => Number.isFinite(v));
         if (validHeights.length > 0) {
           rawValidCount++;
+          validRowSet.add(rIdx);
           const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
           if (!validByDate.has(dKey)) validByDate.set(dKey, []);
           validByDate.get(dKey).push({ obs, isZero: validHeights.every(v => v === 0) });
@@ -49,6 +208,7 @@ export function computeDataCompleteness(observations = [], activeFields = [], la
         const s = String(raw).trim();
         if (s.length > 0) {
           rawValidCount++;
+          validRowSet.add(rIdx);
           const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
           if (!validByDate.has(dKey)) validByDate.set(dKey, []);
           validByDate.get(dKey).push({ obs, isZero: s === '0' || s.toLowerCase() === 'none' });
@@ -59,12 +219,13 @@ export function computeDataCompleteness(observations = [], activeFields = [], la
       if (!Number.isFinite(num)) return;
       if (f.key === 'fruitHealthScore' && num <= 0) return;
       rawValidCount++;
+      validRowSet.add(rIdx);
       const dKey = normalizeReportDateKey(obs.date) || String(obs.date || 'SINGLE');
       if (!validByDate.has(dKey)) validByDate.set(dKey, []);
       validByDate.get(dKey).push({ obs, isZero: num === 0 });
     });
 
-    // Detect row/column-pooled metrics so repeated derived pot cells are NOT counted as independent pot observations
+    // Detect row/column-pooled metrics so derived pot-linked cells are separated from individual-pot completeness
     let isPooledField = false;
     let axisKey = null;
     let unitLabel = 'Row';
@@ -82,20 +243,62 @@ export function computeDataCompleteness(observations = [], activeFields = [], la
       isPooledField = allDatesPooled && Boolean(axisKey);
     }
 
+    return { f, rawValidCount, validByDate, validRowSet, isPooledField, axisKey, unitLabel };
+  });
+
+  const nonPooledPasses = fieldPasses.filter(p => !p.isPooledField);
+  const pooledPasses = fieldPasses.filter(p => p.isPooledField);
+  const hasPooledFields = pooledPasses.length > 0;
+
+  // Exclude harvest-only (pooled-only) rows from the individual-pot / vegetative matrix denominator
+  const individualRowCount = hasPooledFields
+    ? (() => {
+        const nonPooledRowIndices = new Set();
+        nonPooledPasses.forEach(p => p.validRowSet.forEach(idx => nonPooledRowIndices.add(idx)));
+        return nonPooledRowIndices.size;
+      })()
+    : baseTotalRows;
+
+  let indTotalExpected = 0;
+  let indValidCells = 0;
+  let indTrueZeroCells = 0;
+  let indParamsWithMissing = 0;
+
+  let poolTotalExpected = 0;
+  let poolValidCells = 0;
+  let poolTrueZeroCells = 0;
+  let poolRawDerivedPotCellsExcluded = 0;
+  let duplicatedDerivedCellsExcluded = 0;
+  let poolUnitLabel = null;
+  const poolDateKeysAll = new Set();
+  const poolUnitKeysAll = new Set();
+
+  let parametersWithMissing = 0;
+  const perParameter = {};
+
+  fieldPasses.forEach(({ f, rawValidCount, validByDate, isPooledField, axisKey, unitLabel }) => {
     let validCount = 0;
     let trueZeroCount = 0;
-    let fieldTotalRows = baseTotalRows;
+    let fieldTotalRows = individualRowCount;
 
     if (isPooledField && axisKey) {
+      poolUnitLabel = poolUnitLabel || unitLabel;
       const axisFallback = axisKey === 'potCol' ? 'PotCol' : 'PotRow';
-      const allUnitDateKeys = new Set(
-        rows.map(o => {
-          const uVal = String(o?.[axisKey] ?? o?.[axisFallback] ?? o?.plot ?? o?.plotNumber ?? '').trim();
-          const dKey = normalizeReportDateKey(o?.date) || String(o?.date || 'SINGLE');
-          return `${uVal}__${dKey}`;
-        })
-      );
-      fieldTotalRows = allUnitDateKeys.size || 0;
+      const assessedDateKeys = new Set(validByDate.keys());
+      assessedDateKeys.forEach(d => poolDateKeysAll.add(d));
+
+      // Count physical unit × date denominator strictly across dates where this pooled metric was assessed
+      const unitDateKeysOnAssessedDates = new Set();
+      rows.forEach(o => {
+        if (!o) return;
+        const dKey = normalizeReportDateKey(o.date) || String(o.date || 'SINGLE');
+        if (!assessedDateKeys.has(dKey)) return;
+        const uVal = String(o[axisKey] ?? o[axisFallback] ?? o.plot ?? o.plotNumber ?? '').trim();
+        if (!uVal) return;
+        poolUnitKeysAll.add(uVal);
+        unitDateKeysOnAssessedDates.add(`${uVal}__${dKey}`);
+      });
+
       const seenUnitDate = new Set();
       validByDate.forEach((entries, dKey) => {
         entries.forEach(({ obs, isZero }) => {
@@ -105,10 +308,40 @@ export function computeDataCompleteness(observations = [], activeFields = [], la
           seenUnitDate.add(uk);
           validCount++;
           if (isZero) trueZeroCount++;
+          if (uVal) poolUnitKeysAll.add(uVal);
+          unitDateKeysOnAssessedDates.add(uk);
         });
       });
+
+      fieldTotalRows = unitDateKeysOnAssessedDates.size || validCount;
       if (fieldTotalRows < validCount) fieldTotalRows = validCount;
-      duplicatedDerivedCellsExcluded += Math.max(0, rawValidCount - validCount);
+
+      const duplicatedForField = Math.max(0, rawValidCount - validCount);
+      duplicatedDerivedCellsExcluded += duplicatedForField;
+      poolRawDerivedPotCellsExcluded += rawValidCount;
+      poolTotalExpected += fieldTotalRows;
+      poolValidCells += validCount;
+      poolTrueZeroCells += trueZeroCount;
+
+      const missingCount = Math.max(0, fieldTotalRows - validCount);
+      if (missingCount > 0) parametersWithMissing++;
+
+      perParameter[f.key] = {
+        key: f.key,
+        label: f.label || f.key,
+        validCount,
+        trueZeroCount,
+        nonZeroCount: validCount - trueZeroCount,
+        missingCount,
+        totalRows: fieldTotalRows,
+        isPooled: true,
+        unitLabel,
+        dateCount: assessedDateKeys.size,
+        unitCount: new Set([...unitDateKeysOnAssessedDates].map(k => k.split('__')[0])).size,
+        rawDerivedPotCells: rawValidCount,
+        duplicatedDerivedCells: duplicatedForField,
+        completenessPct: fieldTotalRows > 0 ? parseFloat(((validCount / fieldTotalRows) * 100).toFixed(1)) : 0
+      };
     } else {
       validCount = rawValidCount;
       validByDate.forEach((entries) => {
@@ -116,46 +349,92 @@ export function computeDataCompleteness(observations = [], activeFields = [], la
           if (isZero) trueZeroCount++;
         });
       });
+      if (fieldTotalRows < validCount) fieldTotalRows = validCount;
+
+      const missingCount = Math.max(0, fieldTotalRows - validCount);
+      if (missingCount > 0) {
+        parametersWithMissing++;
+        indParamsWithMissing++;
+      }
+      indTotalExpected += fieldTotalRows;
+      indValidCells += validCount;
+      indTrueZeroCells += trueZeroCount;
+
+      perParameter[f.key] = {
+        key: f.key,
+        label: f.label || f.key,
+        validCount,
+        trueZeroCount,
+        nonZeroCount: validCount - trueZeroCount,
+        missingCount,
+        totalRows: fieldTotalRows,
+        isPooled: false,
+        unitLabel: null,
+        rawDerivedPotCells: 0,
+        duplicatedDerivedCells: 0,
+        completenessPct: fieldTotalRows > 0 ? parseFloat(((validCount / fieldTotalRows) * 100).toFixed(1)) : 0
+      };
     }
-
-    const missingCount = Math.max(0, fieldTotalRows - validCount);
-    if (missingCount > 0) parametersWithMissing++;
-    totalExpectedCells += fieldTotalRows;
-    validCells += validCount;
-    trueZeroCells += trueZeroCount;
-
-    perParameter[f.key] = {
-      key: f.key,
-      label: f.label || f.key,
-      validCount,
-      trueZeroCount,
-      nonZeroCount: validCount - trueZeroCount,
-      missingCount,
-      totalRows: fieldTotalRows,
-      isPooled: isPooledField,
-      unitLabel: isPooledField ? unitLabel : null,
-      duplicatedDerivedCells: isPooledField ? Math.max(0, rawValidCount - validCount) : 0,
-      completenessPct: fieldTotalRows > 0 ? parseFloat(((validCount / fieldTotalRows) * 100).toFixed(1)) : 0
-    };
   });
 
-  const missingCells = Math.max(0, totalExpectedCells - validCells);
-  const measuredNonZeroCells = Math.max(0, validCells - trueZeroCells);
-  const completenessPct = totalExpectedCells > 0
-    ? parseFloat(((validCells / totalExpectedCells) * 100).toFixed(1))
+  const indMissingCells = Math.max(0, indTotalExpected - indValidCells);
+  const indMeasuredNonZeroCells = Math.max(0, indValidCells - indTrueZeroCells);
+  const indCompletenessPct = indTotalExpected > 0
+    ? parseFloat(((indValidCells / indTotalExpected) * 100).toFixed(1))
     : 0;
+
+  const poolMissingCells = Math.max(0, poolTotalExpected - poolValidCells);
+  const poolMeasuredNonZeroCells = Math.max(0, poolValidCells - poolTrueZeroCells);
+  const poolCompletenessPct = poolTotalExpected > 0
+    ? parseFloat(((poolValidCells / poolTotalExpected) * 100).toFixed(1))
+    : 0;
+
+  const individualMatrix = {
+    rowCount: individualRowCount,
+    parameterCount: nonPooledPasses.length,
+    totalExpectedCells: indTotalExpected,
+    validCells: indValidCells,
+    trueZeroCells: indTrueZeroCells,
+    measuredNonZeroCells: indMeasuredNonZeroCells,
+    missingCells: indMissingCells,
+    parametersWithMissing: indParamsWithMissing,
+    completenessPct: indCompletenessPct,
+  };
+
+  const pooledMatrix = {
+    parameterCount: pooledPasses.length,
+    totalExpectedCells: poolTotalExpected,
+    validCells: poolValidCells,
+    trueZeroCells: poolTrueZeroCells,
+    measuredNonZeroCells: poolMeasuredNonZeroCells,
+    missingCells: poolMissingCells,
+    completenessPct: poolCompletenessPct,
+    uniqueUnitDateCount: poolValidCells,
+    rawDerivedPotCellsExcluded: poolRawDerivedPotCellsExcluded,
+    duplicatedDerivedCellsExcluded,
+    unitLabel: poolUnitLabel || 'Row',
+    dateCount: poolDateKeysAll.size,
+    unitCount: poolUnitKeysAll.size,
+  };
 
   return {
     totalRows: baseTotalRows,
+    individualRowCount,
     parameterCount: fields.length,
-    totalExpectedCells,
-    validCells,
-    trueZeroCells,
-    measuredNonZeroCells,
-    missingCells,
+    hasPooledFields,
+    individualMatrix,
+    pooledMatrix,
+    // Top-level matrix fields strictly reflect individual-pot / non-pooled assessment completeness
+    // so pooled physical-unit harvest observations NEVER inflate or mix with pot-level denominators.
+    totalExpectedCells: indTotalExpected,
+    validCells: indValidCells,
+    trueZeroCells: indTrueZeroCells,
+    measuredNonZeroCells: indMeasuredNonZeroCells,
+    missingCells: indMissingCells,
+    rawDerivedPooledCellsExcluded: poolRawDerivedPotCellsExcluded,
     duplicatedDerivedCellsExcluded,
     parametersWithMissing,
-    completenessPct,
+    completenessPct: indCompletenessPct,
     perParameter
   };
 }
@@ -527,14 +806,14 @@ export function runReportQualityControlAudit(observations = [], activeFields = [
 
   // Rule 6: Zero-Coercion Protection
   const completeness = computeDataCompleteness(observations, activeFields, layoutOptions);
-  const pooledExclusionNote = completeness.duplicatedDerivedCellsExcluded > 0
-    ? ` (excludes ${completeness.duplicatedDerivedCellsExcluded} repeated derived pooled-harvest pot cells)`
+  const pooledExclusionNote = completeness.hasPooledFields
+    ? ` (excludes all ${completeness.rawDerivedPooledCellsExcluded} derived pot-linked harvest cells from individual-pot matrix: ${completeness.pooledMatrix.validCells} unique physical ${completeness.pooledMatrix.unitLabel.toLowerCase()}-date observations reported separately [${completeness.pooledMatrix.validCells}/${completeness.pooledMatrix.totalExpectedCells}, ${completeness.pooledMatrix.completenessPct.toFixed(1)}%] + ${completeness.duplicatedDerivedCellsExcluded} repeated pot cells)`
     : '';
   rules.push({
     ruleNumber: 6,
     ruleName: 'Zero-Coercion & Missing Data Integrity',
     passed: true,
-    finding: `PASS — ${completeness.missingCells} unmeasured cells preserved as blank/null; ${completeness.trueZeroCells} genuine biological zero readings differentiated from missing records${pooledExclusionNote}.`
+    finding: `PASS — ${completeness.missingCells} unmeasured individual-pot cells preserved as blank/null; ${completeness.trueZeroCells} genuine biological zero readings differentiated from missing records${pooledExclusionNote}.`
   });
 
   // Rule 7: Regulatory Equivalence Safeguard
@@ -1608,7 +1887,7 @@ export function calculateAnovaRCB(data, metricKey, category = 'nutrition', desig
     treatmentMeans,
 
     efficacy_percent: (() => {
-      if (category === 'pesticide' && metricKey === 'pestCount') {
+      if ((category === 'pesticide' || category === 'insecticide') && metricKey === 'pestCount') {
         const sortedDates = [...new Set((data || []).map(o => normalizeReportDateKey(o.date)).filter(Boolean))].sort();
         if (sortedDates.length > 1) {
           const baselineDate = sortedDates[0];

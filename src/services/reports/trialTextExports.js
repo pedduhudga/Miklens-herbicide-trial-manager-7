@@ -1693,7 +1693,7 @@ export function exportMasterHtml(project, subTrials, options = {}) {
     </style>
   </head><body>
     <h1>Master Study Report: ${project.Name}</h1>
-    <p style="font-size:11pt;color:#475569;">Crop: ${project.Crop || 'N/A'} &nbsp;|&nbsp; Location: ${project.Location || 'N/A'} &nbsp;|&nbsp; Investigator: ${project.Investigator || 'N/A'}</p>
+    <p style="font-size:11pt;color:#475569;">Crop: ${String(project.Crop || 'N/A').replace(/\s+/g, ' ').trim()} &nbsp;|&nbsp; Location: ${project.Location || 'N/A'} &nbsp;|&nbsp; Investigator: ${project.Investigator || 'N/A'}</p>
 
     <h2 style="color:${primaryHex};font-size:14pt;border-bottom:2px solid ${primaryHex};padding-bottom:4px;margin-top:24px;">Sub-Trials Overview</h2>
     <table>

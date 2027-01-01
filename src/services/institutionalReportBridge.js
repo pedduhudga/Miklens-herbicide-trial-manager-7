@@ -302,7 +302,7 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
   const sopFormCode = userOverrides.sopFormCode || primaryTrial.SOPCode || 'MB/COP8/2-06';
 
   const category = (primaryTrial.Category || project?.Category || globalState.activeCategory || 'herbicide').toLowerCase();
-  const defaultProductFallback = category === 'pesticide' ? 'Miklens Bio Bio-Pesticide'
+  const defaultProductFallback = (category === 'pesticide' || category === 'insecticide') ? 'Miklens Bio Bio-Pesticide'
     : category === 'fungicide' ? 'Miklens Bio Bio-Fungicide'
     : (category === 'nutrition' || category === 'biostimulant') ? 'Miklens Bio Bio-Stimulant'
     : 'Miklens Bio Bio-Herbicide';
@@ -1170,8 +1170,8 @@ export function buildInstitutionalReportData(targetData, globalState = {}, userO
     return keys;
   })();
 
-  const metricLabel = (category === 'pesticide' ? 'Pest Count' : (category === 'fungicide' ? 'Disease Severity (%)' : (category === 'nutrition' || category === 'biostimulant' ? 'Chlorophyll / Vigor' : 'Plot Weed Cover (%)')));
-  const controlLabel = (category === 'nutrition' || category === 'biostimulant') ? 'Growth Gain (%)' : (category === 'pesticide' ? 'Pest Suppression (%)' : (category === 'fungicide' ? 'Disease Control (%)' : 'Observed Control (%)'));
+  const metricLabel = ((category === 'pesticide' || category === 'insecticide') ? 'Pest Count' : (category === 'fungicide' ? 'Disease Severity (%)' : (category === 'nutrition' || category === 'biostimulant' ? 'Chlorophyll / Vigor' : 'Plot Weed Cover (%)')));
+  const controlLabel = (category === 'nutrition' || category === 'biostimulant') ? 'Growth Gain (%)' : ((category === 'pesticide' || category === 'insecticide') ? 'Pest Suppression (%)' : (category === 'fungicide' ? 'Disease Control (%)' : 'Observed Control (%)'));
 
   return {
     category,

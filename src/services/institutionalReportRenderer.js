@@ -64,7 +64,7 @@ function isMeaningful(val) {
 }
 
 function unitForCategory(cat) {
-  if (cat === 'pesticide') return '';
+  if (cat === 'pesticide' || cat === 'insecticide') return '';
   if (cat === 'fungicide') return '%';
   if (cat === 'nutrition' || cat === 'biostimulant') return '';
   return '%';
@@ -194,7 +194,7 @@ function buildSummaryParagraph(reportData) {
     } else {
       const metricNoun = cat === 'fungicide'
         ? 'disease severity'
-        : cat === 'pesticide'
+        : (cat === 'pesticide' || cat === 'insecticide')
           ? 'pest count'
           : 'total weed cover';
       const directionVerb = p.finalCover < p.baselineCover

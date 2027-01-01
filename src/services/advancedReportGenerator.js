@@ -92,6 +92,7 @@ export function buildDynamicPromptRules({
   designLabel,
   potLayout = '',
   potStripeDirection = '',
+  cropName = '',
   anovaResults = null,
   harvestPickings = [],
   observations = [],
@@ -111,6 +112,7 @@ export function buildDynamicPromptRules({
   const hasWeed = catLower === 'herbicide' || /weed/i.test(fieldMeta);
   const hasPhyto = catLower === 'herbicide' || /phyto|burn|injury/i.test(fieldMeta);
   const hasNue = catLower === 'nutrition' && /\bnue\b/i.test(fieldMeta);
+  const catCtx = resolveCategoryReportContext(category);
   const hasAnyYield = (harvestPickings || []).length > 0 || (observations || []).some(o =>
     ['yield', 'Yield', 'yieldKgPlot', 'flowerWeight', 'fruitWeight', 'totalFruitWeight', 'biomassWeight', 'grainWeight']
       .some(k => Number.isFinite(parseFloat(o?.[k])) && parseFloat(o[k]) > 0)
@@ -118,12 +120,17 @@ export function buildDynamicPromptRules({
   const hCtx = resolveHarvestWordingContext(harvestPickings, { activeFields, potLayout, potStripeDirection });
   const observedParamLabels = activeFields.map(f => f?.label || f?.key).filter(Boolean).join(', ') || 'recorded parameters';
 
+  const cleanCropName = normalizeCropName(cropName);
   const rules = [
     `1. Avoid causal physiological, biological, or metabolic claims unless those parameters were directly measured. Focus strictly on the actually recorded parameters (${observedParamLabels}).`,
     hasInferential
       ? '2. Differentiate clearly between numerical differences and statistically significant differences. Do NOT call observations "uniform" across replicates unless all replicate values are identical.'
       : '2. Inferential testing was NOT performed (or was ineligible) for this trial. Describe reported means strictly as descriptive summaries and NEVER claim statistical significance, "p >= 0.05", or treatment superiority.',
     `3. Refer to the experimental design strictly as "${designLabel}". NEVER mention "RCBD", "CRD", "Blocks", or "Replications" unless they apply to "${designLabel}".`,
+    `3a. CATEGORY AWARENESS: This is a "${catCtx.displayName}" trial. Use strictly ${catCtx.displayName}-appropriate agronomic terminology (${catCtx.isGrowthCategory ? 'crop growth, vigor, foliage quality, nutrient response, or yield' : catCtx.isDiseaseCategory ? 'disease severity/incidence and disease control (DCE%)' : catCtx.isPestCategory ? 'pest population/incidence and pest reduction (PRE%)' : 'weed cover/control (WCE%) and crop safety'}) and NEVER introduce terminology from unrelated trial categories unless those parameters were actually recorded.`,
+    ...(cleanCropName && cleanCropName !== 'N/A' && cleanCropName !== '—'
+      ? [`3b. Use the EXACT crop name "${cleanCropName}" verbatim throughout the text — do NOT respell, merge, or split it.`]
+      : []),
     '4. Do NOT infer inadequate sample size or statistical power unless explicitly supported by the statistical output.',
     '5. Do NOT use the word "variance" when describing percentage differences between means; use "higher/lower numerical mean".',
     '6. ZERO BIAS TOWARDS EXPERIMENTAL TREATMENTS: Untreated controls may equal or outperform experimental treatments; report such outcomes objectively.',
@@ -162,6 +169,7 @@ async function generateNarrativeWithAI(trial, category, observations, activeFiel
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
     const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
     const designNoteForPrompt = layoutOptions?.designLabel || design;
+    const canonicalCrop = normalizeCropName(trial?.CropCrop || trial?.Crop || '');
     const dynamicRules = buildDynamicPromptRules({
       category,
       activeFields,
@@ -169,6 +177,7 @@ async function generateNarrativeWithAI(trial, category, observations, activeFiel
       designLabel: designNoteForPrompt,
       potLayout: layoutOptions?.potLayout || '',
       potStripeDirection: layoutOptions?.potStripeDirection || '',
+      cropName: canonicalCrop,
       anovaResults,
       harvestPickings,
       observations,
@@ -177,7 +186,7 @@ async function generateNarrativeWithAI(trial, category, observations, activeFiel
     });
 
     const prompt = `You are a professional agronomist. Write a concise, executive-level scientific narrative (2 paragraphs) summarizing the results of this trial.
-Trial: ${trial.FormulationName || 'Test formulation'} on crop ${trial.CropCrop || trial.Crop || 'N/A'}.
+Trial: ${trial.FormulationName || 'Test formulation'} on crop ${canonicalCrop || 'N/A'}.
 Category: ${category}
 Design: ${designNoteForPrompt}
 Treatments Evaluated: ${treatmentNames.join(', ')}
@@ -190,7 +199,8 @@ ${dynamicRules}
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
     const text = await runReportAiWithBudget(prompt, 'You are a professional agronomist.');
-    return sanitizeExcelNarrativeText(text) || null;
+    const sanitized = sanitizeExcelNarrativeText(text);
+    return sanitized ? harmonizeCropNameInText(sanitized, canonicalCrop) : null;
   } catch (e) {
     console.warn('Failed to generate AI narrative during export:', e);
     return null;
@@ -203,6 +213,7 @@ async function generateConclusionsWithAI(trial, category, activeFields, observat
     const obsSummary = buildGuardedObsSummary(observations, activeFields);
     const interpretation = compileAgronomicInterpretation(observations, activeFields, treatmentNames, category, design, trial?.Date, harvestPickings, layoutOptions);
     const designNoteForPrompt = layoutOptions?.designLabel || design;
+    const canonicalCrop = normalizeCropName(trial?.CropCrop || trial?.Crop || '');
     const dynamicRules = buildDynamicPromptRules({
       category,
       activeFields,
@@ -210,6 +221,7 @@ async function generateConclusionsWithAI(trial, category, activeFields, observat
       designLabel: designNoteForPrompt,
       potLayout: layoutOptions?.potLayout || '',
       potStripeDirection: layoutOptions?.potStripeDirection || '',
+      cropName: canonicalCrop,
       anovaResults,
       harvestPickings,
       observations,
@@ -218,7 +230,7 @@ async function generateConclusionsWithAI(trial, category, activeFields, observat
     });
 
     const prompt = `You are a senior agricultural scientist. Write a bulleted list of 3 scientific conclusions and practical grower recommendations based on this trial's results.
-Trial: ${trial.FormulationName || 'Test treatment'}
+Trial: ${trial.FormulationName || 'Test treatment'}${canonicalCrop ? ` on crop ${canonicalCrop}` : ''}
 Category: ${category}
 Design: ${designNoteForPrompt}
 Treatments Evaluated: ${treatmentNames.join(', ')}
@@ -231,7 +243,8 @@ ${dynamicRules}
 Do NOT use markdown headers or lists. Keep it strictly scientific, professional, and factual.`;
 
     const text = await runReportAiWithBudget(prompt, 'You are a senior agricultural scientist.');
-    return sanitizeExcelNarrativeText(text) || null;
+    const sanitized = sanitizeExcelNarrativeText(text);
+    return sanitized ? harmonizeCropNameInText(sanitized, canonicalCrop) : null;
   } catch (e) {
     console.warn('Failed to generate AI conclusions during export:', e);
     return null;
@@ -241,6 +254,10 @@ Do NOT use markdown headers or lists. Keep it strictly scientific, professional,
 // Pure QC, ANOVA, and interpretation helpers extracted to ./reports/reportStatsHelpers.js
 import {
   computeDataCompleteness,
+  resolveCategoryReportContext,
+  normalizeCropName,
+  harmonizeCropNameInText,
+  resolveObservationModes,
   extractNumericMetricValue,
   validateMeasurementScale,
   detectAnomalousObservations,
@@ -256,6 +273,10 @@ import {
 } from './reports/reportStatsHelpers.js';
 export {
   computeDataCompleteness,
+  resolveCategoryReportContext,
+  normalizeCropName,
+  harmonizeCropNameInText,
+  resolveObservationModes,
   validateMeasurementScale,
   detectAnomalousObservations,
   runReportQualityControlAudit,
@@ -407,9 +428,11 @@ export class AdvancedReportGenerator {
       const resolvedInvestigator = isCleanMeta(proj?.Investigator)
         ? String(proj.Investigator).trim()
         : (trialOrTrials.find(t => isCleanMeta(t?.InvestigatorName))?.InvestigatorName || firstTrial.InvestigatorName || 'Project Team');
-      const resolvedCrop = isCleanMeta(proj?.Crop)
-        ? String(proj.Crop).trim()
-        : (firstTrial.CropCrop || firstTrial.Crop || 'N/A');
+      const resolvedCrop = normalizeCropName(
+        isCleanMeta(proj?.Crop)
+          ? String(proj.Crop)
+          : (firstTrial.CropCrop || firstTrial.Crop || 'N/A')
+      ) || 'N/A';
       const resolvedStartDate = proj?.StartDate || firstTrial.Date || trialOrTrials.find(t => t?.Date)?.Date || 'N/A';
 
       this.trial = {
@@ -1493,7 +1516,7 @@ export class AdvancedReportGenerator {
       const isSig = !isNonRandStripeNarr && anovaResults && !anovaResults.error && anovaResults.p_value < 0.05;
       const hasValidAnovaNarr = !isNonRandStripeNarr && Boolean(anovaResults && !anovaResults.error);
       const metricsText = this.activeFields.map(f => f.label).join(', ');
-      const cropLabel = this.trial.CropCrop || this.trial.Crop || this.project?.Crop || 'N/A';
+      const cropLabel = normalizeCropName(this.trial.CropCrop || this.trial.Crop || this.project?.Crop || '') || 'N/A';
       const rawFormName = String(this.trial.FormulationName || '').trim();
       const isCtrlTitle = /^(untreated|control|utc|check)/i.test(rawFormName);
       if (this.isProjectWide || isCtrlTitle) {
@@ -2087,12 +2110,21 @@ export class AdvancedReportGenerator {
     const exportTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
     const stripeMetaInfo = this.getStripeGeometryMeta();
+    const vegFallbackInfo = rawObsMode === 'column-wise'
+      ? 'Treatment Column-wise'
+      : rawObsMode === 'row-wise'
+        ? 'Row-wise'
+        : (rawObsMode === 'plant-wise' || rawObsMode === 'pot-wise' || this.design === 'PotTrial')
+          ? 'Plant-wise (Individual Pot)'
+          : (obsMode !== 'N/A' ? obsMode : 'Plot-wise');
+    const infoObsModes = resolveObservationModes(this.observations, this.activeFields, this.getPotStripeOptions(), vegFallbackInfo, this.design);
+    const canonicalCropInfo = normalizeCropName(this.trial.CropCrop || this.trial.Crop || proj?.Crop || '');
     const rawMetadata = [
       ['Trial ID', this.trial.ID],
       ['Investigator', this.trial.InvestigatorName],
       ['Sponsor', this.trial.Sponsor],
       ['Location', this.trial.Location],
-      ['Crop', this.trial.CropCrop || this.trial.Crop || proj?.Crop],
+      ['Crop', canonicalCropInfo],
       ['Variety', this.trial.CropVariety || this.trial.Variety],
       ['Previous Crop', this.trial.PreviousCrop],
       ['Irrigation Method', this.trial.IrrigationMethod],
@@ -2120,7 +2152,8 @@ export class AdvancedReportGenerator {
             ['Pots per Experimental Unit', maxPotsInfo > 1 ? potsPerUnitLabel : ''],
           ]),
       ['Total Plot-Date Records', this.observations.length],
-      ['Observation Mode', obsMode !== 'N/A' ? obsMode : ''],
+      ['Vegetative Assessment Mode', infoObsModes.vegetativeMode],
+      ['Harvest Measurement Mode', infoObsModes.harvestMode],
       ['Methodology Note', unitText],
       ['Trial Start Date', this.trial.Date],
       ['Soil pH', this.soil?.ph],
@@ -2605,8 +2638,9 @@ export class AdvancedReportGenerator {
     const daas = [...new Set(this.observations.map(o => o.daa ?? 0))].sort((a,b)=>a-b);
     const daaRange = daas.length > 0 ? `${daas[0]} - ${daas[daas.length - 1]} DAA` : 'N/A';
 
-    // Real cell-level parameter completeness (excludes repeated derived pooled-harvest pot cells!)
+    // Real cell-level parameter completeness (separates individual-pot matrix from pooled physical-unit harvest completeness!)
     const completeness = computeDataCompleteness(this.observations, this.activeFields, this.getPotStripeOptions());
+    const sumObsModes = resolveObservationModes(this.observations, this.activeFields, this.getPotStripeOptions(), obsMode, this.design);
 
     // Identify any pre-trial baseline assessment dates
     const startKey = normalizeReportDateKey(this.trial.Date);
@@ -2642,19 +2676,34 @@ export class AdvancedReportGenerator {
             ['Total Pots / Experimental Units', totalPots],
             ['Experimental Units', proj?.ExperimentalUnit || defaultExpUnit],
           ]),
-      ['Observation Mode', obsMode],
+      ['Vegetative Assessment Mode', sumObsModes.vegetativeMode],
+      ['Harvest Measurement Mode', sumObsModes.harvestMode],
       ['Assessment Dates Count', dates.length],
       ['Plot-Date Records Logged', this.observations.length],
       ['DAA Range Covered', daaRange],
       ['Pre-Application Baseline Dates', baselineDates.length > 0 ? `${baselineDates.join(', ')} (before Trial Start ${this.trial.Date})` : 'None'],
-      ['Total Matrix Cells Evaluated', completeness.duplicatedDerivedCellsExcluded > 0
-        ? `${completeness.totalExpectedCells} (excludes ${completeness.duplicatedDerivedCellsExcluded} repeated derived pooled-harvest pot cells)`
+      ['Total Matrix Cells Evaluated', completeness.hasPooledFields
+        ? `${completeness.totalExpectedCells} (${completeness.individualMatrix.rowCount} individual-pot assessment rows × ${completeness.individualMatrix.parameterCount} vegetative/individual parameters; excludes all ${completeness.rawDerivedPooledCellsExcluded} derived pot-linked harvest cells)`
         : `${completeness.totalExpectedCells} (${this.observations.length} plot records × ${completeness.parameterCount} active parameters)`],
-      ['Valid Recorded Observations', `${completeness.validCells} / ${completeness.totalExpectedCells} (${completeness.completenessPct.toFixed(1)}% completeness)`],
+      ['Valid Recorded Observations', `${completeness.validCells} / ${completeness.totalExpectedCells} (${completeness.completenessPct.toFixed(1)}% individual-pot completeness)`],
       ['↳ Genuine Zero Measurements', `${completeness.trueZeroCells} cells (valid biological readings, e.g. 0% symptoms / clean foliage)`],
       ['↳ Measured Non-Zero Values', `${completeness.measuredNonZeroCells} cells`],
       ['Unmeasured / Missing Cells', `${completeness.missingCells} / ${completeness.totalExpectedCells}`],
-      ['Data Completeness Definition', 'Unmeasured cells reflect date-specific evaluation schedules (e.g. vigor at 4 DAA, height at 5 DAA; stage-dependent metrics during early vegetative phase). Genuine zero values are preserved as valid biological observations.']
+      ...(completeness.hasPooledFields
+        ? [
+            [
+              `Pooled Harvest Observations (${completeness.pooledMatrix.unitLabel}-Date, Separate)`,
+              `${completeness.pooledMatrix.validCells} / ${completeness.pooledMatrix.totalExpectedCells} (${completeness.pooledMatrix.completenessPct.toFixed(1)}% completeness; ${completeness.pooledMatrix.unitCount} physical ${completeness.pooledMatrix.unitLabel.toLowerCase()}s × ${completeness.pooledMatrix.dateCount} picking date${completeness.pooledMatrix.dateCount === 1 ? '' : 's'})`
+            ],
+            [
+              'Derived Pot-Linked Harvest Cells Excluded',
+              `${completeness.rawDerivedPooledCellsExcluded} total (${completeness.pooledMatrix.validCells} unique physical ${completeness.pooledMatrix.unitLabel.toLowerCase()}-date observations reported separately + ${completeness.duplicatedDerivedCellsExcluded} repeated derived pot cells)`
+            ]
+          ]
+        : []),
+      ['Data Completeness Definition', completeness.hasPooledFields
+        ? `Individual-pot assessment completeness (numerator: valid non-pooled parameter observations; denominator: individual-pot assessment rows × non-pooled parameters) and pooled harvest completeness (numerator: unique physical ${completeness.pooledMatrix.unitLabel.toLowerCase()}-date harvest records; denominator: physical ${completeness.pooledMatrix.unitLabel.toLowerCase()}s × picking dates) are calculated independently so measurement levels are never mixed. Genuine zero values are preserved as valid biological observations.`
+        : 'Unmeasured cells reflect date-specific evaluation schedules (e.g. vigor at 4 DAA, height at 5 DAA; stage-dependent metrics during early vegetative phase). Genuine zero values are preserved as valid biological observations.']
     ];
 
     overviewRows.forEach((row, idx) => {
@@ -2854,7 +2903,7 @@ export class AdvancedReportGenerator {
         worstMean = worstTrts[0]?.mean ?? null;
       }
 
-      const paramComp = poolInfo.isPooled
+      const paramComp = completeness.perParameter[f.key] || (poolInfo.isPooled
         ? {
             validCount: sampleSize,
             missingCount: Math.max(0, poolInfo.totalUnitDates - sampleSize),
@@ -2862,7 +2911,7 @@ export class AdvancedReportGenerator {
               ? parseFloat(((sampleSize / poolInfo.totalUnitDates) * 100).toFixed(1))
               : 0
           }
-        : (completeness.perParameter[f.key] || {
+        : {
             validCount: sampleSize,
             missingCount: Math.max(0, this.observations.length - sampleSize),
             completenessPct: this.observations.length > 0 ? parseFloat(((sampleSize / this.observations.length) * 100).toFixed(1)) : 0

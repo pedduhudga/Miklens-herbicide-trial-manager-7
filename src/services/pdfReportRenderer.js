@@ -177,6 +177,8 @@ async function renderStandard(reportData, options = {}) {
     ['Previous Crop',  meta.previousCrop],
     ['Irrigation',     meta.irrigationMethod],
     ['Plant Popul.',   meta.plantPopulation],
+    ['Veg. Mode',      meta.vegetativeAssessmentMode],
+    ['Harvest Mode',   meta.harvestMeasurementMode],
     ['Trial Period',   appDates],
     ['Report Date',    meta.reportDate],
     ['GPS Coords',     gpsDisplay !== '—' ? gpsDisplay : ''],
@@ -2972,7 +2974,8 @@ export function renderEfficacyRankings(doc, reportData, y) {
     switch (categoryLow) {
       case 'herbicide':    efficacyHeader = 'WCE%';              break;
       case 'fungicide':    efficacyHeader = 'DCE%';              break;
-      case 'pesticide':    efficacyHeader = 'PRE%';              break;
+      case 'pesticide':
+      case 'insecticide':  efficacyHeader = 'PRE%';              break;
       case 'nutrition':
       case 'biostimulant': efficacyHeader = 'Vigor Improvement%'; break;
       default:             efficacyHeader = 'Efficacy%';          break;

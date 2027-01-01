@@ -5,6 +5,7 @@ import { toastService } from '../toastService.js';
 import { loadReportImageAsDataUrl } from '../../utils/photoUtils.js';
 import safeStorage from '../../utils/safeStorage.js';
 import { drawPageNumberFooter } from '../pdfPrimitives.js';
+import { normalizeCropName } from './reportStatsHelpers.js';
 
 export const TEAL    = [13, 148, 136];
 export const DARK    = [44, 62, 80];
@@ -247,7 +248,9 @@ export function getAllTrialDataFields(trial, options = {}) {
 
   const isNonCrop = categoryId === 'herbicide' && (!trial.Crop || trial.Crop === '—' || trial.Crop === 'N/A' || trial.Crop.toLowerCase().includes('non-crop') || trial.Crop.toLowerCase().includes('non crop') || trial.Crop === 'Non-Crop');
   const cropLabel = isNonCrop ? 'Site Type' : 'Crop';
-  const cropValue = isNonCrop ? (trial.SiteType || proj?.SiteType || trial.Site || 'Open field') : (trial.Crop || proj?.Crop || '—');
+  const cropValue = isNonCrop
+    ? (trial.SiteType || proj?.SiteType || trial.Site || 'Open field')
+    : (normalizeCropName(trial.Crop || proj?.Crop || '') || '—');
   
   const data = {
     crop: cropValue,

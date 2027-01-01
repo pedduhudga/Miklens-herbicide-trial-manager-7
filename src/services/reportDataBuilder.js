@@ -24,7 +24,13 @@ import {
 import { safeJsonParse, formatInvestigatorName } from '../utils/helpers.js';
 import { mergeHarvestPickingsWithEfficacy, calculateHarvestTotals } from '../utils/harvestUtils.js';
 import { getLayoutRandomizationMeta } from '../utils/potLayoutUtils.js';
-import { detectStripeUnitBulkMetric } from './reports/reportStatsHelpers.js';
+import {
+  detectStripeUnitBulkMetric,
+  computeDataCompleteness,
+  normalizeCropName,
+  harmonizeCropNameInText,
+  resolveObservationModes,
+} from './reports/reportStatsHelpers.js';
 import { performDoseResponseAnalysis } from '../utils/doseResponseUtils.js';
 import {
   calculateResidualsDiagnostics,
@@ -77,7 +83,8 @@ export function getBackupProjects() {
 export function getCategoryBrandColor(category) {
   switch ((category || '').toLowerCase()) {
     case 'fungicide':    return [79, 70, 229];
-    case 'pesticide':    return [220, 38, 38];
+    case 'pesticide':
+    case 'insecticide':  return [220, 38, 38];
     case 'nutrition':
     case 'biostimulant': return [217, 119, 6];
     case 'herbicide':
@@ -1193,7 +1200,15 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
           treatmentKey: key,
           replication: trial.Replication || trial.ReplicationNumber || repId,
           plotNumber: trial.PlotNumber || '',
+          plot: trial.PlotNumber || '',
           trialID: trial.ID || '',
+          potRow: trial.PotRow ?? obs.potRow ?? null,
+          potCol: trial.PotCol ?? obs.potCol ?? null,
+          ...(obs.isPooled !== undefined ? { isPooled: obs.isPooled } : {}),
+          ...(obs.harvestUnit !== undefined ? { harvestUnit: obs.harvestUnit } : {}),
+          ...(obs.pooledTotal !== undefined ? { pooledTotal: obs.pooledTotal } : {}),
+          ...(obs.plantsInUnit !== undefined ? { plantsInUnit: obs.plantsInUnit } : {}),
+          ...(obs.pooledTotalsByField !== undefined ? { pooledTotalsByField: obs.pooledTotalsByField } : {}),
           date: obs.date || trial.Date || '',
           daa: Number.isFinite(d) ? d : null,
           harvestNumber: obs.harvestNumber || obs.harvest || 1,
@@ -1812,9 +1827,24 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     });
   }
 
+  const rawObsModeBuilder = project?.PotObsMode || '';
+  const vegObsFallback = rawObsModeBuilder === 'column-wise'
+    ? 'Treatment Column-wise'
+    : rawObsModeBuilder === 'row-wise'
+      ? 'Row-wise'
+      : (rawObsModeBuilder === 'plant-wise' || rawObsModeBuilder === 'pot-wise' || design === 'PotTrial')
+        ? 'Plant-wise (Individual Pot)'
+        : 'Plot-wise';
+  const stripeOptsBuilder = { potLayout: layoutMeta.potLayout, potStripeDirection: project?.PotStripeDirection || '' };
+  const obsFieldsForCompleteness = (categoryConfig.observationFields || [])
+    .filter(f => f && f.key && (allObservations.some(o => o?.[f.key] !== undefined && o?.[f.key] !== null && o?.[f.key] !== '')));
+  const matrixCompleteness = computeDataCompleteness(allObservations, obsFieldsForCompleteness, stripeOptsBuilder);
+  const observationModes = resolveObservationModes(allObservations, obsFieldsForCompleteness, stripeOptsBuilder, vegObsFallback, design);
+  const canonicalCrop = normalizeCropName(project?.Crop || subTrials[0]?.Crop || '');
+
   const meta = {
     projectName:  project?.ProjectName || project?.Name || `Project ${projectId}`,
-    crop:         project?.Crop    || subTrials[0]?.Crop || '',
+    crop:         canonicalCrop,
     variety:      project?.Variety || subTrials[0]?.Variety || '',
     previousCrop: project?.PreviousCrop || subTrials[0]?.PreviousCrop || '',
     irrigationMethod: project?.IrrigationMethod || subTrials[0]?.IrrigationMethod || '',
@@ -1834,6 +1864,10 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     reportDate:    new Date().toISOString().split('T')[0],
     design,
     designLabel:   designLabels[design] || design,
+    // Separate Vegetative vs Harvest measurement modes (never conflated)
+    vegetativeAssessmentMode: observationModes.vegetativeMode,
+    harvestMeasurementMode:   observationModes.harvestMode,
+    observationModes,
     // PI-3: expose the actual statistical model & randomization metadata for renderers
     analysisModel,
     isNonRandomizedStripe: layoutMeta.isNonRandomizedStripe,
@@ -1891,6 +1925,7 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
     recordedObservations: dcRecorded,
     missingObservations:  dcMissing,
     missingPct:           dcMissingPct,
+    measurementLevel:     matrixCompleteness,
   };
 
   // ── 14. Assemble and return ─────────────────────────────────────────────────
@@ -2292,7 +2327,8 @@ export async function buildReportData(projectId, subTrials, options = {}, state 
   //   standard       → 150–250 words
   //   regulatory     → 250–350 words
   //   scientific-journal → no limit (structured abstract)
-  reportData.executiveSummary  = buildExecutiveSummary(reportData, options?.template || 'standard');
+  const rawExecSummary = buildExecutiveSummary(reportData, options?.template || 'standard');
+  reportData.executiveSummary  = harmonizeCropNameInText(rawExecSummary, meta.crop);
   reportData.correlationMatrix = computeCorrelationMatrix(subTrials, paramsWithData, category);
 
   // ── Task 2.2: Audit trail ───────────────────────────────────────────────────

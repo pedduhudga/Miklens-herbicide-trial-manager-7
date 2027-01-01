@@ -779,7 +779,7 @@ export async function generateMasterPpt(project, subTrials) {
   s1.background = { color: themeHex };
   s1.addText('MASTER FIELD TRIAL REPORT', { x: 0.5, y: 1.5, w: 9, h: 1.2, fontSize: 34, bold: true, color: 'FFFFFF', align: 'center' });
   s1.addText(project.Name, { x: 0.5, y: 2.7, w: 9, h: 0.7, fontSize: 20, color: 'FFFFFF', align: 'center' });
-  s1.addText(`Crop: ${project.Crop || '—'} | Location: ${project.Location || '—'} | Investigator: ${project.Investigator || '—'}`, { x: 0.5, y: 3.5, w: 9, h: 0.5, fontSize: 13, color: 'E0F2F1', align: 'center' });
+  s1.addText(`Crop: ${String(project.Crop || '—').replace(/\s+/g, ' ').trim()} | Location: ${project.Location || '—'} | Investigator: ${project.Investigator || '—'}`, { x: 0.5, y: 3.5, w: 9, h: 0.5, fontSize: 13, color: 'E0F2F1', align: 'center' });
 
   // Slide 2: Sub-Trials List
   const s2 = pptx.addSlide();
@@ -1370,7 +1370,7 @@ export async function exportMasterDocx(project, subTrials, options = {}) {
 </head>
 <body>
   <h1>Master Study Report: ${project.Name}</h1>
-  <p style="font-size:11pt;color:#475569;">Crop: ${project.Crop || 'N/A'} | Location: ${project.Location || 'N/A'} | Investigator: ${project.Investigator || 'N/A'}</p>
+  <p style="font-size:11pt;color:#475569;">Crop: ${String(project.Crop || 'N/A').replace(/\s+/g, ' ').trim()} | Location: ${project.Location || 'N/A'} | Investigator: ${project.Investigator || 'N/A'}</p>
 
   <h2>Sub-Trials Overview</h2>
   <table>
