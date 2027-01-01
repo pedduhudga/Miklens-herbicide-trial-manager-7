@@ -658,7 +658,7 @@ export default function Projects({ onMenuClick }) {
   };
 
   // ── Run analysis ────────────────────────────────────────────────────────
-  const runAnalysis = useCallback(async (method = postHocMethod) => {
+  const runAnalysis = useCallback(async (method = postHocMethod, { interactive = false } = {}) => {
     if (!activeProjectId) return null;
     setIsAnalyzing(true);
     try {
@@ -671,6 +671,18 @@ export default function Projects({ onMenuClick }) {
       const engine = new AnalysisEngine(activeProjectId, currentState, getAppState);
       const results = await engine.analyze(ctx.analyzedMetricKey, null, null, { postHoc: method, persist: true });
       setAnalysisResults(results);
+      if (interactive) {
+        const hasMeans = results?.means && Object.keys(results.means).length > 0;
+        const metricLabel = ctx.analyzedMetricLabel || ctx.analyzedMetricKey || 'primary metric';
+        if (!hasMeans) {
+          toast(`No recorded data found for ${metricLabel}. Enter observations first or check Data Doctor.`, 'warning');
+        } else if (results?.nonRandomized || results?.isNonRandomizedStripe || results?.anova?.isNonRandomizedStripe) {
+          toast(`Descriptive analysis updated for ${metricLabel} (non-randomized layout).`, 'info');
+        } else {
+          toast(`Analysis complete for ${metricLabel}.`, 'success');
+        }
+        setViewMode('report');
+      }
       return results;
     } catch (e) {
       toast('Analysis failed: ' + e.message, 'error');
@@ -4350,7 +4362,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                   Map
                 </button>
                 <button
-                  onClick={() => runAnalysis(postHocMethod)}
+                  onClick={() => runAnalysis(postHocMethod, { interactive: true })}
                   disabled={isAnalyzing}
                   className={`flex items-center gap-2 ${theme.bg} disabled:opacity-60 text-white px-4 py-2 rounded-lg text-sm font-bold transition shrink-0`}
                 >
@@ -4962,7 +4974,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                 <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
                   <h3 className="font-bold text-slate-800 mb-3 text-sm">Actions</h3>
                   <div className="space-y-1">
-                    <button onClick={() => { logger.log('Run Analysis clicked, postHocMethod:', postHocMethod); runAnalysis(postHocMethod); }}
+                    <button onClick={() => { logger.log('Run Analysis clicked, postHocMethod:', postHocMethod); runAnalysis(postHocMethod, { interactive: true }); }}
                       className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2 text-sm font-medium transition ${theme.textDark} hover:${theme.bgLight}`}>
                       <BarChart2 className="w-4 h-4 shrink-0" /> {isLocked ? 'Refresh Report' : 'Run Analysis'}
                     </button>
