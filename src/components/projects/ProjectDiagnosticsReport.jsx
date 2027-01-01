@@ -57,7 +57,7 @@ function ProjectDiagnosticsReport({ analysisResults, config, activeCategory }) {
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-500">Bartlett p-value:</span>
                 <strong className={isHomogeneous ? 'text-emerald-600' : 'text-rose-600'}>
-                  {analysisResults.bartlett?.pVal !== undefined ? analysisResults.bartlett.pVal.toFixed(4) : '—'}
+                  {Number.isFinite(analysisResults.bartlett?.pVal) ? analysisResults.bartlett.pVal.toFixed(4) : '—'}
                 </strong>
               </div>
               <div className="flex gap-1.5 items-center mt-1 text-xs">
@@ -76,7 +76,7 @@ function ProjectDiagnosticsReport({ analysisResults, config, activeCategory }) {
           <div className="flex justify-between text-xs">
             <span className="text-slate-500">Residual Skewness:</span>
             <strong className={isNormal ? 'text-slate-800' : 'text-rose-600'}>
-              {analysisResults.normality?.skewness !== undefined ? analysisResults.normality.skewness.toFixed(3) : '—'}
+              {Number.isFinite(analysisResults.normality?.skewness) ? analysisResults.normality.skewness.toFixed(3) : '—'}
             </strong>
           </div>
           <div className="flex gap-1.5 items-center mt-1 text-xs">

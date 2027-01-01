@@ -232,22 +232,28 @@ export default function ProjectSecondaryTabsView({
                         {analysisResults && (analysisResults.grouping || []).map((g, i) => (
                           <tr key={i} className="hover:bg-slate-50">
                             <td className="p-3 font-medium text-slate-700">{g.name}</td>
-                            <td className="p-3 text-center">{isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
-                            <td className={`p-3 text-center font-bold ${theme.textDark}`}>{g.grouping}</td>
+                            <td className="p-3 text-center">{Number.isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
+                            <td className={`p-3 text-center font-bold ${theme.textDark}`}>{g.grouping || '—'}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                   <p className="mt-4 text-[10px] text-slate-400">
-                    Means sharing the same letter are not significantly different ({postHocMethod === 'tukey' ? 'Tukey HSD' : "Fisher's LSD"}, α=0.05).
-                    {analysisResults?.postHoc?.value && <span className="ml-2 font-semibold">{postHocMethod === 'tukey' ? 'HSD' : 'LSD'} (0.05) = {analysisResults.postHoc.value.toFixed(2)}</span>}
+                    {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                      ? 'Descriptive summary only — inferential ANOVA and post-hoc letters are suppressed for non-randomized stripe layouts.'
+                      : `Means sharing the same letter are not significantly different (${postHocMethod === 'tukey' ? 'Tukey HSD' : "Fisher's LSD"}, α=0.05).`}
+                    {Number.isFinite(analysisResults?.postHoc?.value) && <span className="ml-2 font-semibold">{postHocMethod === 'tukey' ? 'HSD' : 'LSD'} (0.05) = {analysisResults.postHoc.value.toFixed(2)}</span>}
                   </p>
                 </div>
 
                 {/* ANOVA Table */}
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                  <h3 className="font-bold text-slate-800 mb-4 text-sm">ANOVA Results</h3>
+                  <h3 className="font-bold text-slate-800 mb-4 text-sm">
+                    {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                      ? 'Statistical Summary (Descriptive Only — Non-Randomized Stripe)'
+                      : 'ANOVA Results'}
+                  </h3>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50 text-slate-500 font-bold uppercase">
@@ -266,19 +272,19 @@ export default function ProjectSecondaryTabsView({
                             <tr>
                               <td className="p-3 font-medium">Treatment</td>
                               <td className="p-3 text-right">{analysisResults.anova.dfTreat ?? '—'}</td>
-                              <td className="p-3 text-right">{isFinite(analysisResults.anova.ssTreat) ? analysisResults.anova.ssTreat.toFixed(2) : '—'}</td>
-                              <td className="p-3 text-right">{isFinite(analysisResults.anova.msTreat) ? analysisResults.anova.msTreat.toFixed(2) : '—'}</td>
-                              <td className="p-3 text-right font-bold">{isFinite(analysisResults.anova.fVal) ? analysisResults.anova.fVal.toFixed(2) : '—'}</td>
+                              <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.ssTreat) ? analysisResults.anova.ssTreat.toFixed(2) : '—'}</td>
+                              <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.msTreat) ? analysisResults.anova.msTreat.toFixed(2) : '—'}</td>
+                              <td className="p-3 text-right font-bold">{Number.isFinite(analysisResults.anova.fVal) ? analysisResults.anova.fVal.toFixed(2) : '—'}</td>
                               <td className={`p-3 text-right ${(analysisResults.anova.pVal ?? 1) < 0.05 ? `${theme.text} font-bold` : ''}`}>
-                                {isFinite(analysisResults.anova.pVal) ? analysisResults.anova.pVal.toFixed(4) : '—'}
+                                {Number.isFinite(analysisResults.anova.pVal) ? analysisResults.anova.pVal.toFixed(4) : '—'}
                               </td>
                             </tr>
-                            {isFinite(analysisResults.anova.ssBlock) && (
+                            {Number.isFinite(analysisResults.anova.ssBlock) && (
                               <tr>
                                 <td className="p-3 font-medium">Block</td>
                                 <td className="p-3 text-right">{analysisResults.anova.dfBlock ?? '—'}</td>
-                                <td className="p-3 text-right">{analysisResults.anova.ssBlock.toFixed(2)}</td>
-                                <td className="p-3 text-right">{analysisResults.anova.msBlock.toFixed(2)}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.ssBlock) ? analysisResults.anova.ssBlock.toFixed(2) : '—'}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.msBlock) ? analysisResults.anova.msBlock.toFixed(2) : '—'}</td>
                                 <td className="p-3 text-right"></td>
                                 <td className="p-3 text-right"></td>
                               </tr>
@@ -286,16 +292,16 @@ export default function ProjectSecondaryTabsView({
                             <tr>
                               <td className="p-3 font-medium">Error</td>
                               <td className="p-3 text-right">{analysisResults.anova.dfError ?? '—'}</td>
-                              <td className="p-3 text-right">{isFinite(analysisResults.anova.ssError) ? analysisResults.anova.ssError.toFixed(2) : '—'}</td>
-                              <td className="p-3 text-right">{isFinite(analysisResults.anova.msError) ? analysisResults.anova.msError.toFixed(2) : '—'}</td>
+                              <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.ssError) ? analysisResults.anova.ssError.toFixed(2) : '—'}</td>
+                              <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.msError) ? analysisResults.anova.msError.toFixed(2) : '—'}</td>
                               <td className="p-3 text-right"></td>
                               <td className="p-3 text-right"></td>
                             </tr>
-                            {isFinite(analysisResults.anova.ssTotal) && (
+                            {Number.isFinite(analysisResults.anova.ssTotal) && (
                               <tr className="bg-slate-50 font-semibold">
                                 <td className="p-3">Total</td>
                                 <td className="p-3 text-right">{analysisResults.anova.dfTotal ?? '—'}</td>
-                                <td className="p-3 text-right">{analysisResults.anova.ssTotal.toFixed(2)}</td>
+                                <td className="p-3 text-right">{Number.isFinite(analysisResults.anova.ssTotal) ? analysisResults.anova.ssTotal.toFixed(2) : '—'}</td>
                                 <td className="p-3 text-right"></td>
                                 <td className="p-3 text-right"></td>
                                 <td className="p-3 text-right"></td>
@@ -341,13 +347,13 @@ export default function ProjectSecondaryTabsView({
                     <div className="flex justify-between items-center pb-2 border-b border-slate-100">
                       <span className="text-slate-500">CV (%)</span>
                       <span className="font-bold text-slate-800">
-                        {analysisResults?.anova?.cv ? `${analysisResults.anova.cv.toFixed(2)}%` : '—'}
+                        {Number.isFinite(analysisResults?.anova?.cv) ? `${analysisResults.anova.cv.toFixed(2)}%` : '—'}
                       </span>
                     </div>
                     <div className="flex justify-between items-center pb-2 border-b border-slate-100">
                       <span className="text-slate-500">{postHocMethod === 'tukey' ? 'HSD (0.05)' : 'LSD (0.05)'}</span>
                       <span className="font-bold text-slate-800">
-                        {analysisResults?.postHoc?.value ? analysisResults.postHoc.value.toFixed(2) : '—'}
+                        {Number.isFinite(analysisResults?.postHoc?.value) ? analysisResults.postHoc.value.toFixed(2) : '—'}
                       </span>
                     </div>
                     <div className="flex justify-between items-center">
