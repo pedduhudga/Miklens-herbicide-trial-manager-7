@@ -986,7 +986,7 @@ export default function Projects({ onMenuClick }) {
 
   // ── Significance formatter ─────────────────────────────────────────────
   const sigStars = (p) => {
-    if (!isFinite(p)) return 'N/A';
+    if (!Number.isFinite(p)) return '—';
     if (p < 0.001) return '*** (p<0.001)';
     if (p < 0.01)  return '**  (p<0.01)';
     if (p < 0.05)  return '*   (p<0.05)';
@@ -4657,27 +4657,57 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                 </div>
 
                 {/* ── Analysis Results ── */}
-                {analysisResults && (
+                {analysisResults && (() => {
+                  const isDescriptiveOnly = Boolean(
+                    analysisResults?.descriptiveOnly
+                    || analysisResults?.anova?.descriptiveOnly
+                    || analysisResults?.ineligibleReason === 'non_randomized_stripe'
+                    || analysisResults?.anova?.ineligibleReason === 'non_randomized_stripe'
+                  );
+                  const descriptiveRows = Object.entries(analysisResults?.descriptiveStats || analysisResults?.means || {})
+                    .map(([name, entry]) => {
+                      if (entry && typeof entry === 'object') {
+                        return { name, n: entry.n ?? '—', mean: entry.mean, sd: entry.sd, cv: entry.cv };
+                      }
+                      return { name, n: '—', mean: entry, sd: null, cv: null };
+                    })
+                    .filter(r => Number.isFinite(r.mean));
+                  const displayMeansRows = (analysisResults.grouping || []).length > 0
+                    ? analysisResults.grouping
+                    : descriptiveRows;
+                  const effectiveMeansChartData = (meansChartData || []).length > 0
+                    ? meansChartData
+                    : displayMeansRows.map(r => ({
+                        label: String(r.name || '').length > 14 ? `${String(r.name).slice(0, 14)}…` : String(r.name || ''),
+                        value: Number(r.mean) || 0
+                      }));
+                  return (
                   <div className="space-y-4">
                     {/* Post-hoc selector + Treatment Means Table */}
                     <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
                       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
                         <div>
-                          <h3 className="font-bold text-slate-800 text-sm">Treatment Means & Significance</h3>
+                          <h3 className="font-bold text-slate-800 text-sm">
+                            {isDescriptiveOnly ? 'Treatment Means (Descriptive Summary)' : 'Treatment Means & Significance'}
+                          </h3>
                           <p className="text-xs text-slate-400 mt-0.5">
-                            {postHocMethod === 'tukey'
-                              ? "Tukey HSD — conservative; recommended for many treatments."
-                              : "Fisher's LSD — more powerful; use when ANOVA is significant."}
+                            {isDescriptiveOnly
+                              ? 'Non-randomized stripe layout — inferential ANOVA, p-values, and post-hoc grouping letters are suppressed.'
+                              : (postHocMethod === 'tukey'
+                                  ? "Tukey HSD — conservative; recommended for many treatments."
+                                  : "Fisher's LSD — more powerful; use when ANOVA is significant.")}
                           </p>
                         </div>
-                        <div className="shrink-0">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Post-hoc test</label>
-                          <select value={postHocMethod} onChange={e => handlePostHocChange(e.target.value)} className={`text-xs border rounded-lg px-2 py-1.5 bg-white focus:outline-none focus:ring-2 ${theme.ring}`}>
-                            <option value="lsd">Fisher&apos;s LSD</option>
-                            <option value="tukey">Tukey HSD</option>
-                            <option value="duncan">Duncan&apos;s MRT</option>
-                          </select>
-                        </div>
+                        {!isDescriptiveOnly && (
+                          <div className="shrink-0">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Post-hoc test</label>
+                            <select value={postHocMethod} onChange={e => handlePostHocChange(e.target.value)} className={`text-xs border rounded-lg px-2 py-1.5 bg-white focus:outline-none focus:ring-2 ${theme.ring}`}>
+                              <option value="lsd">Fisher&apos;s LSD</option>
+                              <option value="tukey">Tukey HSD</option>
+                              <option value="duncan">Duncan&apos;s MRT</option>
+                            </select>
+                          </div>
+                        )}
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="overflow-x-auto -mx-5 px-5 md:mx-0 md:px-0">
@@ -4685,28 +4715,52 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                             <thead className="bg-slate-50 text-slate-500 text-xs uppercase font-bold">
                               <tr>
                                 <th className="p-3">Treatment</th>
-                                <th className="p-3 text-center">Mean</th>
-                                <th className="p-3 text-center">Group ({postHocMethod === 'tukey' ? 'Tukey' : 'LSD'})</th>
+                                {isDescriptiveOnly ? (
+                                  <>
+                                    <th className="p-3 text-center">n</th>
+                                    <th className="p-3 text-center">Mean</th>
+                                    <th className="p-3 text-center">±SD</th>
+                                    <th className="p-3 text-center">CV%</th>
+                                  </>
+                                ) : (
+                                  <>
+                                    <th className="p-3 text-center">Mean</th>
+                                    <th className="p-3 text-center">Group ({postHocMethod === 'tukey' ? 'Tukey' : 'LSD'})</th>
+                                  </>
+                                )}
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                              {(analysisResults.grouping || []).map((g, i) => (
+                              {displayMeansRows.map((g, i) => (
                                 <tr key={i} className="hover:bg-slate-50">
                                   <td className="p-3 font-medium text-slate-700">{g.name}</td>
-                                  <td className="p-3 text-center">{Number.isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
-                                  <td className={`p-3 text-center font-bold ${theme.textDark}`}>{g.grouping}</td>
+                                  {isDescriptiveOnly ? (
+                                    <>
+                                      <td className="p-3 text-center text-slate-500">{g.n ?? '—'}</td>
+                                      <td className="p-3 text-center font-semibold">{Number.isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
+                                      <td className="p-3 text-center text-slate-500">{Number.isFinite(g.sd) ? g.sd.toFixed(2) : '—'}</td>
+                                      <td className="p-3 text-center text-slate-500">{Number.isFinite(g.cv) ? `${g.cv.toFixed(1)}%` : '—'}</td>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <td className="p-3 text-center">{Number.isFinite(g.mean) ? g.mean.toFixed(2) : '—'}</td>
+                                      <td className={`p-3 text-center font-bold ${theme.textDark}`}>{g.grouping}</td>
+                                    </>
+                                  )}
                                 </tr>
                               ))}
                             </tbody>
                           </table>
                         </div>
                         <div className="flex flex-col justify-center bg-slate-50 p-4 rounded-xl border border-slate-100 min-h-[160px]">
-                          <h4 className="text-[10px] font-bold text-slate-500 mb-3 text-center uppercase tracking-wider">Visual Means Comparison ({config.primaryMetric.key || ''})</h4>
-                          <InlineBarChart data={meansChartData} color={config.color.hex} height={140} />
+                          <h4 className="text-[10px] font-bold text-slate-500 mb-3 text-center uppercase tracking-wider">
+                            Visual Means Comparison ({projectAnalysisContext?.analyzedMetricLabel || config.primaryMetric.key || ''})
+                          </h4>
+                          <InlineBarChart data={effectiveMeansChartData} color={config.color.hex} height={140} />
                         </div>
                       </div>
                       <p className="mt-3 text-xs text-slate-400">
-                        {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                        {isDescriptiveOnly
                           ? 'Descriptive summary only — inferential ANOVA and post-hoc letters are suppressed for non-randomized stripe layouts.'
                           : `Means sharing the same letter are not significantly different (${postHocMethod === 'tukey' ? 'Tukey HSD' : postHocMethod === 'duncan' ? "Duncan's MRT" : "Fisher's LSD"}, α=0.05).`}
                         {Number.isFinite(analysisResults.postHoc?.value) && <span className="ml-2 font-semibold">{postHocMethod === 'tukey' ? 'HSD' : postHocMethod === 'duncan' ? 'Range' : 'LSD'} (0.05): {analysisResults.postHoc.value.toFixed(2)}</span>}
@@ -4762,7 +4816,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                     {/* ANOVA Table */}
                     <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
                       <h3 className="font-bold text-slate-800 mb-4 text-sm">
-                        {analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized
+                        {isDescriptiveOnly
                           ? 'Statistical Summary (Descriptive Only — Non-Randomized Stripe Layout)'
                           : 'ANOVA Results (Two-way RCBD)'}
                       </h3>
@@ -4871,7 +4925,7 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                       <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-500">
                         {Number.isFinite(analysisResults.anova?.cv) && <span>CV: <strong className="text-slate-700">{analysisResults.anova.cv.toFixed(1)}%</strong></span>}
                         {Number.isFinite(analysisResults.postHoc?.value) && <span>{postHocMethod === 'tukey' ? 'HSD' : 'LSD'} (0.05): <strong className="text-slate-700">{analysisResults.postHoc.value.toFixed(2)}</strong></span>}
-                        <span>Design: <strong className="text-slate-700">{analysisResults?.anova?.isNonRandomizedStripe || analysisResults?.nonRandomized ? 'Non-Randomized Stripe (Descriptive Only)' : (analysisResults.balance?.isBalanced ? 'Balanced RCBD' : 'Unbalanced RCBD (robust)')}</strong></span>
+                        <span>Design: <strong className="text-slate-700">{isDescriptiveOnly ? 'Non-Randomized Stripe (Descriptive Only)' : (analysisResults.balance?.isBalanced ? 'Balanced RCBD' : 'Unbalanced RCBD (robust)')}</strong></span>
                         {Number.isFinite(analysisResults.anova?.grandMean) && <span>Grand Mean: <strong className="text-slate-700">{analysisResults.anova.grandMean.toFixed(2)}</strong></span>}
                       </div>
                     </div>
@@ -4921,7 +4975,8 @@ Write a 3-paragraph Narrative covering Methodology, Results and Conclusions.`;
                       </div>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* ── Agronomist Narrative ── */}
                 <div className="bg-gradient-to-br from-indigo-50 to-purple-50 rounded-xl border border-indigo-100 p-5">
